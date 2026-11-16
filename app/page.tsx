@@ -1,69 +1,99 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Logo, ThemeToggle, formatDate } from "@/components/ui";
+import { createTournament } from "@/lib/engine";
+import { listLocal, newKey, pushCloud, saveLocal, type IndexEntry } from "@/lib/store";
+
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 export default function Home() {
+  const router = useRouter();
+  const [saved, setSaved] = useState<IndexEntry[]>([]);
+  const [name, setName] = useState("9-Ball Lives");
+  const [date, setDate] = useState("");
+  const [entryFee, setEntryFee] = useState("30");
+  const [tables, setTables] = useState("2");
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSaved(listLocal());
+    setDate(today());
+  }, []);
+
+  const create = (e: React.FormEvent) => {
+    e.preventDefault();
+    const t = createTournament({
+      name,
+      date,
+      entryFee: Math.max(0, Math.round(Number(entryFee)) || 0),
+      tables: Math.max(1, Math.round(Number(tables)) || 1),
+    });
+    const key = newKey();
+    saveLocal({ t, key, undo: [] });
+    void pushCloud(t, key);
+    router.push(`/t/${t.id}`);
+  };
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>
-            To get started, edit the{" "}
-            <code className={styles.code}>page.tsx</code> file.
-          </h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="app">
+      <header className="top">
+        <Logo />
+        <ThemeToggle />
+      </header>
+      <div className="content">
+        <div className="stack" style={{ gap: 2 }}>
+          <span className="eyebrow">Lives tournaments, run from your phone</span>
+          <h1 className="title">New tournament</h1>
         </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+        <form className="card" onSubmit={create}>
+          <label className="field">
+            <span>Name</span>
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
+          </label>
+          <label className="field">
+            <span>Date</span>
+            <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          <div className="grid-2">
+            <label className="field">
+              <span>Entry fee ($)</span>
+              <input
+                className="input"
+                inputMode="numeric"
+                value={entryFee}
+                onChange={(e) => setEntryFee(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Tables</span>
+              <input className="input" inputMode="numeric" value={tables} onChange={(e) => setTables(e.target.value)} />
+            </label>
+          </div>
+          <button className="btn primary" type="submit">
+            Create and add players
+          </button>
+        </form>
+
+        {saved.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            <span className="label muted">On this device</span>
+            <div className="list">
+              {saved.map((s) => (
+                <Link key={s.id} href={`/t/${s.id}`} className="list-row" style={{ color: "inherit", textDecoration: "none" }}>
+                  <strong>{s.name}</strong>
+                  <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </main>
   );
 }
