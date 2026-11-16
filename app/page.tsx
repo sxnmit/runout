@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Logo, ThemeToggle, formatDate } from "@/components/ui";
 import { createTournament } from "@/lib/engine";
+import { createTeamEvent, toPublic } from "@/lib/teams";
 import { listLocal, newKey, pushCloud, saveLocal, type IndexEntry } from "@/lib/store";
 
 const today = () => {
@@ -19,6 +20,7 @@ export default function Home() {
   const [date, setDate] = useState("");
   const [entryFee, setEntryFee] = useState("30");
   const [tables, setTables] = useState("2");
+  const [kind, setKind] = useState<"lives" | "team">("lives");
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -28,6 +30,14 @@ export default function Home() {
 
   const create = (e: React.FormEvent) => {
     e.preventDefault();
+    if (kind === "team") {
+      const ev = createTeamEvent({ name: name === "9-Ball Lives" ? "" : name, date });
+      const key = newKey();
+      saveLocal({ t: ev, key, undo: [] });
+      void pushCloud(toPublic(ev), key, ev);
+      router.push(`/team/${ev.id}`);
+      return;
+    }
     const t = createTournament({
       name,
       date,
@@ -48,10 +58,18 @@ export default function Home() {
       </header>
       <div className="content">
         <div className="stack" style={{ gap: 2 }}>
-          <span className="eyebrow">Lives tournaments, run from your phone</span>
-          <h1 className="title">New tournament</h1>
+          <span className="eyebrow">Pool tournaments, run from your phone</span>
+          <h1 className="title">New event</h1>
         </div>
         <form className="card" onSubmit={create}>
+          <div className="seg" role="group" aria-label="Event type">
+            <button type="button" aria-pressed={kind === "lives"} onClick={() => setKind("lives")}>
+              Lives tournament
+            </button>
+            <button type="button" aria-pressed={kind === "team"} onClick={() => setKind("team")}>
+              Team event
+            </button>
+          </div>
           <label className="field">
             <span>Name</span>
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
@@ -60,7 +78,10 @@ export default function Home() {
             <span>Date</span>
             <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
-          <div className="grid-2">
+          {kind === "team" && (
+            <p className="small muted">Team size, fees, cap and prizes are set on the next screen.</p>
+          )}
+          <div className="grid-2" hidden={kind === "team"}>
             <label className="field">
               <span>Entry fee ($)</span>
               <input
@@ -76,7 +97,7 @@ export default function Home() {
             </label>
           </div>
           <button className="btn primary" type="submit">
-            Create and add players
+            {kind === "team" ? "Create and open registration" : "Create and add players"}
           </button>
         </form>
 
@@ -85,7 +106,7 @@ export default function Home() {
             <span className="label muted">On this device</span>
             <div className="list">
               {saved.map((s) => (
-                <Link key={s.id} href={`/t/${s.id}`} className="list-row" style={{ color: "inherit", textDecoration: "none" }}>
+                <Link key={s.id} href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`} className="list-row" style={{ color: "inherit", textDecoration: "none" }}>
                   <strong>{s.name}</strong>
                   <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
                 </Link>

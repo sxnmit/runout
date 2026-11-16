@@ -1,6 +1,6 @@
 # Runout
 
-Run pool tournaments from your phone. Version 1 does one thing: lives tournaments.
+Run pool tournaments from your phone. It runs lives tournaments on the night and handles registration for team events.
 
 - Add players with a Fargo rating and the lives fill in from the chart (600+ 1, U600 2, U530 3, U460 4, U400 5). Unrated players default to 3. Every value can be changed by hand.
 - Random draw each round. With an odd number, the bye goes to someone with the fewest byes so far.
@@ -9,6 +9,16 @@ Run pool tournaments from your phone. Version 1 does one thing: lives tournament
 - Late entries join from the next round.
 - Payouts: pot, your cut per player, and the 1st and 2nd split.
 - A read-only live view at `/live/<id>` for players' phones or the bar TV.
+
+## Team events
+
+Choose "Team event" on the start screen. So far this covers registration, not match play.
+
+- Teams with a fixed roster size and a combined skill level cap, both checked as you type.
+- Deposits and balances. A team holds a spot once its deposit is in, and the team cap is enforced.
+- A Money tab: collected, owed, break-even team count, and what is left after prizes and costs.
+- A public sign-up board at `/live/<id>` showing spots left, prizes and the teams that are in.
+- Captains, contacts, notes, payments and the budget never reach the public page. They are stored separately and can only be read with the director link.
 
 ## Run it locally
 
@@ -33,10 +43,11 @@ The header shows "Live" when changes are reaching the database, and "Offline, sa
 
 | Path | What it is |
 |---|---|
-| `lib/engine.ts` | The tournament rules as pure functions. No UI or network, so it can move to a native app unchanged. |
+| `lib/engine.ts` | The lives tournament rules as pure functions. No UI or network, so it can move to a native app unchanged. |
+| `lib/teams.ts` | Team events: registration, deposits, budget, and the public copy. |
 | `lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
 | `components/` | Director screens, live view, shared pieces. |
-| `tests/engine.test.ts` | Rules tests, including 300 simulated tournaments. Run with `npm test`. |
+| `tests/` | Rules tests, including 300 simulated tournaments. Run with `npm test`. |
 | `supabase/migrations/` | Database setup. |
 
 ## Known limits in v1

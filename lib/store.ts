@@ -7,8 +7,10 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Tournament } from "./engine";
 
-export type Saved = { t: Tournament; key: string; undo: Tournament[] };
-export type IndexEntry = { id: string; name: string; date: string; updatedAt: number };
+/** Anything Runout stores: a lives tournament or a team event. */
+export type Stored = { id: string; name: string; date: string; updatedAt: number; kind?: string };
+export type Saved<T extends Stored = Tournament> = { t: T; key: string; undo: T[] };
+export type IndexEntry = { id: string; name: string; date: string; updatedAt: number; kind?: string };
 
 const INDEX = "runout:index";
 const slot = (id: string) => `runout:t:${id}`;
@@ -53,15 +55,15 @@ export function listLocal(): IndexEntry[] {
   return (read<IndexEntry[]>(INDEX) ?? []).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export function loadLocal(id: string): Saved | null {
-  return read<Saved>(slot(id));
+export function loadLocal<T extends Stored = Tournament>(id: string): Saved<T> | null {
+  return read<Saved<T>>(slot(id));
 }
 
-export function saveLocal(saved: Saved): void {
+export function saveLocal<T extends Stored>(saved: Saved<T>): void {
   write(slot(saved.t.id), { ...saved, undo: saved.undo.slice(-UNDO_DEPTH) });
-  const { id, name, date, updatedAt } = saved.t;
+  const { id, name, date, updatedAt, kind } = saved.t;
   const index = (read<IndexEntry[]>(INDEX) ?? []).filter((e) => e.id !== id);
-  index.push({ id, name, date, updatedAt });
+  index.push({ id, name, date, updatedAt, kind });
   write(INDEX, index);
 }
 
@@ -74,43 +76,71 @@ export function deleteLocal(id: string): void {
 
 export type PushResult = "ok" | "off" | "error";
 
-export async function pushCloud(t: Tournament, key: string): Promise<PushResult> {
+/**
+ * Publishes `state` for anyone with the link. `priv`, when given, is stored
+ * beside it and can only be read back with the director key.
+ */
+export async function pushCloud(state: Stored, key: string, priv?: Stored): Promise<PushResult> {
   const c = cloud();
   if (!c) return "off";
   try {
-    const { error } = await c.rpc("save_tournament", { p_id: t.id, p_key: key, p_state: t });
+    const { error } = await c.rpc("save_tournament", {
+      p_id: state.id,
+      p_key: key,
+      p_state: state,
+      p_private: priv ?? null,
+    });
     return error ? "error" : "ok";
   } catch {
     return "error";
   }
 }
 
-export async function fetchCloud(id: string): Promise<Tournament | null> {
+export async function fetchCloud<T extends Stored = Tournament>(id: string): Promise<T | null> {
   const c = cloud();
   if (!c) return null;
   try {
     const { data, error } = await c.from("tournaments").select("state").eq("id", id).maybeSingle();
     if (error || !data) return null;
-    return data.state as Tournament;
+    return data.state as T;
+  } catch {
+    return null;
+  }
+}
+
+/** The director's full copy, including private fields. Needs the director key. */
+export async function fetchPrivate<T extends Stored>(id: string, key: string): Promise<T | null> {
+  const c = cloud();
+  if (!c) return null;
+  try {
+    const { data, error } = await c.rpc("load_private", { p_id: id, p_key: key });
+    if (error || !data) return null;
+    return data as T;
   } catch {
     return null;
   }
 }
 
 /** Calls back with the latest state. Realtime when available, polling as a safety net. */
-export function watch(id: string, onChange: (t: Tournament | null) => void): () => void {
+export function watch<T extends Stored = Tournament>(
+  id: string,
+  onChange: (t: T | null) => void,
+  /** Turns the director's local copy into what the public may see. */
+  publicView: (local: Stored) => T = (x) => x as T,
+): () => void {
   let stopped = false;
   let last = -1;
-  const emit = (t: Tournament | null) => {
+  const emit = (t: T | null) => {
     if (stopped) return;
     if (t && t.updatedAt === last) return;
     last = t?.updatedAt ?? -1;
     onChange(t);
   };
   const pull = async () => {
-    const remote = await fetchCloud(id);
+    const remote = await fetchCloud<T>(id);
     // Same device as the director (or no cloud set up): fall back to local storage.
-    const local = loadLocal(id)?.t ?? null;
+    const saved = loadLocal<Stored>(id)?.t ?? null;
+    const local = saved ? publicView(saved) : null;
     if (remote && local) emit(remote.updatedAt >= local.updatedAt ? remote : local);
     else emit(remote ?? local);
   };
@@ -124,7 +154,7 @@ export function watch(id: string, onChange: (t: Tournament | null) => void): () 
   const channel = c
     ?.channel(`t:${id}`)
     .on("postgres_changes", { event: "*", schema: "public", table: "tournaments", filter: `id=eq.${id}` }, (payload) => {
-      const row = payload.new as { state?: Tournament } | null;
+      const row = payload.new as { state?: T } | null;
       if (row?.state) emit(row.state);
     })
     .subscribe();
