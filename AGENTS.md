@@ -2,6 +2,10 @@
 
 Runout runs real pool tournaments with real money on the table. A bug on the night is public and expensive, so the bar is: small, tested, and boring to read.
 
+## The board
+
+`ROADMAP.md` is the board. Before starting, find the item you are working on. In the same pull request, move it to its new column and add the pull request number. Work that has no item gets one first.
+
 ## Before any change is done
 
 `npm run check` must pass. It runs lint, type-check, unit tests and the browser tests. CI runs the same on every pull request.
