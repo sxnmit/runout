@@ -1,3 +1,34 @@
+# Working on Runout
+
+Runout runs real pool tournaments with real money on the table. A bug on the night is public and expensive, so the bar is: small, tested, and boring to read.
+
+## Before any change is done
+
+`npm run check` must pass. It runs lint, type-check, unit tests and the browser tests. CI runs the same on every pull request.
+
+## Quality bar
+
+- **Rules live in `lib/` as pure functions** (`engine.ts`, `teams.ts`): no UI, storage or network. Every rule change comes with a unit test.
+- **Every user-facing flow has a browser test** in `e2e/`. New screens add to them.
+- **The director's device is the source of truth.** Screens open from local data first and never wait on the network.
+- **Private data never reaches the public copy.** `toPublic` lists fields one by one on purpose. A new field is private until added there, and the tests check for leaks.
+- **Money is whole dollars in integers.** No floats.
+- **Errors a director can cause are thrown with a plain-language message** and shown as a toast. Never fail silently.
+- **Change `supabase/migrations` only by adding statements that are safe to re-run.** The script is tested against Postgres before it ships.
+
+## What counts as slop here
+
+Remove it when you see it, in its own small pull request with no behaviour change:
+
+- Code nothing calls, exports nothing imports, and options nothing sets.
+- The same logic written twice. Shared director behaviour belongs in `lib/use-event.ts` and `components/shell.tsx`.
+- Comments that restate the code. Keep comments that explain why.
+- Lint or type suppressions, `any`, and non-null assertions outside tests.
+- Abstractions with one caller and no second one in sight.
+- Tests that assert nothing a user or a rule cares about.
+
+Do not "improve" working rules code for style alone, and never merge a cleanup that changes behaviour or weakens a test.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

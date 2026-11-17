@@ -1,9 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Logo, Sights, formatDate } from "@/components/ui";
+import { useState } from "react";
+import { NumberField, TextField } from "@/components/fields";
+import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { Sights, formatDate } from "@/components/ui";
 import {
   addTeam,
   money,
@@ -21,11 +22,11 @@ import {
   type TeamInput,
   type TeamStatus,
 } from "@/lib/teams";
-import { cloudEnabled, fetchPrivate, loadLocal, pushCloud, saveLocal, type Saved } from "@/lib/store";
+import { cloudEnabled } from "@/lib/store";
+import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
 type Tab = "teams" | "money" | "settings";
-type Sync = "local" | "saving" | "live" | "offline";
-type Apply = (fn: (e: TeamEvent) => TeamEvent) => boolean;
+type Apply = ApplyOf<TeamEvent>;
 
 const STATUS: Record<TeamStatus, { label: string; cls: string }> = {
   paid: { label: "Paid in full", cls: "ok" },
@@ -36,172 +37,59 @@ const STATUS: Record<TeamStatus, { label: string; cls: string }> = {
 
 export default function TeamDirector() {
   const { id } = useParams<{ id: string }>();
-  const [saved, setSaved] = useState<Saved<TeamEvent> | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<TeamEvent>(id, {
+    kind: "team",
+    route: "team",
+    // The public gets the stripped copy. The full copy is stored behind the director key.
+    publish: toPublic,
+    hasPrivateData: true,
+  });
   const [tab, setTab] = useState<Tab>("teams");
-  const [toast, setToast] = useState<string | null>(null);
-  const [sync, setSync] = useState<Sync>(cloudEnabled ? "saving" : "local");
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const say = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3200);
-  }, []);
-
-  const push = useCallback(async (e: TeamEvent, key: string) => {
-    if (!cloudEnabled) return;
-    setSync("saving");
-    // The public gets the stripped copy. The full copy is stored behind the key.
-    const result = await pushCloud(toPublic(e), key, e);
-    setSync(result === "ok" ? "live" : "offline");
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      let local = loadLocal<TeamEvent>(id);
-      const hashKey = new URLSearchParams(window.location.hash.slice(1)).get("k");
-      if (!local && hashKey) {
-        const remote = await fetchPrivate<TeamEvent>(id, hashKey);
-        if (remote) {
-          local = { t: remote, key: hashKey, undo: [] };
-          saveLocal(local);
-        }
-      }
-      if (cancelled) return;
-      setSaved(local);
-      setLoaded(true);
-      if (local) void push(local.t, local.key);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, push]);
-
-  const commit = useCallback(
-    (next: Saved<TeamEvent>) => {
-      setSaved(next);
-      saveLocal(next);
-      void push(next.t, next.key);
-    },
-    [push],
-  );
-
-  const apply: Apply = useCallback(
-    (fn) => {
-      if (!saved) return false;
-      try {
-        commit({ ...saved, t: fn(saved.t), undo: [...saved.undo, saved.t] });
-        return true;
-      } catch (e) {
-        say(e instanceof Error ? e.message : "Something went wrong");
-        return false;
-      }
-    },
-    [saved, commit, say],
-  );
-
-  const undo = () => {
-    if (!saved || saved.undo.length === 0) return;
-    const prev = saved.undo[saved.undo.length - 1];
-    commit({ ...saved, t: { ...prev, updatedAt: Date.now() }, undo: saved.undo.slice(0, -1) });
-    say("Undone");
-  };
-
-  const share = async (kind: "public" | "director") => {
-    if (!saved) return;
-    const link =
-      kind === "public"
-        ? `${window.location.origin}/live/${saved.t.id}`
-        : `${window.location.origin}/team/${saved.t.id}#k=${saved.key}`;
-    try {
-      if (kind === "public" && navigator.share) {
-        await navigator.share({ title: saved.t.name, url: link });
-        return;
-      }
-      await navigator.clipboard.writeText(link);
-      say(kind === "public" ? "Sign-up page link copied" : "Director link copied. Keep it private");
-    } catch {
-      say(link);
-    }
-  };
-
-  if (!loaded) return <main className="app" />;
-  if (!saved) {
-    return (
-      <main className="app">
-        <header className="top">
-          <Logo />
-        </header>
-        <div className="content">
-          <p className="empty">
-            This event isn&apos;t saved on this device. Open it on the phone that created it, or use the director link.
-          </p>
-          <Link className="btn" href="/">
-            Back to start
-          </Link>
-        </div>
-      </main>
-    );
-  }
+  if (status === "loading") return <main className="app" />;
+  if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/t/${id}`} />;
 
   const e = saved.t;
   const m = money(e);
-  const syncLabel: Record<Sync, string> = { local: "On this device", saving: "Saving", live: "Live", offline: "Offline, saved here" };
 
   return (
-    <main className="app">
-      <header className="top">
-        <Logo />
-        <div className="top-actions">
-          <span className={`live-dot${sync === "live" ? "" : " off"}`}>{syncLabel[sync]}</span>
-          <button className="icon-btn" onClick={undo} disabled={saved.undo.length === 0}>
-            Undo
-          </button>
-          <button className="icon-btn" onClick={() => share("public")} aria-label="Share the public sign-up page">
-            Share
-          </button>
+    <DirectorShell
+      sync={sync}
+      canUndo={canUndo}
+      onUndo={undo}
+      onShare={() => share("public")}
+      shareLabel="Share the public sign-up page"
+      tabs={[
+        { id: "teams", label: `Teams (${e.teams.filter((t) => !t.withdrawn).length})` },
+        { id: "money", label: "Money" },
+        { id: "settings", label: "Settings" },
+      ]}
+      tab={tab}
+      onTab={setTab}
+      toast={toast}
+    >
+      <div className="round-head">
+        <div className="stack" style={{ gap: 2 }}>
+          <span className="eyebrow">
+            {e.name}
+            {e.date ? ` · ${formatDate(e.date)}` : ""}
+          </span>
+          <h1 className="title">Registration</h1>
         </div>
-      </header>
-
-      <div className="content">
-        <div className="round-head">
-          <div className="stack" style={{ gap: 2 }}>
-            <span className="eyebrow">
-              {e.name}
-              {e.date ? ` · ${formatDate(e.date)}` : ""}
-            </span>
-            <h1 className="title">Registration</h1>
-          </div>
-          <div className="stats">
-            <span>
-              <strong>{m.secured}</strong> of {e.maxTeams} spots
-            </span>
-            <span>
-              <strong>${m.collected}</strong> in
-            </span>
-          </div>
+        <div className="stats">
+          <span>
+            <strong>{m.secured}</strong> of {e.maxTeams} spots
+          </span>
+          <span>
+            <strong>${m.collected}</strong> in
+          </span>
         </div>
-        <Sights />
-        {tab === "teams" && <TeamsTab e={e} apply={apply} say={say} />}
-        {tab === "money" && <MoneyTab e={e} apply={apply} />}
-        {tab === "settings" && <SettingsTab e={e} apply={apply} share={share} />}
       </div>
-
-      <nav className="tabs" aria-label="Sections">
-        {(["teams", "money", "settings"] as Tab[]).map((x) => (
-          <button key={x} onClick={() => setTab(x)} aria-current={tab === x ? "page" : undefined}>
-            {x === "teams" ? `Teams (${e.teams.filter((t) => !t.withdrawn).length})` : x === "money" ? "Money" : "Settings"}
-          </button>
-        ))}
-      </nav>
-      {toast && (
-        <div className="toast" role="status">
-          {toast}
-        </div>
-      )}
-    </main>
+      <Sights />
+      {tab === "teams" && <TeamsTab e={e} apply={apply} say={say} />}
+      {tab === "money" && <MoneyTab e={e} apply={apply} />}
+      {tab === "settings" && <SettingsTab e={e} apply={apply} share={share} />}
+    </DirectorShell>
   );
 }
 
@@ -446,44 +334,6 @@ function TeamsTab({ e, apply, say }: { e: TeamEvent; apply: Apply; say: (m: stri
   );
 }
 
-function Num({ label, value, onCommit }: { label: string; value: number; onCommit: (n: number) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        className="input"
-        inputMode="numeric"
-        value={draft ?? String(value)}
-        onChange={(x) => setDraft(x.target.value.replace(/[^0-9]/g, ""))}
-        onBlur={() => {
-          if (draft != null && draft !== "" && Number(draft) !== value) onCommit(Number(draft));
-          setDraft(null);
-        }}
-      />
-    </label>
-  );
-}
-
-function Text({ label, value, onCommit, type = "text" }: { label: string; value: string; onCommit: (s: string) => void; type?: string }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        className="input"
-        type={type}
-        value={draft ?? value}
-        onChange={(x) => setDraft(x.target.value)}
-        onBlur={() => {
-          if (draft != null && draft !== value) onCommit(draft);
-          setDraft(null);
-        }}
-      />
-    </label>
-  );
-}
-
 function MoneyTab({ e, apply }: { e: TeamEvent; apply: Apply }) {
   const m = money(e);
   const full = e.maxTeams * e.teamFee;
@@ -531,7 +381,7 @@ function MoneyTab({ e, apply }: { e: TeamEvent; apply: Apply }) {
       <span className="label muted">Costs</span>
       <div className="grid-3">
         {e.prizes.map((p, i) => (
-          <Num
+          <NumberField
             key={i}
             label={`${i + 1}${["st", "nd", "rd"][i] ?? "th"} prize ($)`}
             value={p}
@@ -539,7 +389,7 @@ function MoneyTab({ e, apply }: { e: TeamEvent; apply: Apply }) {
           />
         ))}
       </div>
-      <Num label="Other costs: table time, door prizes, raffles ($)" value={e.otherCosts} onCommit={(n) => apply((x) => updateEvent(x, { otherCosts: n }))} />
+      <NumberField label="Other costs: table time, door prizes, raffles ($)" value={e.otherCosts} onCommit={(n) => apply((x) => updateEvent(x, { otherCosts: n }))} />
 
       {m.owing.length > 0 && (
         <>
@@ -564,23 +414,23 @@ function MoneyTab({ e, apply }: { e: TeamEvent; apply: Apply }) {
   );
 }
 
-function SettingsTab({ e, apply, share }: { e: TeamEvent; apply: Apply; share: (kind: "public" | "director") => void }) {
+function SettingsTab({ e, apply, share }: { e: TeamEvent; apply: Apply; share: (which: "public" | "director") => void }) {
   return (
     <div className="stack">
-      <Text label="Event name" value={e.name} onCommit={(s) => apply((x) => updateEvent(x, { name: s }))} />
+      <TextField label="Event name" value={e.name} onCommit={(s) => apply((x) => updateEvent(x, { name: s }))} />
       <div className="grid-2">
-        <Text label="Date" type="date" value={e.date} onCommit={(s) => apply((x) => updateEvent(x, { date: s }))} />
-        <Text label="Start time" value={e.startTime} onCommit={(s) => apply((x) => updateEvent(x, { startTime: s }))} />
+        <TextField label="Date" type="date" value={e.date} onCommit={(s) => apply((x) => updateEvent(x, { date: s }))} />
+        <TextField label="Start time" value={e.startTime} onCommit={(s) => apply((x) => updateEvent(x, { startTime: s }))} />
       </div>
-      <Text label="Venue" value={e.venue} onCommit={(s) => apply((x) => updateEvent(x, { venue: s }))} />
-      <Text label="Format, shown on the sign-up page" value={e.format} onCommit={(s) => apply((x) => updateEvent(x, { format: s }))} />
+      <TextField label="Venue" value={e.venue} onCommit={(s) => apply((x) => updateEvent(x, { venue: s }))} />
+      <TextField label="Format, shown on the sign-up page" value={e.format} onCommit={(s) => apply((x) => updateEvent(x, { format: s }))} />
       <div className="grid-2">
-        <Num label="Team fee ($)" value={e.teamFee} onCommit={(n) => apply((x) => updateEvent(x, { teamFee: n }))} />
-        <Num label="Deposit ($)" value={e.deposit} onCommit={(n) => apply((x) => updateEvent(x, { deposit: n }))} />
-        <Num label="Team cap" value={e.maxTeams} onCommit={(n) => apply((x) => updateEvent(x, { maxTeams: n }))} />
-        <Num label="Max combined SL" value={e.slCap} onCommit={(n) => apply((x) => updateEvent(x, { slCap: n }))} />
+        <NumberField label="Team fee ($)" value={e.teamFee} onCommit={(n) => apply((x) => updateEvent(x, { teamFee: n }))} />
+        <NumberField label="Deposit ($)" value={e.deposit} onCommit={(n) => apply((x) => updateEvent(x, { deposit: n }))} />
+        <NumberField label="Team cap" value={e.maxTeams} onCommit={(n) => apply((x) => updateEvent(x, { maxTeams: n }))} />
+        <NumberField label="Max combined SL" value={e.slCap} onCommit={(n) => apply((x) => updateEvent(x, { slCap: n }))} />
       </div>
-      <Text
+      <TextField
         label="How to register, shown on the sign-up page"
         value={e.registerInfo}
         onCommit={(s) => apply((x) => updateEvent(x, { registerInfo: s }))}

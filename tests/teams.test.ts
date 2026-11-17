@@ -10,6 +10,7 @@ import {
   setWithdrawn,
   teamStatus,
   toPublic,
+  updateEvent,
   updateTeam,
   validateTeam,
   type TeamEvent,
@@ -89,4 +90,19 @@ test("the public copy carries no private fields", () => {
   }
   assert.equal(pub.teams.length, 1);
   assert.equal(pub.teams[0].secured, true);
+});
+
+test("settings changes cannot overfill the event", () => {
+  let e = createTeamEvent({ teamFee: 180, deposit: 100, maxTeams: 3, slCap: 16 });
+  e = addTeam(e, { name: "A", players: trio("a") }, 100);
+  e = addTeam(e, { name: "B", players: trio("b") }, 100);
+  e = addTeam(e, { name: "C", players: trio("c") }, 50);
+  assert.throws(() => updateEvent(e, { maxTeams: 2, deposit: 50 }), /3 teams holding 2 spots/);
+  e = updateEvent(e, { deposit: 50 }); // C now qualifies and there is room for it
+  assert.equal(securedTeams(e).length, 3);
+  assert.throws(() => updateEvent(e, { maxTeams: 2 }), /3 teams holding 2 spots/);
+  // Values are cleaned up: deposit can never exceed the fee, numbers stay whole.
+  e = updateEvent(e, { teamFee: 40.4, deposit: 500 });
+  assert.equal(e.teamFee, 40);
+  assert.equal(e.deposit, 40);
 });

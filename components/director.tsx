@@ -1,9 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Balls, Logo, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
+import { useRef, useState } from "react";
+import { NumberField } from "@/components/fields";
+import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
@@ -16,177 +17,55 @@ import {
   updateSettings,
   type Tournament,
 } from "@/lib/engine";
-import { cloudEnabled, fetchCloud, loadLocal, pushCloud, saveLocal, type Saved } from "@/lib/store";
+import { cloudEnabled } from "@/lib/store";
+import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
 type Tab = "round" | "players" | "payouts";
-type Sync = "local" | "saving" | "live" | "offline";
+type Apply = ApplyOf<Tournament>;
+
+// A lives tournament has nothing private, so the public copy is the whole state.
+const publish = (t: Tournament) => t;
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
-  const [saved, setSaved] = useState<Saved | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [tab, setTab] = useState<Tab>("players");
-  const [toast, setToast] = useState<string | null>(null);
-  const [sync, setSync] = useState<Sync>(cloudEnabled ? "saving" : "local");
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
+    kind: "lives",
+    route: "t",
+    publish,
+    hasPrivateData: false,
+  });
+  const [picked, setPicked] = useState<Tab | null>(null);
 
-  const say = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2600);
-  }, []);
-
-  const push = useCallback(async (t: Tournament, key: string) => {
-    if (!cloudEnabled) return;
-    setSync("saving");
-    const result = await pushCloud(t, key);
-    setSync(result === "ok" ? "live" : "offline");
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      let local = loadLocal(id);
-      const hashKey = new URLSearchParams(window.location.hash.slice(1)).get("k");
-      // A co-director opening the director link on a second device.
-      if (!local && hashKey) {
-        const remote = await fetchCloud(id);
-        if (remote) {
-          local = { t: remote, key: hashKey, undo: [] };
-          saveLocal(local);
-        }
-      }
-      if (cancelled) return;
-      setSaved(local);
-      setLoaded(true);
-      if (local) {
-        setTab(local.t.status === "setup" ? "players" : "round");
-        void push(local.t, local.key);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [id, push]);
-
-  const commit = useCallback(
-    (next: Saved) => {
-      setSaved(next);
-      saveLocal(next);
-      void push(next.t, next.key);
-    },
-    [push],
-  );
-
-  const apply = useCallback(
-    (fn: (t: Tournament) => Tournament, opts: { undoable?: boolean } = {}) => {
-      if (!saved) return false;
-      try {
-        const t = fn(saved.t);
-        commit({ ...saved, t, undo: opts.undoable === false ? saved.undo : [...saved.undo, saved.t] });
-        return true;
-      } catch (e) {
-        say(e instanceof Error ? e.message : "Something went wrong");
-        return false;
-      }
-    },
-    [saved, commit, say],
-  );
-
-  const undo = () => {
-    if (!saved || saved.undo.length === 0) return;
-    const prev = saved.undo[saved.undo.length - 1];
-    commit({ ...saved, t: { ...prev, updatedAt: Date.now() }, undo: saved.undo.slice(0, -1) });
-    say("Undone");
-  };
-
-  const share = async (kind: "live" | "director") => {
-    if (!saved) return;
-    const link =
-      kind === "live"
-        ? `${window.location.origin}/live/${saved.t.id}`
-        : `${window.location.origin}/t/${saved.t.id}#k=${saved.key}`;
-    try {
-      if (kind === "live" && navigator.share) {
-        await navigator.share({ title: saved.t.name, url: link });
-        return;
-      }
-      await navigator.clipboard.writeText(link);
-      say(kind === "live" ? "Live link copied" : "Director link copied. Keep it private");
-    } catch {
-      say(link);
-    }
-  };
-
-  if (!loaded) return <main className="app" />;
-
-  if (!saved) {
-    return (
-      <main className="app">
-        <header className="top">
-          <Logo />
-        </header>
-        <div className="content">
-          <p className="empty">
-            This tournament isn&apos;t saved on this device. Open it on the phone that created it, or use the director
-            link.
-          </p>
-          <Link className="btn" href="/">
-            Back to start
-          </Link>
-        </div>
-      </main>
-    );
-  }
+  if (status === "loading") return <main className="app" />;
+  if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
-  const syncLabel: Record<Sync, string> = {
-    local: "On this device",
-    saving: "Saving",
-    live: "Live",
-    offline: "Offline, saved here",
-  };
+  const tab = picked ?? (t.status === "setup" ? "players" : "round");
 
   return (
-    <main className="app">
-      <header className="top">
-        <Logo />
-        <div className="top-actions">
-          <span className={`live-dot${sync === "live" ? "" : " off"}`}>{syncLabel[sync]}</span>
-          <button className="icon-btn" onClick={undo} disabled={saved.undo.length === 0}>
-            Undo
-          </button>
-          <button className="icon-btn" onClick={() => share("live")} aria-label="Share the live view link">
-            Share
-          </button>
-        </div>
-      </header>
-
-      <div className="content">
-        <RoundHead t={t} />
-        <Sights />
-        {tab === "round" && <RoundTab t={t} apply={apply} goPlayers={() => setTab("players")} />}
-        {tab === "players" && <PlayersTab t={t} apply={apply} say={say} goRound={() => setTab("round")} />}
-        {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
-      </div>
-
-      <nav className="tabs" aria-label="Sections">
-        {(["round", "players", "payouts"] as Tab[]).map((x) => (
-          <button key={x} onClick={() => setTab(x)} aria-current={tab === x ? "page" : undefined}>
-            {x === "round" ? "Round" : x === "players" ? `Players (${t.players.length})` : "Payouts"}
-          </button>
-        ))}
-      </nav>
-      {toast && (
-        <div className="toast" role="status">
-          {toast}
-        </div>
-      )}
-    </main>
+    <DirectorShell
+      sync={sync}
+      canUndo={canUndo}
+      onUndo={undo}
+      onShare={() => share("public")}
+      shareLabel="Share the live view link"
+      tabs={[
+        { id: "round", label: "Round" },
+        { id: "players", label: `Players (${t.players.length})` },
+        { id: "payouts", label: "Payouts" },
+      ]}
+      tab={tab}
+      onTab={setPicked}
+      toast={toast}
+    >
+      <RoundHead t={t} />
+      <Sights />
+      {tab === "round" && <RoundTab t={t} apply={apply} goPlayers={() => setPicked("players")} />}
+      {tab === "players" && <PlayersTab t={t} apply={apply} say={say} goRound={() => setPicked("round")} />}
+      {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
+    </DirectorShell>
   );
 }
-
-type Apply = (fn: (t: Tournament) => Tournament, opts?: { undoable?: boolean }) => boolean;
 
 function RoundTab({ t, apply, goPlayers }: { t: Tournament; apply: Apply; goPlayers: () => void }) {
   if (t.status === "setup") {
@@ -224,7 +103,7 @@ function PlayersTab({
   const [rating, setRating] = useState("");
   const [lives, setLives] = useState(3);
   const [livesTouched, setLivesTouched] = useState(false);
-  const [paid, setPaid_] = useState(true);
+  const [paidNow, setPaidNow] = useState(true);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const ratingNum = rating.trim() === "" ? null : Number(rating);
@@ -233,7 +112,7 @@ function PlayersTab({
   const add = (e: React.FormEvent) => {
     e.preventDefault();
     const ok = apply((x) =>
-      addPlayer(x, { name, rating: ratingNum != null && !Number.isNaN(ratingNum) ? ratingNum : null, lives: shownLives, paid }),
+      addPlayer(x, { name, rating: ratingNum != null && !Number.isNaN(ratingNum) ? ratingNum : null, lives: shownLives, paid: paidNow }),
     );
     if (!ok) return;
     if (t.status === "running") say(`${name.trim()} joins from the next round`);
@@ -304,7 +183,7 @@ function PlayersTab({
             </div>
           </div>
           <label className="check">
-            <input type="checkbox" checked={paid} onChange={(e) => setPaid_(e.target.checked)} />
+            <input type="checkbox" checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />
             Paid ${t.entryFee}
           </label>
           <button className="btn primary" type="submit">
@@ -364,33 +243,6 @@ function PlayersTab({
   );
 }
 
-function NumberField({
-  label,
-  value,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  onCommit: (n: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        className="input"
-        inputMode="numeric"
-        value={draft ?? String(value)}
-        onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
-        onBlur={() => {
-          if (draft != null && draft !== "" && Number(draft) !== value) onCommit(Number(draft));
-          setDraft(null);
-        }}
-      />
-    </label>
-  );
-}
-
 function PayoutsTab({
   t,
   apply,
@@ -398,7 +250,7 @@ function PayoutsTab({
 }: {
   t: Tournament;
   apply: Apply;
-  share: (kind: "live" | "director") => void;
+  share: (which: "public" | "director") => void;
 }) {
   const p = payouts(t);
   return (
@@ -452,7 +304,7 @@ function PayoutsTab({
 
       <span className="label muted">Links</span>
       <div className="grid-2">
-        <button className="btn" onClick={() => share("live")}>
+        <button className="btn" onClick={() => share("public")}>
           Share live view
         </button>
         <button className="btn" onClick={() => share("director")}>

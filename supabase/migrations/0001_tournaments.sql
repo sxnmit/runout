@@ -58,6 +58,11 @@ begin
     insert into public.tournaments (id, state) values (p_id, p_state);
     insert into public.tournament_keys (id, key_hash, private) values (p_id, h, p_private);
   elsif existing = h then
+    -- Newest state wins, so a delayed save from another device cannot roll things back.
+    if coalesce((p_state ->> 'updatedAt')::numeric, 0)
+       < coalesce((select (state ->> 'updatedAt')::numeric from public.tournaments where id = p_id), 0) then
+      return;
+    end if;
     update public.tournaments set state = p_state, updated_at = now() where id = p_id;
     update public.tournament_keys set private = p_private where id = p_id;
   else
