@@ -99,18 +99,36 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
   await expect(live.locator(".banner .title")).toHaveText(winner);
   await expect(live.getByRole("button", { name: /Confirm|Undo|Add player/ })).toHaveCount(0);
 
+  // Anyone who missed a draw can look it up afterwards, and watch it again.
+  await expect(live.getByText("How each round was drawn")).toBeVisible();
+  const roundOne = live.locator("details", { hasText: "Round 1" }).last();
+  await roundOne.locator("summary").click();
+  await expect(roundOne.getByText("9 players shuffled by the app")).toBeVisible();
+  await expect(roundOne.getByText("Match 4", { exact: true })).toBeVisible();
+  await expect(roundOne.getByText("Bye", { exact: true })).toBeVisible();
+  await roundOne.getByRole("button", { name: "Watch it again" }).click();
+  const replay = live.getByRole("region", { name: "Round 1 draw" });
+  await expect(replay.getByText("Match 4", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await replay.getByRole("button", { name: "Skip" }).click();
+  await expect(live.locator(".banner .title")).toHaveText(winner);
+
   expect(errors).toEqual([]);
 });
 
-test("late entries, manual lives and the wrong link are handled", async ({ page }) => {
+test("the player list locks at the start, and the wrong link is handled", async ({ page }) => {
   const id = await createLivesTournament(page);
   for (const p of PLAYERS.slice(0, 4)) await addPlayer(page, p);
   await page.getByRole("button", { name: "Start with 4 players" }).click();
+  await expect(page.getByRole("heading", { name: "Round 1" })).toBeVisible();
+  // The director can look up the draw too.
+  await expect(page.getByText("How each round was drawn")).toBeVisible();
 
+  // After the first draw there is no way to add or remove a player.
   await page.getByRole("button", { name: /^Players/ }).click();
-  await page.getByLabel("Name").fill("Late Larry");
-  await page.getByRole("button", { name: "Add player" }).click();
-  await expect(page.getByRole("status")).toHaveText("Late Larry joins from the next round");
+  await expect(page.locator(".person")).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "Add player" })).toHaveCount(0);
+  await expect(page.getByLabel("Name")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
 
   // A player in a live match cannot be knocked out by hand.
   await page.getByRole("button", { name: "Remove a life from Marcus T." }).click();

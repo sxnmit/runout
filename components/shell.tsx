@@ -8,7 +8,7 @@ const SYNC_LABEL: Record<Sync, string> = {
   local: "On this device",
   saving: "Saving",
   live: "Live",
-  offline: "Offline, saved here",
+  offline: "Saved offline",
 };
 
 /** Header, tab bar and toast shared by every director screen. */

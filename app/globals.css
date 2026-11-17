@@ -241,6 +241,7 @@ p {
 }
 
 .live-dot {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -659,6 +660,82 @@ p {
   text-align: center;
   color: var(--muted);
   font-size: 15px;
+}
+
+/* Draw reveal: names jiggle while "shuffling", then pairs are dealt one at a time. */
+.reveal {
+  opacity: 0;
+  animation: deal 450ms ease-out forwards;
+}
+
+.shuffling {
+  animation: shuffle 400ms ease-in-out 4 alternate;
+}
+
+.shuffling:nth-child(odd) {
+  animation-direction: alternate-reverse;
+}
+
+@keyframes deal {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shuffle {
+  from {
+    transform: translate(-5px, 3px) rotate(-3deg);
+  }
+  to {
+    transform: translate(5px, -3px) rotate(3deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    opacity: 1;
+    animation: none;
+  }
+  .shuffling {
+    animation: none;
+  }
+}
+
+.draw-history summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.draw-history summary::-webkit-details-marker {
+  display: none;
+}
+
+.draw-history summary::after {
+  content: "Show";
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.draw-history[open] summary::after {
+  content: "Hide";
+}
+
+.draw-history summary strong {
+  flex: 1;
+}
+
+.draw-history summary .small {
+  margin-right: 12px;
 }
 
 /* Live view: one column on phones, a board on a TV or laptop. */

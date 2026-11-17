@@ -1,5 +1,10 @@
 // Runout lives-tournament engine. Pure functions, no I/O, so the rules can be
 // tested on their own and reused by a native app later.
+//
+// The format: every living player is shuffled and paired off for the round. With
+// an odd number, one player sits out with a bye. When every match of the round
+// has been played, the survivors are shuffled again for the next round. Losing
+// costs a life, and the last player with a life wins.
 
 export type Player = {
   id: string;
@@ -23,8 +28,19 @@ export type Match = {
   winner: string | null;
 };
 
+/** The record of one round's draw, kept so anyone can see how it was made. */
+export type Draw = {
+  round: number;
+  /** When the draw was made, in milliseconds since 1970. */
+  at: number;
+  /** The shuffled order. Players are paired off two at a time from the top. */
+  order: string[];
+  /** Who sat out, when the number of players was odd. */
+  bye: string | null;
+};
+
 export type Tournament = {
-  v: 1;
+  v: 2;
   id: string;
   name: string;
   date: string;
@@ -36,7 +52,8 @@ export type Tournament = {
   round: number;
   players: Player[];
   matches: Match[];
-  byes: string[];
+  /** One entry per round, oldest first. */
+  draws: Draw[];
   outSeq: number;
   updatedAt: number;
 };
@@ -67,7 +84,7 @@ export function createTournament(
   rng: Rng = Math.random,
 ): Tournament {
   return {
-    v: 1,
+    v: 2,
     id: uid(8, rng),
     name: init.name?.trim() || "9-Ball Lives",
     date: init.date ?? "",
@@ -79,7 +96,7 @@ export function createTournament(
     round: 0,
     players: [],
     matches: [],
-    byes: [],
+    draws: [],
     outSeq: 0,
     updatedAt: Date.now(),
   };
@@ -92,6 +109,7 @@ const touch = (t: Tournament): Tournament => {
 
 export const alive = (t: Tournament) => t.players.filter((p) => p.lives > 0);
 export const currentMatches = (t: Tournament) => t.matches.filter((m) => m.round === t.round);
+export const currentDraw = (t: Tournament): Draw | null => t.draws.find((d) => d.round === t.round) ?? null;
 export const playerById = (t: Tournament, id: string) => t.players.find((p) => p.id === id);
 
 function inOpenMatch(t: Tournament, playerId: string): boolean {
@@ -105,7 +123,7 @@ export function addPlayer(
 ): Tournament {
   const name = input.name.trim();
   if (!name) throw new Error("Player needs a name");
-  if (t0.status === "done") throw new Error("Tournament is finished");
+  if (t0.status !== "setup") throw new Error("The player list is locked once the tournament starts");
   const t = clone(t0);
   const rating = input.rating ?? null;
   const lives = Math.max(1, input.lives ?? livesForRating(rating));
@@ -123,7 +141,7 @@ export function addPlayer(
 }
 
 export function removePlayer(t0: Tournament, id: string): Tournament {
-  if (t0.status !== "setup") throw new Error("Players can only be removed before the start");
+  if (t0.status !== "setup") throw new Error("The player list is locked once the tournament starts");
   const t = clone(t0);
   t.players = t.players.filter((p) => p.id !== id);
   return touch(t);
@@ -167,8 +185,6 @@ function shuffle<T>(xs: T[], rng: Rng): T[] {
   return a;
 }
 
-const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-
 function assignTables(t: Tournament): void {
   const cur = currentMatches(t);
   const busy = new Set(cur.filter((m) => !m.winner && m.table != null).map((m) => m.table));
@@ -180,45 +196,35 @@ function assignTables(t: Tournament): void {
   }
 }
 
-/** Draws the next round in place. Ends the tournament if one player is left. */
+/**
+ * Draws the next round in place. Ends the tournament if one player is left.
+ * The draw is one plain shuffle, recorded as it happened, so it can be shown.
+ */
 function drawRound(t: Tournament, rng: Rng): void {
   const pool = alive(t);
   if (pool.length < 2) {
     t.status = "done";
-    t.byes = [];
     return;
   }
-  const lastPairs = new Set(currentMatches(t).map((m) => pairKey(m.a, m.b)));
   t.round += 1;
-  t.byes = [];
 
-  let ids = pool.map((p) => p.id);
-  if (ids.length % 2 === 1) {
-    // Bye goes to someone with the fewest byes so far, picked at random.
+  let bye: Player | null = null;
+  if (pool.length % 2 === 1) {
+    // The bye goes to someone with the fewest byes so far, picked at random,
+    // so nobody sits out twice before everyone has sat out once.
     const fewest = Math.min(...pool.map((p) => p.byes));
     const candidates = pool.filter((p) => p.byes === fewest);
-    const bye = candidates[Math.floor(rng() * candidates.length)];
+    bye = candidates[Math.floor(rng() * candidates.length)];
     bye.byes += 1;
-    t.byes = [bye.id];
-    ids = ids.filter((id) => id !== bye.id);
   }
 
-  // Random draw, re-rolled a few times to avoid repeating last round's pairings.
-  let best: string[] = [];
-  let bestRepeats = Infinity;
-  for (let attempt = 0; attempt < 40 && bestRepeats > 0; attempt++) {
-    const order = shuffle(ids, rng);
-    let repeats = 0;
-    for (let i = 0; i < order.length; i += 2) {
-      if (lastPairs.has(pairKey(order[i], order[i + 1]))) repeats++;
-    }
-    if (repeats < bestRepeats) {
-      best = order;
-      bestRepeats = repeats;
-    }
-  }
-  for (let i = 0; i < best.length; i += 2) {
-    t.matches.push({ id: uid(6, rng), round: t.round, a: best[i], b: best[i + 1], table: null, winner: null });
+  const order = shuffle(
+    pool.filter((p) => p !== bye).map((p) => p.id),
+    rng,
+  );
+  t.draws.push({ round: t.round, at: Date.now(), order, bye: bye?.id ?? null });
+  for (let i = 0; i < order.length; i += 2) {
+    t.matches.push({ id: uid(6, rng), round: t.round, a: order[i], b: order[i + 1], table: null, winner: null });
   }
   assignTables(t);
 }
@@ -240,7 +246,8 @@ export function reportWinner(t0: Tournament, matchId: string, winnerId: string, 
   if (m.winner) throw new Error("Match already reported");
   if (m.table == null) throw new Error("Match has not been called to a table yet");
   if (winnerId !== m.a && winnerId !== m.b) throw new Error("Winner is not in this match");
-  const loser = playerById(t, winnerId === m.a ? m.b : m.a)!;
+  const loser = playerById(t, winnerId === m.a ? m.b : m.a);
+  if (!loser) throw new Error("Match refers to a player who is not in the tournament");
   m.winner = winnerId;
   loser.lives -= 1;
   if (loser.lives === 0) loser.out = ++t.outSeq;
@@ -305,4 +312,26 @@ export function updateSettings(
   t.tables = Math.max(1, Math.round(t.tables) || 1);
   if (t.status === "running") assignTables(t);
   return touch(t);
+}
+
+type LegacyTournament = Omit<Tournament, "v" | "draws"> & { v: 1; byes: string[] };
+
+/**
+ * Tournaments saved before draws were recorded (v 1) get their draw history
+ * rebuilt from the matches. Byes of earlier rounds were not kept, so only the
+ * current round's bye is known.
+ */
+export function upgrade(raw: Tournament | LegacyTournament): Tournament {
+  if (raw.v === 2) return raw;
+  const { byes, ...rest } = raw;
+  const draws: Draw[] = [];
+  for (let round = 1; round <= raw.round; round++) {
+    draws.push({
+      round,
+      at: raw.updatedAt,
+      order: raw.matches.filter((m) => m.round === round).flatMap((m) => [m.a, m.b]),
+      bye: round === raw.round ? (byes[0] ?? null) : null,
+    });
+  }
+  return { ...rest, v: 2, draws };
 }

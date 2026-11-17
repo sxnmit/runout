@@ -5,12 +5,15 @@ import {
   adjustLives,
   alive,
   createTournament,
+  currentDraw,
   currentMatches,
   livesForRating,
   payouts,
+  removePlayer,
   reportWinner,
   standings,
   start,
+  upgrade,
   type Tournament,
 } from "../lib/engine.ts";
 
@@ -52,6 +55,7 @@ test("full simulated tournaments keep every invariant", () => {
     const totalLives = t.players.reduce((s, p) => s + p.lives, 0);
     t = start(t, rng);
     let games = 0;
+    let lastRound = 0;
     while (t.status === "running") {
       const cur = currentMatches(t);
       const open = cur.filter((m) => !m.winner);
@@ -62,9 +66,19 @@ test("full simulated tournaments keep every invariant", () => {
       // Everyone alive is in exactly one match this round or has the bye.
       const seen = new Map<string, number>();
       for (const m of cur) for (const id of [m.a, m.b]) seen.set(id, (seen.get(id) ?? 0) + 1);
-      for (const id of t.byes) seen.set(id, (seen.get(id) ?? 0) + 1);
+      const draw = currentDraw(t);
+      assert.ok(draw, `seed ${seed}: round ${t.round} has no recorded draw`);
+      if (draw.bye) seen.set(draw.bye, (seen.get(draw.bye) ?? 0) + 1);
       for (const [id, count] of seen) assert.equal(count, 1, `seed ${seed} player ${id} drawn ${count} times`);
-      assert.ok(t.byes.length <= 1);
+      // The recorded draw is exactly what was played: pairs come off the shuffled order two at a time.
+      assert.deepEqual(draw.order, cur.flatMap((m) => [m.a, m.b]), `seed ${seed}: draw record differs from the matches`);
+      assert.equal(draw.order.length % 2, 0);
+      // At the moment a round is drawn, it includes every living player, with a bye only for an odd one out.
+      if (t.round !== lastRound) {
+        lastRound = t.round;
+        assert.equal(seen.size, alive(t).length, `seed ${seed}: round ${t.round} left someone out`);
+        assert.equal(draw.bye !== null, alive(t).length % 2 === 1);
+      }
       const m = playing[Math.floor(rng() * playing.length)];
       t = reportWinner(t, m.id, rng() < 0.5 ? m.a : m.b, rng);
       games++;
@@ -73,6 +87,7 @@ test("full simulated tournaments keep every invariant", () => {
     assert.equal(alive(t).length, 1, `seed ${seed}`);
     // One life is lost per game, and the winner keeps at least one.
     assert.equal(games, totalLives - alive(t)[0].lives, `seed ${seed}`);
+    assert.deepEqual(t.draws.map((d) => d.round), t.draws.map((_, i) => i + 1), "one draw per round, in order");
     const table = standings(t);
     assert.equal(table[0].place, 1);
     assert.deepEqual(table.map((s) => s.place), table.map((_, i) => i + 1));
@@ -129,4 +144,90 @@ test("guards against bad input", () => {
     const back = adjustLives(after, loser.id, 1);
     assert.equal(back.players.find((p) => p.id === loser.id)!.out, null);
   }
+});
+
+test("the draw is random: every pairing is equally likely", () => {
+  const counts = new Map<string, number>();
+  const runs = 6000;
+  for (let seed = 1; seed <= runs; seed++) {
+    const rng = rngFrom(seed * 7919);
+    let t = createTournament({ tables: 1 }, rng);
+    for (const name of ["A", "B", "C", "D"]) t = addPlayer(t, { name, lives: 3 }, rng);
+    t = start(t, rng);
+    const m = currentMatches(t)[0];
+    const key = [m.a, m.b].map((id) => t.players.find((p) => p.id === id)?.name).sort().join("");
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  assert.equal(counts.size, 6, "all six pairings of four players come up");
+  for (const [pair, count] of counts) {
+    // Expected 1000 each. Five standard deviations is about 145.
+    assert.ok(Math.abs(count - runs / 6) < 150, `pair ${pair} came up ${count} times`);
+  }
+});
+
+test("a new round is drawn only when every match of the round is played", () => {
+  const rng = rngFrom(31);
+  let t = createTournament({ tables: 2 }, rng);
+  for (let i = 0; i < 8; i++) t = addPlayer(t, { name: `P${i}`, lives: 3 }, rng);
+  t = start(t, rng);
+  assert.equal(currentMatches(t).length, 4);
+  for (let i = 0; i < 3; i++) {
+    const m = currentMatches(t).find((x) => !x.winner && x.table != null);
+    assert.ok(m);
+    t = reportWinner(t, m.id, m.a, rng);
+    assert.equal(t.round, 1, "still round 1 while a match is unplayed");
+    assert.equal(t.draws.length, 1);
+  }
+  const last = currentMatches(t).find((x) => !x.winner);
+  assert.ok(last);
+  t = reportWinner(t, last.id, last.a, rng);
+  assert.equal(t.round, 2);
+  assert.equal(t.draws.length, 2);
+  assert.equal(t.draws[1].order.length, 8, "everyone alive is reshuffled");
+});
+
+test("the player list locks at the start", () => {
+  const rng = rngFrom(9);
+  let t = createTournament({}, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name }, rng);
+  t = removePlayer(t, t.players[2].id);
+  assert.equal(t.players.length, 2);
+  t = start(t, rng);
+  assert.throws(() => addPlayer(t, { name: "Late" }, rng), /locked/);
+  assert.throws(() => removePlayer(t, t.players[0].id), /locked/);
+});
+
+test("tournaments saved before draws were recorded get their history rebuilt", () => {
+  const player = (id: string, lives: number) => ({ id, name: id.toUpperCase(), rating: null, lives, startLives: 3, paid: true, byes: 0, out: null });
+  const legacy = {
+    v: 1 as const,
+    id: "legacy01",
+    name: "Old night",
+    date: "2026-11-16",
+    entryFee: 30,
+    houseFee: 0,
+    firstPct: 70,
+    tables: 2,
+    status: "running" as const,
+    round: 2,
+    players: [player("a", 3), player("b", 2), player("c", 2), player("d", 2), { ...player("e", 3), byes: 1 }],
+    matches: [
+      { id: "m1", round: 1, a: "a", b: "b", table: 1, winner: "a" },
+      { id: "m2", round: 1, a: "c", b: "d", table: 2, winner: "d" },
+      { id: "m3", round: 2, a: "d", b: "a", table: 1, winner: null },
+      { id: "m4", round: 2, a: "b", b: "c", table: 2, winner: null },
+    ],
+    byes: ["e"],
+    outSeq: 0,
+    updatedAt: 1000,
+  };
+  const t = upgrade(legacy);
+  assert.equal(t.v, 2);
+  assert.ok(!("byes" in t));
+  assert.deepEqual(t.draws.map((d) => d.order), [["a", "b", "c", "d"], ["d", "a", "b", "c"]]);
+  assert.deepEqual(t.draws.map((d) => d.bye), [null, "e"]);
+  assert.equal(upgrade(t), t, "an up-to-date tournament is returned untouched");
+  // And it plays on.
+  const next = reportWinner(t, "m3", "a", rngFrom(1));
+  assert.equal(next.players.find((p) => p.id === "d")?.lives, 1);
 });

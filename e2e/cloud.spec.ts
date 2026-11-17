@@ -76,9 +76,16 @@ test("the live view follows the director from another device", async ({ browser 
   await expect(fan.getByText("Ann")).toBeVisible();
   await expect(fan.getByText("Starting soon")).toBeVisible();
 
+  // The fan is already on the page, so the round 1 draw plays for them as it happens.
   await director.getByRole("button", { name: "Start with 2 players" }).click();
-  await expect(fan.getByRole("heading", { name: "Round 1" })).toBeVisible({ timeout: 10_000 });
-  await expect(fan.locator("section.card[aria-label='Table 1']")).toBeVisible();
+  const draw = fan.getByRole("region", { name: "Round 1 draw" });
+  await expect(draw).toBeVisible({ timeout: 10_000 });
+  await expect(draw.getByText("2 players shuffled by the app")).toBeVisible();
+  await expect(draw.getByText("Match 1", { exact: true })).toBeVisible();
+  // When the draw has played out, the tables appear on their own.
+  await expect(fan.locator("section.card[aria-label='Table 1']")).toBeVisible({ timeout: 15_000 });
+  await expect(draw).toHaveCount(0);
+  await expect(fan.getByText("How each round was drawn")).toBeVisible();
 
   await directorDevice.close();
   await fanDevice.close();
@@ -101,7 +108,7 @@ test("changes made offline are published once the connection returns", async ({ 
   down = true;
   await addPlayer(page, "Ben");
   await addPlayer(page, "Cy");
-  await expect(syncStatus(page)).toHaveText("Offline, saved here");
+  await expect(syncStatus(page)).toHaveText("Saved offline");
   expect((db.get(id)!.state as unknown as { players: unknown[] }).players).toHaveLength(1);
 
   down = false;

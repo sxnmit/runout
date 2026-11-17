@@ -3,10 +3,11 @@
 Run pool tournaments from your phone. It runs lives tournaments on the night and handles registration for team events.
 
 - Add players with a Fargo rating and the lives fill in from the chart (600+ 1, U600 2, U530 3, U460 4, U400 5). Unrated players default to 3. Every value can be changed by hand.
-- Random draw each round. With an odd number, the bye goes to someone with the fewest byes so far.
+- A fresh random draw every round: everyone still alive is shuffled and paired off. With an odd number, the bye goes to someone with the fewest byes so far. When every match of the round is played, the survivors are shuffled again.
+- The draw is shown as it happens. Anyone on the live link watches each round being dealt out, and every round's draw stays in a history they can open or replay later.
 - Matches are called to tables automatically. Tap the winner, confirm, and the loser drops a life.
 - Undo for mis-taps, plus manual life changes for corrections, rebuys and withdrawals.
-- Late entries join from the next round.
+- The player list locks at Start. Nobody can be added once the first round is drawn.
 - Payouts: pot, your cut per player, and the 1st and 2nd split.
 - A read-only live view at `/live/<id>` for players' phones or the bar TV.
 
@@ -39,7 +40,7 @@ Open http://localhost:3000. With no database connected it still works. Everythin
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 3. **Install.** Open the Vercel URL on your phone and use Add to Home Screen.
 
-The header shows "Live" when changes are reaching the database, and "Offline, saved here" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament. Changes made offline are published when the connection returns.
+The header shows "Live" when changes are reaching the database, and "Saved offline" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament. Changes made offline are published when the connection returns.
 
 ## How it is put together
 

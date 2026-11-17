@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { alive, currentMatches, playerById, standings, type Match, type Tournament } from "@/lib/engine";
+import { alive, currentDraw, currentMatches, playerById, standings, type Draw, type Match, type Tournament } from "@/lib/engine";
 
 export function Logo() {
   return (
@@ -171,7 +171,7 @@ function TableCard({
   );
 }
 
-/** Tables in play, the queue, and the bye. Read-only unless onReport is given. */
+/** The current round: tables in play, the queue, results so far and the bye. Read-only unless onReport is given. */
 export function RoundBoard({
   t,
   onReport,
@@ -180,10 +180,12 @@ export function RoundBoard({
   onReport?: (matchId: string, winnerId: string) => void;
 }) {
   const [pick, setPick] = useState<{ matchId: string; winnerId: string } | null>(null);
-  const open = currentMatches(t).filter((m) => !m.winner);
-  const playing = open.filter((m) => m.table != null).sort((a, b) => a.table! - b.table!);
-  const queued = open.filter((m) => m.table == null);
-  const bye = t.byes.map((id) => playerById(t, id)?.name).filter(Boolean);
+  const round = currentMatches(t);
+  const playing = round.filter((m) => !m.winner && m.table != null).sort((a, b) => (a.table ?? 0) - (b.table ?? 0));
+  const queued = round.filter((m) => !m.winner && m.table == null);
+  const played = round.filter((m) => m.winner);
+  const name = (id: string | null) => (id ? playerById(t, id)?.name : undefined);
+  const bye = name(currentDraw(t)?.bye ?? null);
 
   return (
     <div className="stack">
@@ -201,26 +203,140 @@ export function RoundBoard({
           }}
         />
       ))}
-      {(queued.length > 0 || bye.length > 0) && (
+      {t.status === "running" && (
         <div className="stack" style={{ gap: 6 }}>
-          {queued.length > 0 && (
-            <>
-              <span className="label muted">Up next</span>
-              <div className="list">
-                {queued.map((m, i) => (
-                  <div key={m.id} className="list-row">
-                    <span>
-                      <strong>{playerById(t, m.a)?.name}</strong> vs <strong>{playerById(t, m.b)?.name}</strong>
-                    </span>
-                    <span className="small muted">{i + 1}</span>
-                  </div>
-                ))}
+          <span className="label muted">Up next</span>
+          <div className="list">
+            {queued.map((m, i) => (
+              <div key={m.id} className="list-row">
+                <span>
+                  <strong>{name(m.a)}</strong> vs <strong>{name(m.b)}</strong>
+                </span>
+                <span className="small muted">{i + 1}</span>
               </div>
-            </>
-          )}
-          {bye.length > 0 && <span className="small muted">Bye this round: {bye.join(", ")}</span>}
+            ))}
+            {queued.length === 0 && (
+              <div className="list-row muted">
+                Everyone in round {t.round} has been called. Round {t.round + 1} is drawn when these matches finish.
+              </div>
+            )}
+          </div>
+          {bye && <span className="small muted">Bye this round: {bye}</span>}
         </div>
       )}
+      {played.length > 0 && t.status === "running" && (
+        <div className="stack" style={{ gap: 6 }}>
+          <span className="label muted">Played this round</span>
+          <div className="list">
+            {played.map((m) => (
+              <div key={m.id} className="list-row">
+                <span>
+                  <strong>{name(m.winner)}</strong> beat {name(m.winner === m.a ? m.b : m.a)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const REVEAL_SHUFFLE_MS = 1600;
+const REVEAL_STEP_MS = 900;
+const REVEAL_HOLD_MS = 3000;
+
+const pairsOf = (draw: Draw): [string, string][] =>
+  Array.from({ length: draw.order.length / 2 }, (_, i) => [draw.order[i * 2], draw.order[i * 2 + 1]]);
+
+const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+/**
+ * One round's draw, exactly as the app made it: the shuffled order, paired off
+ * two at a time. With `animate`, the pairs are dealt out one by one.
+ */
+export function DrawCard({ t, draw, animate = false }: { t: Tournament; draw: Draw; animate?: boolean }) {
+  const name = (id: string) => playerById(t, id)?.name ?? "?";
+  const pairs = pairsOf(draw);
+  const everyone = [...draw.order, ...(draw.bye ? [draw.bye] : [])].map(name).sort((a, b) => a.localeCompare(b));
+  const delay = (step: number) => (animate ? { animationDelay: `${REVEAL_SHUFFLE_MS + step * REVEAL_STEP_MS}ms` } : undefined);
+  const cls = animate ? "list-row reveal" : "list-row";
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      {animate && (
+        <div className="roster" aria-hidden="true">
+          {everyone.map((n) => (
+            <span key={n} className="chip shuffling">
+              {n}
+            </span>
+          ))}
+        </div>
+      )}
+      <p className="small muted">
+        {everyone.length} players shuffled by the app at {clock(draw.at)}, then paired off in order.
+      </p>
+      <div className="list">
+        {pairs.map(([a, b], i) => (
+          <div key={a} className={cls} style={delay(i)}>
+            <span>
+              <strong>{name(a)}</strong> vs <strong>{name(b)}</strong>
+            </span>
+            <span className="small muted">Match {i + 1}</span>
+          </div>
+        ))}
+        {draw.bye && (
+          <div className={cls} style={delay(pairs.length)}>
+            <span>
+              <strong>{name(draw.bye)}</strong>
+            </span>
+            <span className="small muted">Bye</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Plays a round's draw full screen, then calls onDone. Anyone can skip it. */
+export function DrawReveal({ t, draw, onDone }: { t: Tournament; draw: Draw; onDone: () => void }) {
+  useEffect(() => {
+    const steps = draw.order.length / 2 + (draw.bye ? 1 : 0);
+    const timer = setTimeout(onDone, REVEAL_SHUFFLE_MS + steps * REVEAL_STEP_MS + REVEAL_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [draw, onDone]);
+  return (
+    <section className="card" aria-label={`Round ${draw.round} draw`} aria-live="polite">
+      <div className="card-head">
+        <span className="label">Round {draw.round} draw</span>
+        <button className="btn small" onClick={onDone}>
+          Skip
+        </button>
+      </div>
+      <DrawCard t={t} draw={draw} animate />
+    </section>
+  );
+}
+
+/** Every round's draw, newest first, for anyone who missed it live. */
+export function DrawHistory({ t, onReplay }: { t: Tournament; onReplay?: (round: number) => void }) {
+  if (t.draws.length === 0) return null;
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <span className="label muted">How each round was drawn</span>
+      {[...t.draws].reverse().map((draw) => (
+        <details key={draw.round} className="card draw-history">
+          <summary>
+            <strong>Round {draw.round}</strong>
+            <span className="small muted">{clock(draw.at)}</span>
+          </summary>
+          <DrawCard t={t} draw={draw} />
+          {onReplay && (
+            <button className="btn small" onClick={() => onReplay(draw.round)}>
+              Watch it again
+            </button>
+          )}
+        </details>
+      ))}
     </div>
   );
 }
