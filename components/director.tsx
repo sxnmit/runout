@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
-import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
+import { Balls, DrawHistory, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
@@ -15,8 +15,10 @@ import {
   setPaid,
   start,
   updateSettings,
+  upgrade,
   type Tournament,
 } from "@/lib/engine";
+import { secureRandom } from "@/lib/random";
 import { cloudEnabled } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
@@ -28,11 +30,12 @@ const publish = (t: Tournament) => t;
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
-  const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
+  const { saved, status, sync, toast, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
     kind: "lives",
     route: "t",
     publish,
     hasPrivateData: false,
+    upgrade,
   });
   const [picked, setPicked] = useState<Tab | null>(null);
 
@@ -61,7 +64,7 @@ export default function Director() {
       <RoundHead t={t} />
       <Sights />
       {tab === "round" && <RoundTab t={t} apply={apply} goPlayers={() => setPicked("players")} />}
-      {tab === "players" && <PlayersTab t={t} apply={apply} say={say} goRound={() => setPicked("round")} />}
+      {tab === "players" && <PlayersTab t={t} apply={apply} goRound={() => setPicked("round")} />}
       {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
     </DirectorShell>
   );
@@ -71,7 +74,7 @@ function RoundTab({ t, apply, goPlayers }: { t: Tournament; apply: Apply; goPlay
   if (t.status === "setup") {
     return (
       <div className="stack">
-        <p className="empty">Add your players, then start the first round.</p>
+        <p className="empty">Add your players, then start. The list locks once the first round is drawn.</p>
         <button className="btn" onClick={goPlayers}>
           Go to players
         </button>
@@ -81,9 +84,10 @@ function RoundTab({ t, apply, goPlayers }: { t: Tournament; apply: Apply; goPlay
   return (
     <div className="stack">
       <WinnerBanner t={t} />
-      <RoundBoard t={t} onReport={(matchId, winnerId) => apply((x) => reportWinner(x, matchId, winnerId))} />
+      <RoundBoard t={t} onReport={(matchId, winnerId) => apply((x) => reportWinner(x, matchId, winnerId, secureRandom))} />
       <span className="label muted">Standings</span>
       <StandingsList t={t} />
+      <DrawHistory t={t} />
     </div>
   );
 }
@@ -91,12 +95,10 @@ function RoundTab({ t, apply, goPlayers }: { t: Tournament; apply: Apply; goPlay
 function PlayersTab({
   t,
   apply,
-  say,
   goRound,
 }: {
   t: Tournament;
   apply: Apply;
-  say: (m: string) => void;
   goRound: () => void;
 }) {
   const [name, setName] = useState("");
@@ -115,7 +117,6 @@ function PlayersTab({
       addPlayer(x, { name, rating: ratingNum != null && !Number.isNaN(ratingNum) ? ratingNum : null, lives: shownLives, paid: paidNow }),
     );
     if (!ok) return;
-    if (t.status === "running") say(`${name.trim()} joins from the next round`);
     setName("");
     setRating("");
     setLivesTouched(false);
@@ -134,16 +135,16 @@ function PlayersTab({
           className="btn primary"
           disabled={t.players.length < 2}
           onClick={() => {
-            if (apply((x) => start(x))) goRound();
+            if (apply((x) => start(x, secureRandom))) goRound();
           }}
         >
           {t.players.length < 2 ? "Add at least 2 players to start" : `Start with ${t.players.length} players`}
         </button>
       )}
 
-      {t.status !== "done" && (
+      {t.status === "setup" && (
         <form className="card" onSubmit={add}>
-          <span className="label">{t.status === "running" ? "Late entry" : "Add a player"}</span>
+          <span className="label">Add a player</span>
           <label className="field">
             <span>Name</span>
             <input
