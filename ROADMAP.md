@@ -48,8 +48,10 @@ In priority order.
 | ID | Item | For | Done when |
 |---|---|---|---|
 | RO-10 | Fixes from the dry run and the first night | M1 | Every friction note from Nov 19 is either fixed or filed here as its own item |
+| RO-33 | Cleaner life adjust controls on the Players tab | M1 | Adding or removing a life is one tap on a compact stepper or icon buttons, each target is at least 44px, the meaning is obvious at a glance, and the browser tests still pass |
 | RO-11 | Rebuy as a first-class action | M1 | A director can record a rebuy in one tap, it adds a life and the entry fee, and payouts include it |
 | RO-15 | Team check-in on the day | M2 | Each team can be marked present, balances still owing are shown at check-in, and no-shows are listed |
+| RO-34 | Responsive layout on phone, tablet and desktop | M2 | Every main screen (start, lives director, team director, live view, sign-up page) is checked at 390, 820 and 1280px wide with nothing cramped or stretched, browser tests run at all three sizes, and the app still installs to a phone home screen |
 | RO-16 | Big-screen board for a hall | M2 | One page, readable from across a room, shows every table's current match and the next calls |
 | RO-17 | Full rehearsal with 24 fake teams | M2 | A complete simulated Triple Threat runs start to finish in a browser test, with correct placings and prize payouts |
 | RO-18 | Go or no-go for Dec 12 | M2 | By Dec 1, a written decision: Runout runs the whole day, or it handles registration and the board with a paper bracket behind it |
