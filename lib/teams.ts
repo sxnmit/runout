@@ -85,9 +85,9 @@ export function createTeamEvent(init: Partial<Omit<TeamEvent, "v" | "kind" | "id
 export const teamSl = (t: Pick<Team, "players">) => t.players.reduce((s, p) => s + (Number(p.sl) || 0), 0);
 
 /** A spot is held once the deposit is in, as the poster says. */
-export const isSecured = (e: TeamEvent, t: Team) => !t.withdrawn && t.paid >= Math.min(e.deposit, e.teamFee);
+const isSecured = (e: TeamEvent, t: Team) => !t.withdrawn && t.paid >= Math.min(e.deposit, e.teamFee);
 export const securedTeams = (e: TeamEvent) => e.teams.filter((t) => isSecured(e, t));
-export const pendingTeams = (e: TeamEvent) => e.teams.filter((t) => !t.withdrawn && !isSecured(e, t));
+const pendingTeams = (e: TeamEvent) => e.teams.filter((t) => !t.withdrawn && !isSecured(e, t));
 
 export type TeamStatus = "paid" | "deposit" | "pending" | "withdrawn";
 export function teamStatus(e: TeamEvent, t: Team): TeamStatus {
@@ -215,6 +215,11 @@ export function updateEvent(e0: TeamEvent, patch: Partial<Omit<TeamEvent, "v" | 
   e.slCap = int(e.slCap, 1, e0.slCap);
   e.otherCosts = int(e.otherCosts, 0, e0.otherCosts);
   e.prizes = e.prizes.map((p) => int(p, 0, 0));
+  // A lower cap or deposit must not quietly leave more teams in than there are spots.
+  const secured = securedTeams(e).length;
+  if (secured > e.maxTeams) {
+    throw new Error(`That would leave ${secured} teams holding ${e.maxTeams} spots`);
+  }
   return touch(e);
 }
 

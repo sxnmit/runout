@@ -15,6 +15,7 @@ export type IndexEntry = { id: string; name: string; date: string; updatedAt: nu
 const INDEX = "runout:index";
 const slot = (id: string) => `runout:t:${id}`;
 const UNDO_DEPTH = 40;
+const REQUEST_TIMEOUT_MS = 8000;
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -24,7 +25,13 @@ export const cloudEnabled = Boolean(url && anon);
 
 function cloud(): SupabaseClient | null {
   if (!url || !anon) return null;
-  if (!client) client = createClient(url, anon, { auth: { persistSession: false } });
+  if (!client) {
+    client = createClient(url, anon, {
+      auth: { persistSession: false },
+      // Venue wifi stalls more often than it fails. Give up on a request instead of hanging.
+      global: { fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) }) },
+    });
+  }
   return client;
 }
 
@@ -65,13 +72,6 @@ export function saveLocal<T extends Stored>(saved: Saved<T>): void {
   const index = (read<IndexEntry[]>(INDEX) ?? []).filter((e) => e.id !== id);
   index.push({ id, name, date, updatedAt, kind });
   write(INDEX, index);
-}
-
-export function deleteLocal(id: string): void {
-  try {
-    localStorage.removeItem(slot(id));
-  } catch {}
-  write(INDEX, (read<IndexEntry[]>(INDEX) ?? []).filter((e) => e.id !== id));
 }
 
 export type PushResult = "ok" | "off" | "error";
@@ -130,19 +130,24 @@ export function watch<T extends Stored = Tournament>(
 ): () => void {
   let stopped = false;
   let last = -1;
+  let answered = false;
+  // Only ever move forwards, so a slow reply cannot put an older state back on screen.
   const emit = (t: T | null) => {
     if (stopped) return;
-    if (t && t.updatedAt === last) return;
-    last = t?.updatedAt ?? -1;
+    if (t ? t.updatedAt <= last : answered) return;
+    answered = true;
+    if (t) last = t.updatedAt;
     onChange(t);
   };
   const pull = async () => {
-    const remote = await fetchCloud<T>(id);
-    // Same device as the director (or no cloud set up): fall back to local storage.
+    // A phone in a pocket or a background tab does not need to keep asking.
+    if (document.hidden) return;
+    // Same device as the director, or no database: local storage has it, show that at once.
     const saved = loadLocal<Stored>(id)?.t ?? null;
-    const local = saved ? publicView(saved) : null;
-    if (remote && local) emit(remote.updatedAt >= local.updatedAt ? remote : local);
-    else emit(remote ?? local);
+    if (saved) emit(publicView(saved));
+    const remote = await fetchCloud<T>(id);
+    if (remote) emit(remote);
+    else if (!saved) emit(null);
   };
   pull();
   const timer = setInterval(pull, 5000);
@@ -150,6 +155,7 @@ export function watch<T extends Stored = Tournament>(
     if (e.key === slot(id)) pull();
   };
   window.addEventListener("storage", onStorage);
+  document.addEventListener("visibilitychange", pull);
   const c = cloud();
   const channel = c
     ?.channel(`t:${id}`)
@@ -162,6 +168,7 @@ export function watch<T extends Stored = Tournament>(
     stopped = true;
     clearInterval(timer);
     window.removeEventListener("storage", onStorage);
+    document.removeEventListener("visibilitychange", pull);
     if (c && channel) c.removeChannel(channel);
   };
 }

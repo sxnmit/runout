@@ -37,7 +37,7 @@ Open http://localhost:3000. With no database connected it still works. Everythin
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 3. **Install.** Open the Vercel URL on your phone and use Add to Home Screen.
 
-The header shows "Live" when changes are reaching the database, and "Offline, saved here" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament.
+The header shows "Live" when changes are reaching the database, and "Offline, saved here" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament. Changes made offline are published when the connection returns.
 
 ## How it is put together
 
@@ -46,12 +46,28 @@ The header shows "Live" when changes are reaching the database, and "Offline, sa
 | `lib/engine.ts` | The lives tournament rules as pure functions. No UI or network, so it can move to a native app unchanged. |
 | `lib/teams.ts` | Team events: registration, deposits, budget, and the public copy. |
 | `lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
+| `lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
 | `components/` | Director screens, live view, shared pieces. |
-| `tests/` | Rules tests, including 300 simulated tournaments. Run with `npm test`. |
+| `tests/` | Unit tests for the rules. |
+| `e2e/` | Browser tests for every flow. |
+| `public/sw.js` | Service worker for offline reloads. |
 | `supabase/migrations/` | Database setup. |
 
-## Known limits in v1
+## Checks
 
-- One director device at a time. The director link opens the tournament on a second phone, but two people editing at once will overwrite each other.
-- No accounts. Whoever has the director link can edit, so keep it private.
-- No offline app shell yet. The page needs a connection to load, then keeps working if it drops.
+```bash
+npm run check      # everything below, in order
+npm run lint
+npm run typecheck
+npm test           # rules: unit tests, including 300 simulated tournaments
+npm run test:e2e   # builds, then drives the real screens in Chrome
+```
+
+The browser tests cover a full lives tournament, team registration, an offline reload, and syncing between devices against a stand-in database. The database script is tested separately against Postgres. CI runs all of it on every pull request.
+
+## Known limits
+
+- **Two directors at once.** A second device can open the event with the director link, and the newest change wins. Two people changing things in the same few seconds can still lose one of the changes.
+- **No accounts.** Whoever has the director link can edit, so keep it private.
+- **Open sign-up to the database.** Anyone could create junk events in your database by calling it directly. They cannot read or change yours.
+- **Offline.** An installed app reloads and keeps working with no signal, on pages you have opened before. The public live view needs a connection.

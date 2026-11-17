@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { Logo, ThemeToggle, formatDate } from "@/components/ui";
 import { createTournament } from "@/lib/engine";
 import { createTeamEvent, toPublic } from "@/lib/teams";
-import { listLocal, newKey, pushCloud, saveLocal, type IndexEntry } from "@/lib/store";
+import { useHydrated } from "@/lib/hydrated";
+import { listLocal, newKey, pushCloud, saveLocal } from "@/lib/store";
 
 const today = () => {
   const d = new Date();
@@ -15,23 +16,21 @@ const today = () => {
 
 export default function Home() {
   const router = useRouter();
-  const [saved, setSaved] = useState<IndexEntry[]>([]);
-  const [name, setName] = useState("9-Ball Lives");
-  const [date, setDate] = useState("");
+  const hydrated = useHydrated();
+  // Saved events and today's date only exist in the browser.
+  const saved = useMemo(() => (hydrated ? listLocal() : []), [hydrated]);
+  const [dateDraft, setDateDraft] = useState<string | null>(null);
+  const date = dateDraft ?? (hydrated ? today() : "");
   const [entryFee, setEntryFee] = useState("30");
   const [tables, setTables] = useState("2");
   const [kind, setKind] = useState<"lives" | "team">("lives");
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSaved(listLocal());
-    setDate(today());
-  }, []);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const name = nameDraft ?? (kind === "team" ? "Team tournament" : "9-Ball Lives");
 
   const create = (e: React.FormEvent) => {
     e.preventDefault();
     if (kind === "team") {
-      const ev = createTeamEvent({ name: name === "9-Ball Lives" ? "" : name, date });
+      const ev = createTeamEvent({ name, date });
       const key = newKey();
       saveLocal({ t: ev, key, undo: [] });
       void pushCloud(toPublic(ev), key, ev);
@@ -72,11 +71,11 @@ export default function Home() {
           </div>
           <label className="field">
             <span>Name</span>
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
+            <input className="input" value={name} onChange={(e) => setNameDraft(e.target.value)} required />
           </label>
           <label className="field">
             <span>Date</span>
-            <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input className="input" type="date" value={date} onChange={(e) => setDateDraft(e.target.value)} />
           </label>
           {kind === "team" && (
             <p className="small muted">Team size, fees, cap and prizes are set on the next screen.</p>
