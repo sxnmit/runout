@@ -79,8 +79,12 @@ RO-42 to RO-44 are worth building even if the assistant never ships. They give e
 | RO-48 | Accuracy test set | At least 100 realistic requests, including noisy and ambiguous ones, each with the expected commands. The score is reported on every change to the assistant. Beta ships only at 95 percent correct-or-asks, with no request that proposes a change to the wrong player |
 | RO-49 | Push to talk | Hold a button, speak, release. The transcript is shown and can be corrected before the assistant sees it. Works in an installed app on iPhone and Android |
 | RO-50 | Beta launch | The assistant is off by default and turned on per event, carries a Beta label everywhere it appears, and explains that player names are sent to an AI provider. The app works exactly as before with it off or offline |
+| RO-51 | Score every suggestion | Each suggestion is scored by what the director did with it: confirmed as proposed, corrected then confirmed, cancelled, or confirmed and undone within ten minutes. A private page shows the rate for each kind of command, per event and overall |
+| RO-52 | Earned auto-apply | A director can let the assistant apply a kind of command without confirming, but only once that kind has earned it: at least 200 scored suggestions, 99 percent confirmed as proposed, and none undone in the last 100. It is opt-in per director and per kind, every auto-applied change shows an Undo toast and is marked in the log, and a kind drops back to confirm-first the moment it falls below the bar |
 
-**Decided later, from beta feedback:** letting low-risk changes such as "mark paid" apply without a confirm step, and letting the assistant answer questions ("who still owes?") as well as make changes.
+**The path to auto-apply:** suggestions come first so they can be measured. RO-48 measures the assistant before launch on a fixed test set. RO-51 measures it in real use. RO-52 turns that record into permission, one kind of command at a time, starting with the cheapest to get wrong (mark paid) and never reaching the ones that are costly to reverse on the night, such as starting a tournament or anything that eliminates a player. The numbers in RO-52 are a starting point to revisit once there is real data.
+
+**Decided later, from beta feedback:** letting the assistant answer questions ("who still owes?") as well as make changes.
 
 ## Later
 
