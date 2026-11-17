@@ -24,6 +24,7 @@ This file is the board. It is the single place that says what is being built, wh
 | **M1** First lives night | Thu Nov 19, 2026 | Run a 9-ball lives tournament on 2 tables from a phone |
 | **M2** Triple Threat Christmas Cup | Sat Dec 12, 2026 | 24 teams of 3, Toledo style, at a 20+ table hall |
 | **M3** A second organizer | Not dated | Someone other than Sunny runs an event on Runout |
+| **M4** Assistant beta | Not dated, after M2 | A director updates a live tournament by saying what happened, sees exactly what will change, and can take it back in one tap |
 
 ## In progress
 
@@ -40,6 +41,7 @@ These cannot start until the question is answered. Answers go in the "Claude nee
 | RO-12 | Toledo team match scoring | M2 | How the 8, 9 and 10-ball games map to the three players, the race length, and the tiebreak |
 | RO-13 | Bracket for team events | M2 | Single or double elimination, or groups then a bracket |
 | RO-14 | Match calling across many tables | M2 | How many tables JJQs provides and until when |
+| RO-41 | Redesign the live draw so players can see how they were picked | M1 | Which visual to use for every format: card shuffle and deal, pill bottle, wheel or reels. And whether a player cuts the deck before the deal |
 
 ## Next
 
@@ -57,6 +59,28 @@ In priority order.
 | RO-16 | Big-screen board for a hall | M2 | One page, readable from across a room, shows every table's current match and the next calls |
 | RO-17 | Full rehearsal with 24 fake teams | M2 | A complete simulated Triple Threat runs start to finish in a browser test, with correct placings and prize payouts |
 | RO-18 | Go or no-go for Dec 12 | M2 | By Dec 1, a written decision: Runout runs the whole day, or it handles registration and the board with a paper bracket behind it |
+
+## Planned: the assistant (M4)
+
+A director says or types what happened, in plain language, and an AI assistant turns it into changes to the tournament. Shipped as an opt-in beta. In build order, none of it before Dec 12.
+
+**How it stays safe:** the assistant never edits the tournament. It can only propose commands from the same fixed list the buttons use, and the rules engine checks each one. Nothing is applied until the director confirms a plain-language preview. Every change is logged with who made it, and any change can be taken back.
+
+RO-42 to RO-44 are worth building even if the assistant never ships. They give every event an audit trail, which matters whenever money is disputed.
+
+| ID | Item | Done when |
+|---|---|---|
+| RO-42 | Command layer | Every change to an event is a named command with typed inputs (report a winner, mark paid, change lives, take a deposit, and so on). The buttons and the tests all go through one `apply(command)` path, for lives and team events alike |
+| RO-43 | Activity log | Every applied command is recorded with who did it (director or assistant), when, and a one-line summary. A new Activity screen lists them, newest first. The log is private and syncs with the event |
+| RO-44 | Undo from the log | Any recent entry can be reverted from the Activity screen, with a preview of what else would be undone with it. This replaces today's 40-step undo stack, and survives switching devices |
+| RO-45 | Assistant service | A server endpoint takes a request plus the current event and returns proposed commands. It checks the director key, limits requests per event, has a monthly spend cap and a kill switch, and never writes to the database itself |
+| RO-46 | Assistant, typed | A director types a request, or dictates it with the phone keyboard, and sees the proposed changes in plain words with Confirm and Cancel. Confirmed changes apply as one batch marked "assistant" and undo as one. An unclear request, such as two players called Sam, gets a question back, never a guess |
+| RO-47 | Assistant record | For each request the app keeps what was asked, what was proposed, the model version, and whether it was confirmed, cancelled or undone. Each one has a thumbs up and down |
+| RO-48 | Accuracy test set | At least 100 realistic requests, including noisy and ambiguous ones, each with the expected commands. The score is reported on every change to the assistant. Beta ships only at 95 percent correct-or-asks, with no request that proposes a change to the wrong player |
+| RO-49 | Push to talk | Hold a button, speak, release. The transcript is shown and can be corrected before the assistant sees it. Works in an installed app on iPhone and Android |
+| RO-50 | Beta launch | The assistant is off by default and turned on per event, carries a Beta label everywhere it appears, and explains that player names are sent to an AI provider. The app works exactly as before with it off or offline |
+
+**Decided later, from beta feedback:** letting low-risk changes such as "mark paid" apply without a confirm step, and letting the assistant answer questions ("who still owes?") as well as make changes.
 
 ## Later
 
