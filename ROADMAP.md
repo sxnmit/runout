@@ -41,7 +41,6 @@ These cannot start until the question is answered. Answers go in the "Claude nee
 | RO-12 | Toledo team match scoring | M2 | How the 8, 9 and 10-ball games map to the three players, the race length, and the tiebreak |
 | RO-13 | Bracket for team events | M2 | Single or double elimination, or groups then a bracket |
 | RO-14 | Match calling across many tables | M2 | How many tables JJQs provides and until when |
-| RO-41 | Redesign the live draw so players can see how they were picked | M1 | Which visual to use for every format: card shuffle and deal, pill bottle, wheel or reels. And whether a player cuts the deck before the deal |
 
 ## Next
 
@@ -64,7 +63,7 @@ In priority order.
 
 A director says or types what happened, in plain language, and an AI assistant turns it into changes to the tournament. Shipped as an opt-in beta. In build order, none of it before Dec 12.
 
-**How it stays safe:** the assistant never edits the tournament. It can only propose commands from the same fixed list the buttons use, and the rules engine checks each one. Nothing is applied until the director confirms a plain-language preview. Every change is logged with who made it, and any change can be taken back.
+**How it stays safe:** the assistant never edits the tournament. It can only propose commands from the same fixed list the buttons use, and the rules engine checks each one. Nothing is applied until the director confirms a plain-language preview. Every change is logged with who made it. Undo lives where the change was made: one tap in the assistant window, with the activity log as the place to take back anything older.
 
 RO-42 to RO-44 are worth building even if the assistant never ships. They give every event an audit trail, which matters whenever money is disputed.
 
@@ -72,9 +71,9 @@ RO-42 to RO-44 are worth building even if the assistant never ships. They give e
 |---|---|---|
 | RO-42 | Command layer | Every change to an event is a named command with typed inputs (report a winner, mark paid, change lives, take a deposit, and so on). The buttons and the tests all go through one `apply(command)` path, for lives and team events alike |
 | RO-43 | Activity log | Every applied command is recorded with who did it (director or assistant), when, and a one-line summary. A new Activity screen lists them, newest first. The log is private and syncs with the event |
-| RO-44 | Undo from the log | Any recent entry can be reverted from the Activity screen, with a preview of what else would be undone with it. This replaces today's 40-step undo stack, and survives switching devices |
+| RO-44 | Undo from the log | Any recent entry can be reverted from the Activity screen, with a preview of what else would be undone with it. This is the place to take back older changes, not the main way to undo. It replaces today's 40-step undo stack, and survives switching devices |
 | RO-45 | Assistant service | A server endpoint takes a request plus the current event and returns proposed commands. It checks the director key, limits requests per event, has a monthly spend cap and a kill switch, and never writes to the database itself |
-| RO-46 | Assistant, typed | A director types a request, or dictates it with the phone keyboard, and sees the proposed changes in plain words with Confirm and Cancel. Confirmed changes apply as one batch marked "assistant" and undo as one. An unclear request, such as two players called Sam, gets a question back, never a guess |
+| RO-46 | Assistant, typed | A director types a request, or dictates it with the phone keyboard, and sees the proposed changes in plain words with Confirm and Cancel. Confirmed changes apply as one batch marked "assistant". Each applied batch stays in the assistant window with its own Undo button, which takes the whole batch back in one tap with no extra step. An unclear request, such as two players called Sam, gets a question back, never a guess |
 | RO-47 | Assistant record | For each request the app keeps what was asked, what was proposed, the model version, and whether it was confirmed, cancelled or undone. Each one has a thumbs up and down |
 | RO-48 | Accuracy test set | At least 100 realistic requests, including noisy and ambiguous ones, each with the expected commands. The score is reported on every change to the assistant. Beta ships only at 95 percent correct-or-asks, with no request that proposes a change to the wrong player |
 | RO-49 | Push to talk | Hold a button, speak, release. The transcript is shown and can be corrected before the assistant sees it. Works in an installed app on iPhone and Android |
