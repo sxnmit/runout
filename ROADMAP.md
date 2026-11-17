@@ -78,6 +78,8 @@ Not ordered. Each one becomes several items when it moves up.
 | RO-30 | Streaming with score overlays | Likely the most sellable thing the cameras produce |
 | RO-31 | App Store and Play Store apps | When notifications, tap to pay, or another organizer makes it worth the cost |
 | RO-32 | Database abuse protection | Anyone can currently create junk events by calling the database directly |
+| RO-53 | A player cuts the deck | Someone other than the director taps to cut before the deal, adding randomness the director does not control. Needs a decision on who taps and on which device |
+| RO-54 | Verify a draw | The app publishes a fingerprint of the seed before play and the seed itself afterwards, so anyone can check that no draw was changed |
 
 ## Done
 
@@ -94,6 +96,7 @@ Not ordered. Each one becomes several items when it moves up.
 | RO-38 | Player list locks once the tournament starts | #5 |
 | RO-39 | Live draw: viewers watch each round being dealt out, with a history and replay for anyone who missed it | #5 |
 | RO-36 | The round stays readable all night: up next, played this round, and a note when everyone has been called | #5 |
+| RO-41 | The draw as a deck of cards: names face up, turned over, shuffled and dealt into slots. One screen any format can use. Draws are fixed by a private seed, so they cannot be re-rolled | #7 |
 
 ## Dropped
 

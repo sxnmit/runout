@@ -22,6 +22,7 @@ test("an event in progress survives a reload with no connection", async ({ page,
 
   // The night can carry on offline.
   await page.getByRole("button", { name: "Start with 3 players" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
   await page.locator("section.card[aria-label^='Table'] button.player").first().click();
   await page.getByRole("button", { name: /^Confirm .* wins$/ }).click();
   await expect(page.getByRole("button", { name: "Undo" })).toBeEnabled();

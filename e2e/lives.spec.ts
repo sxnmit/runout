@@ -22,6 +22,14 @@ function seeded(seed: number) {
 }
 
 const tables = (page: Page) => page.locator("section.card[aria-label^='Table']");
+const drawOnScreen = (page: Page) => page.locator("section.card[aria-label$=' draw']");
+
+/** Waits for the screen to settle after a change, and skips the draw if one is playing. */
+async function skipDraw(page: Page) {
+  await expect(tables(page).or(drawOnScreen(page)).or(page.locator(".banner")).first()).toBeVisible();
+  if (await drawOnScreen(page).isVisible()) await page.getByRole("button", { name: "Skip" }).click();
+}
+
 
 async function createLivesTournament(page: Page): Promise<string> {
   await page.goto("/");
@@ -49,6 +57,11 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
 
   await page.getByRole("button", { name: `Start with ${PLAYERS.length} players` }).click();
   await expect(page.getByRole("heading", { name: "Round 1" })).toBeVisible();
+  // The draw plays first: every name is shown in the deck before anything is shuffled.
+  const draw = page.getByRole("region", { name: "Round 1 draw" });
+  await expect(draw.getByText("9 players in the deck. Check your name is here.")).toBeVisible();
+  for (const p of PLAYERS) await expect(draw.getByText(p.name, { exact: true })).toBeVisible();
+  await skipDraw(page);
   // Two tables in play, and with nine players exactly one bye.
   await expect(tables(page)).toHaveCount(2);
   await expect(page.getByText(/^Bye this round: /)).toBeVisible();
@@ -62,7 +75,9 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
   const rng = seeded(11);
   let games = 0;
   let undone = false;
-  while ((await tables(page).count()) > 0) {
+  while (true) {
+    await skipDraw(page);
+    if ((await tables(page).count()) === 0) break;
     const card = tables(page).nth(Math.floor(rng() * (await tables(page).count())));
     const before = await page.locator(".content").innerText();
     await card.locator("button.player").nth(Math.floor(rng() * 2)).click();
@@ -101,7 +116,7 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
 
   // Anyone who missed a draw can look it up afterwards, and watch it again.
   await expect(live.getByText("How each round was drawn")).toBeVisible();
-  const roundOne = live.locator("details", { hasText: "Round 1" }).last();
+  const roundOne = live.locator("details", { hasText: "Round 1 draw" }).last();
   await roundOne.locator("summary").click();
   await expect(roundOne.getByText("9 players shuffled by the app")).toBeVisible();
   await expect(roundOne.getByText("Match 4", { exact: true })).toBeVisible();
@@ -120,7 +135,20 @@ test("the player list locks at the start, and the wrong link is handled", async 
   for (const p of PLAYERS.slice(0, 4)) await addPlayer(page, p);
   await page.getByRole("button", { name: "Start with 4 players" }).click();
   await expect(page.getByRole("heading", { name: "Round 1" })).toBeVisible();
-  // The director can look up the draw too.
+
+  // Let the whole draw play: deck, face down, shuffle, then two matches dealt card by card.
+  const draw = page.getByRole("region", { name: "Round 1 draw" });
+  await expect(draw.getByText("4 players in the deck. Check your name is here.")).toBeVisible();
+  await expect(draw.getByText("Cards turned face down.")).toBeVisible();
+  await expect(draw.getByText("Shuffling.")).toBeVisible();
+  await expect(draw.getByText("Match 2", { exact: true })).toBeVisible();
+  await expect(draw.locator(".slot-row .pcard:not(.empty)")).toHaveCount(4, { timeout: 10_000 });
+  const firstMatch = await draw.locator(".slot-row").first().locator(".pcard-face").allInnerTexts();
+  // It gives way to the tables on its own, and the first two cards dealt are on table 1.
+  await expect(tables(page)).toHaveCount(2, { timeout: 15_000 });
+  await expect(draw).toHaveCount(0);
+  for (const name of firstMatch) await expect(tables(page).first()).toContainText(name);
+  // The director can look the draw up afterwards too.
   await expect(page.getByText("How each round was drawn")).toBeVisible();
 
   // After the first draw there is no way to add or remove a player.
