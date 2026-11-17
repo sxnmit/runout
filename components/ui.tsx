@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { alive, currentMatches, playerById, standings, type Match, type Tournament } from "@/lib/engine";
+import { alive, openMatches, playerById, standings, waiting, type Match, type Tournament } from "@/lib/engine";
 
 export function Logo() {
   return (
@@ -171,8 +171,8 @@ function TableCard({
   );
 }
 
-/** Tables in play, the queue, and the bye. Read-only unless onReport is given. */
-export function RoundBoard({
+/** Tables in play and the pair on deck. Read-only unless onReport is given. */
+export function TableBoard({
   t,
   onReport,
 }: {
@@ -180,10 +180,11 @@ export function RoundBoard({
   onReport?: (matchId: string, winnerId: string) => void;
 }) {
   const [pick, setPick] = useState<{ matchId: string; winnerId: string } | null>(null);
-  const open = currentMatches(t).filter((m) => !m.winner);
-  const playing = open.filter((m) => m.table != null).sort((a, b) => a.table! - b.table!);
-  const queued = open.filter((m) => m.table == null);
-  const bye = t.byes.map((id) => playerById(t, id)?.name).filter(Boolean);
+  const playing = openMatches(t).sort((a, b) => a.table - b.table);
+  const onDeck = t.onDeck?.map((id) => playerById(t, id)?.name);
+  const others = waiting(t).filter((p) => !t.onDeck?.includes(p.id));
+  // With two players left they are both at the table, so there is nobody to draw.
+  const showDeck = t.status === "running" && alive(t).length > 2;
 
   return (
     <div className="stack">
@@ -201,24 +202,22 @@ export function RoundBoard({
           }}
         />
       ))}
-      {(queued.length > 0 || bye.length > 0) && (
+      {showDeck && (
         <div className="stack" style={{ gap: 6 }}>
-          {queued.length > 0 && (
-            <>
-              <span className="label muted">Up next</span>
-              <div className="list">
-                {queued.map((m, i) => (
-                  <div key={m.id} className="list-row">
-                    <span>
-                      <strong>{playerById(t, m.a)?.name}</strong> vs <strong>{playerById(t, m.b)?.name}</strong>
-                    </span>
-                    <span className="small muted">{i + 1}</span>
-                  </div>
-                ))}
+          <span className="label muted">On deck</span>
+          <div className="list">
+            {onDeck ? (
+              <div className="list-row on-deck">
+                <span>
+                  <strong>{onDeck[0]}</strong> vs <strong>{onDeck[1]}</strong>
+                </span>
+                <span className="small muted">Next free table</span>
               </div>
-            </>
-          )}
-          {bye.length > 0 && <span className="small muted">Bye this round: {bye.join(", ")}</span>}
+            ) : (
+              <div className="list-row muted">Drawn at random when a table comes free</div>
+            )}
+          </div>
+          {others.length > 0 && <span className="small muted">Waiting: {others.map((p) => p.name).join(", ")}</span>}
         </div>
       )}
     </div>
@@ -247,10 +246,11 @@ export function StandingsList({ t }: { t: Tournament }) {
   );
 }
 
-export function RoundHead({ t }: { t: Tournament }) {
+export function EventHead({ t }: { t: Tournament }) {
   const left = alive(t).length;
   const pot = t.players.length * t.entryFee;
-  const title = t.status === "setup" ? "Sign-up" : t.status === "done" ? "Final" : `Round ${t.round}`;
+  const title =
+    t.status === "setup" ? "Sign-up" : t.status === "done" ? "Result" : left === 2 ? "Final two" : "In play";
   return (
     <div className="round-head">
       <div className="stack" style={{ gap: 2 }}>

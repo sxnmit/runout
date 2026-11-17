@@ -47,9 +47,6 @@ In priority order.
 
 | ID | Item | For | Done when |
 |---|---|---|---|
-| RO-35 | Continuous random draw for lives tournaments | M1 | There are no rounds and no byes. Whenever a table is free and at least two living players are not playing, two of them are drawn at random and called to it. A table waits only when fewer than two players are free. Nobody is promised an equal number of games. The 300 simulated tournaments and the browser tests pass on the new rules |
-| RO-38 | Lock the player list once the tournament starts | M1 | Players can be added and removed freely before Start. After the first draw there is no way to add one, and the late entry form is gone. Manual life changes still work |
-| RO-36 | Keep the next-up list visible all night | M1 | From Start to the final, the Round screen and the live view always show who is on deck for the next free table. Today it empties once the queued matches of a round are called, which is a symptom of the round-based draw in RO-35 |
 | RO-10 | Fixes from the dry run and the first night | M1 | Every friction note from Nov 19 is either fixed or filed here as its own item |
 | RO-33 | Cleaner life adjust controls on the Players tab | M1 | Adding or removing a life is one tap on a compact stepper or icon buttons, each target is at least 44px, the meaning is obvious at a glance, and the browser tests still pass |
 | RO-37 | One module per format | M2 | Lives and team events each live in their own folder with their own draw, scoring and elimination rules and their own tests. Neither imports from the other, and shared helpers sit in a common module. Must land before Toledo scoring (RO-12) is built |
@@ -61,10 +58,6 @@ In priority order.
 | RO-16 | Big-screen board for a hall | M2 | One page, readable from across a room, shows every table's current match and the next calls |
 | RO-17 | Full rehearsal with 24 fake teams | M2 | A complete simulated Triple Threat runs start to finish in a browser test, with correct placings and prize payouts |
 | RO-18 | Go or no-go for Dec 12 | M2 | By Dec 1, a written decision: Runout runs the whole day, or it handles registration and the board with a paper bracket behind it |
-
-**Open on RO-35 and RO-36:** to show who is on deck, the next pair has to be drawn before the table frees, from the players who are not playing at that moment. The alternative is to draw only when a table frees, which means there is nothing to show in advance. The board assumes the first. Say so if you want the second.
-
-**Risk on RO-35:** it replaces the core rules two days before M1. It ships for Nov 19 only if the simulations and browser tests pass and a full dry run on a phone has been done by Wednesday night. Otherwise Thursday runs on the current round-based draw and RO-35 lands right after.
 
 ## Later
 
@@ -99,6 +92,9 @@ Not ordered. Each one becomes several items when it moves up.
 | RO-6 | Team registration: rosters, skill level cap, deposits, waiting list, budget view, public sign-up page | `3a85705` |
 | RO-7 | Private data kept out of the public copy and behind the director link | `3a85705` |
 | RO-8 | QA hardening: browser tests, CI, offline reload, sync ordering and retry | #1 |
+| RO-35 | Continuous random draw for lives tournaments, replacing rounds and byes | #4 |
+| RO-36 | The pair on deck stays visible all night, drawn ahead from whoever is not playing | #4 |
+| RO-38 | Player list locks once the tournament starts | #4 |
 
 ## Standing work
 

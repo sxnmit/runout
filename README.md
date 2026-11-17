@@ -3,10 +3,11 @@
 Run pool tournaments from your phone. It runs lives tournaments on the night and handles registration for team events.
 
 - Add players with a Fargo rating and the lives fill in from the chart (600+ 1, U600 2, U530 3, U460 4, U400 5). Unrated players default to 3. Every value can be changed by hand.
-- Random draw each round. With an odd number, the bye goes to someone with the fewest byes so far.
-- Matches are called to tables automatically. Tap the winner, confirm, and the loser drops a life.
+- A continuous random draw, with no rounds and no byes. Whenever a table is free and two living players are not playing, two are drawn at random and called to it. Nobody is promised an equal number of games.
+- The next pair is drawn ahead of time and shown as "on deck", so players can get ready.
+- Tap the winner, confirm, and the loser drops a life. The last player with a life wins.
 - Undo for mis-taps, plus manual life changes for corrections, rebuys and withdrawals.
-- Late entries join from the next round.
+- The player list locks at Start. Nobody can be added once play begins.
 - Payouts: pot, your cut per player, and the 1st and 2nd split.
 - A read-only live view at `/live/<id>` for players' phones or the bar TV.
 
@@ -39,7 +40,7 @@ Open http://localhost:3000. With no database connected it still works. Everythin
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 3. **Install.** Open the Vercel URL on your phone and use Add to Home Screen.
 
-The header shows "Live" when changes are reaching the database, and "Offline, saved here" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament. Changes made offline are published when the connection returns.
+The header shows "Live" when changes are reaching the database, and "Saved offline" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament. Changes made offline are published when the connection returns.
 
 ## How it is put together
 

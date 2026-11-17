@@ -77,7 +77,7 @@ test("the live view follows the director from another device", async ({ browser 
   await expect(fan.getByText("Starting soon")).toBeVisible();
 
   await director.getByRole("button", { name: "Start with 2 players" }).click();
-  await expect(fan.getByRole("heading", { name: "Round 1" })).toBeVisible({ timeout: 10_000 });
+  await expect(fan.getByRole("heading", { name: "Final two" })).toBeVisible({ timeout: 10_000 });
   await expect(fan.locator("section.card[aria-label='Table 1']")).toBeVisible();
 
   await directorDevice.close();
@@ -101,7 +101,7 @@ test("changes made offline are published once the connection returns", async ({ 
   down = true;
   await addPlayer(page, "Ben");
   await addPlayer(page, "Cy");
-  await expect(syncStatus(page)).toHaveText("Offline, saved here");
+  await expect(syncStatus(page)).toHaveText("Saved offline");
   expect((db.get(id)!.state as unknown as { players: unknown[] }).players).toHaveLength(1);
 
   down = false;

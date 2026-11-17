@@ -18,12 +18,14 @@ type Options<T extends Stored> = {
   publish: (t: T) => Stored;
   /** Whether the full copy must be stored privately, separate from the public one. */
   hasPrivateData: boolean;
+  /** Brings a copy saved by an older version up to date. Returns the same object if nothing changed. */
+  upgrade?: (t: T) => T;
 };
 
 const RETRY_MS = 15_000;
 const kindOf = (t: Stored) => (t.kind === "team" ? "team" : "lives");
 
-export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, hasPrivateData }: Options<T>) {
+export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, hasPrivateData, upgrade }: Options<T>) {
   const [saved, setSaved] = useState<Saved<T> | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "wrong-kind">("loading");
   const [sync, setSync] = useState<Sync>(cloudEnabled ? "saving" : "local");
@@ -69,9 +71,15 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     let cancelled = false;
     (async () => {
       // Local first: the screen must open at once, with or without a connection.
-      const local = loadLocal<T>(id);
+      let local = loadLocal<T>(id);
       if (local) {
         if (kindOf(local.t) !== kind) return setStatus("wrong-kind");
+        const current = upgrade ? upgrade(local.t) : local.t;
+        if (current !== local.t) {
+          // Undo steps saved in the old shape cannot be replayed.
+          local = { ...local, t: current, undo: [] };
+          saveLocal(local);
+        }
         setSaved(local);
         setStatus("ready");
         queuePush(local);
@@ -82,8 +90,9 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
         return;
       }
       // Then check whether another director device has moved things on. Newest copy wins.
-      const remote = hasPrivateData ? await fetchPrivate<T>(id, key) : await fetchCloud<T>(id);
+      const fetched = hasPrivateData ? await fetchPrivate<T>(id, key) : await fetchCloud<T>(id);
       if (cancelled) return;
+      const remote = fetched && upgrade && kindOf(fetched) === kind ? upgrade(fetched) : fetched;
       const current = latest.current;
       if (remote && kindOf(remote) === kind && (!current || remote.updatedAt > current.t.updatedAt)) {
         const next: Saved<T> = { t: remote, key, undo: current ? [...current.undo, current.t] : [] };
@@ -99,7 +108,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     return () => {
       cancelled = true;
     };
-  }, [id, kind, hasPrivateData, queuePush, say]);
+  }, [id, kind, hasPrivateData, upgrade, queuePush, say]);
 
   // Keep trying while offline, and as soon as the connection returns.
   useEffect(() => {

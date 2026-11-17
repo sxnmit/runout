@@ -2,7 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Logo, RoundBoard, RoundHead, Sights, StandingsList, ThemeToggle, WinnerBanner } from "@/components/ui";
+import { Logo, TableBoard, EventHead, Sights, StandingsList, ThemeToggle, WinnerBanner } from "@/components/ui";
 import TeamPublic from "@/components/team-public";
 import type { Tournament } from "@/lib/engine";
 import { watch, type Stored } from "@/lib/store";
@@ -48,17 +48,19 @@ export default function Live() {
       <div className="content">
         {team ? (
           <TeamPublic e={team} />
+        ) : t && t.v !== 2 ? (
+          <p className="empty">This tournament was started on an older version. It will show here once the director opens it.</p>
         ) : !t ? (
           <p className="empty">{checked ? "This tournament hasn't been published yet. Check back in a moment." : "Loading"}</p>
         ) : (
           <>
-            <RoundHead t={t} />
+            <EventHead t={t} />
             <Sights />
             <div className="live-grid">
               <div className="stack">
                 <WinnerBanner t={t} />
-                {t.status === "setup" && <p className="empty">Sign-up is open. The draw appears here when round 1 starts.</p>}
-                <RoundBoard t={t} />
+                {t.status === "setup" && <p className="empty">Sign-up is open. The first draw appears here when play starts.</p>}
+                <TableBoard t={t} />
               </div>
               <div className="stack" style={{ gap: 6 }}>
                 <span className="label muted">{t.status === "setup" ? "Signed up" : "Standings"}</span>
