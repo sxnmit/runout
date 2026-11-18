@@ -2,9 +2,8 @@
 
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import {
-  DrawHistory,
-  DrawReveal,
   Logo,
   RoundBoard,
   RoundHead,
@@ -14,11 +13,11 @@ import {
   WinnerBanner,
 } from "@/components/ui";
 import TeamPublic from "@/components/team-public";
-import { upgrade, type Tournament } from "@/lib/engine";
+import { toPublic as toPublicTournament, upgrade, type PublicTournament, type Tournament } from "@/lib/engine";
 import { watch, type Stored } from "@/lib/store";
 import { toPublic, type PublicTeamEvent, type TeamEvent } from "@/lib/teams";
 
-type Shown = Tournament | PublicTeamEvent;
+type Shown = PublicTournament | PublicTeamEvent;
 
 /** A draw this recent is played as it arrives. An older one waits in the history. */
 const FRESH_DRAW_MS = 2 * 60 * 1000;
@@ -26,15 +25,25 @@ const FRESH_DRAW_MS = 2 * 60 * 1000;
 const isTeam = (x: Stored): x is PublicTeamEvent | TeamEvent => x.kind === "team";
 
 // On the director's own device the local copy is the full event, so strip it
-// the same way the published copy is stripped.
-const publicView = (x: Stored): Shown => (isTeam(x) ? ("public" in x ? x : toPublic(x)) : upgrade(x as Tournament));
+// the same way the published copy is stripped. Copies published by older
+// versions are brought up to date first.
+function publicView(x: Stored): Shown {
+  if (isTeam(x)) return "public" in x ? x : toPublic(x);
+  const t = x as Tournament | PublicTournament;
+  return t.v === 3 && !("seed" in t) ? t : toPublicTournament(upgrade(t as Tournament));
+}
+
+const latestDraw = (t: PublicTournament): DrawView | null => {
+  const latest = t.draws.at(-1);
+  return latest ? livesDrawView(t, latest) : null;
+};
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
   const [shown, setShown] = useState<Shown | null>(null);
   const [checked, setChecked] = useState(false);
-  // The last round whose draw this viewer has watched or skipped.
-  const [seenRound, setSeenRound] = useState(0);
+  // The last draw this viewer has watched or skipped.
+  const [seenDraw, setSeenDraw] = useState("");
   const first = useRef(true);
 
   useEffect(
@@ -48,9 +57,9 @@ export default function Live() {
           if (first.current && !isTeam(view)) {
             first.current = false;
             // Arriving mid-tournament: only play the latest draw if it has just happened.
-            const latest = view.draws.at(-1);
+            const latest = latestDraw(view);
             const fresh = latest && view.status === "running" && Date.now() - latest.at < FRESH_DRAW_MS;
-            if (latest) setSeenRound(fresh ? latest.round - 1 : latest.round);
+            if (latest && !fresh) setSeenDraw(latest.key);
           }
           setShown(view);
         },
@@ -82,31 +91,30 @@ export default function Live() {
         ) : !t ? (
           <p className="empty">{checked ? "This tournament hasn't been published yet. Check back in a moment." : "Loading"}</p>
         ) : (
-          <LiveTournament t={t} seenRound={seenRound} onSeen={setSeenRound} />
+          <LiveTournament t={t} seenDraw={seenDraw} onSeen={setSeenDraw} />
         )}
       </div>
     </main>
   );
 }
 
-function LiveTournament({ t, seenRound, onSeen }: { t: Tournament; seenRound: number; onSeen: (round: number) => void }) {
-  const [replay, setReplay] = useState<number | null>(null);
-  const latest = t.draws.at(-1);
-  const unseen = latest && latest.round > seenRound ? latest : null;
-  const playing = replay != null ? t.draws.find((d) => d.round === replay) : unseen;
-  const latestRound = latest?.round ?? 0;
+function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw: string; onSeen: (key: string) => void }) {
+  const [replay, setReplay] = useState<DrawView | null>(null);
+  const latest = latestDraw(t);
+  const latestKey = latest?.key ?? "";
+  const playing = replay ?? (latest && latestKey !== seenDraw ? latest : null);
 
   const finish = useCallback(() => {
-    if (replay != null) setReplay(null);
-    else onSeen(latestRound);
-  }, [replay, latestRound, onSeen]);
+    if (replay) setReplay(null);
+    else onSeen(latestKey);
+  }, [replay, latestKey, onSeen]);
 
   return (
     <>
       <RoundHead t={t} />
       <Sights />
       {playing ? (
-        <DrawReveal key={playing.round} t={t} draw={playing} onDone={finish} />
+        <DrawReveal key={playing.key} view={playing} onDone={finish} />
       ) : (
         <div className="live-grid">
           <div className="stack">
@@ -115,7 +123,7 @@ function LiveTournament({ t, seenRound, onSeen }: { t: Tournament; seenRound: nu
               <p className="empty">Sign-up is open. Stay on this page to watch the round 1 draw when play starts.</p>
             )}
             <RoundBoard t={t} />
-            <DrawHistory t={t} onReplay={setReplay} />
+            <DrawHistory views={t.draws.map((d) => livesDrawView(t, d))} onReplay={setReplay} />
           </div>
           <div className="stack" style={{ gap: 6 }}>
             <span className="label muted">{t.status === "setup" ? "Signed up" : "Standings"}</span>

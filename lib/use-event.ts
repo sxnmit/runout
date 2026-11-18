@@ -20,12 +20,17 @@ type Options<T extends Stored> = {
   hasPrivateData: boolean;
   /** Brings a copy saved by an older version up to date. Returns the same object if nothing changed. */
   upgrade?: (t: T) => T;
+  /**
+   * For kinds that used to publish their whole state: turns an old public copy
+   * into a director copy, or returns null if the public copy is not enough.
+   */
+  fromLegacyPublic?: (publicCopy: Stored) => T | null;
 };
 
 const RETRY_MS = 15_000;
 const kindOf = (t: Stored) => (t.kind === "team" ? "team" : "lives");
 
-export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, hasPrivateData, upgrade }: Options<T>) {
+export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, hasPrivateData, upgrade, fromLegacyPublic }: Options<T>) {
   const [saved, setSaved] = useState<Saved<T> | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "wrong-kind">("loading");
   const [sync, setSync] = useState<Sync>(cloudEnabled ? "saving" : "local");
@@ -90,7 +95,11 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
         return;
       }
       // Then check whether another director device has moved things on. Newest copy wins.
-      const fetched = hasPrivateData ? await fetchPrivate<T>(id, key) : await fetchCloud<T>(id);
+      let fetched = hasPrivateData ? await fetchPrivate<T>(id, key) : await fetchCloud<T>(id);
+      if (!fetched && fromLegacyPublic) {
+        const legacy = await fetchCloud<Stored>(id);
+        fetched = legacy ? fromLegacyPublic(legacy) : null;
+      }
       if (cancelled) return;
       const remote = fetched && upgrade && kindOf(fetched) === kind ? upgrade(fetched) : fetched;
       const current = latest.current;
@@ -108,7 +117,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     return () => {
       cancelled = true;
     };
-  }, [id, kind, hasPrivateData, upgrade, queuePush, say]);
+  }, [id, kind, hasPrivateData, upgrade, fromLegacyPublic, queuePush, say]);
 
   // Keep trying while offline, and as soon as the connection returns.
   useEffect(() => {

@@ -80,15 +80,51 @@ test("the live view follows the director from another device", async ({ browser 
   await director.getByRole("button", { name: "Start with 2 players" }).click();
   const draw = fan.getByRole("region", { name: "Round 1 draw" });
   await expect(draw).toBeVisible({ timeout: 10_000 });
-  await expect(draw.getByText("2 players shuffled by the app")).toBeVisible();
-  await expect(draw.getByText("Match 1", { exact: true })).toBeVisible();
+  await expect(draw.getByText("2 players in the deck. Check your name is here.")).toBeVisible();
+  await expect(draw.getByText("Match 1", { exact: true })).toBeVisible({ timeout: 10_000 });
   // When the draw has played out, the tables appear on their own.
-  await expect(fan.locator("section.card[aria-label='Table 1']")).toBeVisible({ timeout: 15_000 });
+  await expect(fan.locator("section.card[aria-label='Table 1']")).toBeVisible({ timeout: 20_000 });
   await expect(draw).toHaveCount(0);
   await expect(fan.getByText("How each round was drawn")).toBeVisible();
 
   await directorDevice.close();
   await fanDevice.close();
+});
+
+test("the draw seed stays private, and a second director device can still run the night", async ({ browser }) => {
+  const db: Db = new Map();
+  const phone = await browser.newContext();
+  const laptop = await browser.newContext();
+  await connect(phone, db);
+  await connect(laptop, db);
+
+  const a = await phone.newPage();
+  await a.goto("/");
+  await a.getByRole("button", { name: "Create and add players" }).click();
+  await a.waitForURL(/\/t\/[a-z0-9]+$/);
+  const id = a.url().split("/t/")[1];
+  for (const name of ["Ann", "Ben", "Cy", "Di"]) await addPlayer(a, name);
+  await expect(syncStatus(a)).toHaveText("Live");
+
+  // The published copy has no seed in it, so nobody can work out future draws.
+  const seed = await a.evaluate((k) => JSON.parse(localStorage.getItem(k)!).t.seed as string, `runout:t:${id}`);
+  expect(seed.length).toBeGreaterThanOrEqual(16);
+  expect(JSON.stringify(db.get(id)!.state)).not.toContain(seed);
+
+  // The director link carries the seed, so the laptop deals the very same round 1.
+  const b = await laptop.newPage();
+  await b.goto(await directorLink(a, "t", id));
+  await b.getByRole("button", { name: "Start with 4 players" }).click();
+  await b.getByRole("button", { name: "Skip" }).click();
+  const onLaptop = await b.locator("section.card[aria-label^='Table'] .name").allInnerTexts();
+  await expect(syncStatus(b)).toHaveText("Live");
+
+  await a.getByRole("button", { name: "Start with 4 players" }).click();
+  await a.getByRole("button", { name: "Skip" }).click();
+  expect(await a.locator("section.card[aria-label^='Table'] .name").allInnerTexts()).toEqual(onLaptop);
+
+  await phone.close();
+  await laptop.close();
 });
 
 test("changes made offline are published once the connection returns", async ({ browser }) => {

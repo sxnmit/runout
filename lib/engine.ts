@@ -40,7 +40,14 @@ export type Draw = {
 };
 
 export type Tournament = {
-  v: 2;
+  v: 3;
+  /**
+   * Fixed when the tournament is created. Each round's shuffle is worked out
+   * from this and the round number, so undoing a result and entering it again
+   * gives the same draw. It cannot be re-rolled. Private: it is never published,
+   * because it would let someone work out future draws.
+   */
+  seed: string;
   id: string;
   name: string;
   date: string;
@@ -84,7 +91,8 @@ export function createTournament(
   rng: Rng = Math.random,
 ): Tournament {
   return {
-    v: 2,
+    v: 3,
+    seed: uid(16, rng),
     id: uid(8, rng),
     name: init.name?.trim() || "9-Ball Lives",
     date: init.date ?? "",
@@ -107,10 +115,19 @@ const touch = (t: Tournament): Tournament => {
   return t;
 };
 
-export const alive = (t: Tournament) => t.players.filter((p) => p.lives > 0);
-export const currentMatches = (t: Tournament) => t.matches.filter((m) => m.round === t.round);
-export const currentDraw = (t: Tournament): Draw | null => t.draws.find((d) => d.round === t.round) ?? null;
-export const playerById = (t: Tournament, id: string) => t.players.find((p) => p.id === id);
+/** What anyone with the live link may see: everything except the seed. */
+export type PublicTournament = Omit<Tournament, "seed">;
+
+export function toPublic(t: Tournament): PublicTournament {
+  const { seed, ...rest } = t;
+  void seed;
+  return rest;
+}
+
+export const alive = (t: PublicTournament) => t.players.filter((p) => p.lives > 0);
+export const currentMatches = (t: PublicTournament) => t.matches.filter((m) => m.round === t.round);
+export const currentDraw = (t: PublicTournament): Draw | null => t.draws.find((d) => d.round === t.round) ?? null;
+export const playerById = (t: PublicTournament, id: string) => t.players.find((p) => p.id === id);
 
 function inOpenMatch(t: Tournament, playerId: string): boolean {
   return currentMatches(t).some((m) => !m.winner && (m.a === playerId || m.b === playerId));
@@ -176,6 +193,38 @@ export function adjustLives(t0: Tournament, id: string, delta: number): Tourname
   return touch(t);
 }
 
+/**
+ * A repeatable random source for one round's draw. The same seed and round
+ * always give the same sequence (cyrb128 to mix the text, sfc32 to generate).
+ */
+function drawRng(seed: string, round: number): Rng {
+  const text = `${seed}:${round}`;
+  let h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762;
+  for (let i = 0; i < text.length; i++) {
+    const k = text.charCodeAt(i);
+    h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+    h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+    h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+    h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+  }
+  let a = Math.imul(h3 ^ (h1 >>> 18), 597399067) >>> 0;
+  let b = Math.imul(h4 ^ (h2 >>> 22), 2869860233) >>> 0;
+  let c = Math.imul(h1 ^ (h3 >>> 17), 951274213) >>> 0;
+  let d = Math.imul(h2 ^ (h4 >>> 19), 2716044179) >>> 0;
+  const next = () => {
+    const t = (((a + b) | 0) + d) | 0;
+    d = (d + 1) | 0;
+    a = b ^ (b >>> 9);
+    b = (c + (c << 3)) | 0;
+    c = (c << 21) | (c >>> 11);
+    c = (c + t) | 0;
+    return (t >>> 0) / 4294967296;
+  };
+  // The first few outputs of a freshly seeded generator are weakly mixed.
+  for (let i = 0; i < 12; i++) next();
+  return next;
+}
+
 function shuffle<T>(xs: T[], rng: Rng): T[] {
   const a = xs.slice();
   for (let i = a.length - 1; i > 0; i--) {
@@ -199,8 +248,11 @@ function assignTables(t: Tournament): void {
 /**
  * Draws the next round in place. Ends the tournament if one player is left.
  * The draw is one plain shuffle, recorded as it happened, so it can be shown.
+ * It depends only on the seed, the round and who is alive, never on `rng`,
+ * which is used for match ids alone.
  */
 function drawRound(t: Tournament, rng: Rng): void {
+  const random = drawRng(t.seed, t.round + 1);
   const pool = alive(t);
   if (pool.length < 2) {
     t.status = "done";
@@ -214,13 +266,13 @@ function drawRound(t: Tournament, rng: Rng): void {
     // so nobody sits out twice before everyone has sat out once.
     const fewest = Math.min(...pool.map((p) => p.byes));
     const candidates = pool.filter((p) => p.byes === fewest);
-    bye = candidates[Math.floor(rng() * candidates.length)];
+    bye = candidates[Math.floor(random() * candidates.length)];
     bye.byes += 1;
   }
 
   const order = shuffle(
     pool.filter((p) => p !== bye).map((p) => p.id),
-    rng,
+    random,
   );
   t.draws.push({ round: t.round, at: Date.now(), order, bye: bye?.id ?? null });
   for (let i = 0; i < order.length; i += 2) {
@@ -259,7 +311,7 @@ export function reportWinner(t0: Tournament, matchId: string, winnerId: string, 
 export type Standing = { player: Player; place: number | null };
 
 /** Alive players first (most lives on top), then eliminated, latest out first. */
-export function standings(t: Tournament): Standing[] {
+export function standings(t: PublicTournament): Standing[] {
   const live = alive(t).sort((a, b) => b.lives - a.lives || a.name.localeCompare(b.name));
   const dead = t.players.filter((p) => p.lives === 0).sort((a, b) => (b.out ?? 0) - (a.out ?? 0));
   const done = t.status === "done";
@@ -281,7 +333,7 @@ export type Payouts = {
   unpaid: Player[];
 };
 
-export function payouts(t: Tournament): Payouts {
+export function payouts(t: PublicTournament): Payouts {
   const entrants = t.players.length;
   const paidCount = t.players.filter((p) => p.paid).length;
   const expected = entrants * t.entryFee;
@@ -314,15 +366,19 @@ export function updateSettings(
   return touch(t);
 }
 
-type LegacyTournament = Omit<Tournament, "v" | "draws"> & { v: 1; byes: string[] };
+type V1 = Omit<Tournament, "v" | "seed" | "draws"> & { v: 1; byes: string[] };
+type V2 = Omit<Tournament, "v" | "seed"> & { v: 2 };
 
 /**
- * Tournaments saved before draws were recorded (v 1) get their draw history
- * rebuilt from the matches. Byes of earlier rounds were not kept, so only the
- * current round's bye is known.
+ * Brings a tournament saved by an older version up to date.
+ * v1 had no draw history: it is rebuilt from the matches (byes of earlier
+ * rounds were not kept, so only the current round's is known).
+ * v2 had no seed: it gets one derived from its id, so every device agrees.
  */
-export function upgrade(raw: Tournament | LegacyTournament): Tournament {
-  if (raw.v === 2) return raw;
+export function upgrade(raw: Tournament | V2 | V1): Tournament {
+  if (raw.v === 3) return raw;
+  const seed = `legacy-${raw.id}`;
+  if (raw.v === 2) return { ...raw, v: 3, seed };
   const { byes, ...rest } = raw;
   const draws: Draw[] = [];
   for (let round = 1; round <= raw.round; round++) {
@@ -333,5 +389,5 @@ export function upgrade(raw: Tournament | LegacyTournament): Tournament {
       bye: round === raw.round ? (byes[0] ?? null) : null,
     });
   }
-  return { ...rest, v: 2, draws };
+  return { ...rest, v: 3, seed, draws };
 }

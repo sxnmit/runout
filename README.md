@@ -4,7 +4,8 @@ Run pool tournaments from your phone. It runs lives tournaments on the night and
 
 - Add players with a Fargo rating and the lives fill in from the chart (600+ 1, U600 2, U530 3, U460 4, U400 5). Unrated players default to 3. Every value can be changed by hand.
 - A fresh random draw every round: everyone still alive is shuffled and paired off. With an odd number, the bye goes to someone with the fewest byes so far. When every match of the round is played, the survivors are shuffled again.
-- The draw is shown as it happens. Anyone on the live link watches each round being dealt out, and every round's draw stays in a history they can open or replay later.
+- The draw is shown as a deck of cards. Every name is laid out face up, the cards are turned over and shuffled, then dealt into the matches one by one. Anyone on the live link watches it happen, and every round's draw stays in a history they can open or replay.
+- A draw cannot be re-rolled. Each tournament has a private seed fixed when it is created, and every round's shuffle is worked out from it. Undoing a result and entering it again deals the same draw.
 - Matches are called to tables automatically. Tap the winner, confirm, and the loser drops a life.
 - Undo for mis-taps, plus manual life changes for corrections, rebuys and withdrawals.
 - The player list locks at Start. Nobody can be added once the first round is drawn.
@@ -50,7 +51,7 @@ The header shows "Live" when changes are reaching the database, and "Saved offli
 | `lib/teams.ts` | Team events: registration, deposits, budget, and the public copy. |
 | `lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
 | `lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
-| `components/` | Director screens, live view, shared pieces. |
+| `components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
 | `tests/` | Unit tests for the rules. |
 | `e2e/` | Browser tests for every flow. |
 | `public/sw.js` | Service worker for offline reloads. |

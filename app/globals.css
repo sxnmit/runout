@@ -662,46 +662,171 @@ p {
   font-size: 15px;
 }
 
-/* Draw reveal: names jiggle while "shuffling", then pairs are dealt one at a time. */
-.reveal {
-  opacity: 0;
-  animation: deal 450ms ease-out forwards;
+/* The draw: cards face up, turned over, shuffled, then dealt into slots. */
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
 }
 
-.shuffling {
-  animation: shuffle 400ms ease-in-out 4 alternate;
+.pcard {
+  display: block;
+  height: 44px;
+  min-width: 0;
+  perspective: 600px;
 }
 
-.shuffling:nth-child(odd) {
-  animation-direction: alternate-reverse;
+.pcard-inner {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 600ms ease;
 }
 
-@keyframes deal {
+.pcard.down .pcard-inner {
+  transform: rotateY(180deg);
+}
+
+.pcard-face,
+.pcard-back {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.pcard-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The card back: accent blue with a fine diamond lattice, like a rail sight. */
+.pcard-back {
+  background-color: var(--accent);
+  background-image:
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.16) 0 1px, transparent 1px 9px),
+    repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.16) 0 1px, transparent 1px 9px);
+  box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 0 4px rgb(255 255 255 / 0.35);
+}
+
+.pcard .pcard-back {
+  transform: rotateY(180deg);
+}
+
+.pcard.empty {
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+
+.pcard.dealt .pcard-inner {
+  animation: deal-in 420ms ease-out both;
+}
+
+@keyframes deal-in {
   from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.98);
+    transform: translateY(-36px) rotateY(180deg) scale(0.92);
+    opacity: 0.2;
   }
   to {
-    opacity: 1;
     transform: none;
+    opacity: 1;
   }
 }
 
-@keyframes shuffle {
-  from {
-    transform: translate(-5px, 3px) rotate(-3deg);
-  }
-  to {
-    transform: translate(5px, -3px) rotate(3deg);
-  }
+.deck {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 64px;
+}
+
+.deck .pcard-back {
+  inset: auto;
+  width: 104px;
+  height: 44px;
+  left: calc(50% - 52px);
+  top: 10px;
+}
+
+.deck .pcard-back:nth-child(2) { transform: translate(2px, -2px); }
+.deck .pcard-back:nth-child(3) { transform: translate(4px, -4px); }
+.deck .pcard-back:nth-child(4) { transform: translate(6px, -6px); }
+.deck .pcard-back:nth-child(5) { transform: translate(8px, -8px); }
+.deck .pcard-back:nth-child(6) { transform: translate(10px, -10px); }
+
+.deck-count {
+  position: absolute;
+  left: calc(50% + 76px);
+}
+
+.deck.riffle {
+  height: 96px;
+}
+
+.deck.riffle .pcard-back {
+  top: 26px;
+  animation: riffle 550ms ease-in-out infinite alternate;
+}
+
+.deck.riffle .pcard-back:nth-child(even) {
+  animation-name: riffle-back;
+}
+
+.deck.riffle .pcard-back:nth-child(3n) {
+  animation-duration: 430ms;
+}
+
+@keyframes riffle {
+  from { transform: translate(-46px, 0) rotate(-7deg); }
+  to { transform: translate(8px, -6px) rotate(2deg); }
+}
+
+@keyframes riffle-back {
+  from { transform: translate(46px, 0) rotate(7deg); }
+  to { transform: translate(-8px, -6px) rotate(-2deg); }
+}
+
+.slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 60px;
+}
+
+.slot-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  max-width: 300px;
+}
+
+.draw-caption {
+  min-height: 2.6em;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .reveal {
-    opacity: 1;
-    animation: none;
+  .pcard-inner {
+    transition: none;
   }
-  .shuffling {
+  .pcard.dealt .pcard-inner,
+  .deck.riffle .pcard-back {
     animation: none;
   }
 }

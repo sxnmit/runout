@@ -1,10 +1,11 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
-import { Balls, DrawHistory, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
+import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
+import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
@@ -14,29 +15,51 @@ import {
   reportWinner,
   setPaid,
   start,
+  toPublic,
   updateSettings,
   upgrade,
   type Tournament,
 } from "@/lib/engine";
-import { secureRandom } from "@/lib/random";
-import { cloudEnabled } from "@/lib/store";
+import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
 type Tab = "round" | "players" | "payouts";
 type Apply = ApplyOf<Tournament>;
 
-// A lives tournament has nothing private, so the public copy is the whole state.
-const publish = (t: Tournament) => t;
+// Before seeds, a lives tournament was published whole. Such a copy can still
+// become a director copy. A current public copy cannot: it has no seed.
+const fromLegacyPublic = (copy: Stored): Tournament | null => {
+  const raw = copy as Tournament;
+  return raw.v === 3 ? null : upgrade(raw);
+};
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
   const { saved, status, sync, toast, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
     kind: "lives",
     route: "t",
-    publish,
-    hasPrivateData: false,
+    // The seed stays behind the director key. Everything else is public.
+    publish: toPublic,
+    hasPrivateData: true,
     upgrade,
+    fromLegacyPublic,
   });
+  // The draw being played back on this screen, if any.
+  const [playing, setPlaying] = useState<DrawView | null>(null);
+  const stopPlaying = useCallback(() => setPlaying(null), []);
+
+  // Applies a change and, if it produced a new draw, plays that draw.
+  const applyAndShowDraw: Apply = (fn, opts) => {
+    let drawn: DrawView | null = null;
+    const ok = apply((before) => {
+      const after = fn(before);
+      const latest = after.draws.at(-1);
+      if (latest && after.draws.length > before.draws.length) drawn = livesDrawView(after, latest);
+      return after;
+    }, opts);
+    if (ok && drawn) setPlaying(drawn);
+    return ok;
+  };
   const [picked, setPicked] = useState<Tab | null>(null);
 
   if (status === "loading") return <main className="app" />;
@@ -49,7 +72,11 @@ export default function Director() {
     <DirectorShell
       sync={sync}
       canUndo={canUndo}
-      onUndo={undo}
+      onUndo={() => {
+        // A draw that is about to be undone should not keep playing.
+        stopPlaying();
+        undo();
+      }}
       onShare={() => share("public")}
       shareLabel="Share the live view link"
       tabs={[
@@ -63,14 +90,30 @@ export default function Director() {
     >
       <RoundHead t={t} />
       <Sights />
-      {tab === "round" && <RoundTab t={t} apply={apply} goPlayers={() => setPicked("players")} />}
-      {tab === "players" && <PlayersTab t={t} apply={apply} goRound={() => setPicked("round")} />}
+      {tab === "round" && (
+        <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
+      )}
+      {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
       {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
     </DirectorShell>
   );
 }
 
-function RoundTab({ t, apply, goPlayers }: { t: Tournament; apply: Apply; goPlayers: () => void }) {
+function RoundTab({
+  t,
+  apply,
+  playing,
+  onPlay,
+  onPlayed,
+  goPlayers,
+}: {
+  t: Tournament;
+  apply: Apply;
+  playing: DrawView | null;
+  onPlay: (view: DrawView) => void;
+  onPlayed: () => void;
+  goPlayers: () => void;
+}) {
   if (t.status === "setup") {
     return (
       <div className="stack">
@@ -81,13 +124,14 @@ function RoundTab({ t, apply, goPlayers }: { t: Tournament; apply: Apply; goPlay
       </div>
     );
   }
+  if (playing) return <DrawReveal key={playing.key} view={playing} onDone={onPlayed} />;
   return (
     <div className="stack">
       <WinnerBanner t={t} />
-      <RoundBoard t={t} onReport={(matchId, winnerId) => apply((x) => reportWinner(x, matchId, winnerId, secureRandom))} />
+      <RoundBoard t={t} onReport={(matchId, winnerId) => apply((x) => reportWinner(x, matchId, winnerId))} />
       <span className="label muted">Standings</span>
       <StandingsList t={t} />
-      <DrawHistory t={t} />
+      <DrawHistory views={t.draws.map((d) => livesDrawView(t, d))} onReplay={onPlay} />
     </div>
   );
 }
@@ -135,7 +179,7 @@ function PlayersTab({
           className="btn primary"
           disabled={t.players.length < 2}
           onClick={() => {
-            if (apply((x) => start(x, secureRandom))) goRound();
+            if (apply((x) => start(x))) goRound();
           }}
         >
           {t.players.length < 2 ? "Add at least 2 players to start" : `Start with ${t.players.length} players`}

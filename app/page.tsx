@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Logo, ThemeToggle, formatDate } from "@/components/ui";
-import { createTournament } from "@/lib/engine";
+import { createTournament, toPublic as toPublicTournament } from "@/lib/engine";
 import { createTeamEvent, toPublic } from "@/lib/teams";
 import { useHydrated } from "@/lib/hydrated";
+import { secureRandom } from "@/lib/random";
 import { listLocal, newKey, pushCloud, saveLocal } from "@/lib/store";
 
 const today = () => {
@@ -37,15 +38,19 @@ export default function Home() {
       router.push(`/team/${ev.id}`);
       return;
     }
-    const t = createTournament({
-      name,
-      date,
-      entryFee: Math.max(0, Math.round(Number(entryFee)) || 0),
-      tables: Math.max(1, Math.round(Number(tables)) || 1),
-    });
+    // The seed that fixes every round's shuffle comes from the phone's secure random source.
+    const t = createTournament(
+      {
+        name,
+        date,
+        entryFee: Math.max(0, Math.round(Number(entryFee)) || 0),
+        tables: Math.max(1, Math.round(Number(tables)) || 1),
+      },
+      secureRandom,
+    );
     const key = newKey();
     saveLocal({ t, key, undo: [] });
-    void pushCloud(t, key);
+    void pushCloud(toPublicTournament(t), key, t);
     router.push(`/t/${t.id}`);
   };
 
