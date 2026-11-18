@@ -10,7 +10,8 @@ Run pool tournaments from your phone. It runs lives tournaments on the night and
 - Undo for mis-taps, plus manual life changes for corrections, rebuys and withdrawals.
 - The player list locks at Start. Nobody can be added once the first round is drawn.
 - Payouts: pot, your cut per player, and the 1st and 2nd split.
-- A read-only live view at `/live/<id>` for players' phones or the bar TV.
+- A read-only live view at `/live/<id>` for players' phones.
+- A big-screen board at `/live/<id>/board` for the bar TV or a hall: every table's match and the next calls, sized to be read from across the room. It follows the tournament on its own and has nothing to tap. Share it from Payouts, or open it from the link on the live view.
 
 What is built, what is next and what is blocked is on the board: the `roadmap.md` doc in the Pool Tournament Hosting Project on claude.ai.
 
@@ -49,8 +50,10 @@ The header shows "Live" when changes are reaching the database, and "Saved offli
 |---|---|
 | `lib/engine.ts` | The lives tournament rules as pure functions. No UI or network, so it can move to a native app unchanged. |
 | `lib/teams.ts` | Team events: registration, deposits, budget, and the public copy. |
+| `lib/board.ts` | What the big-screen board shows, as a plain shape any format can produce. |
 | `lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
 | `lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
+| `lib/use-public-event.ts` | Follow the public copy of one event. Shared by the live view and the board. |
 | `components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
 | `tests/` | Unit tests for the rules. |
 | `e2e/` | Browser tests for every flow. |
@@ -67,7 +70,7 @@ npm test           # rules: unit tests, including 300 simulated tournaments
 npm run test:e2e   # builds, then drives the real screens in Chrome
 ```
 
-The browser tests cover a full lives tournament, team registration, an offline reload, and syncing between devices against a stand-in database. `tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request.
+The browser tests cover a full lives tournament, the big-screen board, team registration, an offline reload, and syncing between devices against a stand-in database. `tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request.
 
 ## Known limits
 

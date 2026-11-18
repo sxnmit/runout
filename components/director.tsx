@@ -329,7 +329,7 @@ function PayoutsTab({
 }: {
   t: Tournament;
   apply: Apply;
-  share: (which: "public" | "director") => void;
+  share: (which: "public" | "board" | "director") => void;
 }) {
   const p = payouts(t);
   return (
@@ -390,6 +390,9 @@ function PayoutsTab({
           Copy director link
         </button>
       </div>
+      <button className="btn" onClick={() => share("board")}>
+        Share big-screen board
+      </button>
       {!cloudEnabled && (
         <p className="small muted">
           The live view only works on this device until the database is connected. See the README.

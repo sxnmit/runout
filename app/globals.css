@@ -451,6 +451,8 @@ p {
 
 /* A quiet text link under a field, like "Forgot your password?". */
 .link-btn {
+  display: inline-flex;
+  align-items: center;
   align-self: flex-start;
   min-height: 44px;
   padding: 0;
@@ -947,4 +949,326 @@ p {
   .app.wide .player .name { font-size: 22px; }
   .app.wide .ball { width: 16px; height: 16px; }
   .app.wide .list-row { min-height: 52px; font-size: 18px; }
+}
+
+/* Big-screen board: one landscape screen read from across a room. Everything
+   is sized from the screen itself, so it fills a TV of any resolution and
+   never scrolls. */
+.board {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 1.4vh;
+  height: 100dvh;
+  padding: 2.4vh 2.2vw 3vh;
+  overflow: hidden;
+  font-size: min(1.25vw, 2.2vh);
+}
+
+.board-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2vw;
+}
+
+.board-heading {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.board-event {
+  font-size: 1.4em;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-title {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 3.6em;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.board-status {
+  display: flex;
+  align-items: center;
+  gap: 1.6vw;
+  flex-shrink: 0;
+}
+
+.board-summary,
+.board-status .live-dot {
+  font-size: 1.5em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.board-status .live-dot::before {
+  width: 0.5em;
+  height: 0.5em;
+}
+
+.board .sights span {
+  width: 0.3em;
+  height: 0.3em;
+}
+
+.board .label {
+  font-size: 0.75em;
+}
+
+.board .ball {
+  width: 0.42em;
+  height: 0.42em;
+}
+
+.board .balls {
+  gap: 0.14em;
+  font-size: inherit;
+  flex-shrink: 0;
+}
+
+.board-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24vw;
+  gap: 2vw;
+  min-height: 0;
+}
+
+.board-column {
+  display: flex;
+  flex-direction: column;
+  gap: 1vh;
+  min-width: 0;
+  min-height: 0;
+}
+
+.board-tables {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  gap: 1.2vh 1vw;
+  flex: 1;
+  min-height: 0;
+  /* A tile is about 13em wide and 3.2em tall. Whichever runs out first sets the type. */
+  font-size: min(calc(5.1vw / var(--cols)), calc(24vh / var(--rows) - 0.4vh));
+}
+
+.board-table {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0.45em;
+  padding: 0;
+  border-radius: 0.3em;
+}
+
+.board-table .pocket {
+  width: 0.12em;
+  height: 0.12em;
+}
+
+.board-table .pocket.tm,
+.board-table .pocket.bm {
+  left: calc(50% - 0.06em);
+}
+
+.board-number {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.5em;
+  border-radius: 0.2em 0 0 0.2em;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.5em;
+  letter-spacing: -0.04em;
+}
+
+.board-table.idle {
+  background: none;
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.board-table.idle .board-number {
+  background: none;
+  color: var(--muted);
+}
+
+.board-open {
+  align-self: center;
+  font-size: 0.7em;
+  font-weight: 600;
+}
+
+.board-sides {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+}
+
+.board-side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4em;
+  padding: 0.08em 0;
+  line-height: 1.15;
+}
+
+.board-side + .board-side {
+  border-top: 1px solid var(--line);
+}
+
+.board-table .board-sides {
+  padding-right: 0.45em;
+}
+
+.board .name {
+  font-family: var(--display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-next {
+  margin: 0;
+  padding: 0 1em;
+  border-radius: 0.8em;
+  list-style: none;
+  font-size: 1.5em;
+}
+
+.board-next li {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 0.35em 0;
+}
+
+.board-order {
+  flex-shrink: 0;
+  width: 1em;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.3em;
+  color: var(--muted);
+  text-align: center;
+}
+
+.board-quiet,
+.board-more {
+  font-size: 1.25em;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.board-bye {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  margin-top: auto;
+}
+
+.board-bye .name {
+  font-size: 1.7em;
+}
+
+.board-centre {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4vh;
+  min-height: 0;
+  text-align: center;
+}
+
+.board-note {
+  align-self: center;
+  max-width: 28em;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 2.4em;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.board-entrants {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5em;
+  max-width: 80vw;
+  max-height: 42vh;
+  overflow: hidden;
+}
+
+.board-entrants .chip {
+  padding: 0.25em 0.8em;
+  font-size: 1.4em;
+  font-weight: 600;
+}
+
+.board-winner {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5vh;
+  max-width: 86vw;
+  padding: 5vh 5vw;
+  border-radius: 1.4em;
+  font-size: 1.8em;
+}
+
+.board-winner-name {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 4.4em;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* A phone or a screen turned on its side: one column, and scrolling is allowed. */
+@media (max-aspect-ratio: 1/1) {
+  .board {
+    height: auto;
+    min-height: 100dvh;
+    align-content: start;
+    overflow: visible;
+    font-size: 3.2vw;
+  }
+  .board-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .board-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3vh;
+  }
+  .board-bye {
+    margin-top: 2vh;
+  }
+  .board-tables {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: 3.4em;
+    flex: none;
+    font-size: 6.6vw;
+  }
 }

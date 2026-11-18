@@ -2,7 +2,18 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { alive, currentDraw, currentMatches, playerById, standings, type Match, type PublicTournament } from "@/lib/engine";
+import { stageTitle, type Stage } from "@/lib/board";
+import {
+  alive,
+  currentDraw,
+  currentMatches,
+  matchesOnTables,
+  matchesWaiting,
+  playerById,
+  standings,
+  type Match,
+  type PublicTournament,
+} from "@/lib/engine";
 
 export function Logo() {
   return (
@@ -91,7 +102,7 @@ export function Balls({ lives, lost = 0 }: { lives: number; lost?: number }) {
   );
 }
 
-function Pockets() {
+export function Pockets() {
   return (
     <>
       {["tl", "tr", "bl", "br", "tm", "bm"].map((p) => (
@@ -180,10 +191,9 @@ export function RoundBoard({
   onReport?: (matchId: string, winnerId: string) => void;
 }) {
   const [pick, setPick] = useState<{ matchId: string; winnerId: string } | null>(null);
-  const round = currentMatches(t);
-  const playing = round.filter((m) => !m.winner && m.table != null).sort((a, b) => (a.table ?? 0) - (b.table ?? 0));
-  const queued = round.filter((m) => !m.winner && m.table == null);
-  const played = round.filter((m) => m.winner);
+  const playing = matchesOnTables(t);
+  const queued = matchesWaiting(t);
+  const played = currentMatches(t).filter((m) => m.winner);
   const name = (id: string | null) => (id ? playerById(t, id)?.name : undefined);
   const bye = name(currentDraw(t)?.bye ?? null);
 
@@ -267,7 +277,6 @@ export function StandingsList({ t }: { t: PublicTournament }) {
 export function RoundHead({ t }: { t: PublicTournament }) {
   const left = alive(t).length;
   const pot = t.players.length * t.entryFee;
-  const title = t.status === "setup" ? "Sign-up" : t.status === "done" ? "Final" : `Round ${t.round}`;
   return (
     <div className="round-head">
       <div className="stack" style={{ gap: 2 }}>
@@ -275,7 +284,7 @@ export function RoundHead({ t }: { t: PublicTournament }) {
           {t.name}
           {t.date ? ` · ${formatDate(t.date)}` : ""}
         </span>
-        <h1 className="title">{title}</h1>
+        <h1 className="title">{stageTitle(t)}</h1>
       </div>
       <div className="stats">
         <span>
@@ -294,6 +303,15 @@ export function RoundHead({ t }: { t: PublicTournament }) {
         </span>
       </div>
     </div>
+  );
+}
+
+/** Whether play is under way, in the header of every public screen. */
+export function StatusDot({ status }: { status: Stage }) {
+  return (
+    <span className={`live-dot${status === "running" ? "" : " off"}`}>
+      {status === "running" ? "Live" : status === "done" ? "Finished" : "Starting soon"}
+    </span>
   );
 }
 

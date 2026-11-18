@@ -150,6 +150,14 @@ type WithPlayers<P extends PublicPlayer> = { players: P[] };
 
 export const alive = <P extends PublicPlayer>(t: WithPlayers<P>): P[] => t.players.filter((p) => p.lives > 0);
 export const currentMatches = (t: Pick<Tournament, "matches" | "round">) => t.matches.filter((m) => m.round === t.round);
+/** Matches of the current round that are on a table now, lowest table first. */
+export const matchesOnTables = (t: Pick<Tournament, "matches" | "round">) =>
+  currentMatches(t)
+    .filter((m) => !m.winner && m.table != null)
+    .sort((a, b) => (a.table ?? 0) - (b.table ?? 0));
+/** Matches of the current round still waiting for a table, in the order they will be called. */
+export const matchesWaiting = (t: Pick<Tournament, "matches" | "round">) =>
+  currentMatches(t).filter((m) => !m.winner && m.table == null);
 export const currentDraw = (t: Pick<Tournament, "draws" | "round">): Draw | null =>
   t.draws.find((d) => d.round === t.round) ?? null;
 export const playerById = <P extends PublicPlayer>(t: WithPlayers<P>, id: string): P | undefined =>
