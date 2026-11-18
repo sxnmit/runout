@@ -12,7 +12,7 @@ Run pool tournaments from your phone. It runs lives tournaments on the night and
 - Payouts: pot, your cut per player, and the 1st and 2nd split.
 - A read-only live view at `/live/<id>` for players' phones or the bar TV.
 
-What is built, what is next and what is blocked: see [ROADMAP.md](ROADMAP.md).
+What is built, what is next and what is blocked is on the board: the `roadmap.md` doc in the Pool Tournament Hosting Project on claude.ai.
 
 ## Team events
 

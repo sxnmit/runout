@@ -4,7 +4,9 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 
 ## The board
 
-`ROADMAP.md` is the board. Before starting, find the item you are working on. In the same pull request, move it to its new column and add the pull request number. Work that has no item gets one first.
+The board is the doc `roadmap.md` in the Pool Tournament Hosting Project on claude.ai (its path in the Project is `claude/roadmap.md`). It is not in this repo. Read it with the Projects tool before starting, and find the item you are working on. When you open the pull request, move the item to its new column, add the pull request number, and put the item's ID in the pull request title. Work that has no item gets one first.
+
+A write to the doc replaces all of it. Read it right before you write, change only your own rows, and write the whole thing back, so you never undo someone else's change. If the Project is not reachable (a scheduled run, say), carry on without it and say in the pull request description which board change is needed.
 
 ## Before any change is done
 
