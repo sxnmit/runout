@@ -97,7 +97,7 @@ export function createTournament(
     name: init.name?.trim() || "9-Ball Lives",
     date: init.date ?? "",
     entryFee: init.entryFee ?? 30,
-    houseFee: init.houseFee ?? 0,
+    houseFee: init.houseFee ?? 5,
     firstPct: init.firstPct ?? 70,
     tables: Math.max(1, init.tables ?? 2),
     status: "setup",

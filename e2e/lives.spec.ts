@@ -41,7 +41,15 @@ async function createLivesTournament(page: Page): Promise<string> {
 async function addPlayer(page: Page, p: (typeof PLAYERS)[number]) {
   await page.getByLabel("Name").fill(p.name);
   await page.getByLabel("Fargo rating (optional)").fill(p.rating);
-  await expect(page.locator(".stepper span")).toHaveText(String(p.lives));
+  const lives = page.getByRole("group", { name: "Lives" });
+  if (p.rating === "") {
+    // An unrated player has no default: the director has to choose.
+    await expect(lives.getByRole("button", { pressed: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Add player" }).click();
+    await expect(page.locator("form [role=alert]")).toHaveText("Choose how many lives this unrated player gets");
+    await lives.getByRole("button", { name: String(p.lives), exact: true }).click();
+  }
+  await expect(lives.getByRole("button", { pressed: true })).toHaveText(String(p.lives));
   await page.getByRole("checkbox").setChecked(p.paid);
   await page.getByRole("button", { name: "Add player" }).click();
   await expect(page.locator(".person", { hasText: p.name })).toBeVisible();
@@ -101,9 +109,9 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
   expect(games).toBeGreaterThanOrEqual(totalLives - 5);
 
   await page.getByRole("button", { name: "Payouts" }).click();
-  await page.getByLabel("Your cut each ($)").fill("5");
-  await page.getByLabel("Your cut each ($)").blur();
-  // 9 x $30 = $270, minus 9 x $5 = $225 prize pool, split 70/30 (rounded).
+  // The cut starts at $5 a player without being set.
+  await expect(page.getByLabel("Your cut each ($)")).toHaveValue("5");
+  // 9 x $30 = $270, minus 9 x $5 = $225 prize pool, split 70/30 by default (rounded).
   await expect(page.locator(".money", { hasText: "1st place" })).toContainText("$158");
   await expect(page.locator(".money", { hasText: "2nd place" })).toContainText("$67");
   await expect(page.getByText("Still owing: Jo L.")).toBeVisible();

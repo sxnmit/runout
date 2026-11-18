@@ -2,7 +2,7 @@
 
 Run pool tournaments from your phone. It runs lives tournaments on the night and handles registration for team events.
 
-- Add players with a Fargo rating and the lives fill in from the chart (600+ 1, U600 2, U530 3, U460 4, U400 5). Unrated players default to 3. Every value can be changed by hand.
+- Add players with a Fargo rating and the lives fill in from the chart (600+ 1, U600 2, U530 3, U460 4, U400 5). For an unrated player the director picks the lives. Every value can be changed by hand.
 - A fresh random draw every round: everyone still alive is shuffled and paired off. With an odd number, the bye goes to someone with the fewest byes so far. When every match of the round is played, the survivors are shuffled again.
 - The draw is shown as a deck of cards. Every name is laid out face up, the cards are turned over and shuffled, then dealt into the matches one by one. Anyone on the live link watches it happen, and every round's draw stays in a history they can open or replay.
 - A draw cannot be re-rolled. Each tournament has a private seed fixed when it is created, and every round's shuffle is worked out from it. Undoing a result and entering it again deals the same draw.

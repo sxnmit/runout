@@ -147,29 +147,27 @@ function PlayersTab({
 }) {
   const [name, setName] = useState("");
   const [rating, setRating] = useState("");
-  const [lives, setLives] = useState(3);
-  const [livesTouched, setLivesTouched] = useState(false);
+  // A choice made by hand. Without one, a rated player gets the chart's lives and an unrated player has none yet.
+  const [pickedLives, setPickedLives] = useState<number | null>(null);
+  const [needsLives, setNeedsLives] = useState(false);
   const [paidNow, setPaidNow] = useState(true);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const ratingNum = rating.trim() === "" ? null : Number(rating);
-  const shownLives = livesTouched ? lives : livesForRating(ratingNum);
+  const rated = ratingNum != null && !Number.isNaN(ratingNum);
+  const lives = pickedLives ?? (rated ? livesForRating(ratingNum) : null);
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = apply((x) =>
-      addPlayer(x, { name, rating: ratingNum != null && !Number.isNaN(ratingNum) ? ratingNum : null, lives: shownLives, paid: paidNow }),
-    );
+    // Unrated players are assessed by the director, so there is no default to fall back on.
+    if (lives == null) return setNeedsLives(true);
+    const ok = apply((x) => addPlayer(x, { name, rating: rated ? ratingNum : null, lives, paid: paidNow }));
     if (!ok) return;
     setName("");
     setRating("");
-    setLivesTouched(false);
+    setPickedLives(null);
+    setNeedsLives(false);
     nameRef.current?.focus();
-  };
-
-  const step = (d: number) => {
-    setLives(Math.max(1, shownLives + d));
-    setLivesTouched(true);
   };
 
   return (
@@ -201,32 +199,41 @@ function PlayersTab({
               required
             />
           </label>
-          <div className="grid-2">
-            <label className="field">
-              <span>Fargo rating (optional)</span>
-              <input
-                className="input"
-                inputMode="numeric"
-                value={rating}
-                onChange={(e) => {
-                  setRating(e.target.value.replace(/[^0-9]/g, ""));
-                  setLivesTouched(false);
-                }}
-              />
-            </label>
-            <div className="field">
-              <span>Lives</span>
-              <div className="stepper">
-                <button type="button" onClick={() => step(-1)} aria-label="One less life">
-                  −
+          <label className="field">
+            <span>Fargo rating (optional)</span>
+            <input
+              className="input"
+              inputMode="numeric"
+              value={rating}
+              onChange={(e) => {
+                setRating(e.target.value.replace(/[^0-9]/g, ""));
+                setPickedLives(null);
+              }}
+            />
+          </label>
+          <div className="field">
+            <span>{rated ? "Lives, from the rating chart" : "Lives: choose for an unrated player"}</span>
+            <div className="seg" role="group" aria-label="Lives">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={lives === n}
+                  onClick={() => {
+                    setPickedLives(n);
+                    setNeedsLives(false);
+                  }}
+                >
+                  {n}
                 </button>
-                <span aria-live="polite">{shownLives}</span>
-                <button type="button" onClick={() => step(1)} aria-label="One more life">
-                  +
-                </button>
-              </div>
+              ))}
             </div>
           </div>
+          {needsLives && lives == null && (
+            <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+              Choose how many lives this unrated player gets
+            </p>
+          )}
           <label className="check">
             <input type="checkbox" checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />
             Paid ${t.entryFee}

@@ -445,13 +445,29 @@ p {
 }
 
 .input {
+  display: block;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   height: 48px;
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--card);
   font-size: 16px;
+}
+
+/* iPhone Safari gives date fields their own width and centred text, which
+   pushed the box past the edge of its card. Make it behave like a text field. */
+.input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: left;
+  line-height: 46px;
+}
+
+.input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
 }
 
 .grid-2 {
@@ -465,26 +481,6 @@ p {
   align-items: end;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-}
-
-.stepper {
-  display: grid;
-  grid-template-columns: 44px 1fr 44px;
-  align-items: center;
-  height: 48px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-  text-align: center;
-  font-weight: 600;
-}
-
-.stepper button {
-  height: 100%;
-  border: 0;
-  background: none;
-  font-size: 20px;
-  color: var(--muted);
 }
 
 .check {
@@ -513,7 +509,7 @@ p {
 
 .seg button {
   flex: 1;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 8px;
   border: 0;
   border-radius: 8px;

@@ -124,6 +124,9 @@ Not ordered. Each one becomes several items when it moves up.
 | RO-39 | Live draw: viewers watch each round being dealt out, with a history and replay for anyone who missed it | #5 |
 | RO-36 | The round stays readable all night: up next, played this round, and a note when everyone has been called | #5 |
 | RO-41 | The draw as a deck of cards: names face up, turned over, shuffled and dealt into slots. One screen any format can use. Draws are fixed by a private seed, so they cannot be re-rolled | #7 |
+| RO-55 | Bug from the dry run: the date field ran past the edge of its card on iPhone | #8 |
+| RO-56 | New tournaments start on a $5 cut per player and a 70/30 split | #8 |
+| RO-57 | Unrated players have no default lives: the director picks 1 to 5 when adding them | #8 |
 
 ## Dropped
 
