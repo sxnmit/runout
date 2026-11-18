@@ -250,7 +250,7 @@ function PlayersTab({
               <span id="rating-lives" className="small muted">
                 {ratingNum == null
                   ? "Lives are set from the rating chart."
-                  : `Gives you ${livesForRating(ratingNum)} ${livesForRating(ratingNum) === 1 ? "life" : "lives"} based on rating chart.`}
+                  : `Gives you ${livesForRating(ratingNum)} ${livesForRating(ratingNum) === 1 ? "life" : "lives"} based on the rating chart.`}
               </span>
               <button type="button" className="link-btn" onClick={() => switchMode(true)}>
                 Don&apos;t have a Fargo rating?

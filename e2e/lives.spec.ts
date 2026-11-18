@@ -50,7 +50,7 @@ async function addPlayer(page: Page, p: (typeof PLAYERS)[number]) {
   } else {
     if (await hasRating.isVisible()) await hasRating.click();
     await page.getByLabel("Fargo rating").fill(p.rating);
-    await expect(page.locator("#rating-lives")).toHaveText(`Gives you ${p.lives} ${p.lives === 1 ? "life" : "lives"} based on rating chart.`);
+    await expect(page.locator("#rating-lives")).toHaveText(`Gives you ${p.lives} ${p.lives === 1 ? "life" : "lives"} based on the rating chart.`);
   }
   await page.getByRole("checkbox").setChecked(p.paid);
   await page.getByRole("button", { name: "Add player" }).click();
