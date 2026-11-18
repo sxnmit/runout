@@ -147,29 +147,42 @@ function PlayersTab({
 }) {
   const [name, setName] = useState("");
   const [rating, setRating] = useState("");
-  const [lives, setLives] = useState(3);
-  const [livesTouched, setLivesTouched] = useState(false);
+  // Unrated players are assessed by the director, who sets their lives directly.
+  // The choice sticks between players, since a league night is mostly one or the other.
+  const [unrated, setUnrated] = useState(false);
+  const [livesText, setLivesText] = useState("3");
+  const [problem, setProblem] = useState<string | null>(null);
   const [paidNow, setPaidNow] = useState(true);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const ratingNum = rating.trim() === "" ? null : Number(rating);
-  const shownLives = livesTouched ? lives : livesForRating(ratingNum);
+  const ratingNum = rating === "" ? null : Number(rating);
+  const livesNum = Number(livesText);
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!unrated && ratingNum == null) {
+      return setProblem("Enter a Fargo rating, or tap “Don't have a Fargo rating?”");
+    }
+    if (unrated && !(livesNum >= 1)) return setProblem("Lives must be at least 1");
     const ok = apply((x) =>
-      addPlayer(x, { name, rating: ratingNum != null && !Number.isNaN(ratingNum) ? ratingNum : null, lives: shownLives, paid: paidNow }),
+      addPlayer(x, {
+        name,
+        rating: unrated ? null : ratingNum,
+        lives: unrated ? livesNum : livesForRating(ratingNum),
+        paid: paidNow,
+      }),
     );
     if (!ok) return;
     setName("");
     setRating("");
-    setLivesTouched(false);
+    setLivesText("3");
+    setProblem(null);
     nameRef.current?.focus();
   };
 
-  const step = (d: number) => {
-    setLives(Math.max(1, shownLives + d));
-    setLivesTouched(true);
+  const switchMode = (toUnrated: boolean) => {
+    setUnrated(toUnrated);
+    setProblem(null);
   };
 
   return (
@@ -201,32 +214,54 @@ function PlayersTab({
               required
             />
           </label>
-          <div className="grid-2">
-            <label className="field">
-              <span>Fargo rating (optional)</span>
-              <input
-                className="input"
-                inputMode="numeric"
-                value={rating}
-                onChange={(e) => {
-                  setRating(e.target.value.replace(/[^0-9]/g, ""));
-                  setLivesTouched(false);
-                }}
-              />
-            </label>
+          {unrated ? (
             <div className="field">
-              <span>Lives</span>
+              <label htmlFor="lives">Lives</label>
               <div className="stepper">
-                <button type="button" onClick={() => step(-1)} aria-label="One less life">
+                <button type="button" onClick={() => setLivesText(String(Math.max(1, (livesNum || 1) - 1)))} aria-label="One less life">
                   −
                 </button>
-                <span aria-live="polite">{shownLives}</span>
-                <button type="button" onClick={() => step(1)} aria-label="One more life">
+                <input
+                  id="lives"
+                  inputMode="numeric"
+                  value={livesText}
+                  onChange={(e) => setLivesText(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
+                  onFocus={(e) => e.target.select()}
+                />
+                <button type="button" onClick={() => setLivesText(String((livesNum || 0) + 1))} aria-label="One more life">
                   +
                 </button>
               </div>
+              <button type="button" className="link-btn" onClick={() => switchMode(false)}>
+                Have a Fargo rating?
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="field">
+              <label htmlFor="rating">Fargo rating</label>
+              <input
+                id="rating"
+                className="input"
+                inputMode="numeric"
+                value={rating}
+                onChange={(e) => setRating(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
+                aria-describedby="rating-lives"
+              />
+              <span id="rating-lives" className="small muted">
+                {ratingNum == null
+                  ? "Lives are set from the rating chart."
+                  : `Gives you ${livesForRating(ratingNum)} ${livesForRating(ratingNum) === 1 ? "life" : "lives"} based on the rating chart.`}
+              </span>
+              <button type="button" className="link-btn" onClick={() => switchMode(true)}>
+                Don&apos;t have a Fargo rating?
+              </button>
+            </div>
+          )}
+          {problem && (
+            <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+              {problem}
+            </p>
+          )}
           <label className="check">
             <input type="checkbox" checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />
             Paid ${t.entryFee}

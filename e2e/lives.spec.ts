@@ -40,11 +40,23 @@ async function createLivesTournament(page: Page): Promise<string> {
 
 async function addPlayer(page: Page, p: (typeof PLAYERS)[number]) {
   await page.getByLabel("Name").fill(p.name);
-  await page.getByLabel("Fargo rating (optional)").fill(p.rating);
-  await expect(page.locator(".stepper span")).toHaveText(String(p.lives));
+  const noRating = page.getByRole("button", { name: "Don't have a Fargo rating?" });
+  const hasRating = page.getByRole("button", { name: "Have a Fargo rating?", exact: true });
+  if (p.rating === "") {
+    // The counter replaces the rating field and starts at 3.
+    if (await noRating.isVisible()) await noRating.click();
+    await expect(page.getByLabel("Lives", { exact: true })).toHaveValue("3");
+    await page.getByLabel("Lives", { exact: true }).fill(String(p.lives));
+  } else {
+    if (await hasRating.isVisible()) await hasRating.click();
+    await page.getByLabel("Fargo rating").fill(p.rating);
+    await expect(page.locator("#rating-lives")).toHaveText(`Gives you ${p.lives} ${p.lives === 1 ? "life" : "lives"} based on the rating chart.`);
+  }
   await page.getByRole("checkbox").setChecked(p.paid);
   await page.getByRole("button", { name: "Add player" }).click();
-  await expect(page.locator(".person", { hasText: p.name })).toBeVisible();
+  const row = page.locator(".person", { hasText: p.name });
+  await expect(row).toBeVisible();
+  await expect(row.locator(".ball")).toHaveCount(p.lives);
 }
 
 test("a lives tournament runs from sign-up to payouts", async ({ page, context }) => {
@@ -52,6 +64,30 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
   page.on("pageerror", (e) => errors.push(e.message));
 
   const id = await createLivesTournament(page);
+
+  // A rating is expected unless the director says the player has none.
+  await page.getByLabel("Name").fill("No Rating Yet");
+  await page.getByRole("button", { name: "Add player" }).click();
+  await expect(page.locator("form [role=alert]")).toContainText("Enter a Fargo rating");
+  // The counter works by tapping or by typing, and never goes below 1.
+  await page.getByRole("button", { name: "Don't have a Fargo rating?" }).click();
+  const lives = page.getByLabel("Lives", { exact: true });
+  await expect(lives).toHaveValue("3");
+  await page.getByRole("button", { name: "One more life" }).click();
+  await page.getByRole("button", { name: "One more life" }).click();
+  await expect(lives).toHaveValue("5");
+  for (let i = 0; i < 6; i++) await page.getByRole("button", { name: "One less life" }).click();
+  await expect(lives).toHaveValue("1");
+  await lives.fill("");
+  await page.getByRole("button", { name: "Add player" }).click();
+  await expect(page.locator("form [role=alert]")).toHaveText("Lives must be at least 1");
+  await lives.fill("7");
+  await page.getByRole("button", { name: "Add player" }).click();
+  const typed = page.locator(".person", { hasText: "No Rating Yet" });
+  await expect(typed.locator(".balls")).toHaveAttribute("aria-label", "7 lives");
+  await typed.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(typed).toHaveCount(0);
+
   for (const p of PLAYERS) await addPlayer(page, p);
   const totalLives = PLAYERS.reduce((s, p) => s + p.lives, 0);
 
@@ -101,9 +137,9 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
   expect(games).toBeGreaterThanOrEqual(totalLives - 5);
 
   await page.getByRole("button", { name: "Payouts" }).click();
-  await page.getByLabel("Your cut each ($)").fill("5");
-  await page.getByLabel("Your cut each ($)").blur();
-  // 9 x $30 = $270, minus 9 x $5 = $225 prize pool, split 70/30 (rounded).
+  // The cut starts at $5 a player without being set.
+  await expect(page.getByLabel("Your cut each ($)")).toHaveValue("5");
+  // 9 x $30 = $270, minus 9 x $5 = $225 prize pool, split 70/30 by default (rounded).
   await expect(page.locator(".money", { hasText: "1st place" })).toContainText("$158");
   await expect(page.locator(".money", { hasText: "2nd place" })).toContainText("$67");
   await expect(page.getByText("Still owing: Jo L.")).toBeVisible();

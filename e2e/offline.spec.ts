@@ -8,6 +8,8 @@ test("an event in progress survives a reload with no connection", async ({ page,
   await page.waitForURL(/\/t\/[a-z0-9]+$/);
   for (const name of ["Ann", "Ben", "Cy"]) {
     await page.getByLabel("Name").fill(name);
+    const noRating = page.getByRole("button", { name: "Don't have a Fargo rating?" });
+    if (await noRating.isVisible()) await noRating.click();
     await page.getByRole("button", { name: "Add player" }).click();
     await expect(page.locator(".person", { hasText: name })).toBeVisible();
   }

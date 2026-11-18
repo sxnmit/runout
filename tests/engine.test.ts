@@ -111,6 +111,22 @@ test("byes are shared before anyone gets a second one", () => {
   assert.ok(Math.max(...byes) - Math.min(...byes) <= 1, `byes ${byes}`);
 });
 
+test("a new tournament starts on a $5 cut and a 70/30 split", () => {
+  let t = createTournament({}, rngFrom(2));
+  assert.equal(t.houseFee, 5);
+  assert.equal(t.firstPct, 70);
+  assert.equal(t.entryFee, 30);
+  // Each $30 entry puts $25 in the pool.
+  t = addPlayer(t, { name: "A" }, rngFrom(3));
+  assert.equal(payouts(t).prize, 25);
+  for (let i = 0; i < 15; i++) t = addPlayer(t, { name: `P${i}` }, rngFrom(4 + i));
+  const p = payouts(t);
+  assert.equal(p.house, 80);
+  assert.equal(p.prize, 400);
+  assert.equal(p.first, 280);
+  assert.equal(p.second, 120);
+});
+
 test("payout maths", () => {
   const rng = rngFrom(3);
   let t = createTournament({ entryFee: 30, houseFee: 5, firstPct: 70 }, rng);
