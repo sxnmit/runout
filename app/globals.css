@@ -693,11 +693,17 @@ p {
 
 .toast {
   position: fixed;
-  left: 50%;
+  /* Pinned to both edges and centred by its margins. Centring with left: 50%
+     left the box only half the screen to size itself in, so short messages
+     wrapped early and sat off to one side. */
+  left: 16px;
+  right: 16px;
   bottom: calc(80px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  max-width: calc(100% - 32px);
+  width: fit-content;
+  margin-inline: auto;
   padding: 12px 16px;
+  text-align: center;
+  text-wrap: balance;
   border-radius: 12px;
   background: var(--ink);
   color: var(--ground);

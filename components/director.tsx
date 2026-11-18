@@ -40,7 +40,6 @@ export default function Director() {
     route: "t",
     // The seed stays behind the director key. Everything else is public.
     publish: toPublic,
-    hasPrivateData: true,
     upgrade,
     fromLegacyPublic,
   });

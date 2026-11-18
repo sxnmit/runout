@@ -2,15 +2,23 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 // The suite is built against a database address nothing listens on (see the
 // test:e2e script). Here the database is replaced by an in-memory stand-in that
-// follows the same rules as supabase/migrations: key check, newest state wins,
-// private data only with the key. Each browser context is a separate device.
+// follows the same rules as supabase/migrations (tests/db.test.ts checks the
+// real script): key check, a save based on an old revision is refused, private
+// data only with the key. Each browser context is a separate device.
 
-type Row = { key: string; state: { id: string; updatedAt: number }; priv: unknown };
+type Row = { key: string; state: { id: string; updatedAt: number }; priv: unknown; rev: number };
 type Db = Map<string, Row>;
+type Options = {
+  down?: () => boolean;
+  /** Behave like a database where the script has not been re-run since revisions were added. */
+  beforeRevisions?: boolean;
+};
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
+const NO_SUCH_FUNCTION = { code: "PGRST202", message: "Could not find the function" };
+const NO_SUCH_COLUMN = { code: "42703", message: "column tournaments.rev does not exist" };
 
-async function connect(context: BrowserContext, db: Db, opts: { down?: () => boolean } = {}) {
+async function connect(context: BrowserContext, db: Db, opts: Options = {}) {
   await context.route("**/rest/v1/**", async (route) => {
     const request = route.request();
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
@@ -20,11 +28,23 @@ async function connect(context: BrowserContext, db: Db, opts: { down?: () => boo
       route.fulfill({ status, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify(body) });
 
     if (url.pathname.endsWith("/rpc/save_tournament")) {
-      const { p_id, p_key, p_state, p_private } = request.postDataJSON();
+      const body = request.postDataJSON();
+      const { p_id, p_key, p_state, p_private } = body;
+      const sendsRevision = "p_base_rev" in body;
+      if (sendsRevision && opts.beforeRevisions) return json(404, NO_SUCH_FUNCTION);
       const row = db.get(p_id);
       if (row && row.key !== p_key) return json(400, { message: "wrong key" });
-      if (!row || p_state.updatedAt >= row.state.updatedAt) db.set(p_id, { key: p_key, state: p_state, priv: p_private });
-      return json(200, null);
+      const stale = row && (sendsRevision ? body.p_base_rev !== row.rev : p_state.updatedAt < row.state.updatedAt);
+      if (stale) return json(200, opts.beforeRevisions ? null : { status: "stale", rev: row.rev });
+      const rev = (row?.rev ?? 0) + 1;
+      db.set(p_id, { key: p_key, state: p_state, priv: p_private, rev });
+      return json(200, opts.beforeRevisions ? null : { status: "saved", rev });
+    }
+    if (url.pathname.endsWith("/rpc/load_event")) {
+      if (opts.beforeRevisions) return json(404, NO_SUCH_FUNCTION);
+      const { p_id, p_key } = request.postDataJSON();
+      const row = db.get(p_id);
+      return row && row.key === p_key ? json(200, { private: row.priv, state: row.state, rev: row.rev }) : json(400, { message: "wrong key" });
     }
     if (url.pathname.endsWith("/rpc/load_private")) {
       const { p_id, p_key } = request.postDataJSON();
@@ -33,13 +53,25 @@ async function connect(context: BrowserContext, db: Db, opts: { down?: () => boo
     }
     if (url.pathname.endsWith("/tournaments")) {
       const id = (url.searchParams.get("id") ?? "").replace("eq.", "");
+      const wantsRev = url.searchParams.get("select") === "rev";
+      if (wantsRev && opts.beforeRevisions) return json(400, NO_SUCH_COLUMN);
       const row = db.get(id);
+      const found = row && (wantsRev ? { rev: row.rev } : { state: row.state });
       const wantsObject = (request.headers()["accept"] ?? "").includes("vnd.pgrst.object");
-      if (wantsObject) return row ? json(200, { state: row.state }) : json(406, { message: "no rows" });
-      return json(200, row ? [{ state: row.state }] : []);
+      if (wantsObject) return found ? json(200, found) : json(406, { message: "no rows" });
+      return json(200, found ? [found] : []);
     }
     return json(404, { message: "not mocked" });
   });
+}
+
+const playersInDb = (db: Db, id: string) => (db.get(id)!.state as unknown as { players: { name: string }[] }).players.map((p) => p.name);
+
+async function newLivesEvent(page: Page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create and add players" }).click();
+  await page.waitForURL(/\/t\/[a-z0-9]+$/);
+  return page.url().split("/t/")[1];
 }
 
 const syncStatus = (page: Page) => page.locator("header .live-dot");
@@ -125,8 +157,8 @@ test("the draw seed stays private, and a second director device can still run th
   const onLaptop = await b.locator("section.card[aria-label^='Table'] .name").allInnerTexts();
   await expect(syncStatus(b)).toHaveText("Live");
 
-  await a.getByRole("button", { name: "Start with 4 players" }).click();
-  await a.getByRole("button", { name: "Skip" }).click();
+  // The phone is still open on the sign-up list. It follows the laptop on its own.
+  await expect(a.locator("section.card[aria-label^='Table'] .name").first()).toBeVisible({ timeout: 15_000 });
   expect(await a.locator("section.card[aria-label^='Table'] .name").allInnerTexts()).toEqual(onLaptop);
 
   await phone.close();
@@ -211,4 +243,160 @@ test("a second director device picks up the event, and the first sees its change
   expect(await c.locator("body").innerText()).not.toContain("555-0100");
 
   for (const ctx of [phone, laptop, stranger]) await ctx.close();
+});
+
+test("two director devices open at once both keep their changes", async ({ browser }) => {
+  const db: Db = new Map();
+  const phone = await browser.newContext();
+  const laptop = await browser.newContext();
+  await connect(phone, db);
+  await connect(laptop, db);
+
+  const a = await phone.newPage();
+  const id = await newLivesEvent(a);
+  await addPlayer(a, "Ann");
+  await expect(syncStatus(a)).toHaveText("Live");
+
+  const b = await laptop.newPage();
+  await b.goto(await directorLink(a, "t", id));
+  await expect(b.locator(".person", { hasText: "Ann" })).toBeVisible();
+
+  // Neither device reloads from here on.
+  await addPlayer(a, "Ben");
+  await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible({ timeout: 15_000 });
+  await expect(b.getByText("Updated from another device")).toBeVisible();
+
+  await addPlayer(b, "Cy");
+  await expect(a.locator(".person", { hasText: "Cy" })).toBeVisible({ timeout: 15_000 });
+
+  await addPlayer(a, "Di");
+  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(b.locator(".person", { hasText: "Di" })).toBeVisible({ timeout: 15_000 });
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben", "Cy", "Di"]);
+
+  await phone.close();
+  await laptop.close();
+});
+
+test("a device that fell behind is told its change did not go through, and nothing is overwritten", async ({ browser }) => {
+  const db: Db = new Map();
+  let laptopDown = false;
+  const phone = await browser.newContext();
+  const laptop = await browser.newContext();
+  await connect(phone, db);
+  await connect(laptop, db, { down: () => laptopDown });
+
+  const a = await phone.newPage();
+  const id = await newLivesEvent(a);
+  await addPlayer(a, "Ann");
+  await expect(syncStatus(a)).toHaveText("Live");
+  const b = await laptop.newPage();
+  await b.goto(await directorLink(a, "t", id));
+  await expect(b.locator(".person", { hasText: "Ann" })).toBeVisible();
+  await expect(syncStatus(b)).toHaveText("Live");
+
+  // The laptop loses its connection. Both devices then change the event.
+  laptopDown = true;
+  await addPlayer(a, "Ben");
+  await expect(syncStatus(a)).toHaveText("Live");
+  await addPlayer(b, "Cy");
+  await expect(syncStatus(b)).toHaveText("Saved offline");
+
+  // Back online, the laptop's save is refused. It shows the phone's version and says so.
+  laptopDown = false;
+  await b.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(b.getByText("Another device changed this event first.")).toBeVisible({ timeout: 15_000 });
+  await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible();
+  await expect(b.locator(".person", { hasText: "Cy" })).toHaveCount(0);
+  await expect(syncStatus(b)).toHaveText("Live");
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben"]);
+
+  // Redoing the change now works, and reaches the phone.
+  await addPlayer(b, "Cy");
+  await expect(a.locator(".person", { hasText: "Cy" })).toBeVisible({ timeout: 15_000 });
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben", "Cy"]);
+
+  await phone.close();
+  await laptop.close();
+});
+
+test("an event saved by the app before revisions carries on after the update", async ({ browser }) => {
+  const db: Db = new Map();
+  const device = await browser.newContext();
+  await connect(device, db);
+  const page = await device.newPage();
+  const id = await newLivesEvent(page);
+  await addPlayer(page, "Ann");
+  await expect(syncStatus(page)).toHaveText("Live");
+
+  // Put the saved copy back into the shape the older app left it in.
+  await page.evaluate((k) => {
+    const { t, key, undo } = JSON.parse(localStorage.getItem(k)!);
+    localStorage.setItem(k, JSON.stringify({ t, key, undo }));
+  }, `runout:t:${id}`);
+  await page.reload();
+  await expect(page.locator(".person", { hasText: "Ann" })).toBeVisible();
+  await addPlayer(page, "Ben");
+  await expect(syncStatus(page)).toHaveText("Live");
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben"]);
+
+  await device.close();
+});
+
+test("the app still saves to a database where the script has not been re-run", async ({ browser }) => {
+  const db: Db = new Map();
+  const device = await browser.newContext();
+  await connect(device, db, { beforeRevisions: true });
+  const page = await device.newPage();
+  const id = await newLivesEvent(page);
+  await addPlayer(page, "Ann");
+  await addPlayer(page, "Ben");
+  await expect(syncStatus(page)).toHaveText("Live");
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben"]);
+
+  // A second device can still open it from the director link.
+  const other = await browser.newContext();
+  await connect(other, db, { beforeRevisions: true });
+  const b = await other.newPage();
+  await b.goto(await directorLink(page, "t", id));
+  await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible();
+
+  await device.close();
+  await other.close();
+});
+
+test("undo takes back the last change, whichever device made it", async ({ browser }) => {
+  const db: Db = new Map();
+  const phone = await browser.newContext();
+  const laptop = await browser.newContext();
+  await connect(phone, db);
+  await connect(laptop, db);
+
+  const a = await phone.newPage();
+  const id = await newLivesEvent(a);
+  await addPlayer(a, "Ann");
+  await addPlayer(a, "Ben");
+  await expect(syncStatus(a)).toHaveText("Live");
+  const b = await laptop.newPage();
+  await b.goto(await directorLink(a, "t", id));
+  await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible();
+
+  // The laptop adds Cy. The phone can take that back.
+  await addPlayer(b, "Cy");
+  await expect(a.getByText("Updated from another device. Undo takes it back.")).toBeVisible({ timeout: 15_000 });
+  await a.getByRole("button", { name: "Undo" }).click();
+  await expect(a.locator(".person", { hasText: "Cy" })).toHaveCount(0);
+  await expect(b.locator(".person", { hasText: "Cy" })).toHaveCount(0, { timeout: 15_000 });
+  // The laptop stepped back with it, so its Undo does not bring Cy back. It has nothing older to undo.
+  await expect(b.getByRole("button", { name: "Undo" })).toBeDisabled();
+
+  // The phone still has its own earlier steps.
+  await a.getByRole("button", { name: "Undo" }).click();
+  await expect(a.locator(".person", { hasText: "Ben" })).toHaveCount(0);
+  await expect(b.locator(".person", { hasText: "Ben" })).toHaveCount(0, { timeout: 15_000 });
+  await expect(syncStatus(a)).toHaveText("Live");
+  expect(playersInDb(db, id)).toEqual(["Ann"]);
+
+  await phone.close();
+  await laptop.close();
 });
