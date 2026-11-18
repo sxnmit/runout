@@ -44,11 +44,13 @@ function read<T>(k: string): T | null {
   }
 }
 
-function write(k: string, v: unknown): void {
+/** Returns false when the browser refused to store the value (storage full or blocked). */
+function write(k: string, v: unknown): boolean {
   try {
     localStorage.setItem(k, JSON.stringify(v));
+    return true;
   } catch {
-    // Storage full or blocked: the in-memory state still works for this session.
+    return false;
   }
 }
 
@@ -66,12 +68,21 @@ export function loadLocal<T extends Stored = Tournament>(id: string): Saved<T> |
   return read<Saved<T>>(slot(id));
 }
 
-export function saveLocal<T extends Stored>(saved: Saved<T>): void {
-  write(slot(saved.t.id), { ...saved, undo: saved.undo.slice(-UNDO_DEPTH) });
+/**
+ * Stores the event on this device. Returns false if it could not be stored, so
+ * the caller can warn the director: until then the change lives only in memory.
+ */
+export function saveLocal<T extends Stored>(saved: Saved<T>): boolean {
+  // The undo history is the bulk of what is stored. If the full save is
+  // refused, the event itself matters more than the ability to undo.
+  const stored =
+    write(slot(saved.t.id), { ...saved, undo: saved.undo.slice(-UNDO_DEPTH) }) ||
+    write(slot(saved.t.id), { ...saved, undo: [] });
   const { id, name, date, updatedAt, kind } = saved.t;
   const index = (read<IndexEntry[]>(INDEX) ?? []).filter((e) => e.id !== id);
   index.push({ id, name, date, updatedAt, kind });
   write(INDEX, index);
+  return stored;
 }
 
 export type PushResult = "ok" | "off" | "error";

@@ -284,16 +284,28 @@ test("a round's draw cannot be re-rolled: undoing and re-entering a result gives
 
 const games = (t: Tournament) => t.matches.filter((m) => m.winner).length + 1;
 
-test("the seed never reaches the public copy", () => {
+test("the public copy holds only what the public may see", () => {
   const rng = rngFrom(51);
-  let t = createTournament({}, rng);
-  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name }, rng);
+  let t = createTournament({ houseFee: 7, firstPct: 65 }, rng);
+  t = addPlayer(t, { name: "A", rating: 512, paid: true }, rng);
+  t = addPlayer(t, { name: "B", rating: 431, paid: false }, rng);
+  t = addPlayer(t, { name: "C", paid: true }, rng);
   t = start(t, rng);
-  assert.ok(t.seed.length >= 16);
   const pub = toPublic(t);
-  assert.ok(!("seed" in pub));
-  assert.ok(!JSON.stringify(pub).includes(t.seed));
+
+  // The exact lists are the point: a field added to a tournament or a player
+  // fails here until someone decides it is public.
+  assert.deepEqual(Object.keys(pub).sort(), ["date", "draws", "entryFee", "id", "matches", "name", "players", "round", "status", "tables", "updatedAt", "v"]);
+  for (const p of pub.players) assert.deepEqual(Object.keys(p).sort(), ["id", "lives", "name", "out"]);
+
+  const text = JSON.stringify(pub);
+  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating", "512"]) {
+    assert.ok(!text.includes(secret), `public copy leaks ${secret}`);
+  }
+  // Everything the live view shows is still there.
   assert.deepEqual(pub.draws, t.draws);
+  assert.deepEqual(pub.matches, t.matches);
+  assert.deepEqual(standings(pub).map((s) => s.player.name), standings(t).map((s) => s.player.name));
 });
 
 test("tournaments saved before seeds get a stable one", () => {

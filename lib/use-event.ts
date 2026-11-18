@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cloudEnabled, fetchCloud, fetchPrivate, loadLocal, pushCloud, saveLocal, type Saved, type Stored } from "./store";
 
-export type Sync = "local" | "saving" | "live" | "offline";
+/** "unsaved" means the change is neither on this device nor in the database yet. */
+export type Sync = "local" | "saving" | "live" | "offline" | "unsaved";
 export type Apply<T> = (fn: (t: T) => T, opts?: { undoable?: boolean }) => boolean;
 
 type Options<T extends Stored> = {
@@ -34,6 +35,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const [saved, setSaved] = useState<Saved<T> | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "wrong-kind">("loading");
   const [sync, setSync] = useState<Sync>(cloudEnabled ? "saving" : "local");
+  // False after this device refused to store a change.
+  const [storedHere, setStoredHere] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Pushes run one at a time and always send the newest state, so a slow
@@ -136,10 +139,14 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const commit = useCallback(
     (next: Saved<T>) => {
       setSaved(next);
-      saveLocal(next);
+      const stored = saveLocal(next);
+      setStoredHere(stored);
+      if (!stored) {
+        say("This phone could not save that change. Keep the app open and free up storage.");
+      }
       queuePush(next);
     },
-    [queuePush],
+    [queuePush, say],
   );
 
   const apply: Apply<T> = useCallback(
@@ -187,5 +194,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     [saved, route, say],
   );
 
-  return { saved, status, sync, toast, say, apply, undo, canUndo: (saved?.undo.length ?? 0) > 0, share };
+  // A change that reached the database is safe even if this device could not store it.
+  const shownSync: Sync = storedHere || sync === "live" ? sync : "unsaved";
+  return { saved, status, sync: shownSync, toast, say, apply, undo, canUndo: (saved?.undo.length ?? 0) > 0, share };
 }

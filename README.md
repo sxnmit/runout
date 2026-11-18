@@ -74,4 +74,4 @@ The browser tests cover a full lives tournament, team registration, an offline r
 - **Two directors at once.** A second device can open the event with the director link, and the newest change wins. Two people changing things in the same few seconds can still lose one of the changes.
 - **No accounts.** Whoever has the director link can edit, so keep it private.
 - **Open sign-up to the database.** Anyone could create junk events in your database by calling it directly. They cannot read or change yours.
-- **Offline.** An installed app reloads and keeps working with no signal, on pages you have opened before. The public live view needs a connection.
+- **Offline.** An installed app reloads and keeps working with no signal, or on a connection that stalls, on pages you have opened before. The public live view needs a connection.

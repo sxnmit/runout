@@ -3,7 +3,7 @@
 //
 // - Hashed build files (/_next/static) never change, so they are cached for good.
 // - Everything else is network first, so a new deploy always wins when online,
-//   with the last good copy as the fallback when offline.
+//   with the last good copy as the fallback when the network fails or stalls.
 // - Other origins (the database) are left alone.
 
 const CACHE = "runout-v1";
@@ -36,21 +36,29 @@ async function cacheFirst(request) {
   return response;
 }
 
-async function networkFirst(request) {
+// Venue wifi more often stalls than fails. Past this, a saved copy is shown
+// and the network reply, if it ever comes, only refreshes the cache.
+const NETWORK_WAIT_MS = 3000;
+
+async function networkFirst(event) {
+  const { request } = event;
   const cache = await caches.open(CACHE);
-  try {
-    const response = await fetch(request);
+  // A page that was never opened online falls back to the start screen, which still lists saved events.
+  const saved = (await cache.match(request)) ?? (request.mode === "navigate" ? await cache.match("/") : undefined);
+
+  const network = fetch(request).then((response) => {
     if (response.ok) cache.put(request, response.clone());
     return response;
-  } catch (error) {
-    const hit = await cache.match(request);
-    if (hit) return hit;
-    // A page that was never opened online: the start screen still lists saved events.
-    if (request.mode === "navigate") {
-      const home = await cache.match("/");
-      if (home) return home;
-    }
-    throw error;
+  });
+  if (!saved) return network;
+
+  // Keep the worker alive until the slow reply has been cached or has failed.
+  event.waitUntil(network.catch(() => {}));
+  const gaveUp = new Promise((resolve) => setTimeout(resolve, NETWORK_WAIT_MS));
+  try {
+    return (await Promise.race([network, gaveUp])) ?? saved;
+  } catch {
+    return saved;
   }
 }
 
@@ -59,5 +67,5 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  event.respondWith(url.pathname.startsWith("/_next/static/") ? cacheFirst(request) : networkFirst(request));
+  event.respondWith(url.pathname.startsWith("/_next/static/") ? cacheFirst(request) : networkFirst(event));
 });
