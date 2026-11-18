@@ -15,6 +15,8 @@ const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+const STORAGE_PROBLEM = "This phone could not save the event. Free up storage or leave private browsing, then try again.";
+
 export default function Home() {
   const router = useRouter();
   const hydrated = useHydrated();
@@ -25,6 +27,7 @@ export default function Home() {
   const [entryFee, setEntryFee] = useState("30");
   const [tables, setTables] = useState("2");
   const [kind, setKind] = useState<"lives" | "team">("lives");
+  const [problem, setProblem] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const name = nameDraft ?? (kind === "team" ? "Team tournament" : "9-Ball Lives");
 
@@ -33,7 +36,7 @@ export default function Home() {
     if (kind === "team") {
       const ev = createTeamEvent({ name, date });
       const key = newKey();
-      saveLocal({ t: ev, key, undo: [] });
+      if (!saveLocal({ t: ev, key, undo: [] })) return setProblem(STORAGE_PROBLEM);
       void pushCloud(toPublic(ev), key, ev);
       router.push(`/team/${ev.id}`);
       return;
@@ -49,7 +52,7 @@ export default function Home() {
       secureRandom,
     );
     const key = newKey();
-    saveLocal({ t, key, undo: [] });
+    if (!saveLocal({ t, key, undo: [] })) return setProblem(STORAGE_PROBLEM);
     void pushCloud(toPublicTournament(t), key, t);
     router.push(`/t/${t.id}`);
   };
@@ -100,6 +103,11 @@ export default function Home() {
               <input className="input" inputMode="numeric" value={tables} onChange={(e) => setTables(e.target.value)} />
             </label>
           </div>
+          {problem && (
+            <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+              {problem}
+            </p>
+          )}
           <button className="btn primary" type="submit">
             {kind === "team" ? "Create and open registration" : "Create and add players"}
           </button>

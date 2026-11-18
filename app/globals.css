@@ -262,6 +262,10 @@ p {
   color: var(--muted);
 }
 
+.live-dot.warn {
+  color: var(--warn);
+}
+
 /* Rail sights */
 .sights {
   display: flex;

@@ -111,7 +111,11 @@ test("the draw seed stays private, and a second director device can still run th
   // The published copy has no seed in it, so nobody can work out future draws.
   const seed = await a.evaluate((k) => JSON.parse(localStorage.getItem(k)!).t.seed as string, `runout:t:${id}`);
   expect(seed.length).toBeGreaterThanOrEqual(16);
-  expect(JSON.stringify(db.get(id)!.state)).not.toContain(seed);
+  const published = JSON.stringify(db.get(id)!.state);
+  expect(published).not.toContain(seed);
+  // Nor who has paid, ratings, or the director's cut.
+  for (const secret of ["paid", "houseFee", "firstPct", "rating"]) expect(published).not.toContain(secret);
+  expect(published).toContain("Ann");
 
   // The director link carries the seed, so the laptop deals the very same round 1.
   const b = await laptop.newPage();

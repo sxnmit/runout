@@ -115,19 +115,45 @@ const touch = (t: Tournament): Tournament => {
   return t;
 };
 
-/** What anyone with the live link may see: everything except the seed. */
-export type PublicTournament = Omit<Tournament, "seed">;
+/** A player as the public sees them. No rating, no paid flag. */
+export type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
+
+/**
+ * What anyone with the live link may see. Like `toPublic` for teams, this is
+ * a list of what is public, not of what to hide: a new field stays private
+ * until it is added here. The cut, the split, who has paid and the seed are
+ * never in it.
+ */
+export type PublicTournament = Pick<Tournament, "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "round" | "matches" | "draws" | "updatedAt"> & {
+  players: PublicPlayer[];
+};
 
 export function toPublic(t: Tournament): PublicTournament {
-  const { seed, ...rest } = t;
-  void seed;
-  return rest;
+  return {
+    v: t.v,
+    id: t.id,
+    name: t.name,
+    date: t.date,
+    entryFee: t.entryFee,
+    tables: t.tables,
+    status: t.status,
+    round: t.round,
+    players: t.players.map((p) => ({ id: p.id, name: p.name, lives: p.lives, out: p.out })),
+    matches: t.matches,
+    draws: t.draws,
+    updatedAt: t.updatedAt,
+  };
 }
 
-export const alive = (t: PublicTournament) => t.players.filter((p) => p.lives > 0);
-export const currentMatches = (t: PublicTournament) => t.matches.filter((m) => m.round === t.round);
-export const currentDraw = (t: PublicTournament): Draw | null => t.draws.find((d) => d.round === t.round) ?? null;
-export const playerById = (t: PublicTournament, id: string) => t.players.find((p) => p.id === id);
+// These read helpers work on the full tournament and on the public copy alike.
+type WithPlayers<P extends PublicPlayer> = { players: P[] };
+
+export const alive = <P extends PublicPlayer>(t: WithPlayers<P>): P[] => t.players.filter((p) => p.lives > 0);
+export const currentMatches = (t: Pick<Tournament, "matches" | "round">) => t.matches.filter((m) => m.round === t.round);
+export const currentDraw = (t: Pick<Tournament, "draws" | "round">): Draw | null =>
+  t.draws.find((d) => d.round === t.round) ?? null;
+export const playerById = <P extends PublicPlayer>(t: WithPlayers<P>, id: string): P | undefined =>
+  t.players.find((p) => p.id === id);
 
 function inOpenMatch(t: Tournament, playerId: string): boolean {
   return currentMatches(t).some((m) => !m.winner && (m.a === playerId || m.b === playerId));
@@ -308,10 +334,10 @@ export function reportWinner(t0: Tournament, matchId: string, winnerId: string, 
   return touch(t);
 }
 
-export type Standing = { player: Player; place: number | null };
+export type Standing<P extends PublicPlayer = Player> = { player: P; place: number | null };
 
 /** Alive players first (most lives on top), then eliminated, latest out first. */
-export function standings(t: PublicTournament): Standing[] {
+export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tournament, "status">): Standing<P>[] {
   const live = alive(t).sort((a, b) => b.lives - a.lives || a.name.localeCompare(b.name));
   const dead = t.players.filter((p) => p.lives === 0).sort((a, b) => (b.out ?? 0) - (a.out ?? 0));
   const done = t.status === "done";
@@ -333,7 +359,7 @@ export type Payouts = {
   unpaid: Player[];
 };
 
-export function payouts(t: PublicTournament): Payouts {
+export function payouts(t: Tournament): Payouts {
   const entrants = t.players.length;
   const paidCount = t.players.filter((p) => p.paid).length;
   const expected = entrants * t.entryFee;

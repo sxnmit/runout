@@ -9,6 +9,7 @@ const SYNC_LABEL: Record<Sync, string> = {
   saving: "Saving",
   live: "Live",
   offline: "Saved offline",
+  unsaved: "Not saved",
 };
 
 /** Header, tab bar and toast shared by every director screen. */
@@ -40,7 +41,7 @@ export function DirectorShell<Tab extends string>({
       <header className="top">
         <Logo />
         <div className="top-actions">
-          <span className={`live-dot${sync === "live" ? "" : " off"}`}>{SYNC_LABEL[sync]}</span>
+          <span className={`live-dot${sync === "live" ? "" : sync === "unsaved" ? " warn" : " off"}`}>{SYNC_LABEL[sync]}</span>
           <button className="icon-btn" onClick={onUndo} disabled={!canUndo}>
             Undo
           </button>
