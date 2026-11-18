@@ -13,6 +13,7 @@ import {
   reportWinner,
   standings,
   start,
+  toPublic,
   upgrade,
   type Tournament,
 } from "../lib/engine.ts";
@@ -222,7 +223,8 @@ test("tournaments saved before draws were recorded get their history rebuilt", (
     updatedAt: 1000,
   };
   const t = upgrade(legacy);
-  assert.equal(t.v, 2);
+  assert.equal(t.v, 3);
+  assert.equal(t.seed, "legacy-legacy01");
   assert.ok(!("byes" in t));
   assert.deepEqual(t.draws.map((d) => d.order), [["a", "b", "c", "d"], ["d", "a", "b", "c"]]);
   assert.deepEqual(t.draws.map((d) => d.bye), [null, "e"]);
@@ -230,4 +232,65 @@ test("tournaments saved before draws were recorded get their history rebuilt", (
   // And it plays on.
   const next = reportWinner(t, "m3", "a", rngFrom(1));
   assert.equal(next.players.find((p) => p.id === "d")?.lives, 1);
+});
+
+test("a round's draw cannot be re-rolled: undoing and re-entering a result gives the same draw", () => {
+  const rng = rngFrom(41);
+  let t = createTournament({ tables: 4 }, rng);
+  for (let i = 0; i < 9; i++) t = addPlayer(t, { name: `P${i}`, lives: 3 }, rng);
+
+  // Starting again from the same sign-up list deals the same round 1, whatever else is random.
+  const first = start(t, rngFrom(1));
+  const again = start(t, rngFrom(999));
+  assert.deepEqual(again.draws[0].order, first.draws[0].order);
+  assert.equal(again.draws[0].bye, first.draws[0].bye);
+
+  // Play round 1 down to its last match, then report that match twice from the same position.
+  t = first;
+  while (currentMatches(t).filter((m) => !m.winner).length > 1) {
+    const m = currentMatches(t).find((x) => !x.winner && x.table != null);
+    assert.ok(m);
+    t = reportWinner(t, m.id, m.a, rngFrom(games(t)));
+  }
+  const last = currentMatches(t).find((m) => !m.winner);
+  assert.ok(last);
+  const once = reportWinner(t, last.id, last.a, rngFrom(5));
+  const twice = reportWinner(t, last.id, last.a, rngFrom(77777));
+  assert.equal(once.round, 2);
+  assert.deepEqual(twice.draws[1].order, once.draws[1].order);
+  assert.equal(twice.draws[1].bye, once.draws[1].bye);
+
+  // A different tournament with the same players gets a different draw.
+  let other = createTournament({ tables: 4 }, rngFrom(4242));
+  for (let i = 0; i < 9; i++) other = addPlayer(other, { name: `P${i}`, lives: 3 }, rngFrom(41 + i));
+  assert.notEqual(other.seed, t.seed);
+});
+
+const games = (t: Tournament) => t.matches.filter((m) => m.winner).length + 1;
+
+test("the seed never reaches the public copy", () => {
+  const rng = rngFrom(51);
+  let t = createTournament({}, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name }, rng);
+  t = start(t, rng);
+  assert.ok(t.seed.length >= 16);
+  const pub = toPublic(t);
+  assert.ok(!("seed" in pub));
+  assert.ok(!JSON.stringify(pub).includes(t.seed));
+  assert.deepEqual(pub.draws, t.draws);
+});
+
+test("tournaments saved before seeds get a stable one", () => {
+  const rng = rngFrom(61);
+  let t = createTournament({}, rng);
+  for (const name of ["A", "B", "C", "D"]) t = addPlayer(t, { name }, rng);
+  t = start(t, rng);
+  const { seed, ...rest } = t;
+  assert.ok(seed);
+  const v2 = { ...rest, v: 2 as const };
+  const a = upgrade(v2);
+  const b = upgrade(v2);
+  assert.equal(a.v, 3);
+  assert.equal(a.seed, b.seed, "every device derives the same seed");
+  assert.deepEqual(a.draws, t.draws);
 });
