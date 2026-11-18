@@ -51,7 +51,8 @@ async function directorLink(page: Page, route: "t" | "team", id: string) {
 
 async function addPlayer(page: Page, name: string) {
   await page.getByLabel("Name").fill(name);
-  await page.getByRole("group", { name: "Lives" }).getByRole("button", { name: "3", exact: true }).click();
+  const noRating = page.getByRole("button", { name: "Don't have a Fargo rating?" });
+  if (await noRating.isVisible()) await noRating.click();
   await page.getByRole("button", { name: "Add player" }).click();
   await expect(page.locator(".person", { hasText: name })).toBeVisible();
 }

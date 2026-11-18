@@ -147,27 +147,42 @@ function PlayersTab({
 }) {
   const [name, setName] = useState("");
   const [rating, setRating] = useState("");
-  // A choice made by hand. Without one, a rated player gets the chart's lives and an unrated player has none yet.
-  const [pickedLives, setPickedLives] = useState<number | null>(null);
-  const [needsLives, setNeedsLives] = useState(false);
+  // Unrated players are assessed by the director, who sets their lives directly.
+  // The choice sticks between players, since a league night is mostly one or the other.
+  const [unrated, setUnrated] = useState(false);
+  const [livesText, setLivesText] = useState("3");
+  const [problem, setProblem] = useState<string | null>(null);
   const [paidNow, setPaidNow] = useState(true);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const ratingNum = rating.trim() === "" ? null : Number(rating);
-  const rated = ratingNum != null && !Number.isNaN(ratingNum);
-  const lives = pickedLives ?? (rated ? livesForRating(ratingNum) : null);
+  const ratingNum = rating === "" ? null : Number(rating);
+  const livesNum = Number(livesText);
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
-    // Unrated players are assessed by the director, so there is no default to fall back on.
-    if (lives == null) return setNeedsLives(true);
-    const ok = apply((x) => addPlayer(x, { name, rating: rated ? ratingNum : null, lives, paid: paidNow }));
+    if (!unrated && ratingNum == null) {
+      return setProblem("Enter a Fargo rating, or tap “Don't have a Fargo rating?”");
+    }
+    if (unrated && !(livesNum >= 1)) return setProblem("Lives must be at least 1");
+    const ok = apply((x) =>
+      addPlayer(x, {
+        name,
+        rating: unrated ? null : ratingNum,
+        lives: unrated ? livesNum : livesForRating(ratingNum),
+        paid: paidNow,
+      }),
+    );
     if (!ok) return;
     setName("");
     setRating("");
-    setPickedLives(null);
-    setNeedsLives(false);
+    setLivesText("3");
+    setProblem(null);
     nameRef.current?.focus();
+  };
+
+  const switchMode = (toUnrated: boolean) => {
+    setUnrated(toUnrated);
+    setProblem(null);
   };
 
   return (
@@ -199,39 +214,52 @@ function PlayersTab({
               required
             />
           </label>
-          <label className="field">
-            <span>Fargo rating (optional)</span>
-            <input
-              className="input"
-              inputMode="numeric"
-              value={rating}
-              onChange={(e) => {
-                setRating(e.target.value.replace(/[^0-9]/g, ""));
-                setPickedLives(null);
-              }}
-            />
-          </label>
-          <div className="field">
-            <span>{rated ? "Lives, from the rating chart" : "Lives: choose for an unrated player"}</span>
-            <div className="seg" role="group" aria-label="Lives">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  aria-pressed={lives === n}
-                  onClick={() => {
-                    setPickedLives(n);
-                    setNeedsLives(false);
-                  }}
-                >
-                  {n}
+          {unrated ? (
+            <div className="field">
+              <label htmlFor="lives">Lives</label>
+              <div className="stepper">
+                <button type="button" onClick={() => setLivesText(String(Math.max(1, (livesNum || 1) - 1)))} aria-label="One less life">
+                  −
                 </button>
-              ))}
+                <input
+                  id="lives"
+                  inputMode="numeric"
+                  value={livesText}
+                  onChange={(e) => setLivesText(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
+                  onFocus={(e) => e.target.select()}
+                />
+                <button type="button" onClick={() => setLivesText(String((livesNum || 0) + 1))} aria-label="One more life">
+                  +
+                </button>
+              </div>
+              <button type="button" className="link-btn" onClick={() => switchMode(false)}>
+                Have a Fargo rating?
+              </button>
             </div>
-          </div>
-          {needsLives && lives == null && (
+          ) : (
+            <div className="field">
+              <label htmlFor="rating">Fargo rating</label>
+              <input
+                id="rating"
+                className="input"
+                inputMode="numeric"
+                value={rating}
+                onChange={(e) => setRating(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
+                aria-describedby="rating-lives"
+              />
+              <span id="rating-lives" className="small muted">
+                {ratingNum == null
+                  ? "Lives are set from the rating chart."
+                  : `${livesForRating(ratingNum)} ${livesForRating(ratingNum) === 1 ? "life" : "lives"} from the rating chart.`}
+              </span>
+              <button type="button" className="link-btn" onClick={() => switchMode(true)}>
+                Don&apos;t have a Fargo rating?
+              </button>
+            </div>
+          )}
+          {problem && (
             <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
-              Choose how many lives this unrated player gets
+              {problem}
             </p>
           )}
           <label className="check">

@@ -40,19 +40,23 @@ async function createLivesTournament(page: Page): Promise<string> {
 
 async function addPlayer(page: Page, p: (typeof PLAYERS)[number]) {
   await page.getByLabel("Name").fill(p.name);
-  await page.getByLabel("Fargo rating (optional)").fill(p.rating);
-  const lives = page.getByRole("group", { name: "Lives" });
+  const noRating = page.getByRole("button", { name: "Don't have a Fargo rating?" });
+  const hasRating = page.getByRole("button", { name: "Have a Fargo rating?", exact: true });
   if (p.rating === "") {
-    // An unrated player has no default: the director has to choose.
-    await expect(lives.getByRole("button", { pressed: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Add player" }).click();
-    await expect(page.locator("form [role=alert]")).toHaveText("Choose how many lives this unrated player gets");
-    await lives.getByRole("button", { name: String(p.lives), exact: true }).click();
+    // The counter replaces the rating field and starts at 3.
+    if (await noRating.isVisible()) await noRating.click();
+    await expect(page.getByLabel("Lives", { exact: true })).toHaveValue("3");
+    await page.getByLabel("Lives", { exact: true }).fill(String(p.lives));
+  } else {
+    if (await hasRating.isVisible()) await hasRating.click();
+    await page.getByLabel("Fargo rating").fill(p.rating);
+    await expect(page.locator("#rating-lives")).toHaveText(`${p.lives} ${p.lives === 1 ? "life" : "lives"} from the rating chart.`);
   }
-  await expect(lives.getByRole("button", { pressed: true })).toHaveText(String(p.lives));
   await page.getByRole("checkbox").setChecked(p.paid);
   await page.getByRole("button", { name: "Add player" }).click();
-  await expect(page.locator(".person", { hasText: p.name })).toBeVisible();
+  const row = page.locator(".person", { hasText: p.name });
+  await expect(row).toBeVisible();
+  await expect(row.locator(".ball")).toHaveCount(p.lives);
 }
 
 test("a lives tournament runs from sign-up to payouts", async ({ page, context }) => {
@@ -60,6 +64,30 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
   page.on("pageerror", (e) => errors.push(e.message));
 
   const id = await createLivesTournament(page);
+
+  // A rating is expected unless the director says the player has none.
+  await page.getByLabel("Name").fill("No Rating Yet");
+  await page.getByRole("button", { name: "Add player" }).click();
+  await expect(page.locator("form [role=alert]")).toContainText("Enter a Fargo rating");
+  // The counter works by tapping or by typing, and never goes below 1.
+  await page.getByRole("button", { name: "Don't have a Fargo rating?" }).click();
+  const lives = page.getByLabel("Lives", { exact: true });
+  await expect(lives).toHaveValue("3");
+  await page.getByRole("button", { name: "One more life" }).click();
+  await page.getByRole("button", { name: "One more life" }).click();
+  await expect(lives).toHaveValue("5");
+  for (let i = 0; i < 6; i++) await page.getByRole("button", { name: "One less life" }).click();
+  await expect(lives).toHaveValue("1");
+  await lives.fill("");
+  await page.getByRole("button", { name: "Add player" }).click();
+  await expect(page.locator("form [role=alert]")).toHaveText("Lives must be at least 1");
+  await lives.fill("7");
+  await page.getByRole("button", { name: "Add player" }).click();
+  const typed = page.locator(".person", { hasText: "No Rating Yet" });
+  await expect(typed.locator(".balls")).toHaveAttribute("aria-label", "7 lives");
+  await typed.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(typed).toHaveCount(0);
+
   for (const p of PLAYERS) await addPlayer(page, p);
   const totalLives = PLAYERS.reduce((s, p) => s + p.lives, 0);
 
