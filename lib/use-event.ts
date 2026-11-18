@@ -38,7 +38,7 @@ const FOLLOW_MS = 5000;
 const kindOf = (t: Stored) => (t.kind === "team" ? "team" : "lives");
 
 const CONFLICT = "Another device changed this event first. Your last change was not applied. Check and redo it.";
-const FOLLOWED = "Updated from your other device";
+const FOLLOWED = "Updated from another device";
 
 export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, upgrade, fromLegacyPublic }: Options<T>) {
   const [saved, setSaved] = useState<Saved<T> | null>(null);

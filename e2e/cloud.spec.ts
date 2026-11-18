@@ -264,7 +264,7 @@ test("two director devices open at once both keep their changes", async ({ brows
   // Neither device reloads from here on.
   await addPlayer(a, "Ben");
   await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible({ timeout: 15_000 });
-  await expect(b.getByText("Updated from your other device")).toBeVisible();
+  await expect(b.getByText("Updated from another device")).toBeVisible();
 
   await addPlayer(b, "Cy");
   await expect(a.locator(".person", { hasText: "Cy" })).toBeVisible({ timeout: 15_000 });
@@ -383,7 +383,7 @@ test("undo takes back the last change, whichever device made it", async ({ brows
 
   // The laptop adds Cy. The phone can take that back.
   await addPlayer(b, "Cy");
-  await expect(a.getByText("Updated from your other device. Undo takes it back.")).toBeVisible({ timeout: 15_000 });
+  await expect(a.getByText("Updated from another device. Undo takes it back.")).toBeVisible({ timeout: 15_000 });
   await a.getByRole("button", { name: "Undo" }).click();
   await expect(a.locator(".person", { hasText: "Cy" })).toHaveCount(0);
   await expect(b.locator(".person", { hasText: "Cy" })).toHaveCount(0, { timeout: 15_000 });
