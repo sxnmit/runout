@@ -42,7 +42,6 @@ export default function TeamDirector() {
     route: "team",
     // The public gets the stripped copy. The full copy is stored behind the director key.
     publish: toPublic,
-    hasPrivateData: true,
   });
   const [tab, setTab] = useState<Tab>("teams");
 

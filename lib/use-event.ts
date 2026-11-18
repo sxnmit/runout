@@ -2,9 +2,16 @@
 
 // Everything a director screen needs to load, change, undo and publish one
 // stored event. Shared by lives tournaments and team events.
+//
+// How devices stay in step: the database keeps a revision number per event.
+// Each device remembers the revision its copy is based on and sends it with
+// every save. A save based on an older revision is refused, so one device
+// can never silently overwrite another's work. While a director screen is
+// open it also checks the revision every few seconds and pulls in changes
+// made elsewhere.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cloudEnabled, fetchCloud, fetchPrivate, loadLocal, pushCloud, saveLocal, type Saved, type Stored } from "./store";
+import { cloudEnabled, fetchEvent, fetchRev, loadLocal, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
 
 /** "unsaved" means the change is neither on this device nor in the database yet. */
 export type Sync = "local" | "saving" | "live" | "offline" | "unsaved";
@@ -15,10 +22,8 @@ type Options<T extends Stored> = {
   kind: "lives" | "team";
   /** Route segment for the director link, e.g. "t" or "team". */
   route: string;
-  /** What anyone with the public link may see. */
+  /** What anyone with the public link may see. The full copy is stored privately beside it. */
   publish: (t: T) => Stored;
-  /** Whether the full copy must be stored privately, separate from the public one. */
-  hasPrivateData: boolean;
   /** Brings a copy saved by an older version up to date. Returns the same object if nothing changed. */
   upgrade?: (t: T) => T;
   /**
@@ -28,10 +33,13 @@ type Options<T extends Stored> = {
   fromLegacyPublic?: (publicCopy: Stored) => T | null;
 };
 
-const RETRY_MS = 15_000;
+const FOLLOW_MS = 5000;
 const kindOf = (t: Stored) => (t.kind === "team" ? "team" : "lives");
 
-export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, hasPrivateData, upgrade, fromLegacyPublic }: Options<T>) {
+const CONFLICT = "Another device changed this event first. Your last change was not applied. Check and redo it.";
+const FOLLOWED = "Updated from your other device";
+
+export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, upgrade, fromLegacyPublic }: Options<T>) {
   const [saved, setSaved] = useState<Saved<T> | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "wrong-kind">("loading");
   const [sync, setSync] = useState<Sync>(cloudEnabled ? "saving" : "local");
@@ -39,41 +47,115 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const [storedHere, setStoredHere] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Pushes run one at a time and always send the newest state, so a slow
-  // request can never overwrite a newer one.
+  // The newest copy, ahead of React's state by up to one render. Every change
+  // starts from this, so a revision learned mid-tap is never lost.
   const latest = useRef<Saved<T> | null>(null);
-  const pushing = useRef(false);
-  const dirty = useRef(false);
+  // Only one conversation with the database at a time.
+  const busy = useRef(false);
 
   const say = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3200);
+    toastTimer.current = setTimeout(() => setToast(null), 4500);
   }, []);
 
-  const flush = useCallback(async () => {
-    if (!cloudEnabled || pushing.current || !latest.current) return;
-    pushing.current = true;
-    setSync("saving");
-    let ok = true;
-    while (dirty.current && ok) {
-      dirty.current = false;
-      const { t, key } = latest.current;
-      ok = (await pushCloud(publish(t), key, hasPrivateData ? t : undefined)) === "ok";
-      if (!ok) dirty.current = true;
-    }
-    pushing.current = false;
-    setSync(ok ? "live" : "offline");
-  }, [publish, hasPrivateData]);
+  /** Makes `next` the current copy, on screen and on this device. */
+  const keep = useCallback((next: Saved<T>) => {
+    latest.current = next;
+    setSaved(next);
+    const stored = saveLocal(next);
+    setStoredHere(stored);
+    return stored;
+  }, []);
 
-  const queuePush = useCallback(
-    (next: Saved<T>) => {
-      latest.current = next;
-      dirty.current = true;
-      void flush();
+  /** The director's copy held by the database, brought up to date, or null if it cannot be used. */
+  const fromCloud = useCallback(
+    (event: CloudEvent): T | null => {
+      const raw = (event.priv as T | null) ?? (event.pub && fromLegacyPublic ? fromLegacyPublic(event.pub) : null);
+      if (!raw || kindOf(raw) !== kind) return null;
+      return upgrade ? upgrade(raw) : raw;
     },
-    [flush],
+    [kind, upgrade, fromLegacyPublic],
   );
+
+  /** Replaces this device's copy with the database's. Returns false if it could not be fetched. */
+  const takeCloudCopy = useCallback(
+    async (key: string, message: string | null, onlyIfStill?: Saved<T>) => {
+      const event = await fetchEvent(id, key);
+      const t = event && fromCloud(event);
+      if (!event || !t) return false;
+      // The director tapped while this was loading. Their change goes first; the save will sort it out.
+      if (onlyIfStill && latest.current !== onlyIfStill) return true;
+      // Undo steps belong to the copy that was just replaced, so they go with it.
+      keep({ t, key, undo: [], rev: event.rev, unsent: false });
+      if (message) say(message);
+      return true;
+    },
+    [id, fromCloud, keep, say],
+  );
+
+  /**
+   * A copy stored before revisions existed has no revision to send. Settle it
+   * once the old way, by which copy is newer, and from then on by revision.
+   * Returns false if the database could not be reached, to try again later.
+   */
+  const settleLegacyCopy = useCallback(
+    async (copy: Saved<T>) => {
+      const rev = await fetchRev(id);
+      if (rev === "error") return false;
+      if (rev === "none" || rev === "unsupported") {
+        keep({ ...copy, rev: 0, unsent: true });
+        return true;
+      }
+      const event = await fetchEvent(id, copy.key);
+      if (!event) return false;
+      const theirs = fromCloud(event);
+      if (theirs && theirs.updatedAt > copy.t.updatedAt) keep({ t: theirs, key: copy.key, undo: [], rev: event.rev, unsent: false });
+      else keep({ ...copy, rev: event.rev, unsent: true });
+      return true;
+    },
+    [id, fromCloud, keep],
+  );
+
+  /** Sends this device's unsent changes, and follows the database when there are none. */
+  const reconcile = useCallback(async (): Promise<void> => {
+    if (!cloudEnabled || busy.current || !latest.current) return;
+    busy.current = true;
+    let reached = true;
+    try {
+      if (latest.current.rev === undefined) reached = await settleLegacyCopy(latest.current);
+
+      // Round again if a tap landed while the database was being checked.
+      do {
+        while (reached && latest.current.unsent) {
+          setSync("saving");
+          const sending = latest.current;
+          const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0);
+          if (result.status === "saved") {
+            // A change made while that save was in flight is still unsent.
+            const now = latest.current;
+            keep({ ...now, rev: result.rev, unsent: now.t !== sending.t });
+          } else if (result.status === "stale") {
+            reached = await takeCloudCopy(sending.key, CONFLICT);
+          } else {
+            reached = false;
+          }
+        }
+
+        if (reached) {
+          const before = latest.current;
+          const rev = await fetchRev(id);
+          if (rev === "error") reached = false;
+          else if (typeof rev === "number" && rev > (before.rev ?? 0)) {
+            reached = await takeCloudCopy(before.key, FOLLOWED, before);
+          }
+        }
+      } while (reached && latest.current.unsent);
+    } finally {
+      busy.current = false;
+    }
+    setSync(reached ? "live" : "offline");
+  }, [id, publish, keep, settleLegacyCopy, takeCloudCopy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -83,93 +165,73 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       if (local) {
         if (kindOf(local.t) !== kind) return setStatus("wrong-kind");
         const current = upgrade ? upgrade(local.t) : local.t;
-        if (current !== local.t) {
-          // Undo steps saved in the old shape cannot be replayed.
-          local = { ...local, t: current, undo: [] };
-          saveLocal(local);
-        }
-        setSaved(local);
+        // Undo steps saved in the old shape cannot be replayed.
+        if (current !== local.t) local = { ...local, t: current, undo: [] };
+        keep(local);
         setStatus("ready");
-        queuePush(local);
+        return void reconcile();
       }
-      const key = local?.key ?? new URLSearchParams(window.location.hash.slice(1)).get("k");
-      if (!cloudEnabled || !key) {
-        if (!local) setStatus("missing");
-        return;
-      }
-      // Then check whether another director device has moved things on. Newest copy wins.
-      let fetched = hasPrivateData ? await fetchPrivate<T>(id, key) : await fetchCloud<T>(id);
-      if (!fetched && fromLegacyPublic) {
-        const legacy = await fetchCloud<Stored>(id);
-        fetched = legacy ? fromLegacyPublic(legacy) : null;
-      }
+      // Nothing here yet: this is a second device opening the director link.
+      const key = new URLSearchParams(window.location.hash.slice(1)).get("k");
+      const found = cloudEnabled && key ? await takeCloudCopy(key, null) : false;
       if (cancelled) return;
-      const remote = fetched && upgrade && kindOf(fetched) === kind ? upgrade(fetched) : fetched;
-      const current = latest.current;
-      if (remote && kindOf(remote) === kind && (!current || remote.updatedAt > current.t.updatedAt)) {
-        const next: Saved<T> = { t: remote, key, undo: current ? [...current.undo, current.t] : [] };
-        saveLocal(next);
-        latest.current = next;
-        setSaved(next);
-        setStatus("ready");
-        if (current) say("Updated from your other device");
-      } else if (!current) {
-        setStatus(remote ? "wrong-kind" : "missing");
-      }
+      setStatus(found ? "ready" : "missing");
+      if (found) setSync("live");
     })();
     return () => {
       cancelled = true;
     };
-  }, [id, kind, hasPrivateData, upgrade, fromLegacyPublic, queuePush, say]);
+  }, [id, kind, upgrade, keep, reconcile, takeCloudCopy]);
 
-  // Keep trying while offline, and as soon as the connection returns.
+  // Keep in step while the screen is open, and as soon as the connection or the screen comes back.
   useEffect(() => {
     if (!cloudEnabled) return;
-    const retry = () => {
-      if (dirty.current) void flush();
+    const tick = () => {
+      if (!document.hidden) void reconcile();
     };
-    const timer = setInterval(retry, RETRY_MS);
-    window.addEventListener("online", retry);
+    const timer = setInterval(tick, FOLLOW_MS);
+    window.addEventListener("online", tick);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("online", retry);
+      window.removeEventListener("online", tick);
+      document.removeEventListener("visibilitychange", tick);
     };
-  }, [flush]);
+  }, [reconcile]);
 
   const commit = useCallback(
     (next: Saved<T>) => {
-      setSaved(next);
-      const stored = saveLocal(next);
-      setStoredHere(stored);
-      if (!stored) {
+      if (!keep({ ...next, unsent: true })) {
         say("This phone could not save that change. Keep the app open and free up storage.");
       }
-      queuePush(next);
+      void reconcile();
     },
-    [queuePush, say],
+    [keep, say, reconcile],
   );
 
   const apply: Apply<T> = useCallback(
     (fn, opts = {}) => {
-      if (!saved) return false;
+      const base = latest.current;
+      if (!base) return false;
       try {
-        const t = fn(saved.t);
-        commit({ ...saved, t, undo: opts.undoable === false ? saved.undo : [...saved.undo, saved.t] });
+        const t = fn(base.t);
+        commit({ ...base, t, undo: opts.undoable === false ? base.undo : [...base.undo, base.t] });
         return true;
       } catch (e) {
         say(e instanceof Error ? e.message : "Something went wrong");
         return false;
       }
     },
-    [saved, commit, say],
+    [commit, say],
   );
 
   const undo = useCallback(() => {
-    if (!saved || saved.undo.length === 0) return;
-    const prev = saved.undo[saved.undo.length - 1];
-    commit({ ...saved, t: { ...prev, updatedAt: Date.now() }, undo: saved.undo.slice(0, -1) });
+    const base = latest.current;
+    if (!base || base.undo.length === 0) return;
+    const prev = base.undo[base.undo.length - 1];
+    commit({ ...base, t: { ...prev, updatedAt: Date.now() }, undo: base.undo.slice(0, -1) });
     say("Undone");
-  }, [saved, commit, say]);
+  }, [commit, say]);
 
   const share = useCallback(
     async (which: "public" | "director") => {

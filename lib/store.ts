@@ -9,7 +9,18 @@ import type { Tournament } from "./engine";
 
 /** Anything Runout stores: a lives tournament or a team event. */
 export type Stored = { id: string; name: string; date: string; updatedAt: number; kind?: string };
-export type Saved<T extends Stored = Tournament> = { t: T; key: string; undo: T[] };
+export type Saved<T extends Stored = Tournament> = {
+  t: T;
+  key: string;
+  undo: T[];
+  /**
+   * The database revision this copy is based on. 0 means the event has never
+   * been saved there. Missing on copies stored before revisions existed.
+   */
+  rev?: number;
+  /** True while this device holds changes the database has not accepted. */
+  unsent?: boolean;
+};
 export type IndexEntry = { id: string; name: string; date: string; updatedAt: number; kind?: string };
 
 const INDEX = "runout:index";
@@ -85,25 +96,34 @@ export function saveLocal<T extends Stored>(saved: Saved<T>): boolean {
   return stored;
 }
 
-export type PushResult = "ok" | "off" | "error";
+export type PushOutcome = { status: "saved"; rev: number } | { status: "stale" } | { status: "error" } | { status: "off" };
+
+// PostgREST's code for "no function with these arguments": the database
+// script has not been re-run since revisions were added.
+const NO_SUCH_FUNCTION = "PGRST202";
+// Postgres's code for "no such column".
+const NO_SUCH_COLUMN = "42703";
 
 /**
- * Publishes `state` for anyone with the link. `priv`, when given, is stored
- * beside it and can only be read back with the director key.
+ * Publishes `state` for anyone with the link, and stores `priv` beside it,
+ * readable only with the director key. `baseRev` is the revision this copy
+ * was based on: if the database has moved past it, the save is refused as
+ * "stale" and nothing is overwritten.
  */
-export async function pushCloud(state: Stored, key: string, priv?: Stored): Promise<PushResult> {
+export async function pushCloud(state: Stored, key: string, priv: Stored | undefined, baseRev: number): Promise<PushOutcome> {
   const c = cloud();
-  if (!c) return "off";
+  if (!c) return { status: "off" };
+  const args = { p_id: state.id, p_key: key, p_state: state, p_private: priv ?? null };
   try {
-    const { error } = await c.rpc("save_tournament", {
-      p_id: state.id,
-      p_key: key,
-      p_state: state,
-      p_private: priv ?? null,
-    });
-    return error ? "error" : "ok";
+    let { data, error } = await c.rpc("save_tournament", { ...args, p_base_rev: baseRev });
+    if (error?.code === NO_SUCH_FUNCTION) ({ data, error } = await c.rpc("save_tournament", args));
+    if (error) return { status: "error" };
+    const result = data as { status?: string; rev?: number } | null;
+    if (result?.status === "stale") return { status: "stale" };
+    // A database from before revisions answers with nothing. Treat that as saved at revision 0.
+    return { status: "saved", rev: result?.rev ?? 0 };
   } catch {
-    return "error";
+    return { status: "error" };
   }
 }
 
@@ -119,14 +139,40 @@ export async function fetchCloud<T extends Stored = Tournament>(id: string): Pro
   }
 }
 
-/** The director's full copy, including private fields. Needs the director key. */
-export async function fetchPrivate<T extends Stored>(id: string, key: string): Promise<T | null> {
+/**
+ * The revision the database holds for an event. "none" if it has never been
+ * saved there, "unsupported" if the database predates revisions, "error" if
+ * it could not be reached.
+ */
+export async function fetchRev(id: string): Promise<number | "none" | "unsupported" | "error"> {
+  const c = cloud();
+  if (!c) return "error";
+  try {
+    const { data, error } = await c.from("tournaments").select("rev").eq("id", id).maybeSingle();
+    if (error) return error.code === NO_SUCH_COLUMN ? "unsupported" : "error";
+    return data ? (data.rev as number) : "none";
+  } catch {
+    return "error";
+  }
+}
+
+/** A director's view of what the database holds: the private copy, the public copy, and their revision. */
+export type CloudEvent = { priv: Stored | null; pub: Stored | null; rev: number };
+
+/** Needs the director key. Null if the key is wrong, the event is not there, or the database cannot be reached. */
+export async function fetchEvent(id: string, key: string): Promise<CloudEvent | null> {
   const c = cloud();
   if (!c) return null;
   try {
-    const { data, error } = await c.rpc("load_private", { p_id: id, p_key: key });
+    const { data, error } = await c.rpc("load_event", { p_id: id, p_key: key });
+    if (error?.code === NO_SUCH_FUNCTION) {
+      const legacy = await c.rpc("load_private", { p_id: id, p_key: key });
+      if (legacy.error) return null;
+      return { priv: legacy.data as Stored | null, pub: await fetchCloud<Stored>(id), rev: 0 };
+    }
     if (error || !data) return null;
-    return data as T;
+    const { private: priv, state, rev } = data as { private: Stored | null; state: Stored | null; rev: number };
+    return { priv, pub: state, rev };
   } catch {
     return null;
   }

@@ -35,7 +35,7 @@ Open http://localhost:3000. With no database connected it still works. Everythin
 
 ## Put it on your phone (about 15 minutes)
 
-1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `supabase/migrations/0001_tournaments.sql`.
+1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `supabase/migrations/0001_tournaments.sql`. Run it again whenever that file changes: it is safe to re-run, and the app keeps working in the meantime without the newer protections.
 2. **Hosting.** Import this repo at vercel.com. Add two environment variables from Supabase's API settings:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
@@ -67,11 +67,11 @@ npm test           # rules: unit tests, including 300 simulated tournaments
 npm run test:e2e   # builds, then drives the real screens in Chrome
 ```
 
-The browser tests cover a full lives tournament, team registration, an offline reload, and syncing between devices against a stand-in database. The database script is tested separately against Postgres. CI runs all of it on every pull request.
+The browser tests cover a full lives tournament, team registration, an offline reload, and syncing between devices against a stand-in database. `tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request.
 
 ## Known limits
 
-- **Two directors at once.** A second device can open the event with the director link, and the newest change wins. Two people changing things in the same few seconds can still lose one of the changes.
+- **Two directors at once.** A second device can open the event with the director link, and each follows the other within a few seconds. Every save says which version it was based on, and the database refuses one based on an old version, so no device overwrites another. The device that was behind shows the newer version and a message, and its own unsent changes are dropped: redo them. A device that was offline for a while loses everything it changed while offline if another device changed the event in that time.
 - **No accounts.** Whoever has the director link can edit, so keep it private.
 - **Open sign-up to the database.** Anyone could create junk events in your database by calling it directly. They cannot read or change yours.
 - **Offline.** An installed app reloads and keeps working with no signal, or on a connection that stalls, on pages you have opened before. The public live view needs a connection.

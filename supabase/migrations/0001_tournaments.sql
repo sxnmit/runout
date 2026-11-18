@@ -31,10 +31,22 @@ grant usage on schema public to anon, authenticated;
 grant select on public.tournaments to anon, authenticated;
 revoke all on public.tournament_keys from anon, authenticated;
 
-drop function if exists public.save_tournament(text, text, jsonb);
+-- Every stored event has a revision number that goes up by one on each save.
+-- A save says which revision it was based on. If someone else saved in between,
+-- it is refused, so one device can never silently overwrite another's work.
+alter table public.tournaments add column if not exists rev integer not null default 0;
 
-create or replace function public.save_tournament(p_id text, p_key text, p_state jsonb, p_private jsonb default null)
-returns void
+drop function if exists public.save_tournament(text, text, jsonb);
+drop function if exists public.save_tournament(text, text, jsonb, jsonb);
+
+create or replace function public.save_tournament(
+  p_id text,
+  p_key text,
+  p_state jsonb,
+  p_private jsonb default null,
+  p_base_rev integer default null
+)
+returns jsonb
 language plpgsql
 security definer
 set search_path = public
@@ -42,6 +54,7 @@ as $$
 declare
   h text := encode(sha256(convert_to(p_key, 'UTF8')), 'hex');
   existing text;
+  current_rev integer;
 begin
   if p_id !~ '^[a-z0-9]{6,16}$' or length(p_key) < 16 then
     raise exception 'bad id or key';
@@ -55,24 +68,35 @@ begin
   select key_hash into existing from public.tournament_keys where id = p_id;
 
   if existing is null then
-    insert into public.tournaments (id, state) values (p_id, p_state);
+    insert into public.tournaments (id, state, rev) values (p_id, p_state, 1);
     insert into public.tournament_keys (id, key_hash, private) values (p_id, h, p_private);
-  elsif existing = h then
-    -- Newest state wins, so a delayed save from another device cannot roll things back.
-    if coalesce((p_state ->> 'updatedAt')::numeric, 0)
-       < coalesce((select (state ->> 'updatedAt')::numeric from public.tournaments where id = p_id), 0) then
-      return;
-    end if;
-    update public.tournaments set state = p_state, updated_at = now() where id = p_id;
-    update public.tournament_keys set private = p_private where id = p_id;
-  else
+    return jsonb_build_object('status', 'saved', 'rev', 1);
+  end if;
+  if existing <> h then
     raise exception 'wrong key';
   end if;
+
+  -- Lock the row so two saves arriving together are judged one after the other.
+  select rev into current_rev from public.tournaments where id = p_id for update;
+
+  if p_base_rev is null then
+    -- App versions from before revisions: the newer clock wins, as it did then.
+    if coalesce((p_state ->> 'updatedAt')::numeric, 0)
+       < coalesce((select (state ->> 'updatedAt')::numeric from public.tournaments where id = p_id), 0) then
+      return jsonb_build_object('status', 'stale', 'rev', current_rev);
+    end if;
+  elsif p_base_rev <> current_rev then
+    return jsonb_build_object('status', 'stale', 'rev', current_rev);
+  end if;
+
+  update public.tournaments set state = p_state, updated_at = now(), rev = current_rev + 1 where id = p_id;
+  update public.tournament_keys set private = p_private where id = p_id;
+  return jsonb_build_object('status', 'saved', 'rev', current_rev + 1);
 end;
 $$;
 
-revoke all on function public.save_tournament(text, text, jsonb, jsonb) from public;
-grant execute on function public.save_tournament(text, text, jsonb, jsonb) to anon, authenticated;
+revoke all on function public.save_tournament(text, text, jsonb, jsonb, integer) from public;
+grant execute on function public.save_tournament(text, text, jsonb, jsonb, integer) to anon, authenticated;
 
 create or replace function public.load_private(p_id text, p_key text)
 returns jsonb
@@ -94,6 +118,34 @@ $$;
 
 revoke all on function public.load_private(text, text) from public;
 grant execute on function public.load_private(text, text) to anon, authenticated;
+
+-- The director's copy together with the revision it belongs to, read in one
+-- step so the two always match. `state` is the public copy, for events saved
+-- before private copies existed.
+create or replace function public.load_event(p_id text, p_key text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  h text := encode(sha256(convert_to(p_key, 'UTF8')), 'hex');
+  result jsonb;
+begin
+  select jsonb_build_object('private', k.private, 'state', t.state, 'rev', t.rev)
+    into result
+    from public.tournament_keys k
+    join public.tournaments t on t.id = k.id
+   where k.id = p_id and k.key_hash = h;
+  if not found then
+    raise exception 'wrong key';
+  end if;
+  return result;
+end;
+$$;
+
+revoke all on function public.load_event(text, text) from public;
+grant execute on function public.load_event(text, text) to anon, authenticated;
 
 -- Live updates for the public view.
 do $$

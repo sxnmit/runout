@@ -20,7 +20,7 @@ A write to the doc replaces all of it. Read it right before you write, change on
 - **Private data never reaches the public copy.** `toPublic` lists fields one by one on purpose. A new field is private until added there, and the tests check for leaks.
 - **Money is whole dollars in integers.** No floats.
 - **Errors a director can cause are thrown with a plain-language message** and shown as a toast. Never fail silently.
-- **Change `supabase/migrations` only by adding statements that are safe to re-run.** The script is tested against Postgres before it ships.
+- **Change `supabase/migrations` only by adding statements that are safe to re-run.** `tests/db.test.ts` runs the script on a real Postgres engine, so a change to it comes with a test there.
 
 ## What counts as slop here
 

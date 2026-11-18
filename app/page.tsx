@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Logo, ThemeToggle, formatDate } from "@/components/ui";
-import { createTournament, toPublic as toPublicTournament } from "@/lib/engine";
-import { createTeamEvent, toPublic } from "@/lib/teams";
+import { createTournament } from "@/lib/engine";
+import { createTeamEvent } from "@/lib/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@/lib/random";
-import { listLocal, newKey, pushCloud, saveLocal } from "@/lib/store";
+import { listLocal, newKey, saveLocal } from "@/lib/store";
 
 const today = () => {
   const d = new Date();
@@ -36,8 +36,8 @@ export default function Home() {
     if (kind === "team") {
       const ev = createTeamEvent({ name, date });
       const key = newKey();
-      if (!saveLocal({ t: ev, key, undo: [] })) return setProblem(STORAGE_PROBLEM);
-      void pushCloud(toPublic(ev), key, ev);
+      // The director screen publishes it. Sending it from here as well would race that first save.
+      if (!saveLocal({ t: ev, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
       router.push(`/team/${ev.id}`);
       return;
     }
@@ -52,8 +52,7 @@ export default function Home() {
       secureRandom,
     );
     const key = newKey();
-    if (!saveLocal({ t, key, undo: [] })) return setProblem(STORAGE_PROBLEM);
-    void pushCloud(toPublicTournament(t), key, t);
+    if (!saveLocal({ t, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
     router.push(`/t/${t.id}`);
   };
 
