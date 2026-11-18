@@ -400,3 +400,11 @@ test("undo takes back the last change, whichever device made it", async ({ brows
   await phone.close();
   await laptop.close();
 });
+
+test("a build that is not the live site says it is on a test database", async ({ page }) => {
+  const notice = page.getByText("Test database. Nothing here reaches the live site.");
+  await page.goto("/");
+  await expect(notice).toBeVisible();
+  await newLivesEvent(page);
+  await expect(notice).toBeVisible();
+});

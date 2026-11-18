@@ -693,6 +693,21 @@ p {
   border: 2px solid var(--accent);
 }
 
+.env-notice {
+  padding: 6px 16px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent);
+  color: var(--accent-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.env-notice.warn {
+  border-bottom-color: var(--warn);
+  color: var(--warn);
+}
+
 .toast {
   position: fixed;
   /* Pinned to both edges and centred by its margins. Centring with left: 50%

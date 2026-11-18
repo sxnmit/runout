@@ -34,15 +34,48 @@ npm run dev
 
 Open http://localhost:3000. With no database connected it still works. Everything is saved on the device, and the live view only works in the same browser.
 
+To try the live view across devices, connect the test database as described under "Two databases" below. Never put the live database's address or key in `.env.local`.
+
 ## Put it on your phone (about 15 minutes)
 
-1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `supabase/migrations/0001_tournaments.sql`. Run it again whenever that file changes: it is safe to re-run, and the app keeps working in the meantime without the newer protections.
-2. **Hosting.** Import this repo at vercel.com. Add two environment variables from Supabase's API settings:
-   - `NEXT_PUBLIC_SUPABASE_URL`
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `supabase/migrations/0001_tournaments.sql`. Run it again whenever that file changes: it is safe to re-run, and the app keeps working in the meantime without the newer protections. The script also adds the table to the realtime publication, which is the only other setting the app needs.
+2. **Hosting.** Import this repo at vercel.com. Add the environment variables described under "Two databases" below.
 3. **Install.** Open the Vercel URL on your phone and use Add to Home Screen.
 
 The header shows "Live" when changes are reaching the database, and "Saved offline" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament. Changes made offline are published when the connection returns.
+
+## Two databases
+
+Only the production site may write to the live database. Preview deployments and local development use a second, separate Supabase project, so testing can never touch a real tournament.
+
+| Variable | Production on Vercel | Preview and Development on Vercel, and `.env.local` |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | live project URL | test project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | live project anon key | test project anon key |
+| `NEXT_PUBLIC_PRODUCTION_SUPABASE_URL` | live project URL | live project URL |
+
+The last variable is how a build recognises the live database. Set it to the live URL in every environment.
+
+The code backs this up in case the variables are set wrong (`lib/database.ts`, covered by `tests/database.test.ts`). Only a build that Vercel marks as production may use the live database. Any other build, including local development, saves on the device only, and says why in a banner at the top of every page, when:
+
+- its database URL is the live one, or
+- `NEXT_PUBLIC_PRODUCTION_SUPABASE_URL` is empty, so it cannot tell.
+
+A non-production build on a different database shows a "Test database" banner instead, so a preview is never mistaken for the real site.
+
+Limits: the guard compares the address the build was given, so it is only as good as the live URL in `NEXT_PUBLIC_PRODUCTION_SUPABASE_URL`, and it does not stop someone running SQL against the live project by hand. A production build that is pointed at the test database is not caught either; the header shows "Live" there too, so check which URL the production variables hold. Changing a variable in Vercel only takes effect on the next deployment.
+
+### Setting it up (Sunny)
+
+1. In Supabase, create a second project for testing. Name it so it cannot be confused with the live one, for example `runout-test`.
+2. In the test project's SQL editor, paste and run `supabase/migrations/0001_tournaments.sql`. Nothing else needs enabling: the script creates the table and functions and adds the table to the realtime publication.
+3. From the test project's API settings, copy the project URL and the anon key. From the live project, copy its project URL.
+4. In Vercel, open the project's Settings, then Environment Variables. For `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, set the live values for Production only, and add the test values scoped to Preview and Development only. Make sure no variable is ticked for all three environments.
+5. Add `NEXT_PUBLIC_PRODUCTION_SUPABASE_URL` with the live project URL, ticked for Production, Preview and Development.
+6. Locally, copy `.env.example` to `.env.local` and fill it in with the test URL and anon key, and the live URL in `NEXT_PUBLIC_PRODUCTION_SUPABASE_URL`.
+7. Redeploy a preview, for example by pushing to a branch or redeploying an existing preview from the Vercel dashboard. Do not redeploy production until after the event.
+8. Check it. Open the preview and confirm the "Test database" banner is at the top of the page. Create an event, add a player, and open its `/live/<id>` link on another device: the header should say "Live". In the test project's Table Editor the `tournaments` table should hold the event, and the live project's table should not. Open the production site and confirm there is no banner.
+9. To see the guard work, temporarily set the Preview `NEXT_PUBLIC_SUPABASE_URL` to the live URL and redeploy a preview. It should show a red banner saying it is pointed at the live database and save on the device only. Then put the test URL back.
 
 ## How it is put together
 
@@ -52,6 +85,7 @@ The header shows "Live" when changes are reaching the database, and "Saved offli
 | `lib/teams.ts` | Team events: registration, deposits, budget, and the public copy. |
 | `lib/board.ts` | What the big-screen board shows, as a plain shape any format can produce. |
 | `lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
+| `lib/database.ts` | Decides whether this build may use the configured database (see "Two databases"). |
 | `lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
 | `lib/use-public-event.ts` | Follow the public copy of one event. Shared by the live view and the board. |
 | `components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
@@ -70,7 +104,7 @@ npm test           # rules: unit tests, including 300 simulated tournaments
 npm run test:e2e   # builds, then drives the real screens in Chrome
 ```
 
-The browser tests cover a full lives tournament, the big-screen board, team registration, an offline reload, and syncing between devices against a stand-in database. `tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request.
+The browser tests cover a full lives tournament, the big-screen board, team registration, an offline reload, the test-database banner, and syncing between devices against a stand-in database. The unit tests cover which builds may use which database. `tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request.
 
 ## Known limits
 

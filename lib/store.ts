@@ -5,6 +5,7 @@
 // pushed to the cloud so the public live view can follow along.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { decideDatabase } from "./database";
 import type { Tournament } from "./engine";
 
 /** Anything Runout stores: a lives tournament or a team event. */
@@ -37,10 +38,16 @@ const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 let client: SupabaseClient | null = null;
 
-export const cloudEnabled = Boolean(url && anon);
+export const database = decideDatabase({
+  url,
+  anon,
+  deployment: process.env.DEPLOY_ENV,
+  productionUrl: process.env.NEXT_PUBLIC_PRODUCTION_SUPABASE_URL,
+});
+export const cloudEnabled = database.status === "production" || database.status === "test";
 
 function cloud(): SupabaseClient | null {
-  if (!url || !anon) return null;
+  if (!cloudEnabled || !url || !anon) return null;
   if (!client) {
     client = createClient(url, anon, {
       auth: { persistSession: false },
