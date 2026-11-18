@@ -20,6 +20,11 @@ export type Saved<T extends Stored = Tournament> = {
   rev?: number;
   /** True while this device holds changes the database has not accepted. */
   unsent?: boolean;
+  /**
+   * Kept only while there are unsent changes: the last state the database
+   * accepted from or gave to this device, and how many undo steps led to it.
+   */
+  synced?: { t: T; undo: number };
 };
 export type IndexEntry = { id: string; name: string; date: string; updatedAt: number; kind?: string };
 

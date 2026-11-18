@@ -71,7 +71,7 @@ The browser tests cover a full lives tournament, team registration, an offline r
 
 ## Known limits
 
-- **Two directors at once.** A second device can open the event with the director link, and each follows the other within a few seconds. Every save says which version it was based on, and the database refuses one based on an old version, so no device overwrites another. The device that was behind shows the newer version and a message, and its own unsent changes are dropped: redo them. A device that was offline for a while loses everything it changed while offline if another device changed the event in that time.
+- **Two directors at once.** A second device can open the event with the director link, and each follows the other within a few seconds. Every save says which version it was based on, and the database refuses one based on an old version, so no device overwrites another. The device that was behind shows the newer version and a message, and its own unsent changes are dropped: redo them. Undo takes back the last change to the event, whichever device made it, as far back as that device has been open on the event. A device that joined later cannot undo what happened before it joined. A device that was offline for a while loses everything it changed while offline if another device changed the event in that time.
 - **No accounts.** Whoever has the director link can edit, so keep it private.
 - **Open sign-up to the database.** Anyone could create junk events in your database by calling it directly. They cannot read or change yours.
 - **Offline.** An installed app reloads and keeps working with no signal, or on a connection that stalls, on pages you have opened before. The public live view needs a connection.

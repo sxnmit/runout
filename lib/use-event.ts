@@ -11,6 +11,7 @@
 // made elsewhere.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { adopt } from "./adopt";
 import { cloudEnabled, fetchEvent, fetchRev, loadLocal, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
 
 /** "unsaved" means the change is neither on this device nor in the database yet. */
@@ -86,9 +87,11 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       if (!event || !t) return false;
       // The director tapped while this was loading. Their change goes first; the save will sort it out.
       if (onlyIfStill && latest.current !== onlyIfStill) return true;
-      // Undo steps belong to the copy that was just replaced, so they go with it.
-      keep({ t, key, undo: [], rev: event.rev, unsent: false });
-      if (message) say(message);
+      const mine = latest.current;
+      const next = mine ? adopt(mine, t, event.rev) : { t, key, undo: [], rev: event.rev, unsent: false };
+      keep(next);
+      const canTakeBack = message === FOLLOWED && mine && next.undo.length > mine.undo.length;
+      if (message) say(canTakeBack ? `${message}. Undo takes it back.` : message);
       return true;
     },
     [id, fromCloud, keep, say],
@@ -110,7 +113,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       const event = await fetchEvent(id, copy.key);
       if (!event) return false;
       const theirs = fromCloud(event);
-      if (theirs && theirs.updatedAt > copy.t.updatedAt) keep({ t: theirs, key: copy.key, undo: [], rev: event.rev, unsent: false });
+      if (theirs && theirs.updatedAt > copy.t.updatedAt) keep(adopt({ ...copy, unsent: false }, theirs, event.rev));
       else keep({ ...copy, rev: event.rev, unsent: true });
       return true;
     },
@@ -134,7 +137,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
           if (result.status === "saved") {
             // A change made while that save was in flight is still unsent.
             const now = latest.current;
-            keep({ ...now, rev: result.rev, unsent: now.t !== sending.t });
+            const more = now.t !== sending.t;
+            keep({ ...now, rev: result.rev, unsent: more, synced: more ? { t: sending.t, undo: sending.undo.length } : undefined });
           } else if (result.status === "stale") {
             reached = await takeCloudCopy(sending.key, CONFLICT);
           } else {
@@ -201,7 +205,10 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
 
   const commit = useCallback(
     (next: Saved<T>) => {
-      if (!keep({ ...next, unsent: true })) {
+      const base = latest.current;
+      // Remember where this device and the database last agreed, in case this change is refused.
+      const synced = !base || base.unsent ? base?.synced : { t: base.t, undo: base.undo.length };
+      if (!keep({ ...next, unsent: true, synced })) {
         say("This phone could not save that change. Keep the app open and free up storage.");
       }
       void reconcile();

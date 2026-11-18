@@ -364,3 +364,39 @@ test("the app still saves to a database where the script has not been re-run", a
   await device.close();
   await other.close();
 });
+
+test("undo takes back the last change, whichever device made it", async ({ browser }) => {
+  const db: Db = new Map();
+  const phone = await browser.newContext();
+  const laptop = await browser.newContext();
+  await connect(phone, db);
+  await connect(laptop, db);
+
+  const a = await phone.newPage();
+  const id = await newLivesEvent(a);
+  await addPlayer(a, "Ann");
+  await addPlayer(a, "Ben");
+  await expect(syncStatus(a)).toHaveText("Live");
+  const b = await laptop.newPage();
+  await b.goto(await directorLink(a, "t", id));
+  await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible();
+
+  // The laptop adds Cy. The phone can take that back.
+  await addPlayer(b, "Cy");
+  await expect(a.getByText("Updated from your other device. Undo takes it back.")).toBeVisible({ timeout: 15_000 });
+  await a.getByRole("button", { name: "Undo" }).click();
+  await expect(a.locator(".person", { hasText: "Cy" })).toHaveCount(0);
+  await expect(b.locator(".person", { hasText: "Cy" })).toHaveCount(0, { timeout: 15_000 });
+  // The laptop stepped back with it, so its Undo does not bring Cy back. It has nothing older to undo.
+  await expect(b.getByRole("button", { name: "Undo" })).toBeDisabled();
+
+  // The phone still has its own earlier steps.
+  await a.getByRole("button", { name: "Undo" }).click();
+  await expect(a.locator(".person", { hasText: "Ben" })).toHaveCount(0);
+  await expect(b.locator(".person", { hasText: "Ben" })).toHaveCount(0, { timeout: 15_000 });
+  await expect(syncStatus(a)).toHaveText("Live");
+  expect(playersInDb(db, id)).toEqual(["Ann"]);
+
+  await phone.close();
+  await laptop.close();
+});
