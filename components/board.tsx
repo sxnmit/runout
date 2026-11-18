@@ -7,7 +7,7 @@
 
 import { useParams } from "next/navigation";
 import type { CSSProperties } from "react";
-import { Balls, Logo, Pockets, Sights, StatusDot, ThemeToggle } from "@/components/ui";
+import { Balls, Logo, StatusDot, ThemeToggle } from "@/components/ui";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@/lib/board";
 import { isTeam, usePublicEvent } from "@/lib/use-public-event";
 
@@ -26,14 +26,13 @@ export default function BoardScreen() {
           <span className="board-event">{event?.name ?? "Runout"}</span>
           <h1 className="board-title">{board?.title ?? "Board"}</h1>
         </div>
-        <div className="board-status">
-          {board && <span className="board-summary">{board.summary}</span>}
-          {board && <StatusDot status={board.stage} />}
-          <Logo />
-          <ThemeToggle />
-        </div>
+        {board && (
+          <div className="board-status">
+            <StatusDot status={board.stage} />
+            <span className="board-summary">{board.summary}</span>
+          </div>
+        )}
       </header>
-      <Sights />
       {board ? (
         <BoardBody board={board} />
       ) : (
@@ -45,6 +44,10 @@ export default function BoardScreen() {
               : "Loading"}
         </p>
       )}
+      <footer className="board-foot">
+        <Logo />
+        <ThemeToggle />
+      </footer>
     </main>
   );
 }
@@ -79,38 +82,42 @@ function BoardBody({ board }: { board: Board }) {
   const { columns, rows } = boardGrid(board.tables.length);
   const waiting = board.next.slice(0, NEXT_SHOWN);
   const more = board.next.length - waiting.length;
+  // One column of tables is a bar night: the tiles are huge, so the next calls get more room too.
+  const density = columns === 1 ? "roomy" : columns === 2 ? "even" : "dense";
   return (
-    <div className="board-body">
-      <section className="board-column" aria-label="Tables">
-        <span className="label muted">Tables</span>
+    <div className="board-body" data-density={density} style={{ "--next": Math.max(1, waiting.length) } as CSSProperties}>
+      <section className="board-column" aria-label="Playing now">
+        <h2 className="board-zone">Playing now</h2>
         <div className="board-tables" style={{ "--cols": columns, "--rows": rows } as CSSProperties}>
           {board.tables.map(({ number, match }) => (
             <section key={number} className={`card board-table${match ? "" : " idle"}`} aria-label={`Table ${number}`}>
-              <Pockets />
-              <span className="board-number">{number}</span>
+              <span className="board-number">
+                <span className="board-number-word">Table</span>
+                {number}
+              </span>
               {match ? <Sides match={match} /> : <span className="board-open">Open</span>}
             </section>
           ))}
         </div>
       </section>
       <section className="board-column" aria-label="Up next">
-        <span className="label muted">Up next</span>
+        <h2 className="board-zone">Up next</h2>
         {waiting.length > 0 ? (
-          <ol className="list board-next">
+          <ol className="board-next">
             {waiting.map((match, i) => (
-              <li key={match.id}>
-                <span className="board-order">{i + 1}</span>
+              <li key={match.id} className={i === 0 ? "first" : undefined}>
+                {i === 0 && <span className="board-first">First on a free table</span>}
                 <Sides match={match} />
               </li>
             ))}
           </ol>
         ) : (
-          <p className="board-quiet">Every match of this round has been called. The next round is drawn when these finish.</p>
+          <p className="board-quiet">Everyone this round is on a table or done. The next round is drawn when these finish.</p>
         )}
-        {more > 0 && <span className="board-more muted">+{more} more waiting</span>}
+        {more > 0 && <span className="board-more">+{more} more waiting</span>}
         {board.byes.length > 0 && (
           <div className="board-bye">
-            <span className="label muted">Bye this round</span>
+            <span className="board-bye-word">Bye this round</span>
             <span className="name">{board.byes.join(", ")}</span>
           </div>
         )}

@@ -953,13 +953,14 @@ p {
 
 /* Big-screen board: one landscape screen read from across a room. Everything
    is sized from the screen itself, so it fills a TV of any resolution and
-   never scrolls. */
+   never scrolls. The loudest things are the ones a player is looking for:
+   their name, the table beside it, and who is called next. */
 .board {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 1.4vh;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 2.4vh;
   height: 100dvh;
-  padding: 2.4vh 2.2vw 3vh;
+  padding: 2.6vh 2.6vw 1.2vh;
   overflow: hidden;
   font-size: min(1.25vw, 2.2vh);
 }
@@ -969,16 +970,19 @@ p {
   align-items: flex-end;
   justify-content: space-between;
   gap: 2vw;
+  padding-bottom: 1.8vh;
+  border-bottom: 1px solid var(--line);
 }
 
 .board-heading {
   display: flex;
   flex-direction: column;
+  gap: 0.2em;
   min-width: 0;
 }
 
 .board-event {
-  font-size: 1.4em;
+  font-size: 1.25em;
   font-weight: 600;
   color: var(--muted);
   white-space: nowrap;
@@ -989,37 +993,35 @@ p {
 .board-title {
   font-family: var(--display);
   font-weight: 700;
-  font-size: 3.6em;
+  font-size: 3em;
   letter-spacing: -0.03em;
   line-height: 1;
 }
 
 .board-status {
   display: flex;
-  align-items: center;
-  gap: 1.6vw;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3em;
   flex-shrink: 0;
 }
 
-.board-summary,
-.board-status .live-dot {
-  font-size: 1.5em;
-  font-weight: 600;
+.board-summary {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 2em;
+  letter-spacing: -0.02em;
+  line-height: 1;
   white-space: nowrap;
 }
 
+.board-status .live-dot {
+  font-size: 1.15em;
+}
+
 .board-status .live-dot::before {
-  width: 0.5em;
-  height: 0.5em;
-}
-
-.board .sights span {
-  width: 0.3em;
-  height: 0.3em;
-}
-
-.board .label {
-  font-size: 0.75em;
+  width: 0.55em;
+  height: 0.55em;
 }
 
 .board .ball {
@@ -1034,18 +1036,35 @@ p {
 }
 
 .board-body {
+  --rail: 23vw;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24vw;
-  gap: 2vw;
+  grid-template-columns: minmax(0, 1fr) var(--rail);
+  gap: 2.6vw;
   min-height: 0;
+}
+
+.board-body[data-density="roomy"] {
+  --rail: 34vw;
+}
+
+.board-body[data-density="even"] {
+  --rail: 28vw;
 }
 
 .board-column {
   display: flex;
   flex-direction: column;
-  gap: 1vh;
+  gap: 1.6vh;
   min-width: 0;
   min-height: 0;
+}
+
+.board-zone {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.7em;
+  letter-spacing: -0.02em;
+  line-height: 1;
 }
 
 .board-tables {
@@ -1055,41 +1074,46 @@ p {
   gap: 1.2vh 1vw;
   flex: 1;
   min-height: 0;
-  /* A tile is about 13em wide and 3.2em tall. Whichever runs out first sets the type. */
-  font-size: min(calc(5.1vw / var(--cols)), calc(24vh / var(--rows) - 0.4vh));
+  /* A tile is about 11em wide and 2.8em tall. Whichever runs out first sets the type. */
+  font-size: min(calc((92.2vw - var(--rail)) / var(--cols) / 11), calc(24vh / var(--rows) - 0.4vh));
 }
 
 .board-table {
   flex-direction: row;
   align-items: stretch;
-  gap: 0.45em;
+  gap: 0.5em;
   padding: 0;
   border-radius: 0.3em;
-}
-
-.board-table .pocket {
-  width: 0.12em;
-  height: 0.12em;
-}
-
-.board-table .pocket.tm,
-.board-table .pocket.bm {
-  left: calc(50% - 0.06em);
+  overflow: hidden;
 }
 
 .board-number {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 1.5em;
-  border-radius: 0.2em 0 0 0.2em;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  width: 1.6em;
+  background: var(--accent);
+  color: var(--accent-ink);
   font-family: var(--display);
   font-weight: 700;
   font-size: 1.5em;
   letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.board-number-word {
+  font-family: var(--text);
+  font-size: 0.2em;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.6;
+}
+
+/* In a full hall the tiles are too small for the word, and the grid of numbers explains itself. */
+.board-body[data-density="dense"] .board-number-word {
+  display: none;
 }
 
 .board-table.idle {
@@ -1131,7 +1155,7 @@ p {
 }
 
 .board-table .board-sides {
-  padding-right: 0.45em;
+  padding-right: 0.5em;
 }
 
 .board .name {
@@ -1144,46 +1168,68 @@ p {
 }
 
 .board-next {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
   margin: 0;
-  padding: 0 1em;
-  border-radius: 0.8em;
+  padding: 0;
   list-style: none;
-  font-size: 1.5em;
+  /* A call is about 10.5em wide and 2.9em tall. Fewer calls waiting means bigger type. */
+  font-size: min(calc(var(--rail) / 10.5), calc(50vh / var(--next) / 2.9));
 }
 
 .board-next li {
-  display: flex;
-  align-items: center;
-  gap: 0.7em;
-  padding: 0.35em 0;
+  padding: 0.2em 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 0.3em;
 }
 
-.board-order {
-  flex-shrink: 0;
-  width: 1em;
-  font-family: var(--display);
+.board-next li.first {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.board-next li.first .board-side + .board-side {
+  border-top-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.board-first {
+  display: block;
+  padding-top: 0.3em;
+  font-size: 0.36em;
   font-weight: 700;
-  font-size: 1.3em;
-  color: var(--muted);
-  text-align: center;
+  color: var(--accent-strong);
 }
 
 .board-quiet,
 .board-more {
-  font-size: 1.25em;
+  font-size: 1.4em;
   line-height: 1.35;
   color: var(--muted);
 }
 
 .board-bye {
   display: flex;
-  flex-direction: column;
-  gap: 0.3em;
+  align-items: baseline;
+  gap: 0.5em;
   margin-top: auto;
+  font-size: 1.5em;
 }
 
-.board-bye .name {
-  font-size: 1.7em;
+.board-bye-word {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.board-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.board-foot .logo {
+  font-size: 1em;
 }
 
 .board-centre {
@@ -1234,6 +1280,10 @@ p {
   font-size: 1.8em;
 }
 
+.board-winner .label {
+  font-size: 0.75em;
+}
+
 .board-winner-name {
   font-family: var(--display);
   font-weight: 700;
@@ -1253,11 +1303,8 @@ p {
     overflow: visible;
     font-size: 3.2vw;
   }
-  .board-top {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .board-body {
+  .board-body,
+  .board-body[data-density] {
     grid-template-columns: minmax(0, 1fr);
     gap: 3vh;
   }
@@ -1270,5 +1317,8 @@ p {
     grid-auto-rows: 3.4em;
     flex: none;
     font-size: 6.6vw;
+  }
+  .board-next {
+    font-size: 5.6vw;
   }
 }
