@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { boardGrid, livesBoard } from "../lib/board.ts";
+import { boardGrid, deckGrid, livesBoard, slotGrid } from "../lib/board.ts";
 import { addPlayer, createTournament, currentDraw, matchesOnTables, playerById, reportWinner, start, toPublic, type Tournament } from "../lib/engine.ts";
 
 function rngFrom(seed: number) {
@@ -106,5 +106,17 @@ test("the grid of tables tightens as the room gets bigger", () => {
     assert.ok(columns * (rows - 1) < n, `${n} tables leave an empty row`);
     assert.ok(columns >= before.columns, `${n} tables use fewer columns than ${n - 1}`);
     before = { columns, rows };
+  }
+});
+
+test("a draw on the big screen fits every card and every slot on one screen", () => {
+  // A bar night: 9 cards in three rows, then a bye and four matches in two columns.
+  assert.deepEqual(deckGrid(9), { columns: 3, rows: 3 });
+  assert.deepEqual(slotGrid(5), { columns: 2, rows: 3 });
+  // A full hall: 60 cards, then 30 matches.
+  assert.deepEqual(deckGrid(60), { columns: 8, rows: 8 });
+  assert.deepEqual(slotGrid(30), { columns: 4, rows: 8 });
+  for (let n = 1; n <= 128; n++) {
+    for (const grid of [deckGrid(n), slotGrid(n)]) assert.ok(grid.columns * grid.rows >= n, `${n} do not fit`);
   }
 });

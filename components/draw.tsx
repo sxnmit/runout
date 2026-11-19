@@ -8,8 +8,10 @@
 // The animation never decides anything. It plays back a draw the rules engine
 // has already made and recorded.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { deckGrid, slotGrid } from "@/lib/board";
 import { playerById, type Draw, type PublicTournament } from "@/lib/engine";
+import { isTeam, usePublicEvent, type PublicEvent } from "@/lib/use-public-event";
 
 export type DealSlot = { label: string; names: string[] };
 
@@ -50,10 +52,36 @@ export function livesDrawView(t: PublicTournament, draw: Draw): DrawView {
   };
 }
 
+/** A draw this recent is played as it arrives. An older one waits in the history. */
+const FRESH_DRAW_MS = 2 * 60 * 1000;
+
+export const latestDraw = (t: PublicTournament): DrawView | null => {
+  const latest = t.draws.at(-1);
+  return latest ? livesDrawView(t, latest) : null;
+};
+
+/**
+ * The public event, plus the last draw this viewer has watched or skipped.
+ * Every screen that plays draws uses this, so they agree on when one is new:
+ * a screen opened mid-tournament only plays the latest draw if it has just happened.
+ */
+export function useEventWithDraws(id: string) {
+  const [seenDraw, setSeenDraw] = useState("");
+  const skipOldDraw = useCallback((first: PublicEvent) => {
+    if (isTeam(first)) return;
+    const latest = latestDraw(first);
+    const fresh = latest && first.status === "running" && Date.now() - latest.at < FRESH_DRAW_MS;
+    if (latest && !fresh) setSeenDraw(latest.key);
+  }, []);
+  return { ...usePublicEvent(id, skipOldDraw), seenDraw, setSeenDraw };
+}
+
 const SHOW_MS = 2400;
 const FLIP_MS = 1100;
 const SHUFFLE_MS = 2200;
 const DEAL_STEP_MS = 450;
+/** On a big screen the whole deal takes at most this long, so a full hall is not kept waiting. */
+const SCREEN_DEAL_MS = 12_000;
 const HOLD_MS = 3500;
 
 const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -108,9 +136,14 @@ export function DrawResult({ view }: { view: DrawView }) {
 
 type Phase = "show" | "flip" | "shuffle" | "deal" | "done";
 
-/** Plays a draw from the first card to the last, then calls onDone. Anyone can skip it. */
-export function DrawReveal({ view, onDone }: { view: DrawView; onDone: () => void }) {
+/**
+ * Plays a draw from the first card to the last, then calls onDone. Anyone can
+ * skip it, except on a big screen: nobody can reach that one, so it has nothing
+ * to tap, fills the screen, and deals a large field faster.
+ */
+export function DrawReveal({ view, onDone, screen = false }: { view: DrawView; onDone: () => void; screen?: boolean }) {
   const total = view.slots.reduce((n, s) => n + s.names.length, 0);
+  const step = screen ? Math.min(DEAL_STEP_MS, SCREEN_DEAL_MS / total) : DEAL_STEP_MS;
   const [phase, setPhase] = useState<Phase>("show");
   const [dealt, setDealt] = useState(0);
   const box = useRef<HTMLElement>(null);
@@ -130,12 +163,12 @@ export function DrawReveal({ view, onDone }: { view: DrawView; onDone: () => voi
       at(SHOW_MS, () => setPhase("flip"));
       at(SHOW_MS + FLIP_MS, () => setPhase("shuffle"));
       at(dealing, () => setPhase("deal"));
-      for (let i = 1; i <= total; i++) at(dealing + i * DEAL_STEP_MS, () => setDealt(i));
-      at(dealing + total * DEAL_STEP_MS + 400, () => setPhase("done"));
-      at(dealing + total * DEAL_STEP_MS + HOLD_MS, onDone);
+      for (let i = 1; i <= total; i++) at(dealing + i * step, () => setDealt(i));
+      at(dealing + total * step + 400, () => setPhase("done"));
+      at(dealing + total * step + HOLD_MS, onDone);
     }
     return () => timers.forEach(clearTimeout);
-  }, [total, onDone]);
+  }, [total, step, onDone]);
 
   // Keep the card being dealt on screen when the list is longer than the phone.
   useEffect(() => {
@@ -150,14 +183,19 @@ export function DrawReveal({ view, onDone }: { view: DrawView; onDone: () => voi
     done: `${view.entrants.length} players shuffled by the app at ${clock(view.at)}. ${view.rule}`,
   };
   const dealing = phase === "deal" || phase === "done";
+  const deck = deckGrid(view.entrants.length);
+  const slots = slotGrid(view.slots.length);
+  const grids = { "--deck-cols": deck.columns, "--deck-rows": deck.rows, "--slot-cols": slots.columns, "--slot-rows": slots.rows } as CSSProperties;
 
   return (
-    <section ref={box} className="card" aria-label={view.title}>
+    <section ref={box} className={screen ? "board-draw" : "card"} style={screen ? grids : undefined} aria-label={view.title}>
       <div className="card-head">
-        <span className="label">{view.title}</span>
-        <button className="btn small" onClick={onDone}>
-          Skip
-        </button>
+        <span className={screen ? "board-zone" : "label"}>{view.title}</span>
+        {!screen && (
+          <button className="btn small" onClick={onDone}>
+            Skip
+          </button>
+        )}
       </div>
       <p className="small muted draw-caption" aria-live="polite">
         {caption[phase]}

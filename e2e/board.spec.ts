@@ -25,6 +25,9 @@ function lives(names: string[], tables: number): Tournament {
   return t;
 }
 
+/** The same event with its draws made a while ago, so a screen opening now goes straight to the tables. */
+const drawnEarlier = (t: Tournament): Tournament => ({ ...t, draws: t.draws.map((d) => ({ ...d, at: d.at - 5 * 60_000 })) });
+
 /** Puts an event on this device as if it had been created here. */
 async function store(context: BrowserContext, event: { id: string }) {
   const page = await context.newPage();
@@ -51,7 +54,7 @@ const fitsOneScreen = (board: Page) =>
 const nameSize = (board: Page) => board.locator(".board-table .name").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
 
 test("the board shows every table and the next calls, and follows the director", async ({ page, context }) => {
-  const t = start(lives(NAMES, 2), seeded(5));
+  const t = drawnEarlier(start(lives(NAMES, 2), seeded(5)));
   const name = (id: string) => t.players.find((p) => p.id === id)?.name ?? "";
   const [first, second, third, fourth] = t.matches.map((m) => [name(m.a), name(m.b)]);
   const bye = name(t.draws[0].bye ?? "");
@@ -63,10 +66,10 @@ test("the board shows every table and the next calls, and follows the director",
   const requests: string[] = [];
   board.on("request", (r) => requests.push(r.url()));
   await board.goto(`/live/${t.id}`);
-  // The round was drawn a moment ago, so the live view is playing the draw.
-  await board.getByRole("button", { name: "Skip" }).click();
   await board.getByRole("link", { name: "Big-screen board" }).click();
   await board.waitForURL(`**/live/${t.id}/board`);
+  // The round was drawn a while ago, so the board does not play the draw again.
+  await expect(board.getByRole("region", { name: "Round 1 draw" })).toHaveCount(0);
 
   await expect(board.getByRole("heading", { name: "Round 1" })).toBeVisible();
   await expect(board.getByText("Thursday 9-Ball Lives")).toBeVisible();
@@ -112,7 +115,7 @@ test("the board shows every table and the next calls, and follows the director",
 test("a hall of 24 tables fits one screen and long names stay inside their tiles", async ({ context }) => {
   const long = ["Bartholomew Featherstonehaugh-Cholmondeley", "Christopher Montgomery-Smythe the Third"];
   const field = [...long, ...Array.from({ length: 58 }, (_, i) => `${NAMES[i % NAMES.length]} ${i + 1}`)];
-  const t = start(lives(field, 24), seeded(8));
+  const t = drawnEarlier(start(lives(field, 24), seeded(8)));
   await store(context, t);
   const board = await openBoard(context, t.id);
 
@@ -133,6 +136,35 @@ test("a hall of 24 tables fits one screen and long names stay inside their tiles
     }).length,
   );
   expect(stray).toBe(0);
+});
+
+test("a new draw is dealt on the board before the tables appear, with nothing to tap", async ({ context }) => {
+  const t = start(lives(NAMES, 2), seeded(5));
+  await store(context, t);
+  const board = await openBoard(context, t.id);
+
+  // Every name is shown in the deck first, large enough for the room.
+  const draw = board.getByRole("region", { name: "Round 1 draw" });
+  await expect(draw.getByText("9 players in the deck. Check your name is here.")).toBeVisible();
+  for (const who of NAMES) await expect(draw.getByText(who, { exact: true })).toBeVisible();
+  const cardSize = () => draw.locator(".pcard-face").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(await cardSize()).toBeGreaterThanOrEqual(60);
+  expect(await fitsOneScreen(board)).toBe(true);
+  // Nobody can reach a TV, so there is no Skip: the draw plays through on its own.
+  await expect(board.getByRole("button")).toHaveCount(1);
+  await expect(board.getByRole("button", { name: /^Theme/ })).toBeVisible();
+
+  // The cards are dealt into the bye and the matches, still on one screen.
+  await expect(draw.getByText("Match 4", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(draw.getByText("Bye", { exact: true })).toBeVisible();
+  expect(await cardSize()).toBeGreaterThanOrEqual(40);
+  expect(await fitsOneScreen(board)).toBe(true);
+
+  // When the last card is down, the tables take over.
+  await expect(tile(board, 1)).toBeVisible({ timeout: 20_000 });
+  await expect(draw).toHaveCount(0);
+  const name = (id: string) => t.players.find((p) => p.id === id)?.name ?? "";
+  expect(await sides(tile(board, 1))).toEqual([name(t.matches[0].a), name(t.matches[0].b)]);
 });
 
 test("the board is honest before the start, after the finish, and for events with no tables", async ({ context }) => {
