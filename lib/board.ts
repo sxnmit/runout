@@ -60,22 +60,18 @@ export function livesBoard(t: PublicTournament): Board {
   };
 }
 
-// The tables share about this much of a 16:9 screen (width over height), and
-// a tile holding a table number and two names is about this much wider than tall.
-const AREA_SHAPE = 1.6;
-const TILE_SHAPE = 4;
-
 /**
- * The grid of tables for a landscape screen. The type in a tile is sized by
- * whichever of its width or height runs out first, so the best grid is the
- * one that leaves the largest type.
+ * The grid that leaves the largest type for a number of equal tiles on a
+ * landscape screen. The type in a tile is sized by whichever of its width or
+ * height runs out first. Shapes are width over height: of the space the tiles
+ * share, and of one tile.
  */
-export function boardGrid(tables: number): { columns: number; rows: number } {
-  let best = { columns: 1, rows: Math.max(1, tables) };
+function fitGrid(count: number, areaShape: number, tileShape: number): { columns: number; rows: number } {
+  let best = { columns: 1, rows: Math.max(1, count) };
   let bestSize = 0;
-  for (let columns = 1; columns <= tables; columns++) {
-    const rows = Math.ceil(tables / columns);
-    const size = Math.min(AREA_SHAPE / columns / TILE_SHAPE, 1 / rows);
+  for (let columns = 1; columns <= count; columns++) {
+    const rows = Math.ceil(count / columns);
+    const size = Math.min(areaShape / columns / tileShape, 1 / rows);
     if (size > bestSize) {
       best = { columns, rows };
       bestSize = size;
@@ -83,3 +79,15 @@ export function boardGrid(tables: number): { columns: number; rows: number } {
   }
   return best;
 }
+
+/** Tables: a table number and two names, beside the next calls. */
+export const boardGrid = (tables: number) => fitGrid(tables, 1.6, 4);
+
+// A draw has the whole width of the screen to itself.
+const DRAW_AREA_SHAPE = 3.1;
+
+/** The deck laid out face up before a draw: one name per card. */
+export const deckGrid = (cards: number) => fitGrid(cards, DRAW_AREA_SHAPE, 2.85);
+
+/** The slots a draw is dealt into: a label and two cards side by side. */
+export const slotGrid = (slots: number) => fitGrid(slots, DRAW_AREA_SHAPE, 6.5);

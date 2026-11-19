@@ -2,22 +2,28 @@
 
 // The big-screen board for a bar TV or a hall: every table and the next calls,
 // sized to be read from across the room. Nobody touches this screen, so it has
-// nothing to tap and never scrolls. It shows the result of a draw, not the
-// draw being dealt: the live view on players' phones plays that.
+// nothing to tap and never scrolls. A new draw is dealt here first, the same
+// way phones show it, and then the tables appear.
 
 import { useParams } from "next/navigation";
-import type { CSSProperties } from "react";
+import { useCallback, type CSSProperties } from "react";
+import { DrawReveal, latestDraw, useEventWithDraws } from "@/components/draw";
 import { Balls, Logo, StatusDot, ThemeToggle } from "@/components/ui";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@/lib/board";
-import { isTeam, usePublicEvent } from "@/lib/use-public-event";
+import { isTeam } from "@/lib/use-public-event";
 
 /** The next calls that fit beside the tables at a size worth reading. The rest are counted. */
 const NEXT_SHOWN = 5;
 
 export default function BoardScreen() {
   const { id } = useParams<{ id: string }>();
-  const { event, checked } = usePublicEvent(id);
-  const board = event && !isTeam(event) ? livesBoard(event) : null;
+  const { event, checked, seenDraw, setSeenDraw } = useEventWithDraws(id);
+  const t = event && !isTeam(event) ? event : null;
+  const board = t ? livesBoard(t) : null;
+  const latest = t ? latestDraw(t) : null;
+  const latestKey = latest?.key ?? "";
+  const drawing = latest && latestKey !== seenDraw ? latest : null;
+  const drawn = useCallback(() => setSeenDraw(latestKey), [latestKey, setSeenDraw]);
 
   return (
     <main className="board">
@@ -33,7 +39,9 @@ export default function BoardScreen() {
           </div>
         )}
       </header>
-      {board ? (
+      {drawing ? (
+        <DrawReveal key={drawing.key} view={drawing} onDone={drawn} screen />
+      ) : board ? (
         <BoardBody board={board} />
       ) : (
         <p className="board-note">

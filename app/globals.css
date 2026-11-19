@@ -1222,6 +1222,155 @@ p {
   color: var(--muted);
 }
 
+/* A draw on the big screen: the same cards the phones show, at the size of the room. */
+.board-draw {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1.4vh;
+  min-height: 0;
+}
+
+.board-draw .draw-caption {
+  min-height: 2.8em;
+  font-size: 1.3em;
+  line-height: 1.4;
+}
+
+.board-draw .pcard {
+  height: 2.2em;
+  perspective: 60em;
+}
+
+/* A block, so a name too long for its card ends in an ellipsis instead of being cut at both ends. */
+.board-draw .pcard-face {
+  display: block;
+  padding: 0 0.4em;
+  line-height: 2.2em;
+  text-align: center;
+  font-family: var(--display);
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.board-draw .pcard-face,
+.board-draw .pcard-back,
+.board-draw .pcard.empty {
+  border-radius: 0.22em;
+}
+
+/* The deck face up, then face down: every card as large as the count allows. */
+.board-draw .cards-grid {
+  grid-template-columns: repeat(var(--deck-cols), minmax(0, 1fr));
+  gap: 0.3em;
+  align-content: center;
+  flex: 1;
+  min-height: 0;
+  font-size: min(calc(94.8vw / var(--deck-cols) / 7.4), calc(56vh / var(--deck-rows) / 2.6));
+}
+
+.board-draw .deck {
+  font-size: 2.2em;
+}
+
+.board-draw .deck .pcard-back {
+  width: 6em;
+  height: 2.4em;
+  left: calc(50% - 3em);
+}
+
+.board-draw .deck.riffle {
+  flex: 1;
+  height: auto;
+}
+
+.board-draw .deck.riffle .pcard-back {
+  top: calc(50% - 1.2em);
+  animation-name: riffle-wide;
+}
+
+.board-draw .deck.riffle .pcard-back:nth-child(even) {
+  animation-name: riffle-wide-back;
+}
+
+@keyframes riffle-wide {
+  from { transform: translate(-2.6em, 0) rotate(-7deg); }
+  to { transform: translate(0.5em, -0.35em) rotate(2deg); }
+}
+
+@keyframes riffle-wide-back {
+  from { transform: translate(2.6em, 0) rotate(7deg); }
+  to { transform: translate(-0.5em, -0.35em) rotate(-2deg); }
+}
+
+/* While dealing, the deck sits in the corner beside the heading and counts down. */
+.board-draw .deck:not(.riffle) {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6.6em;
+  height: 1.5em;
+  font-size: 1.5em;
+}
+
+.board-draw .deck:not(.riffle) .pcard-back {
+  top: 0;
+  left: auto;
+  right: 0.5em;
+  width: 3em;
+  height: 1.3em;
+}
+
+.board-draw .deck-count {
+  left: 0;
+  font-size: 0.7em;
+  font-weight: 600;
+}
+
+.board-draw .list {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(var(--slot-cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--slot-rows), minmax(0, 1fr));
+  gap: 0 1.2em;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: min(calc(94.8vw / var(--slot-cols) / 17.5), calc(54vh / var(--slot-rows) / 2.7));
+}
+
+.board-draw .list > * + * {
+  border-top: 0;
+}
+
+.board-draw .slot-row {
+  flex-direction: row-reverse;
+  gap: 0.5em;
+  min-height: 0;
+}
+
+.board-draw .slot-row .small {
+  flex-shrink: 0;
+  width: 4.8em;
+  white-space: nowrap;
+  font-size: 0.55em;
+  font-weight: 600;
+}
+
+.board-draw .slot-cards {
+  gap: 0.3em;
+  max-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-draw .deck.riffle .pcard-back {
+    animation: none;
+  }
+}
+
 .board-foot {
   display: flex;
   align-items: center;
@@ -1320,5 +1469,15 @@ p {
   }
   .board-next {
     font-size: 5.6vw;
+  }
+  .board-draw .cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    font-size: 5vw;
+  }
+  .board-draw .list {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    font-size: 5vw;
   }
 }
