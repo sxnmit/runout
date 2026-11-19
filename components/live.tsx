@@ -1,37 +1,16 @@
 "use client";
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
-import {
-  Logo,
-  RoundBoard,
-  RoundHead,
-  Sights,
-  StandingsList,
-  ThemeToggle,
-  WinnerBanner,
-} from "@/components/ui";
+import { Logo, RoundBoard, RoundHead, Sights, StandingsList, StatusDot, ThemeToggle, WinnerBanner } from "@/components/ui";
 import TeamPublic from "@/components/team-public";
-import { toPublic as toPublicTournament, upgrade, type PublicTournament, type Tournament } from "@/lib/engine";
-import { watch, type Stored } from "@/lib/store";
-import { toPublic, type PublicTeamEvent, type TeamEvent } from "@/lib/teams";
-
-type Shown = PublicTournament | PublicTeamEvent;
+import type { PublicTournament } from "@/lib/engine";
+import { isTeam, usePublicEvent, type PublicEvent } from "@/lib/use-public-event";
 
 /** A draw this recent is played as it arrives. An older one waits in the history. */
 const FRESH_DRAW_MS = 2 * 60 * 1000;
-
-const isTeam = (x: Stored): x is PublicTeamEvent | TeamEvent => x.kind === "team";
-
-// On the director's own device the local copy is the full event, so strip it
-// the same way the published copy is stripped. Copies published by older
-// versions are brought up to date first.
-function publicView(x: Stored): Shown {
-  if (isTeam(x)) return "public" in x ? x : toPublic(x);
-  const t = x as Tournament | PublicTournament;
-  return t.v === 3 && !("seed" in t) ? t : toPublicTournament(upgrade(t as Tournament));
-}
 
 const latestDraw = (t: PublicTournament): DrawView | null => {
   const latest = t.draws.at(-1);
@@ -40,36 +19,19 @@ const latestDraw = (t: PublicTournament): DrawView | null => {
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
-  const [shown, setShown] = useState<Shown | null>(null);
-  const [checked, setChecked] = useState(false);
   // The last draw this viewer has watched or skipped.
   const [seenDraw, setSeenDraw] = useState("");
-  const first = useRef(true);
+  // Arriving mid-tournament: only play the latest draw if it has just happened.
+  const skipOldDraw = useCallback((first: PublicEvent) => {
+    if (isTeam(first)) return;
+    const latest = latestDraw(first);
+    const fresh = latest && first.status === "running" && Date.now() - latest.at < FRESH_DRAW_MS;
+    if (latest && !fresh) setSeenDraw(latest.key);
+  }, []);
+  const { event, checked } = usePublicEvent(id, skipOldDraw);
 
-  useEffect(
-    () =>
-      watch<Shown>(
-        id,
-        (next) => {
-          setChecked(true);
-          if (!next) return;
-          const view = publicView(next);
-          if (first.current && !isTeam(view)) {
-            first.current = false;
-            // Arriving mid-tournament: only play the latest draw if it has just happened.
-            const latest = latestDraw(view);
-            const fresh = latest && view.status === "running" && Date.now() - latest.at < FRESH_DRAW_MS;
-            if (latest && !fresh) setSeenDraw(latest.key);
-          }
-          setShown(view);
-        },
-        publicView,
-      ),
-    [id],
-  );
-
-  const team = shown && isTeam(shown) ? shown : null;
-  const t = shown && !isTeam(shown) ? shown : null;
+  const team = event && isTeam(event) ? event : null;
+  const t = event && !isTeam(event) ? event : null;
 
   return (
     <main className="app wide">
@@ -77,11 +39,7 @@ export default function Live() {
         <Logo />
         <div className="top-actions">
           {team && <span className="live-dot">Sign-up open</span>}
-          {t && (
-            <span className={`live-dot${t.status === "running" ? "" : " off"}`}>
-              {t.status === "running" ? "Live" : t.status === "done" ? "Finished" : "Starting soon"}
-            </span>
-          )}
+          {t && <StatusDot status={t.status} />}
           <ThemeToggle />
         </div>
       </header>
@@ -124,6 +82,9 @@ function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw
             )}
             <RoundBoard t={t} />
             <DrawHistory views={t.draws.map((d) => livesDrawView(t, d))} onReplay={setReplay} />
+            <Link className="link-btn" href={`/live/${t.id}/board`}>
+              Big-screen board
+            </Link>
           </div>
           <div className="stack" style={{ gap: 6 }}>
             <span className="label muted">{t.status === "setup" ? "Signed up" : "Standings"}</span>

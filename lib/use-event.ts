@@ -241,19 +241,18 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   }, [commit, say]);
 
   const share = useCallback(
-    async (which: "public" | "director") => {
+    async (which: "public" | "board" | "director") => {
       if (!saved) return;
-      const link =
-        which === "public"
-          ? `${window.location.origin}/live/${saved.t.id}`
-          : `${window.location.origin}/${route}/${saved.t.id}#k=${saved.key}`;
+      const live = `${window.location.origin}/live/${saved.t.id}`;
+      const link = { public: live, board: `${live}/board`, director: `${window.location.origin}/${route}/${saved.t.id}#k=${saved.key}` }[which];
+      const copied = { public: "Public link copied", board: "Board link copied", director: "Director link copied. Keep it private" }[which];
       try {
-        if (which === "public" && navigator.share) {
+        if (which !== "director" && navigator.share) {
           await navigator.share({ title: saved.t.name, url: link });
           return;
         }
         await navigator.clipboard.writeText(link);
-        say(which === "public" ? "Public link copied" : "Director link copied. Keep it private");
+        say(copied);
       } catch (e) {
         // The share sheet was dismissed: nothing to report.
         if (e instanceof DOMException && e.name === "AbortError") return;
