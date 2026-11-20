@@ -8,7 +8,7 @@ Run pool tournaments from your phone. It runs lives tournaments on the night and
 - A draw cannot be re-rolled. Each tournament has a private seed fixed when it is created, and every round's shuffle is worked out from it. Undoing a result and entering it again deals the same draw.
 - Matches are called to tables automatically. Tap the winner, confirm, and the loser drops a life.
 - Undo for mis-taps, plus manual life changes for corrections, rebuys and withdrawals.
-- The player list locks at Start. Nobody can be added once the first round is drawn.
+- A player who arrives after Start can still be added. They sit out the round in play and are in the next draw. Nobody can be removed once the first round is drawn.
 - Payouts: pot, your cut per player, and the 1st and 2nd split.
 - A read-only live view at `/live/<id>` for players' phones.
 - A big-screen board at `/live/<id>/board` for the bar TV or a hall: every table's match and the next calls, sized to be read from across the room. It follows the tournament on its own and has nothing to tap. Share it from Payouts, or open it from the link on the live view.

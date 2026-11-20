@@ -116,7 +116,7 @@ function RoundTab({
   if (t.status === "setup") {
     return (
       <div className="stack">
-        <p className="empty">Add your players, then start. The list locks once the first round is drawn.</p>
+        <p className="empty">Add your players, then start. Anyone who arrives late can still be added, and joins from the next round.</p>
         <button className="btn" onClick={goPlayers}>
           Go to players
         </button>
@@ -198,9 +198,10 @@ function PlayersTab({
         </button>
       )}
 
-      {t.status === "setup" && (
+      {t.status !== "done" && (
         <form className="card" onSubmit={add}>
-          <span className="label">Add a player</span>
+          <span className="label">{t.status === "setup" ? "Add a player" : "Add a late player"}</span>
+          {t.status === "running" && <p className="small muted">They sit out round {t.round} and are in the next draw.</p>}
           <label className="field">
             <span>Name</span>
             <input
