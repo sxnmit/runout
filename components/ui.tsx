@@ -102,7 +102,7 @@ export function Balls({ lives, lost = 0 }: { lives: number; lost?: number }) {
   );
 }
 
-export function Pockets() {
+function Pockets() {
   return (
     <>
       {["tl", "tr", "bl", "br", "tm", "bm"].map((p) => (

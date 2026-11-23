@@ -3,7 +3,7 @@
 
 import { uid, type Rng } from "./engine.ts";
 
-export type TeamPlayer = { name: string; sl: number };
+type TeamPlayer = { name: string; sl: number };
 
 export type Team = {
   id: string;
@@ -267,7 +267,7 @@ export function money(e: TeamEvent): Money {
   };
 }
 
-export type PublicTeam = { id: string; name: string; players: TeamPlayer[]; secured: boolean };
+type PublicTeam = { id: string; name: string; players: TeamPlayer[]; secured: boolean };
 export type PublicTeamEvent = Omit<TeamEvent, "teams" | "otherCosts"> & { public: true; teams: PublicTeam[] };
 
 /** What the public page gets: no contacts, notes, payments or budget. */

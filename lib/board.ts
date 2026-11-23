@@ -5,7 +5,7 @@
 
 import { alive, currentDraw, matchesOnTables, matchesWaiting, playerById, standings, type Match, type PublicTournament } from "./engine.ts";
 
-export type BoardSide = { name: string; lives: number };
+type BoardSide = { name: string; lives: number };
 export type BoardMatch = { id: string; sides: BoardSide[] };
 
 export type Stage = "setup" | "running" | "done";
