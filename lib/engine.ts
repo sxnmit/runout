@@ -16,6 +16,8 @@ export type Player = {
   byes: number;
   /** Elimination order (1 = first out). null while still alive. */
   out: number | null;
+  /** The sign-up this player came from, if any. Private: never published. */
+  entryId?: string;
 };
 
 export type Match = {
@@ -169,7 +171,7 @@ function inOpenMatch(t: Tournament, playerId: string): boolean {
 
 export function addPlayer(
   t0: Tournament,
-  input: { name: string; rating?: number | null; lives?: number; paid?: boolean },
+  input: { name: string; rating?: number | null; lives?: number; paid?: boolean; entryId?: string },
   rng: Rng = Math.random,
 ): Tournament {
   const name = input.name.trim();
@@ -187,6 +189,7 @@ export function addPlayer(
     paid: input.paid ?? false,
     byes: 0,
     out: null,
+    ...(input.entryId ? { entryId: input.entryId } : {}),
   });
   return touch(t);
 }

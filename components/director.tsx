@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import {
@@ -21,9 +22,9 @@ import {
   type Tournament,
 } from "@/lib/engine";
 import { cloudEnabled, type Stored } from "@/lib/store";
-import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
+import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
-type Tab = "round" | "players" | "payouts";
+type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
 
 // Before seeds, a lives tournament was published whole. Such a copy can still
@@ -35,7 +36,7 @@ const fromLegacyPublic = (copy: Stored): Tournament | null => {
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
-  const { saved, status, sync, toast, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
+  const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
     kind: "lives",
     route: "t",
     // The seed stays behind the director key. Everything else is public.
@@ -81,6 +82,7 @@ export default function Director() {
       tabs={[
         { id: "round", label: "Round" },
         { id: "players", label: `Players (${t.players.length})` },
+        { id: "signups", label: "Sign-ups" },
         { id: "payouts", label: "Payouts" },
       ]}
       tab={tab}
@@ -93,6 +95,7 @@ export default function Director() {
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
       )}
       {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
+      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
       {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
     </DirectorShell>
   );
@@ -329,7 +332,7 @@ function PayoutsTab({
 }: {
   t: Tournament;
   apply: Apply;
-  share: (which: "public" | "board" | "director") => void;
+  share: (which: ShareLink) => void;
 }) {
   const p = payouts(t);
   return (

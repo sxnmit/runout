@@ -39,7 +39,7 @@ let client: SupabaseClient | null = null;
 
 export const cloudEnabled = Boolean(url && anon);
 
-function cloud(): SupabaseClient | null {
+export function cloud(): SupabaseClient | null {
   if (!url || !anon) return null;
   if (!client) {
     client = createClient(url, anon, {

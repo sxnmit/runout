@@ -36,7 +36,7 @@ Open http://localhost:3000. With no database connected it still works. Everythin
 
 ## Put it on your phone (about 15 minutes)
 
-1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `supabase/migrations/0001_tournaments.sql`. Run it again whenever that file changes: it is safe to re-run, and the app keeps working in the meantime without the newer protections.
+1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `supabase/migrations/0001_tournaments.sql`, then `supabase/migrations/0002_signups.sql` (player sign-up). Run them again whenever a file changes: both are safe to re-run, and the app keeps working in the meantime without the newer protections. Until 0002 has been run, the Sign-ups tab tells the director what is missing.
 2. **Hosting.** Import this repo at vercel.com. Add two environment variables from Supabase's API settings:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
@@ -50,6 +50,8 @@ The header shows "Live" when changes are reaching the database, and "Saved offli
 |---|---|
 | `lib/engine.ts` | The lives tournament rules as pure functions. No UI or network, so it can move to a native app unchanged. |
 | `lib/teams.ts` | Team events: registration, deposits, budget, and the public copy. |
+| `lib/signup.ts` | Player sign-up rules: the form checks, spots left, and turning confirmed sign-ups into players. |
+| `lib/signup-api.ts` | The database calls behind sign-up. The public register page is `/join/<event id>`. |
 | `lib/board.ts` | What the big-screen board shows, as a plain shape any format can produce. |
 | `lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
 | `lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |

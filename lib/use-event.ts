@@ -17,6 +17,8 @@ import { cloudEnabled, fetchEvent, fetchRev, loadLocal, pushCloud, saveLocal, ty
 /** "unsaved" means the change is neither on this device nor in the database yet. */
 export type Sync = "local" | "saving" | "live" | "offline" | "unsaved";
 export type Apply<T> = (fn: (t: T) => T, opts?: { undoable?: boolean }) => boolean;
+/** The links a director can send out. "register" is for players signing up. */
+export type ShareLink = "public" | "board" | "register" | "director";
 
 type Options<T extends Stored> = {
   /** Expected kind. Lives tournaments have no `kind` field, so they are "lives". */
@@ -241,11 +243,21 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   }, [commit, say]);
 
   const share = useCallback(
-    async (which: "public" | "board" | "director") => {
+    async (which: ShareLink) => {
       if (!saved) return;
       const live = `${window.location.origin}/live/${saved.t.id}`;
-      const link = { public: live, board: `${live}/board`, director: `${window.location.origin}/${route}/${saved.t.id}#k=${saved.key}` }[which];
-      const copied = { public: "Public link copied", board: "Board link copied", director: "Director link copied. Keep it private" }[which];
+      const link = {
+        public: live,
+        board: `${live}/board`,
+        register: `${window.location.origin}/join/${saved.t.id}`,
+        director: `${window.location.origin}/${route}/${saved.t.id}#k=${saved.key}`,
+      }[which];
+      const copied = {
+        public: "Public link copied",
+        board: "Board link copied",
+        register: "Register link copied",
+        director: "Director link copied. Keep it private",
+      }[which];
       try {
         if (which !== "director" && navigator.share) {
           await navigator.share({ title: saved.t.name, url: link });
