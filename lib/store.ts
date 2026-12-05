@@ -26,7 +26,7 @@ export type Saved<T extends Stored = Tournament> = {
    */
   synced?: { t: T; undo: number };
 };
-export type IndexEntry = { id: string; name: string; date: string; updatedAt: number; kind?: string };
+type IndexEntry = { id: string; name: string; date: string; updatedAt: number; kind?: string };
 
 const INDEX = "runout:index";
 const slot = (id: string) => `runout:t:${id}`;
@@ -101,7 +101,7 @@ export function saveLocal<T extends Stored>(saved: Saved<T>): boolean {
   return stored;
 }
 
-export type PushOutcome = { status: "saved"; rev: number } | { status: "stale" } | { status: "error" } | { status: "off" };
+type PushOutcome = { status: "saved"; rev: number } | { status: "stale" } | { status: "error" } | { status: "off" };
 
 // PostgREST's code for "no function with these arguments": the database
 // script has not been re-run since revisions were added.
@@ -132,7 +132,7 @@ export async function pushCloud(state: Stored, key: string, priv: Stored | undef
   }
 }
 
-export async function fetchCloud<T extends Stored = Tournament>(id: string): Promise<T | null> {
+async function fetchCloud<T extends Stored = Tournament>(id: string): Promise<T | null> {
   const c = cloud();
   if (!c) return null;
   try {

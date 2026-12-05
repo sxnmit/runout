@@ -13,7 +13,7 @@ import { deckGrid, slotGrid } from "@/lib/board";
 import { playerById, type Draw, type PublicTournament } from "@/lib/engine";
 import { isTeam, usePublicEvent, type PublicEvent } from "@/lib/use-public-event";
 
-export type DealSlot = { label: string; names: string[] };
+type DealSlot = { label: string; names: string[] };
 
 /** A finished draw in a form any format can produce. */
 export type DrawView = {
@@ -122,7 +122,7 @@ function Slots({ slots, dealt, animate }: { slots: DealSlot[]; dealt: number; an
 }
 
 /** A finished draw, laid out as it was dealt. */
-export function DrawResult({ view }: { view: DrawView }) {
+function DrawResult({ view }: { view: DrawView }) {
   const total = view.slots.reduce((n, s) => n + s.names.length, 0);
   return (
     <div className="stack" style={{ gap: 8 }}>

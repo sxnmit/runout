@@ -116,7 +116,7 @@ const touch = (t: Tournament): Tournament => {
 };
 
 /** A player as the public sees them. No rating, no paid flag. */
-export type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
+type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
 
 /**
  * What anyone with the live link may see. Like `toPublic` for teams, this is
@@ -342,7 +342,7 @@ export function reportWinner(t0: Tournament, matchId: string, winnerId: string, 
   return touch(t);
 }
 
-export type Standing<P extends PublicPlayer = Player> = { player: P; place: number | null };
+type Standing<P extends PublicPlayer = Player> = { player: P; place: number | null };
 
 /** Alive players first (most lives on top), then eliminated, latest out first. */
 export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tournament, "status">): Standing<P>[] {
