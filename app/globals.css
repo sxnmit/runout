@@ -980,6 +980,20 @@ p {
   font-size: min(1.25vw, 2.2vh);
 }
 
+/* On a test build the environment notice sits above the board, so the board
+   takes what is left of the screen instead of a full screen of its own. */
+body:has(> .board) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+body:has(> .board) > .board {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
 .board-top {
   display: flex;
   align-items: flex-end;
