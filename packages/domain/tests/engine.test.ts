@@ -299,8 +299,18 @@ test("the public copy holds only what the public may see", () => {
   for (const p of pub.players) assert.deepEqual(Object.keys(p).sort(), ["id", "lives", "name", "out"]);
 
   const text = JSON.stringify(pub);
-  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating", "512"]) {
+  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating"]) {
     assert.ok(!text.includes(secret), `public copy leaks ${secret}`);
+  }
+  // Ratings are numbers, so look for them as whole values anywhere in the copy.
+  // Matching their digits in the JSON text would also hit timestamps by chance.
+  const values: unknown[] = [];
+  JSON.parse(text, (_key, value: unknown) => {
+    values.push(value);
+    return value;
+  });
+  for (const rating of [512, 431]) {
+    assert.ok(!values.includes(rating) && !values.includes(String(rating)), `public copy leaks rating ${rating}`);
   }
   // Everything the live view shows is still there.
   assert.deepEqual(pub.draws, t.draws);
