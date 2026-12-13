@@ -59,7 +59,7 @@ Scan the QR code with Expo Go on a phone, then type an event id or paste its liv
 
 ## The MCP server (early)
 
-`packages/mcp` serves the actions in `packages/api` as MCP tools over stdio, so an assistant on your computer can run a tournament for a director: create an event, take sign-ups, add players, start, and report results. It has the same access as the web app. Tools that change an event or read its sign-ups need the event's director key; without it a caller can only read the public copy, sign players up as anyone with the register link can, or create a new event of its own.
+`packages/mcp` serves the actions in `packages/api` as MCP tools over stdio, so an assistant on your computer can run a tournament for a director: create an event, take sign-ups, add players, start, and report results. It has the same access as the web app. Tools that change an event or read its sign-ups need the event's director key; without it a caller can only read the public copy, sign players up as anyone with the register link can, see or cancel one sign-up with that sign-up's private code, or create a new event of its own.
 
 Point it at the staging project (or a local Supabase on `localhost`) with its URL and publishable key. It refuses every other project, and any key that is not a publishable or legacy anon key.
 
@@ -105,7 +105,7 @@ The repo is an npm workspaces monorepo run with Turborepo.
 | `apps/events/lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
 | `apps/events/lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
 | `apps/events/lib/use-public-event.ts` | Follow the public copy of one event. Shared by the live view and the board. |
-| `apps/events/lib/signup-api.ts` | The database calls behind player sign-up. The public sign-up page is `/join/<event id>`. |
+| `apps/events/lib/signup-api.ts` | The database calls behind player sign-up. The public sign-up page is `/join/<event id>`. A sign-up comes back with a private code, kept on the player's phone (`lib/my-signup.ts`) and shown as their private link `/join/<event id>#c=<code>`, with which they can cancel. |
 | `apps/events/components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
 | `apps/events/e2e/` | Browser tests for every flow. |
 | `apps/events/public/sw.js` | Service worker for offline reloads. |

@@ -1276,3 +1276,10 @@
     font-size: 5vw;
   }
 }
+
+/* Buttons side by side that wrap on a narrow phone, like a confirm and its way back. */
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -5,8 +5,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
-import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
-import { fetchSignupInfo, register, type SignupInfo, type SignupReply } from "@/lib/signup-api";
+import { canCancelSignup, checkSignup, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
+import { useMySignup } from "@/lib/my-signup";
+import { fetchSignupInfo, register, type MySignup, type SignupInfo, type SignupReply } from "@/lib/signup-api";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -110,7 +111,11 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
   const showMore = more || Boolean(me.email || me.fargoRating || me.skill || me.fargoId);
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // An answer that came without a code: a phone already on the list, or a database without codes yet.
   const [joined, setJoined] = useState<SignupReply | null>(null);
+  const { mine, remember, cancel } = useMySignup(id, POLL_MS);
+  // "Sign up someone else on this phone" shows the form instead of the sign-up this device holds.
+  const [another, setAnother] = useState(false);
   // A second tap while the first is still in flight must not send twice.
   const inFlight = useRef(false);
 
@@ -141,11 +146,25 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
     setSending(false);
     if (!result.ok) return setProblem(result.error);
     writeMe(form);
-    setJoined(result.value);
-    // Show the new name straight away rather than at the next refresh.
+    const reply = result.value;
+    if (reply.status !== "listed" && reply.code) {
+      remember(reply.code, { name: input.name.trim(), status: reply.status, withdrawnBy: null });
+      setJoined(null);
+      setAnother(false);
+    } else {
+      setJoined(reply);
+    }
+    await refreshInfo();
+  };
+
+  // Shows a change to the list straight away rather than at the next refresh.
+  const refreshInfo = async () => {
     const fresh = await fetchSignupInfo(id);
     if (fresh.ok && fresh.value) onChange(fresh.value);
   };
+
+  const held = mine.kind === "found" ? mine.signup : null;
+  const showHeld = mine.kind === "found" && mine.signup.status !== "withdrawn" && !another;
 
   const when = [info.date && formatDate(info.date)].filter(Boolean).join(" · ");
   const closedReason = info.started ? "This tournament has already started." : !info.open ? "Sign-ups are closed for now." : null;
@@ -172,6 +191,28 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
       <Sights />
       <div className="live-grid">
         <div className="stack">
+          {!joined && !showHeld && held?.status === "withdrawn" && (
+            <div className="banner stack" style={{ gap: 4 }} role="status">
+              <span className="label">{held.withdrawnBy === "player" ? "You cancelled your spot" : "You're not on the list"}</span>
+              <span>
+                {held.withdrawnBy !== "player"
+                  ? "The host took you off the list. Ask the host if that's a mistake."
+                  : closedReason
+                    ? "Thanks for letting the host know."
+                    : "Changed your mind? Sign up again below. You'll go to the back of the line."}
+              </span>
+            </div>
+          )}
+          {!joined && mine.kind === "dead" && (
+            <p className="small muted" role="status">
+              That sign-up link doesn&apos;t work any more. If you signed up again, use your newest link, or ask the host.
+            </p>
+          )}
+          {!joined && another && held && (
+            <button type="button" className="link-btn" onClick={() => setAnother(false)}>
+              Back to {held.name}&apos;s sign-up
+            </button>
+          )}
           {joined ? (
             <div className="banner stack" style={{ gap: 4 }} role="status">
               <span className="label">
@@ -184,7 +225,26 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
                     ? `Entry is $${info.entryFee}. Pay the host when you arrive.`
                     : "The host will contact you if a spot opens up."}
               </span>
+              {joined.status === "listed" && (
+                <span className="small muted">Signed up on another phone? Open the private link from that sign-up to see or cancel it.</span>
+              )}
             </div>
+          ) : showHeld ? (
+            <HeldSignup
+              id={id}
+              info={info}
+              code={mine.code}
+              signup={mine.signup}
+              cancel={async () => {
+                const refused = await cancel();
+                if (!refused) await refreshInfo();
+                return refused;
+              }}
+              onAnother={() => setAnother(true)}
+            />
+          ) : mine.kind === "checking" ? (
+            // Not the form yet: a phone that holds a sign-up shows that instead.
+            <p className="empty">Loading</p>
           ) : closedReason ? (
             <p className="empty">{closedReason}</p>
           ) : (
@@ -270,5 +330,120 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
         </div>
       </div>
     </>
+  );
+}
+
+/** The sign-up this device holds: its status, the private link, and the way to cancel. */
+function HeldSignup({
+  id,
+  info,
+  code,
+  signup,
+  cancel,
+  onAnother,
+}: {
+  id: string;
+  info: SignupInfo;
+  code: string;
+  signup: MySignup;
+  cancel: () => Promise<string | null>;
+  onAnother: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const confirmed = signup.status === "confirmed";
+
+  const yes = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    const refused = await cancel();
+    setBusy(false);
+    setConfirming(false);
+    if (refused) setProblem(refused);
+  };
+
+  const whatHappens = confirmed
+    ? info.waitlisted > 0
+      ? "Your spot goes to the next person on the waiting list."
+      : "Your spot opens up for someone else."
+    : "You'll come off the waiting list.";
+
+  return (
+    <div className="card stack">
+      <div className="stack" style={{ gap: 4 }} role="status">
+        <span className="label">{confirmed ? "You're in" : "You're on the waiting list"}</span>
+        <span>{confirmed ? `Entry is $${info.entryFee}. Pay the host when you arrive.` : "The host will contact you if a spot opens up."}</span>
+        <span className="small muted">Signed up as {signup.name}.</span>
+      </div>
+      <PrivateLink id={id} code={code} />
+      {!canCancelSignup(signup.status, info.started) ? (
+        <p className="small muted">The tournament has started. Ask the host if you can&apos;t play.</p>
+      ) : confirming ? (
+        <div className="stack" style={{ gap: 8 }} role="group" aria-label="Cancel your spot">
+          <span>
+            <strong>Cancel your spot?</strong> {whatHappens} You can sign up again, but you&apos;d go to the back of the line.
+          </span>
+          <div className="btn-row">
+            <button type="button" className="btn danger" onClick={yes} disabled={busy}>
+              {busy ? "Cancelling" : "Yes, cancel my spot"}
+            </button>
+            <button type="button" className="btn" onClick={() => setConfirming(false)} disabled={busy}>
+              Keep my spot
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="btn danger" onClick={() => setConfirming(true)}>
+          Can&apos;t make it? Cancel my spot
+        </button>
+      )}
+      {problem && (
+        <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+          {problem}
+        </p>
+      )}
+      <button type="button" className="link-btn" onClick={onAnother}>
+        Sign up someone else on this phone
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The private link to this sign-up, to keep for another phone. Texts are off,
+ * so the player keeps it themselves: copied into their notes or sent to
+ * themselves. When the copy fails, the link is shown to copy by hand.
+ */
+function PrivateLink({ id, code }: { id: string; code: string }) {
+  // The link to copy by hand, once copying it failed.
+  const [copied, setCopied] = useState<"no" | "yes" | { failed: string }>("no");
+  const copy = async () => {
+    const link = signupLink(window.location.origin, id, code);
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied("yes");
+    } catch {
+      setCopied({ failed: link });
+    }
+  };
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <span className="label muted">Your private link</span>
+      <span className="small muted" id="private-link-note">
+        Keep it to see or cancel your sign-up from any phone. Anyone with it can cancel your spot, so don&apos;t share it.
+      </span>
+      {typeof copied === "object" ? (
+        <label className="field">
+          <span>Copy this link</span>
+          <input className="input" readOnly value={copied.failed} onFocus={(e) => e.target.select()} aria-describedby="private-link-note" />
+        </label>
+      ) : (
+        <button type="button" className="btn" onClick={copy} aria-describedby="private-link-note">
+          {copied === "yes" ? "Link copied" : "Copy my private link"}
+        </button>
+      )}
+    </div>
   );
 }

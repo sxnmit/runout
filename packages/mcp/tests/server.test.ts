@@ -53,7 +53,9 @@ test("an assistant runs a whole night through the tools", async () => {
     ["Ann", "416-555-0101"],
     ["Ben", "416-555-0102"],
   ]) {
-    assert.deepEqual(await value(call(client, "register_player", { id: ref.id, name, phone, fargoRating: 500 })), { status: "confirmed" });
+    const reply = await value<{ status: string; code: string }>(call(client, "register_player", { id: ref.id, name, phone, fargoRating: 500 }));
+    assert.equal(reply.status, "confirmed");
+    assert.match(reply.code, /^[0-9a-f]{32}$/);
   }
   await value(call(client, "add_registrations", ref));
   await value(call(client, "add_player", { ...ref, name: "Cat", lives: 1 }));
@@ -129,6 +131,30 @@ test("without the key, a caller can only read public data", async () => {
   await pg.close();
 });
 
+test("a player who holds their sign-up's code can see and cancel it, and nobody else's", async () => {
+  const { client, pg } = await connect();
+  const { event, key } = await value<Live & { key: string }>(call(client, "create_event", { name: "Friday 8-Ball", tables: 1 }));
+  await value(call(client, "set_signup", { id: event.id, key, open: true, cap: 1 }));
+  const ann = await value<{ code: string }>(call(client, "register_player", { id: event.id, name: "Ann", phone: "416-555-0101" }));
+  await value(call(client, "register_player", { id: event.id, name: "Ben", phone: "416-555-0102" }));
+
+  assert.deepEqual(await value(call(client, "my_signup", { id: event.id, code: ann.code })), { name: "Ann", status: "confirmed", withdrawnBy: null });
+  await refused(call(client, "cancel_signup", { id: event.id, code: "0".repeat(32) }), "not-found");
+  await refused(call(client, "cancel_signup", { id: event.id, key }), "not-found");
+  assert.deepEqual(await value(call(client, "cancel_signup", { id: event.id, code: ann.code })), { name: "Ann", status: "withdrawn", withdrawnBy: "player" });
+  assert.deepEqual(await value(call(client, "signup_info", { id: event.id })), {
+    open: true,
+    cap: 1,
+    name: "Friday 8-Ball",
+    date: event.date,
+    entryFee: event.entryFee,
+    started: false,
+    confirmed: ["Ben"],
+    waitlisted: 0,
+  });
+  await pg.close();
+});
+
 test("refusals come back as tool errors with the action's reason and plain words", async () => {
   const { client, pg } = await connect();
   const { event, key } = await value<Live & { key: string }>(call(client, "create_event", {}));
@@ -148,12 +174,13 @@ test("refusals come back as tool errors with the action's reason and plain words
 test("lists one tool per action, and every tool that changes or reads private data asks for the key", async () => {
   const { client, pg } = await connect();
   const { tools } = await client.listTools();
-  const open = ["read_public_event", "signup_info", "register_player", "create_event"];
+  // my_signup and cancel_signup need the sign-up's private code instead.
+  const open = ["read_public_event", "signup_info", "register_player", "my_signup", "cancel_signup", "create_event"];
   for (const tool of tools) {
     const required = (tool.inputSchema.required ?? []) as string[];
     assert.equal(required.includes("key"), !open.includes(tool.name), tool.name);
   }
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 14);
   await pg.close();
 });
 

@@ -1,13 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTournament, start, toPublic, type Tournament } from "../src/engine.ts";
+import { createTournament, removePlayer, start, toPublic, type Tournament } from "../src/engine.ts";
 import {
   addRegistrations,
+  canCancelSignup,
+  cancelledByPlayers,
+  cancelledInList,
   checkSignup,
   isEmail,
   isPhone,
   phoneKey,
+  isSignupCode,
   registrationsToAdd,
+  signupCodeIn,
+  signupLink,
   spotsLeft,
   trimPhone,
   type Registration,
@@ -139,4 +145,60 @@ test("a player's phone, email and Fargo ID never enter the tournament, not even 
   ]);
   const saved = JSON.stringify(t);
   for (const secret of ["0199", "ann-private", "4242"]) assert.ok(!saved.includes(secret), `the tournament holds ${secret}`);
+});
+
+const CODE = "0123456789abcdef0123456789abcdef";
+
+test("a sign-up code is 32 lower-case hex characters, read only from the link's fragment", () => {
+  assert.ok(isSignupCode(CODE));
+  for (const bad of [CODE.toUpperCase(), CODE.slice(1), `${CODE}0`, "", null, 42, "416-555-0101"]) assert.ok(!isSignupCode(bad), String(bad));
+  assert.equal(signupCodeIn(`#c=${CODE}`), CODE);
+  assert.equal(signupCodeIn(`c=${CODE}`), CODE);
+  assert.equal(signupCodeIn(`#x=1&c=${CODE}`), CODE);
+  assert.equal(signupCodeIn(""), null);
+  assert.equal(signupCodeIn("#c=nope"), null);
+  assert.equal(signupCodeIn(`#k=${CODE}`), null, "a director key fragment is not a sign-up code");
+  const link = signupLink("https://runout.example", "abc123", CODE);
+  assert.equal(link, `https://runout.example/join/abc123#c=${CODE}`);
+  assert.equal(signupCodeIn(new URL(link).hash), CODE);
+});
+
+test("a player can cancel while on the list and before the start, and not after", () => {
+  assert.ok(canCancelSignup("confirmed", false));
+  assert.ok(canCancelSignup("waitlisted", false));
+  assert.ok(!canCancelSignup("withdrawn", false), "already off the list");
+  assert.ok(!canCancelSignup("confirmed", true), "the tournament has started");
+  assert.ok(!canCancelSignup("waitlisted", true));
+});
+
+test("the director sees who cancelled, latest first, apart from people the director removed", () => {
+  const registrations = [
+    registration({ id: "a", name: "Ann", status: "withdrawn", cancelledAt: 100 }),
+    registration({ id: "b", name: "Ben", status: "withdrawn", cancelledAt: null }),
+    registration({ id: "c", name: "Cat", status: "withdrawn", cancelledAt: 300 }),
+    registration({ id: "d", name: "Dan", status: "confirmed" }),
+    // A database without the cancel script sends no cancelledAt at all.
+    registration({ id: "e", name: "Eve", status: "withdrawn" }),
+  ];
+  assert.deepEqual(cancelledByPlayers(registrations).map((r) => r.name), ["Cat", "Ann"]);
+});
+
+test("a cancel after the director added the player is flagged on that player, and the list is left for the director", () => {
+  const t = addRegistrations(createTournament({ name: "Night" }), [
+    registration({ id: "a", name: "Ann" }),
+    registration({ id: "b", name: "Ben" }),
+  ]);
+  const later = [
+    registration({ id: "a", name: "Ann", status: "withdrawn", cancelledAt: 500 }),
+    registration({ id: "b", name: "Ben", status: "confirmed" }),
+  ];
+  const flagged = cancelledInList(t, later);
+  const ann = t.players.find((p) => p.name === "Ann")!;
+  assert.deepEqual([...flagged.keys()], [ann.id]);
+  assert.equal(flagged.get(ann.id)?.cancelledAt, 500);
+  // Nothing is taken off the list until the director removes her, and then the flag goes.
+  assert.equal(t.players.length, 2);
+  assert.equal(cancelledInList(removePlayer(t, ann.id), later).size, 0);
+  // A player the director removed from the sign-ups is not flagged as a cancel.
+  assert.equal(cancelledInList(t, [registration({ id: "a", status: "withdrawn", cancelledAt: null })]).size, 0);
 });

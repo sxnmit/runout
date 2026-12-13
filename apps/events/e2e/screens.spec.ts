@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
-import type { Registration } from "@runout/domain/signup";
+import { addRegistrations, type Registration } from "@runout/domain/signup";
 import { connect, type Db } from "./fake-db";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
@@ -85,7 +85,10 @@ const REGISTRATIONS = [
   registration(2, "Ben Ortiz", { fargoRating: 520 }),
   registration(3, "Cara Diaz"),
   registration(4, "Dan Wu", { email: "dan@example.com", fargoRating: 455, status: "waitlisted" }),
+  registration(5, "Eve Park", { status: "withdrawn", cancelledAt: NOW - 25 * 60_000 }),
 ];
+/** Ann Lee's private sign-up code, as her phone keeps it. Made up, like everything here. */
+const ANN_CODE = "0123456789abcdef0123456789abcdef";
 
 /** Devices sharing one stand-in database, all reading the same fixed time. */
 function devices(browser: Browser, device: Device) {
@@ -120,11 +123,11 @@ function devices(browser: Browser, device: Device) {
     return page;
   }
 
-  /** Sign-ups open on an event already in the database. */
-  function openSignups(id: string, cap: number) {
+  /** Sign-ups open on an event already in the database, with Ann Lee's private code and any extra sign-ups. */
+  function openSignups(id: string, cap: number, extra: Registration[] = []) {
     const row = db.get(id);
     if (!row) throw new Error("the event never reached the database");
-    row.signup = { open: true, cap, registrations: structuredClone(REGISTRATIONS) };
+    row.signup = { open: true, cap, registrations: structuredClone([...REGISTRATIONS, ...extra]), codes: { [ANN_CODE]: "reg-1" } };
   }
 
   return { open, director, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
@@ -140,6 +143,17 @@ type Screen = {
 };
 
 const tabs = (page: Page) => page.getByRole("navigation", { name: "Sections" });
+
+/** Ann Lee's phone on the sign-up page, holding her sign-up. */
+async function joinedAsAnn(d: Devices) {
+  const t = setupEvent();
+  await d.director(t);
+  d.openSignups(t.id, 3);
+  const page = await d.open();
+  await page.goto(`/join/${t.id}#c=${ANN_CODE}`);
+  await expect(page.getByRole("status")).toContainText("Signed up as Ann Lee.");
+  return page;
+}
 
 /** The Payouts tab of an event before the start, with the deposit note set as given. */
 async function payouts(d: Devices, deposit: boolean) {
@@ -182,13 +196,14 @@ const SCREENS: Screen[] = [
   },
   {
     name: "director-signups",
-    title: "Director: Sign-ups tab",
+    title: "Director: Sign-ups tab, with a player who cancelled",
     open: async (d) => {
       const t = setupEvent();
       const page = await d.director(t);
       d.openSignups(t.id, 3);
       await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
       await expect(page.locator(".person", { hasText: REGISTRATIONS[0].name })).toBeVisible();
+      await expect(page.getByText("Cancelled by the player (1)")).toBeVisible();
       return page;
     },
   },
@@ -230,6 +245,75 @@ const SCREENS: Screen[] = [
       const page = await d.open();
       await page.goto(`/join/${t.id}`);
       await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-signed-up",
+    title: "Player sign-up page: your sign-up, with the private link and cancel",
+    open: async (d) => {
+      const page = await joinedAsAnn(d);
+      await expect(page.getByRole("button", { name: "Can't make it? Cancel my spot" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-cancel-confirm",
+    title: "Player sign-up page: confirm cancelling your spot",
+    open: async (d) => {
+      const page = await joinedAsAnn(d);
+      await page.getByRole("button", { name: "Can't make it? Cancel my spot" }).click();
+      await expect(page.getByRole("button", { name: "Yes, cancel my spot" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-cancelled",
+    title: "Player sign-up page: after cancelling",
+    open: async (d) => {
+      const page = await joinedAsAnn(d);
+      await page.getByRole("button", { name: "Can't make it? Cancel my spot" }).click();
+      await page.getByRole("button", { name: "Yes, cancel my spot" }).click();
+      await expect(page.getByRole("status")).toContainText("You cancelled your spot");
+      await expect(page.locator(".list-row", { hasText: "Dan Wu" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-started-signed-up",
+    title: "Player sign-up page: your sign-up after the start (no cancel)",
+    open: async (d) => {
+      const t = runningEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      const page = await d.open();
+      await page.goto(`/join/${t.id}#c=${ANN_CODE}`);
+      await expect(page.getByText("The tournament has started. Ask the host if you can't play.")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-link-dead",
+    title: "Player sign-up page: a private link that doesn't work",
+    open: async (d) => {
+      const t = setupEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      const page = await d.open();
+      await page.goto(`/join/${t.id}#c=${"f".repeat(32)}`);
+      await expect(page.getByText("That sign-up link doesn't work any more.", { exact: false })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-players-cancelled",
+    title: "Director: Players tab, a player who cancelled after being added",
+    open: async (d) => {
+      const fay = registration(6, "Fay Grant", { fargoRating: 580 });
+      const t = madeEarlier(() => addRegistrations(setupEvent(), [fay]));
+      const page = await d.director(t);
+      d.openSignups(t.id, 16, [{ ...fay, status: "withdrawn", cancelledAt: NOW - 5 * 60_000 }]);
+      await expect(page.locator(".person", { hasText: "Fay Grant" })).toContainText("Cancelled their sign-up", { timeout: 12_000 });
       return page;
     },
   },

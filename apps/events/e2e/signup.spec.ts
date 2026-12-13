@@ -117,12 +117,19 @@ test("when the spots are full, the next player waits, and moves up when a spot o
   await expect(director.getByText("Waiting list")).toHaveCount(0);
   await expect(director.getByText("1 removed")).toBeVisible();
 
-  // Signing up again with the same number, typed another way, is recognised, not counted twice.
+  // Ben's phone holds his sign-up, so it shows him he moved up.
+  await expect(ben.getByRole("status")).toContainText("You're in", { timeout: 12_000 });
+
+  // Signing up again with the same number, typed another way on another phone, is recognised, not counted twice.
   // The answer says the number is on the list but not whether it has a spot, since anyone can type a number.
-  await signUp(ben, id, "Ben", "+1 (416) 555 0102");
-  await expect(ben.getByRole("status")).toContainText("You're on the list");
-  await expect(ben.getByRole("status")).not.toContainText("Entry is");
-  await expect(ben.getByRole("status")).not.toContainText("waiting list");
+  const other = await playerDevice(browser, db);
+  await signUp(other, id, "Ben", "+1 (416) 555 0102");
+  await expect(other.getByRole("status")).toContainText("You're on the list");
+  await expect(other.getByRole("status")).not.toContainText("Entry is");
+  await expect(other.getByRole("status")).not.toContainText("waiting list");
+  // No private link comes with it: that would hand Ben's sign-up to whoever typed his number.
+  await expect(other.getByRole("button", { name: /Cancel my spot/ })).toHaveCount(0);
+  await expect(other.getByText("Your private link")).toHaveCount(0);
 });
 
 test("the form says what is wrong and sends nothing until it is right", async ({ browser }) => {
@@ -202,7 +209,10 @@ test("a phone remembers the player, so signing up again is quick", async ({ brow
   await signUp(player, id, "Ann Lee", "416-555-0101", { email: "ann@example.com" });
   await expect(player.getByRole("status")).toContainText("You're in");
 
-  await player.reload();
+  // Next week's event: the form is filled in already.
+  const { page: nextWeek, id: next } = await directorWithEvent(browser, db);
+  await openSignups(nextWeek);
+  await player.goto(`/join/${next}`);
   await expect(player.getByLabel("Name", { exact: true })).toHaveValue("Ann Lee");
   await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("416-555-0101");
   // A remembered email is shown, not sent unseen.
@@ -350,13 +360,13 @@ test("a sign-up that cannot reach the server says so in plain words, and works o
   await openSignups(director);
 
   const player = await playerDevice(browser, db);
-  await player.context().route("**/rest/v1/rpc/register_player", (route) => route.abort("internetdisconnected"));
+  await player.context().route("**/rest/v1/rpc/sign_up", (route) => route.abort("internetdisconnected"));
   await signUp(player, id, "Ann Lee", "(416) 555-0199");
   await expect(player.locator("p[role=alert]")).toHaveText("Could not reach the server. Check your connection and try again.");
   await expect(player.getByRole("status")).toHaveCount(0);
   expect(db.get(id)?.signup?.registrations ?? []).toEqual([]);
 
-  await player.context().unroute("**/rest/v1/rpc/register_player");
+  await player.context().unroute("**/rest/v1/rpc/sign_up");
   await player.getByRole("button", { name: "Sign up" }).click();
   await expect(player.getByRole("status")).toContainText("You're in");
 });

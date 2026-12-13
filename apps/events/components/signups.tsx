@@ -1,57 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import { NumberField } from "@/components/fields";
-import type { Tournament } from "@runout/domain/engine";
-import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
-import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
+import { formatWhen } from "@/components/ui";
+import { removePlayer, type Tournament } from "@runout/domain/engine";
+import { addRegistrations, cancelledByPlayers, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
-
-const POLL_MS = 6000;
+import type { Registrations } from "@/lib/use-registrations";
 
 /** The director's side of player sign-up: open it, share the link, and bring people into the player list. */
 export function SignupsTab({
   t,
   directorKey,
+  signups,
   apply,
   share,
   say,
 }: {
   t: Tournament;
   directorKey: string;
+  signups: Registrations;
   apply: Apply<Tournament>;
   share: (which: ShareLink) => void;
   say: (msg: string) => void;
 }) {
   const id = t.id;
-  const [data, setData] = useState<SignupAdmin | null>(null);
-  const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
-
-  const refresh = useCallback(async () => {
-    const result = await fetchRegistrations(id, directorKey);
-    if (result.ok) {
-      setData(result.value);
-      setProblem(null);
-    } else {
-      setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
-    }
-  }, [id, directorKey]);
-
-  useEffect(() => {
-    if (!cloudEnabled) return;
-    const tick = () => {
-      if (!document.hidden) void refresh();
-    };
-    const first = setTimeout(tick, 0);
-    const timer = setInterval(tick, POLL_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [refresh]);
+  const { data, problem, refresh } = signups;
 
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
@@ -77,7 +52,9 @@ export function SignupsTab({
   const { open, cap, registrations } = data;
   const confirmed = registrations.filter((e) => e.status === "confirmed");
   const waiting = registrations.filter((e) => e.status === "waitlisted");
-  const removed = registrations.filter((e) => e.status === "withdrawn");
+  // People who cancelled are listed with when; people the director removed are only counted.
+  const cancelled = cancelledByPlayers(registrations);
+  const removed = registrations.filter((e) => e.status === "withdrawn" && e.cancelledAt == null);
   const locked = t.status !== "setup";
   const toAdd = registrationsToAdd(t, registrations);
 
@@ -160,6 +137,36 @@ export function SignupsTab({
         <>
           <span className="label muted">Waiting list ({waiting.length})</span>
           <div className="list">{waiting.map(row)}</div>
+        </>
+      )}
+
+      {cancelled.length > 0 && (
+        <>
+          <span className="label muted">Cancelled by the player ({cancelled.length})</span>
+          <div className="list">
+            {cancelled.map((e) => {
+              const inList = t.players.find((p) => p.registrationId === e.id);
+              return (
+                <div key={e.id} className="person">
+                  <div className="person-top">
+                    <strong>{e.name}</strong>
+                    <span className="small muted">Cancelled {formatWhen(e.cancelledAt ?? 0)}</span>
+                  </div>
+                  <span className="small muted">{line(e)}</span>
+                  {inList && (
+                    <div className="person-actions">
+                      <span className="small tag warn">Still in the player list</span>
+                      {!locked && (
+                        <button className="btn small danger" onClick={() => apply((x) => removePlayer(x, inList.id))}>
+                          Remove from players
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </>
       )}
 

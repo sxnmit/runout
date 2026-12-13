@@ -12,8 +12,12 @@ export type Row = {
   state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string };
   priv: unknown;
   rev: number;
-  /** Set once the director has opened sign-ups, as the database does with signup_settings. */
-  signup?: { open: boolean; cap: number | null; registrations: Registration[] };
+  /**
+   * Set once the director has opened sign-ups, as the database does with signup_settings.
+   * `codes` maps each sign-up's private code to its registration id (0015_signup_codes.sql
+   * keeps only a hash; this stand-in has nothing to hide).
+   */
+  signup?: { open: boolean; cap: number | null; registrations: Registration[]; codes?: Record<string, string> };
 };
 export type Db = Map<string, Row>;
 export type Options = {
@@ -70,12 +74,14 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (wantsObject) return found ? json(200, found) : json(406, { message: "no rows" });
       return json(200, found ? [found] : []);
     }
-    // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql.
+    // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql
+    // and 0015_signup_codes.sql.
     const rpc = url.pathname.split("/rpc/")[1];
-    if (rpc && ["signup_info", "register_player", "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
+    const open = ["signup_info", "register_player", "sign_up", "my_signup", "cancel_signup"];
+    if (rpc && [...open, "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
       const body = request.postDataJSON();
       const row = db.get(body.p_event_id ?? body.p_id);
-      const directorOnly = rpc !== "signup_info" && rpc !== "register_player";
+      const directorOnly = !open.includes(rpc);
       if (directorOnly && !(row && row.key === body.p_key)) return json(400, { message: "wrong key" });
       const promote = (s: NonNullable<Row["signup"]>) => {
         for (const e of s.registrations.filter((x) => x.status === "waitlisted").sort((a, b) => a.at - b.at)) {
@@ -99,9 +105,34 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         };
       };
       if (rpc === "signup_info") return json(200, row ? info(row) : null);
+      // The sign-up a code belongs to, as the code holder sees it.
+      const byCode = (code: unknown) => {
+        const id = typeof code === "string" ? row?.signup?.codes?.[code] : undefined;
+        return row?.signup?.registrations.find((e) => e.id === id);
+      };
+      const mine = (e: Registration) => ({
+        name: e.name,
+        status: e.status,
+        withdrawnBy: e.status !== "withdrawn" ? null : e.cancelledAt != null ? "player" : "director",
+      });
+      if (rpc === "my_signup") {
+        const e = byCode(body.p_code);
+        return json(200, e ? mine(e) : null);
+      }
+      if (rpc === "cancel_signup") {
+        const e = byCode(body.p_code);
+        if (!row?.signup || !e) return json(400, { code: "P0001", message: "this sign-up link does not work. Ask the host" });
+        if (row.state.status !== "setup") return json(400, { code: "P0001", message: "the tournament has started. Ask the host" });
+        if (e.status !== "withdrawn") {
+          e.status = "withdrawn";
+          e.cancelledAt = Date.now();
+          promote(row.signup);
+        }
+        return json(200, mine(e));
+      }
       if (rpc === "set_signup") {
         if (!row) return json(400, { message: "wrong key" });
-        row.signup = { open: body.p_open, cap: body.p_cap, registrations: row.signup?.registrations ?? [] };
+        row.signup = { open: body.p_open, cap: body.p_cap, registrations: row.signup?.registrations ?? [], codes: row.signup?.codes ?? {} };
         promote(row.signup);
         return json(200, info(row));
       }
@@ -113,10 +144,12 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         const registration = row?.signup?.registrations.find((e) => e.id === body.p_registration_id);
         if (!row?.signup || !registration) return json(400, { message: "no such registration" });
         registration.status = body.p_status;
+        // A director's change is never a player's cancel.
+        registration.cancelledAt = null;
         promote(row.signup);
         return json(200, null);
       }
-      // register_player
+      // register_player, and sign_up, which also hands back a code
       const s = row?.signup;
       if (!row || !s) return json(400, { message: "sign-ups are not open for this event" });
       if (!s.open) return json(400, { message: "sign-ups are closed" });
@@ -139,7 +172,11 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         at: Date.now(),
       };
       s.registrations = [...s.registrations.filter((e) => e !== existing), registration];
-      return json(200, { status });
+      if (rpc === "register_player") return json(200, { status });
+      // A new code for the new place on the list; any older one stops working with the old row.
+      const code = crypto.randomUUID().replaceAll("-", "");
+      s.codes = { ...s.codes, [code]: registration.id };
+      return json(200, { status, code });
     }
     return json(404, { message: "not mocked" });
   });

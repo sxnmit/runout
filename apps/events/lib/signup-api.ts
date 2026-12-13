@@ -1,14 +1,25 @@
 "use client";
 
 // The database calls behind player sign-up. The rules are in packages/domain/src/signup.ts and
-// packages/db/supabase/migrations/0002_signups.sql; this only sends and receives.
+// packages/db/supabase/migrations/0002_signups.sql and 0015_signup_codes.sql; this only sends and receives.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
+import {
+  cancelSignup,
+  mySignup,
+  registerPlayer,
+  signupInfo,
+  type Db,
+  type MySignup,
+  type Result as ApiResult,
+  type SignupAdmin,
+  type SignupInfo,
+  type SignupReply,
+} from "@runout/api";
 import { cloud } from "./store";
 import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
 
-export type { SignupAdmin, SignupInfo, SignupReply };
+export type { MySignup, SignupAdmin, SignupInfo, SignupReply };
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean };
 
@@ -54,6 +65,11 @@ async function viaApi<T>(action: (db: Db) => Promise<ApiResult<T>>): Promise<Res
 export const fetchSignupInfo = (id: string) => viaApi((db) => signupInfo(db, { id }));
 
 export const register = (id: string, player: SignupInput) => viaApi<SignupReply>((db) => registerPlayer(db, { id, player }));
+
+/** The sign-up this device's private code belongs to. Null when the code matches none. */
+export const fetchMySignup = (id: string, code: string) => viaApi<MySignup | null>((db) => mySignup(db, { id, code }));
+
+export const cancelMySignup = (id: string, code: string) => viaApi<MySignup>((db) => cancelSignup(db, { id, code }));
 
 export const fetchRegistrations = (id: string, key: string) => call<SignupAdmin>("load_registrations", { p_id: id, p_key: key });
 

@@ -34,6 +34,12 @@ export type Registration = {
   status: RegistrationStatus;
   /** When the player signed up, in milliseconds since 1970. */
   at: number;
+  /**
+   * When the player cancelled this sign-up themselves, in milliseconds since
+   * 1970. Null when they did not (still on the list, or the director removed
+   * them). Missing from a database without 0015_signup_codes.sql.
+   */
+  cancelledAt?: number | null;
 };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -115,4 +121,50 @@ export function addRegistrations(t0: Tournament, registrations: Registration[]):
     (t, r) => addPlayer(t, { name: r.name, rating: r.fargoRating, lives: livesForRating(r.fargoRating), paid: false, registrationId: r.id }),
     t0,
   );
+}
+
+/**
+ * A sign-up's private code: 32 lower-case hex characters, made by the
+ * database when the sign-up is made. Whoever holds it can see and cancel that
+ * one sign-up, so it travels only in a link's fragment (`#c=`), which browsers
+ * never send to a server.
+ */
+export const isSignupCode = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{32}$/.test(s);
+
+/** The code in a private sign-up link's fragment ("#c=<code>"), or null. */
+export function signupCodeIn(hash: string): string | null {
+  const code = new URLSearchParams(hash.replace(/^#/, "")).get("c");
+  return isSignupCode(code) ? code : null;
+}
+
+/** The private link to one sign-up. */
+export const signupLink = (origin: string, eventId: string, code: string) => `${origin}/join/${eventId}#c=${code}`;
+
+/**
+ * A player may cancel their own sign-up while it is on the list (confirmed or
+ * waiting) and the tournament has not started. After the start only the
+ * director changes the player list.
+ */
+export const canCancelSignup = (status: RegistrationStatus, started: boolean) => status !== "withdrawn" && !started;
+
+/** Sign-ups the players cancelled themselves, most recent first. */
+export const cancelledByPlayers = (registrations: Registration[]): Registration[] =>
+  registrations
+    .filter((r) => r.status === "withdrawn" && r.cancelledAt != null)
+    .sort((a, b) => (b.cancelledAt ?? 0) - (a.cancelledAt ?? 0));
+
+/**
+ * Players in the list whose sign-up was cancelled by the player after the
+ * director added them, by player id. The cancel never edits the event (the
+ * director's device is the source of truth), so the director sees these
+ * flagged and removes them with a tap.
+ */
+export function cancelledInList(t: Pick<Tournament, "players">, registrations: Registration[]): Map<string, Registration> {
+  const cancelled = new Map(cancelledByPlayers(registrations).map((r) => [r.id, r]));
+  const flagged = new Map<string, Registration>();
+  for (const p of t.players) {
+    const r = p.registrationId ? cancelled.get(p.registrationId) : undefined;
+    if (r) flagged.set(p.id, r);
+  }
+  return flagged;
 }

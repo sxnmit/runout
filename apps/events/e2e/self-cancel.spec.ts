@@ -1,0 +1,260 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { connect, type Db } from "./fake-db";
+
+// A player cancels their own sign-up (#81): on the phone they signed up with,
+// on another phone with their private link, and what the director sees.
+// The database is the stand-in in fake-db.ts; packages/db/tests/signup-codes.test.ts
+// checks the real script.
+
+async function directorWithEvent(browser: Browser, db: Db) {
+  const context = await browser.newContext();
+  await connect(context, db);
+  const page = await context.newPage();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create and add players" }).click();
+  await page.waitForURL(/\/t\/[a-z0-9]+$/);
+  const id = page.url().split("/t/")[1];
+  await expect(page.locator("header .live-dot")).toHaveText("Live");
+  return { page, id };
+}
+
+async function phone(browser: Browser, db: Db) {
+  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
+  await connect(context, db);
+  return context.newPage();
+}
+
+const sections = (page: Page) => page.getByRole("navigation", { name: "Sections" });
+
+async function openSignups(page: Page, spots: number) {
+  await sections(page).getByRole("button", { name: "Sign-ups" }).click();
+  await page.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(page.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await page.getByLabel("Spots (0 for no limit)").fill(String(spots));
+  await page.getByLabel("Spots (0 for no limit)").blur();
+  await expect(page.getByLabel("Spots (0 for no limit)")).toHaveValue(String(spots));
+}
+
+async function signUp(page: Page, id: string, name: string, phoneNumber: string) {
+  await page.goto(`/join/${id}`);
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Phone", { exact: true }).fill(phoneNumber);
+  await page.getByRole("button", { name: /^(Sign up|Join the waiting list)$/ }).click();
+}
+
+async function cancelSpot(page: Page) {
+  await page.getByRole("button", { name: "Can't make it? Cancel my spot" }).click();
+  await page.getByRole("group", { name: "Cancel your spot" }).getByRole("button", { name: "Yes, cancel my spot" }).click();
+}
+
+/** The names on the public list of the sign-up page. */
+const publicList = (page: Page) => page.locator(".list-row");
+
+test("a player cancels from the phone they signed up with, and the next person in line gets the spot", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 1);
+
+  const ann = await phone(browser, db);
+  await signUp(ann, id, "Ann Lee", "416-555-0101");
+  await expect(ann.getByRole("status")).toContainText("You're in");
+  await expect(ann.getByRole("status")).toContainText("Signed up as Ann Lee.");
+
+  const ben = await phone(browser, db);
+  await signUp(ben, id, "Ben Ortiz", "416-555-0102");
+  await expect(ben.getByRole("status")).toContainText("You're on the waiting list");
+
+  // Changing her mind at the confirm keeps everything as it was.
+  await ann.getByRole("button", { name: "Can't make it? Cancel my spot" }).click();
+  const confirm = ann.getByRole("group", { name: "Cancel your spot" });
+  await expect(confirm).toContainText("Your spot goes to the next person on the waiting list.");
+  await confirm.getByRole("button", { name: "Keep my spot" }).click();
+  await expect(ann.getByRole("status")).toContainText("You're in");
+  expect(db.get(id)?.signup?.registrations.map((r) => [r.name, r.status])).toEqual([
+    ["Ann Lee", "confirmed"],
+    ["Ben Ortiz", "waitlisted"],
+  ]);
+
+  // Two taps and a confirm.
+  await cancelSpot(ann);
+  await expect(ann.getByRole("status")).toContainText("You cancelled your spot");
+  await expect(publicList(ann)).toHaveText(["1. Ben Ortiz"]);
+  // Reloading shows the same: the phone remembers the sign-up, not just the moment.
+  await ann.reload();
+  await expect(ann.getByRole("status")).toContainText("You cancelled your spot");
+
+  // Ben's phone shows he moved up, without him doing anything.
+  await expect(ben.getByRole("status")).toContainText("You're in", { timeout: 12_000 });
+
+  // The director sees who cancelled and when, apart from people the director removed.
+  await expect(director.getByText("Cancelled by the player (1)")).toBeVisible({ timeout: 12_000 });
+  const row = director.locator(".person", { hasText: "Ann Lee" });
+  await expect(row).toContainText("Cancelled");
+  await expect(row).toContainText("416-555-0101");
+  await expect(director.getByText("Confirmed (1)")).toBeVisible();
+  await expect(director.getByText(/\d+ removed/)).toHaveCount(0);
+});
+
+test("a player cancels from another phone with their private link, and the link leaves the address bar", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+
+  const first = await phone(browser, db);
+  await signUp(first, id, "Ann Lee", "416-555-0101");
+  await expect(first.getByRole("status")).toContainText("You're in");
+  await expect(first.getByText("Anyone with it can cancel your spot")).toBeVisible();
+  await first.getByRole("button", { name: "Copy my private link" }).click();
+  await expect(first.getByRole("button", { name: "Link copied" })).toBeVisible();
+  const link = await first.evaluate(() => navigator.clipboard.readText());
+  expect(link).toMatch(new RegExp(`/join/${id}#c=[0-9a-f]{32}$`));
+  // The page never shows the code, and the address bar of the phone that signed up has none.
+  expect(await first.content()).not.toContain(link.split("#c=")[1]);
+
+  const second = await phone(browser, db);
+  await second.goto(link);
+  await expect(second.getByRole("status")).toContainText("You're in");
+  await expect(second.getByRole("status")).toContainText("Signed up as Ann Lee.");
+  await expect.poll(() => second.url()).toBe(link.split("#")[0]);
+  // Still there after a reload: this phone kept it.
+  await second.reload();
+  await expect(second.getByRole("status")).toContainText("Signed up as Ann Lee.");
+
+  await cancelSpot(second);
+  await expect(second.getByRole("status")).toContainText("You cancelled your spot");
+  await expect(second.getByText("Nobody yet. Be the first.")).toBeVisible();
+
+  // The first phone sees it too.
+  await first.reload();
+  await expect(first.getByRole("status")).toContainText("You cancelled your spot");
+  // Cancelling again from the first phone is not offered.
+  await expect(first.getByRole("button", { name: "Can't make it? Cancel my spot" })).toHaveCount(0);
+});
+
+test("a wrong link changes nothing and says so in plain words", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+  const ann = await phone(browser, db);
+  await signUp(ann, id, "Ann Lee", "416-555-0101");
+  await expect(ann.getByRole("status")).toContainText("You're in");
+
+  const stranger = await phone(browser, db);
+  for (const fragment of [`#c=${"0".repeat(32)}`, "#c=not-a-code"]) {
+    // A fresh load each time: going to the same page with another fragment would not reload it.
+    await stranger.goto("about:blank");
+    await stranger.goto(`/join/${id}${fragment}`);
+    await expect(stranger.getByText("That sign-up link doesn't work any more.", { exact: false })).toBeVisible();
+    // Nothing about anyone's sign-up, and the sign-up form as for anyone.
+    await expect(stranger.getByRole("button", { name: "Can't make it? Cancel my spot" })).toHaveCount(0);
+    await expect(stranger.getByLabel("Name", { exact: true })).toBeVisible();
+    await expect(stranger.locator(".live-grid")).not.toContainText("416-555-0101");
+  }
+  expect(db.get(id)?.signup?.registrations.map((r) => r.status)).toEqual(["confirmed"]);
+});
+
+test("signing up again after cancelling works, at the back of the line, and the old link stops working", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 1);
+
+  const ann = await phone(browser, db);
+  await signUp(ann, id, "Ann Lee", "416-555-0101");
+  await expect(ann.getByRole("status")).toContainText("You're in");
+  await ann.getByRole("button", { name: "Copy my private link" }).click();
+  const oldLink = await ann.evaluate(() => navigator.clipboard.readText());
+  const ben = await phone(browser, db);
+  await signUp(ben, id, "Ben Ortiz", "416-555-0102");
+  await expect(ben.getByRole("status")).toContainText("You're on the waiting list");
+
+  await cancelSpot(ann);
+  await expect(ann.getByRole("status")).toContainText("Changed your mind? Sign up again below.");
+  // The form still has her details, so coming back is one tap.
+  await expect(ann.getByLabel("Name", { exact: true })).toHaveValue("Ann Lee");
+  await ann.getByRole("button", { name: "Join the waiting list" }).click();
+  await expect(ann.getByRole("status")).toContainText("You're on the waiting list");
+  await expect(publicList(ann)).toHaveText(["1. Ben Ortiz"]);
+
+  const other = await phone(browser, db);
+  await other.goto(oldLink);
+  await expect(other.getByText("That sign-up link doesn't work any more.", { exact: false })).toBeVisible();
+});
+
+test("a cancel after the director added the player is flagged, and only the director takes them off the list", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+
+  const ann = await phone(browser, db);
+  await signUp(ann, id, "Ann Lee", "416-555-0101");
+  await expect(ann.getByRole("status")).toContainText("You're in");
+  const row = director.locator(".person", { hasText: "Ann Lee" });
+  await row.getByRole("button", { name: "Add to players" }).click({ timeout: 12_000 });
+  await expect(row).toContainText("In the player list");
+
+  await sections(director).getByRole("button", { name: "Players (1)" }).click();
+  await cancelSpot(ann);
+  await expect(ann.getByRole("status")).toContainText("You cancelled your spot");
+
+  // Flagged on the Players tab within one poll, and still in the list until the director acts.
+  const player = director.locator(".person", { hasText: "Ann Lee" });
+  await expect(player).toContainText("Cancelled their sign-up", { timeout: 12_000 });
+  await expect.poll(() => JSON.stringify(db.get(id)?.state ?? {})).toContain("Ann Lee");
+
+  // The Sign-ups tab says the same, with a one-tap remove.
+  await sections(director).getByRole("button", { name: "Sign-ups" }).click();
+  const cancelled = director.locator(".person", { hasText: "Ann Lee" });
+  await expect(cancelled).toContainText("Still in the player list", { timeout: 12_000 });
+  await cancelled.getByRole("button", { name: "Remove from players" }).click();
+  await expect(sections(director).getByRole("button", { name: "Players (0)" })).toBeVisible();
+  await expect(cancelled).not.toContainText("Still in the player list");
+  await expect.poll(() => JSON.stringify(db.get(id)?.state ?? {})).not.toContain("Ann Lee");
+});
+
+test("after the start a player can't cancel, and is told to ask the host", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+  const ann = await phone(browser, db);
+  await signUp(ann, id, "Ann Lee", "416-555-0101");
+  await expect(ann.getByRole("status")).toContainText("You're in");
+
+  // The page was open before the start: the cancel still asks the database, which refuses.
+  await ann.getByRole("button", { name: "Can't make it? Cancel my spot" }).click();
+  await ann.route("**/rest/v1/rpc/signup_info", (route) => route.abort("internetdisconnected"));
+  const event = db.get(id);
+  if (!event) throw new Error("the event never reached the database");
+  event.state.status = "running";
+  await ann.getByRole("button", { name: "Yes, cancel my spot" }).click();
+  await expect(ann.locator("p[role=alert]")).toHaveText("The tournament has started. Ask the host.");
+  expect(db.get(id)?.signup?.registrations.map((r) => r.status)).toEqual(["confirmed"]);
+
+  // Opened after the start, the page offers no cancel at all.
+  await ann.unroute("**/rest/v1/rpc/signup_info");
+  await ann.reload();
+  await expect(ann.getByRole("status")).toContainText("You're in");
+  await expect(ann.getByText("The tournament has started. Ask the host if you can't play.")).toBeVisible();
+  await expect(ann.getByRole("button", { name: "Can't make it? Cancel my spot" })).toHaveCount(0);
+});
+
+test("on a shared phone, someone else can sign up, and the first sign-up is one tap away", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+  const shared = await phone(browser, db);
+  await signUp(shared, id, "Ann Lee", "416-555-0101");
+  await expect(shared.getByRole("status")).toContainText("Signed up as Ann Lee.");
+
+  await shared.getByRole("button", { name: "Sign up someone else on this phone" }).click();
+  await expect(shared.getByLabel("Name", { exact: true })).toBeVisible();
+  await shared.getByRole("button", { name: "Back to Ann Lee's sign-up" }).click();
+  await expect(shared.getByRole("status")).toContainText("Signed up as Ann Lee.");
+
+  await shared.getByRole("button", { name: "Sign up someone else on this phone" }).click();
+  await shared.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
+  await shared.getByLabel("Name", { exact: true }).fill("Ben Ortiz");
+  await shared.getByLabel("Phone", { exact: true }).fill("416-555-0102");
+  await shared.getByRole("button", { name: "Sign up", exact: true }).click();
+  await expect(shared.getByRole("status")).toContainText("Signed up as Ben Ortiz.");
+  await expect(publicList(shared)).toHaveText(["1. Ann Lee", "2. Ben Ortiz"]);
+});

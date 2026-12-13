@@ -9,6 +9,9 @@ export type DbFunction =
   | "load_event"
   | "signup_info"
   | "register_player"
+  | "sign_up"
+  | "my_signup"
+  | "cancel_signup"
   | "set_signup"
   | "load_registrations"
   | "set_registration_status";

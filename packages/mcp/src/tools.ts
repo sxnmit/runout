@@ -8,9 +8,11 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   addPlayer,
   addRegistrations,
+  cancelSignup,
   createEvent,
   loadEvent,
   loadRegistrations,
+  mySignup,
   readPublicEvent,
   registerPlayer,
   reportResult,
@@ -31,6 +33,10 @@ export type RunoutTool = Tool & { run: (db: Db, args: Args) => Promise<Result<un
 const id = { type: "string", description: "The event id, as in its live link /live/<id>." };
 const key = { type: "string", description: "The director key for this event. Keep it private: whoever has it can change the event." };
 const ref = { id, key };
+const code = {
+  type: "string",
+  description: "The private code a sign-up came with (the part after #c= in its link). Whoever has it can cancel that sign-up: keep it private.",
+};
 
 const object = (properties: Record<string, object>, required: string[] = []): Tool["inputSchema"] => ({
   type: "object",
@@ -60,7 +66,7 @@ export const TOOLS: RunoutTool[] = [
   {
     name: "register_player",
     description:
-      "Signs a player up for an event, as the public register page does. Answers confirmed, waitlisted, or listed when that phone was already on the list. No key needed.",
+      "Signs a player up for an event, as the public register page does. Answers confirmed or waitlisted with the sign-up's private code (give it only to the player: it cancels the sign-up), or listed, with no code, when that phone was already on the list. No key needed.",
     inputSchema: object(
       {
         id,
@@ -81,6 +87,21 @@ export const TOOLS: RunoutTool[] = [
         id,
         player: { name, phone, email: email ?? "", fargoId: fargoId ?? "", fargoRating: fargoRating ?? null, skill: skill ?? null },
       } as Parameters<typeof registerPlayer>[1]),
+  },
+  {
+    name: "my_signup",
+    description: "The sign-up a private code belongs to: the name and its status. Null when the code matches no sign-up for this event. Needs the code, not the key.",
+    inputSchema: object({ id, code }, ["id", "code"]),
+    annotations: reads,
+    run: (db, args) => mySignup(db, args as { id: string; code: string }),
+  },
+  {
+    name: "cancel_signup",
+    description:
+      "Cancels the sign-up a private code belongs to, for the player who holds it, and brings in the next person on the waiting list. Refused once the tournament has started. Needs the code, not the key.",
+    inputSchema: object({ id, code }, ["id", "code"]),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    run: (db, args) => cancelSignup(db, args as { id: string; code: string }),
   },
   {
     name: "create_event",
