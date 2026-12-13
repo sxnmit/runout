@@ -372,6 +372,36 @@ test("a round's draw cannot be re-rolled: undoing and re-entering a result gives
 
 const games = (t: Tournament) => t.matches.filter((m) => m.winner).length + 1;
 
+test("each match keeps when it was called to a table and when its result came in, in the order results came in", (ctx) => {
+  ctx.mock.timers.enable({ apis: ["Date"], now: 1_765_000_000_000 });
+  let t = field(9, rngFrom(83));
+  t = start(t, rngFrom(84));
+  const onTable = currentMatches(t).filter((m) => m.table != null);
+  assert.ok(onTable.length > 0);
+  assert.ok(onTable.every((m) => m.startedAt === 1_765_000_000_000));
+  assert.ok(currentMatches(t).filter((m) => m.table == null).every((m) => m.startedAt === undefined), "a match waiting for a table has not started");
+
+  // Results entered within the same millisecond, and one after the clock steps back, still come out in order.
+  const order: string[] = [];
+  for (let i = 0; t.status === "running" && i < 200; i++) {
+    const m = currentMatches(t).find((x) => !x.winner && x.table != null);
+    assert.ok(m);
+    if (i === 3) ctx.mock.timers.setTime(1_764_000_000_000);
+    if (i === 6) ctx.mock.timers.tick(60_000);
+    t = reportWinner(t, m.id, m.b, rngFrom(i));
+    order.push(m.id);
+  }
+  assert.equal(t.status, "done");
+  const finished = order.map((id) => t.matches.find((m) => m.id === id)?.finishedAt ?? 0);
+  finished.forEach((at, i) => assert.ok(i === 0 || at > finished[i - 1], `result ${i + 1} is later than the one before`));
+  for (const m of t.matches) assert.ok((m.finishedAt ?? 0) >= (m.startedAt ?? 0), "a result is never before its match started");
+  // Who went out first is the order of their last results.
+  const outs = t.players.filter((p) => p.out != null).sort((a, b) => (a.out ?? 0) - (b.out ?? 0));
+  const lastLoss = (id: string) => Math.max(...t.matches.filter((m) => m.winner && m.winner !== id && (m.a === id || m.b === id)).map((m) => m.finishedAt ?? 0));
+  const byLastLoss = [...outs].sort((a, b) => lastLoss(a.id) - lastLoss(b.id));
+  assert.deepEqual(byLastLoss.map((p) => p.id), outs.map((p) => p.id));
+});
+
 test("the deposit-to-hold flag is off until the director turns it on, and is only stored", () => {
   const t0 = createTournament({}, rngFrom(53));
   // A new tournament does not carry the field at all, so it reads as off.

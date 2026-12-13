@@ -28,6 +28,15 @@ export type Match = {
   /** Table number while playing or after finishing, null while queued. */
   table: number | null;
   winner: string | null;
+  /** When it was called to a table, in milliseconds since 1970. Missing on matches from before this was kept. */
+  startedAt?: number;
+  /**
+   * When its result was entered, in milliseconds since 1970. Each result is
+   * later than the one before, even within one millisecond or if the clock
+   * steps back, so these keep the order results came in (and with it who went
+   * out first). Missing on matches from before this was kept.
+   */
+  finishedAt?: number;
 };
 
 /** The record of one round's draw, kept so anyone can see how it was made. */
@@ -289,6 +298,7 @@ function assignTables(t: Tournament): void {
     const next = cur.find((m) => !m.winner && m.table == null);
     if (!next) break;
     next.table = table;
+    next.startedAt = Date.now();
   }
 }
 
@@ -348,6 +358,8 @@ export function reportWinner(t0: Tournament, matchId: string, winnerId: string, 
   const loser = playerById(t, winnerId === m.a ? m.b : m.a);
   if (!loser) throw new Error("Match refers to a player who is not in the tournament");
   m.winner = winnerId;
+  const lastResult = Math.max(0, ...t.matches.map((x) => x.finishedAt ?? 0));
+  m.finishedAt = Math.max(Date.now(), m.startedAt ?? 0, lastResult + 1);
   loser.lives -= 1;
   if (loser.lives === 0) loser.out = ++t.outSeq;
   assignTables(t);
