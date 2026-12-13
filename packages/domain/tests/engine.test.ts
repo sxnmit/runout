@@ -8,6 +8,7 @@ import {
   currentDraw,
   currentMatches,
   livesForRating,
+  matchesOnTables,
   payouts,
   removePlayer,
   reportWinner,
@@ -239,6 +240,53 @@ test("a late player starts level on byes, so arriving late neither earns nor cos
   assert.deepEqual(t.players.map((p) => p.byes).sort(), [0, 0, 1]);
   t = addPlayer(t, { name: "Late" }, rng);
   assert.equal(t.players[3].byes, 0);
+});
+
+/** Reports every match left in the round in play, player A winning each. */
+function playRound(t: Tournament, rng: () => number): Tournament {
+  const round = t.round;
+  while (t.round === round && t.status === "running") {
+    const [m] = matchesOnTables(t);
+    t = reportWinner(t, m.id, m.a, rng);
+  }
+  return t;
+}
+
+test("a late player who arrives once everyone has had a bye starts on one bye too", () => {
+  const rng = rngFrom(5);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, lives: 9 }, rng);
+  t = start(t, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  // Round 3 is drawn: each of the three has sat out once.
+  assert.equal(t.round, 3);
+  assert.deepEqual(t.players.map((p) => p.byes), [1, 1, 1]);
+  t = addPlayer(t, { name: "Late" }, rng);
+  assert.equal(t.players[3].byes, 1);
+});
+
+test("a player knocked out before their bye does not pull a late player's byes down", () => {
+  const rng = rngFrom(6);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, lives: 9 }, rng);
+  t = addPlayer(t, { name: "D", lives: 1 }, rng);
+  const [a, b, c, d] = t.players.map((p) => p.id);
+  t = start(t, rng);
+  // Four players, so no bye in round 1. D loses and is out on 0 byes.
+  const dMatch = currentMatches(t).find((m) => m.a === d || m.b === d);
+  assert.ok(dMatch);
+  t = reportWinner(t, dMatch.id, dMatch.a === d ? dMatch.b : dMatch.a, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  // Round 4 is drawn: the three still alive have each sat out once.
+  assert.equal(t.round, 4);
+  const byes = new Map(t.players.map((p) => [p.id, p.byes]));
+  assert.deepEqual([a, b, c, d].map((id) => byes.get(id)), [1, 1, 1, 0]);
+  assert.equal(t.players[3].lives, 0);
+  t = addPlayer(t, { name: "Late" }, rng);
+  assert.equal(t.players[4].byes, 1);
 });
 
 test("nobody can be added to a finished tournament", () => {
