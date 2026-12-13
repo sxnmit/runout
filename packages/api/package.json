@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Typed actions over the database functions and the rules in @runout/domain, for the web app, the mobile app and the MCP server.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "lint": "eslint",
