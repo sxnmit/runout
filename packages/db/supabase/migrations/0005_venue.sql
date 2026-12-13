@@ -10,7 +10,8 @@
 --     function's owner. No policy on staff reads staff through RLS, which is
 --     what made Chalk's policies recurse.
 --   - Money is whole cents plus a currency code (2050 and CAD for $20.50),
---     never numeric dollars. A rate's currency is always its venue's.
+--     never numeric dollars. A rate's currency is always its venue's, and is
+--     filled from the venue when left out.
 --   - A table's status is available, inactive or maintenance. Whether it is in
 --     use comes from an open session (0006), so it is not stored twice.
 --   - Invites keep a hash of the token, never the token, and no email: nothing
@@ -102,14 +103,18 @@ create table if not exists venue.rates (
   hourly_cents integer not null check (hourly_cents >= 0),
   -- Null when this rate has no peak price.
   peak_hourly_cents integer check (peak_hourly_cents >= 0),
-  -- Always the venue's currency: the key below refuses any other.
-  currency text not null default 'CAD',
+  -- Always the venue's currency. Left out, venue.fill_rate_currency fills it
+  -- from the venue; the key below refuses any other.
+  currency text not null,
   active boolean not null default true,
   sort_order integer not null default 0,
   created_at timestamptz not null default now(),
   foreign key (venue_id, currency) references venue.venues (id, currency) on delete cascade
 );
 create index if not exists rates_venue_id on venue.rates (venue_id, currency);
+-- Earlier runs of this script gave currency a CAD default, which would fill
+-- it before the trigger below could take the venue's.
+alter table venue.rates alter column currency drop default;
 
 -- ---------------------------------------------------------------------------
 -- Roles. Every policy below goes through these two. They read staff as the
@@ -165,6 +170,37 @@ drop trigger if exists check_venue on venue.venues;
 create trigger check_venue
   before insert or update on venue.venues
   for each row execute function venue.check_venue();
+
+-- A rate takes its venue's currency when none is given, and one that doesn't
+-- match gets a plain message rather than the foreign key's. It reads the venue
+-- as the caller, so someone who isn't staff there learns nothing from it; the
+-- policies and the key still refuse their row.
+create or replace function venue.fill_rate_currency()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_currency text;
+begin
+  select v.currency into v_currency from venue.venues v where v.id = new.venue_id;
+  if not found then
+    return new;
+  end if;
+  if new.currency is null then
+    new.currency := v_currency;
+  elsif new.currency <> v_currency then
+    raise exception 'This venue charges in %, so its rates must be in % too, not %.', v_currency, v_currency, new.currency;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists fill_rate_currency on venue.rates;
+create trigger fill_rate_currency
+  before insert or update of venue_id, currency on venue.rates
+  for each row execute function venue.fill_rate_currency();
 
 -- A venue always keeps at least one owner. The venue row is locked first, so
 -- two owners stepping down at once cannot both pass the check. Deleting the
@@ -368,6 +404,7 @@ revoke all on function venue.my_role(uuid) from public, anon, authenticated;
 revoke all on function venue.has_role(uuid, text[]) from public, anon, authenticated;
 revoke all on function venue.check_venue() from public, anon, authenticated;
 revoke all on function venue.keep_an_owner() from public, anon, authenticated;
+revoke all on function venue.fill_rate_currency() from public, anon, authenticated;
 revoke all on function venue.create_venue(text, text) from public, anon, authenticated;
 revoke all on function venue.create_invite(uuid, text) from public, anon, authenticated;
 revoke all on function venue.accept_invite(text) from public, anon, authenticated;
