@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Logo } from "@/components/ui";
+import { Logo } from "@runout/ui";
 import type { Sync } from "@/lib/use-event";
 
 const SYNC_LABEL: Record<Sync, string> = {

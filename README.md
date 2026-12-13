@@ -34,6 +34,17 @@ npm run dev
 
 Run both from the repo root. Open http://localhost:3000. To connect a database, put the variables from `apps/events/.env.example` in `apps/events/.env.local`. With no database connected it still works. Everything is saved on the device, and the live view only works in the same browser.
 
+## The venue back office (early)
+
+`apps/venue` is the back office for a pool hall: Floor, Tabs, Menu, Revenue, and Admin (Tables, Rates, Staff, Settings). So far every page is a placeholder, with no data and no database. It shares Runout's look with the events app through `packages/ui`.
+
+```bash
+npm install
+npm run dev:venue
+```
+
+Run both from the repo root. Open http://localhost:3001 (the events app keeps port 3000, so both can run at once). On a phone the sections are tabs at the bottom; from tablet width they move to a sidebar.
+
 ## The native app (early)
 
 `apps/mobile` is an Expo app that shows an event's live standings. It reads only the public copy of an event, and it shares its rules with the web app through `packages/domain`.
@@ -98,10 +109,11 @@ The repo is an npm workspaces monorepo run with Turborepo.
 | `apps/events/components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
 | `apps/events/e2e/` | Browser tests for every flow. |
 | `apps/events/public/sw.js` | Service worker for offline reloads. |
+| `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section, with their browser tests in `apps/venue/e2e/`. |
 | `apps/mobile` | The native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
 | `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up form checks, phone matching, turning registrations into players), with their unit tests. |
 | `packages/db` | The one Supabase migrations folder, `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and `tests/db.test.ts`, which checks its rules there. |
-| `packages/ui` | Shared components for the web apps (empty for now). |
+| `packages/ui` | Runout's look for both web apps: the paper theme and its fonts (`@runout/ui/theme`), `Logo`, `ThemeToggle` and `ThemeInit`. |
 | `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read an event, create, load and save it, sign-ups, start, report a result. Each takes a small `Db` client, checks its input and answers in plain words. Tested on the local Postgres. The register page reads its summary through it. |
 
 ## Checks

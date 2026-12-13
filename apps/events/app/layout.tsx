@@ -1,9 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import "@fontsource-variable/inter";
-import "@fontsource-variable/space-grotesk";
+import "@runout/ui/theme";
 import "./globals.css";
+import { ThemeInit } from "@runout/ui";
 import { ServiceWorker } from "@/components/service-worker";
-import { ThemeInit } from "@/components/ui";
 
 export const metadata: Metadata = {
   title: "Runout",

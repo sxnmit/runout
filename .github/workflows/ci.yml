@@ -33,11 +33,13 @@ jobs:
       - run: npx turbo run lint typecheck test --cache-dir=.turbo/cache
       - run: npx playwright install --with-deps chromium
         working-directory: apps/events
-      # Builds against a stand-in database address, then drives the real UI.
+      # Builds each web app (events against a stand-in database address), then drives the real UI.
       - run: npx turbo run test:e2e --cache-dir=.turbo/cache
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: playwright-traces
-          path: apps/events/test-results
+          path: |
+            apps/events/test-results
+            apps/venue/test-results
           retention-days: 7
