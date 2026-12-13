@@ -57,6 +57,18 @@ npx expo start
 
 Scan the QR code with Expo Go on a phone, then type an event id or paste its live link.
 
+## The MCP server (early)
+
+`packages/mcp` serves the actions in `packages/api` as MCP tools over stdio, so an assistant on your computer can run a tournament for a director: create an event, take sign-ups, add players, start, and report results. It has the same access as the web app. Tools that change an event or read its sign-ups need the event's director key; without it a caller can only read the public copy, sign players up as anyone with the register link can, or create a new event of its own.
+
+Point it at the staging project (or a local Supabase on `localhost`) with its URL and publishable key. It refuses every other project, and any key that is not a publishable or legacy anon key.
+
+```bash
+RUNOUT_SUPABASE_URL=... RUNOUT_SUPABASE_ANON_KEY=... node packages/mcp/src/main.ts
+```
+
+In an MCP client's config, the command is `node` with the absolute path to `packages/mcp/src/main.ts`, and the two variables go in its `env`.
+
 ## Put it on your phone (about 15 minutes)
 
 1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run every file in `packages/db/supabase/migrations`, in number order: `0001_tournaments.sql`, `0002_signups.sql` (player sign-up), `0003_save_rows.sql` (player rows on each save), and any newer ones. Whenever any of them changes, run all of them again, in the same order, not only the one that changed: each is safe to re-run, and the app keeps working in the meantime without the newer protections. Until 0002 has been run, the Sign-ups tab tells the director what is missing.

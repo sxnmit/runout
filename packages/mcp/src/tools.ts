@@ -1,0 +1,183 @@
+// The tools the server offers, one per @runout/api action. Each passes its
+// arguments to the action as given: the actions check their input at run time
+// and the database checks the director key again, so these never decide who
+// may do what. Tools with no key in their schema only read public data, or do
+// what anyone with a register link may do.
+
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import {
+  addPlayer,
+  addRegistrations,
+  createEvent,
+  loadEvent,
+  loadRegistrations,
+  readPublicEvent,
+  registerPlayer,
+  reportResult,
+  setRegistrationStatus,
+  setSignup,
+  signupInfo,
+  startEvent,
+  type Db,
+  type EventRef,
+  type NewEvent,
+  type Result,
+} from "@runout/api";
+
+type Args = Record<string, unknown>;
+
+export type RunoutTool = Tool & { run: (db: Db, args: Args) => Promise<Result<unknown>> };
+
+const id = { type: "string", description: "The event id, as in its live link /live/<id>." };
+const key = { type: "string", description: "The director key for this event. Keep it private: whoever has it can change the event." };
+const ref = { id, key };
+
+const object = (properties: Record<string, object>, required: string[] = []): Tool["inputSchema"] => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
+
+const reads = { readOnlyHint: true, openWorldHint: false };
+const writes = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+
+export const TOOLS: RunoutTool[] = [
+  {
+    name: "read_public_event",
+    description: "The public copy of an event, as the live view and board show it: players, lives, matches, tables and payouts. No key needed.",
+    inputSchema: object({ id }, ["id"]),
+    annotations: reads,
+    run: (db, args) => readPublicEvent(db, args as { id: string }),
+  },
+  {
+    name: "signup_info",
+    description: "Whether an event takes sign-ups, its spots, and the names of confirmed players. Null when it does not take sign-ups. No key needed.",
+    inputSchema: object({ id }, ["id"]),
+    annotations: reads,
+    run: (db, args) => signupInfo(db, args as { id: string }),
+  },
+  {
+    name: "register_player",
+    description:
+      "Signs a player up for an event, as the public register page does. Answers confirmed, waitlisted, or listed when that phone was already on the list. No key needed.",
+    inputSchema: object(
+      {
+        id,
+        name: { type: "string" },
+        phone: { type: "string" },
+        email: { type: "string", description: "Leave out when not given." },
+        fargoId: { type: "string", description: "Leave out when not given." },
+        fargoRating: { type: ["integer", "null"], description: "Leave out when not given." },
+        skill: { type: ["integer", "null"], description: "Skill level, for events that ask for one. Leave out when not given." },
+      },
+      ["id", "name", "phone"],
+    ),
+    annotations: writes,
+    // The action wants every field, blank or null when not given; an assistant
+    // leaves out what the player did not say.
+    run: (db, { id, name, phone, email, fargoId, fargoRating, skill }) =>
+      registerPlayer(db, {
+        id,
+        player: { name, phone, email: email ?? "", fargoId: fargoId ?? "", fargoRating: fargoRating ?? null, skill: skill ?? null },
+      } as Parameters<typeof registerPlayer>[1]),
+  },
+  {
+    name: "create_event",
+    description:
+      "Creates a lives tournament. Money is whole dollars. The answer carries the new event's director key, the only way to change it afterwards: give it to the director and keep it private.",
+    inputSchema: object({
+      name: { type: "string" },
+      date: { type: "string", description: "YYYY-MM-DD" },
+      entryFee: { type: "integer", description: "Whole dollars per player." },
+      houseFee: { type: "integer", description: "Whole dollars per player kept by the house." },
+      firstPct: { type: "integer", description: "First place's share of the pot, 50 to 100." },
+      tables: { type: "integer" },
+    }),
+    annotations: writes,
+    run: (db, args) => createEvent(db, args as NewEvent),
+  },
+  {
+    name: "load_event",
+    description: "The director's full copy of an event and its revision. Needs the key.",
+    inputSchema: object(ref, ["id", "key"]),
+    annotations: reads,
+    run: (db, args) => loadEvent(db, args as EventRef),
+  },
+  {
+    name: "add_player",
+    description: "Adds a player by hand. Lives come from the Fargo rating unless given. Needs the key.",
+    inputSchema: object(
+      {
+        ...ref,
+        name: { type: "string" },
+        rating: { type: ["integer", "null"], description: "Fargo rating, 100 to 999." },
+        lives: { type: "integer", description: "1 to 9. Needed when there is no rating." },
+        paid: { type: "boolean" },
+      },
+      ["id", "key", "name"],
+    ),
+    annotations: writes,
+    run: (db, args) => addPlayer(db, args as Parameters<typeof addPlayer>[1]),
+  },
+  {
+    name: "add_registrations",
+    description: "Adds every confirmed sign-up that is not in the player list yet. Needs the key.",
+    inputSchema: object(ref, ["id", "key"]),
+    annotations: { ...writes, idempotentHint: true },
+    run: (db, args) => addRegistrations(db, args as EventRef),
+  },
+  {
+    name: "start_event",
+    description: "Starts the tournament and draws the first round. Players can still be added afterwards but never removed. Needs the key.",
+    inputSchema: object(ref, ["id", "key"]),
+    annotations: writes,
+    run: (db, args) => startEvent(db, args as EventRef),
+  },
+  {
+    name: "report_result",
+    description:
+      "Records who won a match. The loser loses a life; when the round is over the next one is drawn, and the last player with a life wins. Needs the key.",
+    inputSchema: object(
+      {
+        ...ref,
+        matchId: { type: "string", description: "The match's id, from load_event." },
+        winnerId: { type: "string", description: "The winning player's id, one of the two in the match." },
+      },
+      ["id", "key", "matchId", "winnerId"],
+    ),
+    annotations: writes,
+    run: (db, args) => reportResult(db, args as Parameters<typeof reportResult>[1]),
+  },
+  {
+    name: "set_signup",
+    description: "Opens or closes sign-ups and sets the number of spots (null for no limit). Needs the key.",
+    inputSchema: object(
+      { ...ref, open: { type: "boolean" }, cap: { type: ["integer", "null"], description: "1 to 200, or null for no limit." } },
+      ["id", "key", "open", "cap"],
+    ),
+    annotations: { ...writes, idempotentHint: true },
+    run: (db, args) => setSignup(db, args as Parameters<typeof setSignup>[1]),
+  },
+  {
+    name: "load_registrations",
+    description: "Every sign-up for the event with phone, email and Fargo ID. Private: needs the key.",
+    inputSchema: object(ref, ["id", "key"]),
+    annotations: reads,
+    run: (db, args) => loadRegistrations(db, args as EventRef),
+  },
+  {
+    name: "set_registration_status",
+    description: "Confirms, waitlists or withdraws one sign-up. Withdrawing brings in the next person waiting. Needs the key.",
+    inputSchema: object(
+      {
+        ...ref,
+        registrationId: { type: "string", description: "The sign-up's id, from load_registrations." },
+        status: { type: "string", enum: ["confirmed", "waitlisted", "withdrawn"] },
+      },
+      ["id", "key", "registrationId", "status"],
+    ),
+    annotations: { ...writes, idempotentHint: true },
+    run: (db, args) => setRegistrationStatus(db, args as Parameters<typeof setRegistrationStatus>[1]),
+  },
+];

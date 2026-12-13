@@ -1,0 +1,29 @@
+{
+  "name": "@runout/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The @runout/api actions as an MCP server over stdio, so an assistant can run a tournament for a director.",
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@runout/api": "*",
+    "@supabase/supabase-js": "^2.119.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.16",
+    "@runout/db": "*",
+    "@runout/domain": "*",
+    "@types/node": "^20",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "typescript": "^5"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

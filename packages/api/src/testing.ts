@@ -1,10 +1,11 @@
 // A Db backed by a local PGlite database built from the real migrations, used
 // as the app's public role (anon), so the actions run with no more access than
-// the web app has.
+// the web app has. For tests only: it needs @electric-sql/pglite and @runout/db,
+// which are dev dependencies, so nothing outside a test may import it.
 
 import type { PGlite } from "@electric-sql/pglite";
 import { freshDatabase } from "@runout/db/local";
-import type { Db, DbReply } from "../src/index.ts";
+import type { Db, DbReply } from "./index.ts";
 
 /** Postgres wants JSON text for jsonb arguments. */
 const param = (v: unknown) => (v !== null && typeof v === "object" ? JSON.stringify(v) : v);
