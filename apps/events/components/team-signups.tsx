@@ -127,7 +127,10 @@ export function TeamSignupsTab({
       </div>
 
       <span className="label muted">Asking to join ({fresh.length})</span>
-      {fresh.length === 0 ? <p className="empty">No team has asked yet.</p> : <div className="list">{fresh.map((r) => <RequestCard key={r.id} e={e} r={r} onAdd={() => add(r)} onDecline={() => mark(r, "declined")} />)}</div>}
+      {fresh.length === 0 && <p className="empty">No team has asked yet.</p>}
+      {fresh.map((r) => (
+        <RequestCard key={r.id} e={e} r={r} onAdd={() => add(r)} onDecline={() => mark(r, "declined")} />
+      ))}
 
       {(added.length > 0 || declined.length > 0) && (
         <p className="small muted">{[added.length > 0 && `${added.length} added to your teams`, declined.length > 0 && `${declined.length} declined`].filter(Boolean).join(" · ")}</p>
