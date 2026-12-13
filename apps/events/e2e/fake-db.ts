@@ -9,7 +9,7 @@ import { phoneKey, trimPhone, type Registration } from "@runout/domain/signup";
 
 export type Row = {
   key: string;
-  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string };
+  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string; cancelled?: object | null };
   priv: unknown;
   rev: number;
   /**
@@ -126,7 +126,8 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         if (e.status !== "withdrawn") {
           e.status = "withdrawn";
           e.cancelledAt = Date.now();
-          promote(row.signup);
+          // A cancelled event (#82) moves nobody up, as 0015 says.
+          if (!row.state.cancelled) promote(row.signup);
         }
         return json(200, mine(e));
       }

@@ -1,0 +1,140 @@
+// Races around a player cancelling their own sign-up (0015_signup_codes.sql),
+// on a real Postgres server. PGlite has one connection, so it runs every call
+// one after another and cannot show a call waiting on another's lock.
+//
+// Skipped unless RUNOUT_TEST_PG names a throwaway local server, as a libpq
+// connection string for a superuser, for example
+//   RUNOUT_TEST_PG="host=/tmp/pg/sock user=postgres" node --test tests/signup-codes-postgres.test.ts
+// with `psql` on the PATH (or RUNOUT_TEST_PSQL). It refuses any server not on
+// this machine, makes its own database there and drops it at the end. The
+// harness is the one in postgres.test.ts (#131).
+
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { MIGRATION, SUPABASE_SETUP } from "../src/local.ts";
+
+const SERVER = process.env.RUNOUT_TEST_PG;
+const PSQL = process.env.RUNOUT_TEST_PSQL ?? "psql";
+const DB = `runout_codes_${process.pid}`;
+const KEY = "k".repeat(24);
+const BAD_LINK = /this sign-up link does not work/;
+
+type Run = { out: string; err: string };
+
+/** Runs `sql` in one psql session, in `dbname`. Never throws: errors come back in `err`. */
+function psql(sql: string, dbname = DB): Promise<Run> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(PSQL, ["-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1", `${SERVER} dbname=${dbname}`], {
+      // Only errors on stderr: the scripts' "already exists, skipping" notices are expected.
+      env: { ...process.env, PGOPTIONS: "-c client_min_messages=error" },
+    });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    child.on("error", reject);
+    child.on("close", () => resolve({ out: out.trim(), err: err.trim() }));
+    child.stdin.end(sql);
+  });
+}
+
+/** `sql` run in its own session, as the app's public role, started `ms` from now. */
+const anonAfter = (ms: number, sql: string) =>
+  new Promise<Run>((resolve) => setTimeout(() => resolve(psql(`set role anon;\n${sql}`)), ms));
+
+/** The value of a one-row query, failing the test on any error. */
+async function value(sql: string): Promise<string> {
+  const r = await psql(sql);
+  assert.equal(r.err, "", r.err);
+  return r.out;
+}
+
+let events = 0;
+/** A published event in setup with sign-ups open, as its director makes it. */
+async function event(cap: number | null): Promise<string> {
+  const id = `race${String(++events).padStart(4, "0")}`;
+  const state = JSON.stringify({ id, name: "Race night", date: "2026-12-17", entryFee: 30, status: "setup" });
+  await value(`set role anon;
+    select public.save_tournament('${id}', '${KEY}', $j$${state}$j$::jsonb, '{}'::jsonb, 0);
+    select public.set_signup('${id}', '${KEY}', true, ${cap ?? "null"});`);
+  return id;
+}
+
+const signUp = (id: string, name: string, phone: string) => `select public.sign_up('${id}', '${name}', '${phone}') ->> 'code';`;
+const cancel = (id: string, code: string) => `select coalesce(public.cancel_signup('${id}', '${code}') ->> 'status', 'null');`;
+const mine = (id: string, code: string) => `select coalesce(public.my_signup('${id}', '${code}') ->> 'status', 'null');`;
+const statusOf = (id: string, name: string) =>
+  value(`select status || '/' || coalesce(withdrawn_by, '-') from public.registrations where event_id = '${id}' and name = '${name}'`);
+
+describe("sign-up code races on a real Postgres server", { skip: !SERVER && "set RUNOUT_TEST_PG to a throwaway local server to run these" }, () => {
+  before(async () => {
+    // Never anything but a server on this machine: a socket, or the loopback address.
+    const where = await psql("select coalesce(host(inet_server_addr()), 'socket')", "postgres");
+    assert.equal(where.err, "", where.err);
+    assert.ok(["socket", "127.0.0.1", "::1"].includes(where.out), `RUNOUT_TEST_PG points at ${where.out}, not this machine. Use a throwaway local server.`);
+    const made = await psql(`create database ${DB};`, "postgres");
+    assert.equal(made.err, "", made.err);
+    const setUp = await psql(`${SUPABASE_SETUP}\n${MIGRATION}`);
+    assert.equal(setUp.err, "", setUp.err);
+  });
+
+  after(async () => {
+    if (SERVER) await psql(`drop database if exists ${DB} with (force);`, "postgres");
+  });
+
+  test("an old link used while the same player signs up again is refused and leaves the new spot alone", async () => {
+    const id = await event(4);
+    const oldCode = await value(`set role anon; ${signUp(id, "Ann", "416 555 0101")}`);
+    assert.equal(await value(`set role anon; ${cancel(id, oldCode)}`), "withdrawn");
+
+    // Ann signs up again and that transaction is still open (holding the
+    // event's settings row) when the old link's cancel arrives.
+    const again = psql(`begin; set local role anon;
+      ${signUp(id, "Ann", "416 555 0101")}
+      select pg_sleep(0.8);
+      commit;`);
+    const stale = anonAfter(300, cancel(id, oldCode));
+    const [a, s] = await Promise.all([again, stale]);
+    assert.equal(a.err, "", a.err);
+    const newCode = a.out;
+    assert.match(newCode, /^[0-9a-f]{32}$/);
+
+    assert.match(s.err, BAD_LINK, `the old link is refused, not answered with ${s.out || "nothing"}`);
+    assert.equal(await statusOf(id, "Ann"), "confirmed/-", "Ann keeps the spot she signed up for again");
+    assert.equal(await value(`set role anon; ${mine(id, newCode)}`), "confirmed");
+    assert.equal(await value(`set role anon; ${mine(id, oldCode)}`), "null");
+  });
+
+  test("the same link cancelled from three phones at once withdraws once and brings in one waiting player", async () => {
+    const id = await event(1);
+    const code = await value(`set role anon; ${signUp(id, "Ann", "416 555 0201")}`);
+    await value(`set role anon; ${signUp(id, "Ben", "416 555 0202")} ${signUp(id, "Cy", "416 555 0203")}`);
+    const runs = await Promise.all([0, 0, 0].map((ms) => anonAfter(ms, cancel(id, code))));
+    for (const r of runs) {
+      assert.equal(r.err, "", r.err);
+      assert.equal(r.out, "withdrawn");
+    }
+    assert.equal(await statusOf(id, "Ann"), "withdrawn/player");
+    assert.equal(await statusOf(id, "Ben"), "confirmed/-");
+    assert.equal(await statusOf(id, "Cy"), "waitlisted/-");
+  });
+
+  test("a cancel arriving while someone signs up for the last spot takes its turn and the list stays in order", async () => {
+    const id = await event(1);
+    const code = await value(`set role anon; ${signUp(id, "Ann", "416 555 0301")}`);
+    await value(`set role anon; ${signUp(id, "Ben", "416 555 0302")}`);
+    const late = psql(`begin; set local role anon;
+      select public.sign_up('${id}', 'Cy', '416 555 0303') ->> 'status';
+      select pg_sleep(0.6);
+      commit;`);
+    const cancelling = anonAfter(200, cancel(id, code));
+    const [l, c] = await Promise.all([late, cancelling]);
+    assert.equal(l.err, "", l.err);
+    assert.equal(c.err, "", c.err);
+    assert.equal(c.out, "withdrawn");
+    // Ben waited longer than Cy, so Ben gets Ann's spot.
+    assert.equal(await statusOf(id, "Ben"), "confirmed/-");
+    assert.equal(await statusOf(id, "Cy"), "waitlisted/-");
+  });
+});

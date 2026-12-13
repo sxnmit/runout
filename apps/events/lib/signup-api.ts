@@ -69,7 +69,12 @@ export const register = (id: string, player: SignupInput) => viaApi<SignupReply>
 /** The sign-up this device's private code belongs to. Null when the code matches none. */
 export const fetchMySignup = (id: string, code: string) => viaApi<MySignup | null>((db) => mySignup(db, { id, code }));
 
-export const cancelMySignup = (id: string, code: string) => viaApi<MySignup>((db) => cancelSignup(db, { id, code }));
+/** Cancels the sign-up this private code belongs to. Null value means the code matches none any more. */
+export const cancelMySignup = (id: string, code: string) =>
+  viaApi<MySignup | null>(async (db) => {
+    const result = await cancelSignup(db, { id, code });
+    return !result.ok && result.reason === "not-found" ? { ok: true, value: null } : result;
+  });
 
 export const fetchRegistrations = (id: string, key: string) => call<SignupAdmin>("load_registrations", { p_id: id, p_key: key });
 

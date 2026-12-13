@@ -91,9 +91,11 @@ export async function mySignup(db: Db, input: { id: string; code: string }): Pro
  */
 export async function cancelSignup(db: Db, input: { id: string; code: string }): Promise<Result<MySignup>> {
   if (!isId(input?.id) || !isSignupCode(input.code)) return fail("not-found", BAD_CODE);
-  const result = await call(db, "cancel_signup", { p_event_id: input.id, p_code: input.code });
-  if (!result.ok && result.error === BAD_CODE) return fail("not-found", BAD_CODE);
-  return result as Result<MySignup>;
+  const result = (await call(db, "cancel_signup", { p_event_id: input.id, p_code: input.code })) as Result<MySignup | null>;
+  if (!result.ok) return result.error === BAD_CODE ? fail("not-found", BAD_CODE) : result;
+  // The database answers the sign-up it cancelled. Nothing means the code
+  // matched nothing by the time it was read: the same as a dead link.
+  return result.value ? ok(result.value) : fail("not-found", BAD_CODE);
 }
 
 /** Opens or closes sign-ups and sets the number of spots (null for no limit). */

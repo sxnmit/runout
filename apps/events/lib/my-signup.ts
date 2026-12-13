@@ -6,7 +6,9 @@
 // this device's storage under the event's id, never in the address bar: a link
 // opened here is read once and taken out of the address, as the director key
 // should be (#116). Whoever has the code can cancel the sign-up, so it never
-// goes anywhere but this device and the database.
+// goes anywhere but this device and the database, and whoever uses the device
+// next can forget it (#146). The page calls this hook before it loads anything,
+// so the code leaves the address bar even when the page then fails to load.
 
 import { useCallback, useEffect, useState } from "react";
 import { isSignupCode, signupCodeIn } from "@runout/domain/signup";
@@ -58,10 +60,14 @@ export function useMySignup(id: string, pollMs: number) {
   const check = useCallback(
     async (code: string) => {
       const result = await fetchMySignup(id, code);
-      if (!result.ok) return setMine({ kind: "unknown", code });
-      if (result.value) return setMine({ kind: "found", code, signup: result.value });
-      forgetCode(id);
-      setMine({ kind: "dead" });
+      // The answer counts only while this device still holds that code: it may
+      // have been forgotten, or replaced by a new sign-up, while the call was out.
+      const still = (now: Mine) => now.kind === "checking" || ((now.kind === "found" || now.kind === "unknown") && now.code === code);
+      if (!result.ok) return setMine((now) => (still(now) ? { kind: "unknown", code } : now));
+      const signup = result.value;
+      if (signup) return setMine((now) => (still(now) ? { kind: "found", code, signup } : now));
+      if (readCode(id) === code) forgetCode(id);
+      setMine((now) => (still(now) ? { kind: "dead" } : now));
     },
     [id],
   );
@@ -107,14 +113,31 @@ export function useMySignup(id: string, pollMs: number) {
     [id],
   );
 
-  /** Cancels the sign-up. Answers the refusal in plain words, or null when it went through. */
+  /**
+   * Cancels the sign-up. Answers the refusal in plain words, or null when it
+   * went through, or when the code turned out dead (a sign-up again on another
+   * phone replaced it): then the code is forgotten, as a check would.
+   */
   const cancel = useCallback(async (): Promise<string | null> => {
     if (!code) return null;
     const result = await cancelMySignup(id, code);
     if (!result.ok) return result.error;
+    if (!result.value) {
+      forgetCode(id);
+      setMine({ kind: "dead" });
+      return null;
+    }
     setMine({ kind: "found", code, signup: result.value });
     return null;
   }, [id, code]);
 
-  return { mine, remember, cancel };
+  /** Forgets the sign-up on this device. The private link still opens it. */
+  const forget = useCallback(() => {
+    forgetCode(id);
+    setMine({ kind: "none" });
+  }, [id]);
+
+  return { mine, remember, cancel, forget };
 }
+
+export type MySignupOnDevice = ReturnType<typeof useMySignup>;

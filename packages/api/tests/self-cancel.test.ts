@@ -136,3 +136,12 @@ test("a database without the cancel script still takes sign-ups, with no code", 
   assert.deepEqual(value(await signupInfo(db, ref))?.confirmed, ["Ann"]);
   await pg.close();
 });
+
+test("a cancel the database answers with nothing is a dead link, never a sign-up of null", async () => {
+  // What an older 0015 answered when a sign-up again replaced the code mid-cancel.
+  const db: Db = {
+    rpc: async () => ({ data: null, error: null }),
+    publicEvent: async () => ({ data: null, error: null }),
+  };
+  refused(await cancelSignup(db, { id: "abcdefgh", code: "a".repeat(32) }), "not-found", /^This sign-up link does not work\. Ask the host\.$/);
+});

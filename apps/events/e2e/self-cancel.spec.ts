@@ -64,11 +64,14 @@ test("a player cancels from the phone they signed up with, and the next person i
   await signUp(ben, id, "Ben Ortiz", "416-555-0102");
   await expect(ben.getByRole("status")).toContainText("You're on the waiting list");
 
-  // Changing her mind at the confirm keeps everything as it was.
+  // Changing her mind at the confirm keeps everything as it was. Focus follows
+  // the question and comes back, so a screen reader reads what changed.
   await ann.getByRole("button", { name: "Can't make it? Cancel my spot" }).click();
   const confirm = ann.getByRole("group", { name: "Cancel your spot" });
   await expect(confirm).toContainText("Your spot goes to the next person on the waiting list.");
+  await expect(confirm.getByText("Cancel your spot?")).toBeFocused();
   await confirm.getByRole("button", { name: "Keep my spot" }).click();
+  await expect(ann.getByRole("button", { name: "Can't make it? Cancel my spot" })).toBeFocused();
   await expect(ann.getByRole("status")).toContainText("You're in");
   expect(db.get(id)?.signup?.registrations.map((r) => [r.name, r.status])).toEqual([
     ["Ann Lee", "confirmed"],
@@ -78,6 +81,7 @@ test("a player cancels from the phone they signed up with, and the next person i
   // Two taps and a confirm.
   await cancelSpot(ann);
   await expect(ann.getByRole("status")).toContainText("You cancelled your spot");
+  await expect(ann.getByRole("status")).toBeFocused();
   await expect(publicList(ann)).toHaveText(["1. Ben Ortiz"]);
   // Reloading shows the same: the phone remembers the sign-up, not just the moment.
   await ann.reload();
@@ -252,9 +256,83 @@ test("on a shared phone, someone else can sign up, and the first sign-up is one 
 
   await shared.getByRole("button", { name: "Sign up someone else on this phone" }).click();
   await shared.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
+  // Clearing the details forgets Ann's sign-up on this phone too (#146).
+  await expect(shared.getByRole("button", { name: "Back to Ann Lee's sign-up" })).toHaveCount(0);
+  await expect(shared.getByLabel("Name", { exact: true })).toBeFocused();
   await shared.getByLabel("Name", { exact: true }).fill("Ben Ortiz");
   await shared.getByLabel("Phone", { exact: true }).fill("416-555-0102");
   await shared.getByRole("button", { name: "Sign up", exact: true }).click();
   await expect(shared.getByRole("status")).toContainText("Signed up as Ben Ortiz.");
   await expect(publicList(shared)).toHaveText(["1. Ann Lee", "2. Ben Ortiz"]);
+});
+
+const held = (page: Page, id: string) => page.evaluate((key) => localStorage.getItem(key), `runout:signup:${id}`);
+
+test("the next person on a shared phone can forget the sign-up it holds", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+  const shared = await phone(browser, db);
+  await signUp(shared, id, "Ann Lee", "416-555-0101");
+  await expect(shared.getByRole("status")).toContainText("Signed up as Ann Lee.");
+  await expect.poll(() => held(shared, id)).toMatch(/^[0-9a-f]{32}$/);
+
+  // Changing their mind at the confirm keeps it.
+  await shared.getByRole("button", { name: "Forget this sign-up on this phone" }).click();
+  const confirm = shared.getByRole("group", { name: "Forget this sign-up on this phone" });
+  await expect(confirm.getByText("Forget this sign-up on this phone?")).toBeFocused();
+  await confirm.getByRole("button", { name: "Keep it here" }).click();
+  await expect(shared.getByRole("button", { name: "Forget this sign-up on this phone" })).toBeFocused();
+
+  await shared.getByRole("button", { name: "Forget this sign-up on this phone" }).click();
+  await confirm.getByRole("button", { name: "Forget it on this phone" }).click();
+  await expect(shared.getByRole("status")).toHaveText("This phone has forgotten that sign-up. Its private link still opens it.");
+  await expect(shared.getByRole("status")).toBeFocused();
+  await expect(shared.getByRole("button", { name: "Can't make it? Cancel my spot" })).toHaveCount(0);
+  expect(await held(shared, id)).toBeNull();
+  // Gone after a reload too, and Ann's spot is untouched.
+  await shared.reload();
+  await expect(shared.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(shared.getByText("Signed up as Ann Lee.")).toHaveCount(0);
+  expect(db.get(id)?.signup?.registrations.map((r) => r.status)).toEqual(["confirmed"]);
+});
+
+test("Clear these details forgets the held sign-up, and it stays forgotten after a reload", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+  const shared = await phone(browser, db);
+  await signUp(shared, id, "Ann Lee", "416-555-0101");
+  await expect(shared.getByRole("status")).toContainText("Signed up as Ann Lee.");
+  await cancelSpot(shared);
+  await expect(shared.getByRole("status")).toContainText("You cancelled your spot");
+
+  await shared.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
+  await expect(shared.getByRole("status")).toHaveText("");
+  await expect(shared.getByLabel("Name", { exact: true })).toHaveValue("");
+  expect(await held(shared, id)).toBeNull();
+  await shared.reload();
+  await expect(shared.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(shared.getByRole("status")).toHaveText("");
+});
+
+test("a private link leaves the address bar even when the page cannot load, and is kept for later", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+  const first = await phone(browser, db);
+  await signUp(first, id, "Ann Lee", "416-555-0101");
+  await first.getByRole("button", { name: "Copy my private link" }).click();
+  const link = await first.evaluate(() => navigator.clipboard.readText());
+
+  const second = await phone(browser, db);
+  await second.route("**/rest/v1/rpc/signup_info", (route) => route.abort("internetdisconnected"));
+  await second.goto(link);
+  await expect(second.getByText("Could not reach the server.", { exact: false })).toBeVisible();
+  await expect.poll(() => second.evaluate(() => window.location.hash)).toBe("");
+  expect(second.url()).toBe(link.split("#")[0]);
+
+  await second.unroute("**/rest/v1/rpc/signup_info");
+  await second.reload();
+  await expect(second.getByRole("status")).toContainText("Signed up as Ann Lee.");
 });

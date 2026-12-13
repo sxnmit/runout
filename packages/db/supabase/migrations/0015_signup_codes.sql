@@ -21,8 +21,9 @@
 --                           is for older app versions; their sign-ups get no code.
 --   my_signup(id, code)     the code holder's own sign-up: name and status.
 --   cancel_signup(id, code) withdraws that sign-up and moves the waiting list
---                           up, as a director's Remove does. Refused once the
---                           tournament has started.
+--                           up, as a director's Remove does (but not for a
+--                           cancelled event). Refused once the tournament has
+--                           started.
 --   load_registrations      as in 0002, plus cancelledAt for a sign-up the
 --                           player cancelled themselves.
 -- Nothing here changes or deletes existing data. Sign-ups made before this
@@ -181,20 +182,34 @@ security definer
 set search_path = public
 as $$
 declare
-  v_registration uuid := public.signup_by_code(p_event_id, p_code);
+  v_registration uuid;
+  v_state jsonb;
 begin
+  -- A code that cannot be one is refused before waiting on anything.
+  if p_code is null or p_code !~ '^[0-9a-f]{32}$' then
+    raise exception 'this sign-up link does not work. Ask the host';
+  end if;
+  -- The same lock register_player and set_registration_status take, first, so
+  -- a cancel and a sign-up for the freed spot take turns. The code is looked
+  -- up only once the lock is held: a sign-up again in flight replaces it, and
+  -- an old link checked before that would withdraw the new spot.
+  perform 1 from public.signup_settings where event_id = p_event_id for update;
+  v_registration := public.signup_by_code(p_event_id, p_code);
   if v_registration is null then
     raise exception 'this sign-up link does not work. Ask the host';
   end if;
-  -- The same lock register_player and set_registration_status take, so a
-  -- cancel and a sign-up for the freed spot take turns.
-  perform 1 from public.signup_settings where event_id = p_event_id for update;
-  if (select state ->> 'status' from public.tournaments where id = p_event_id) is distinct from 'setup' then
+  -- The published copy, taken after the settings row as delete_event (0014)
+  -- does. For share: a start or a cancel being saved right now is waited for
+  -- and then read, rather than the copy before it.
+  select state into v_state from public.tournaments where id = p_event_id for share;
+  if v_state ->> 'status' is distinct from 'setup' then
     raise exception 'the tournament has started. Ask the host';
   end if;
   update public.registrations set status = 'withdrawn', withdrawn_by = 'player'
    where id = v_registration and status <> 'withdrawn';
-  if found then
+  -- A cancelled event (the `cancelled` field, #82) gives nobody a spot: the
+  -- player still comes off the list, and nobody waiting is told "You're in".
+  if found and jsonb_typeof(v_state -> 'cancelled') is distinct from 'object' then
     perform public.promote_waitlist(p_event_id);
   end if;
   return public.my_signup(p_event_id, p_code);

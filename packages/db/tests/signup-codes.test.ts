@@ -172,6 +172,26 @@ test("a cancel after the start is refused in plain words, and the spot stays", a
   await db.close();
 });
 
+test("a cancel on a cancelled event takes the player off and moves nobody up", async () => {
+  const db = await anon();
+  await event(db, "codes016", 1);
+  const ann = await codeFor(db, "codes016", "Ann", "416-555-0101");
+  await codeFor(db, "codes016", "Ben", "416-555-0102");
+  // The director calls the night off (#82): a `cancelled` field in the published copy.
+  await db.query("select public.save_tournament($1, $2, $3, $4, $5)", [
+    "codes016",
+    KEY,
+    JSON.stringify({ id: "codes016", name: "Thursday", status: "setup", cancelled: { at: 1, reason: "Snow" } }),
+    JSON.stringify({ id: "codes016" }),
+    1,
+  ]);
+  assert.deepEqual(await cancel(db, "codes016", ann), { name: "Ann", status: "withdrawn", withdrawnBy: "player" });
+  // Ben would otherwise be told "You're in" for a night that is not happening.
+  assert.deepEqual(await info(db, "codes016"), [[], 1]);
+  assert.equal((await byName(db, "codes016", "Ben")).status, "waitlisted");
+  await db.close();
+});
+
 test("cancelling after the director removed you changes nothing and says you are off the list", async () => {
   const db = await anon();
   await event(db, "codes009", 1);

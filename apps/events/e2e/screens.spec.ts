@@ -268,6 +268,16 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "join-forget-confirm",
+    title: "Player sign-up page: confirm forgetting the sign-up on this phone",
+    open: async (d) => {
+      const page = await joinedAsAnn(d);
+      await page.getByRole("button", { name: "Forget this sign-up on this phone" }).click();
+      await expect(page.getByRole("button", { name: "Forget it on this phone" })).toBeVisible();
+      return page;
+    },
+  },
+  {
     name: "join-cancelled",
     title: "Player sign-up page: after cancelling",
     open: async (d) => {
