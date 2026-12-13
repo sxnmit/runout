@@ -2,6 +2,20 @@
 
 Runout runs real pool tournaments with real money on the table. A bug on the night is public and expensive, so the bar is: small, tested, and boring to read.
 
+## Asking Sunny to approve something
+
+This applies to every role. Sunny's words (Dec 13): "When you are asking me for my approval to do something in Supabase, you have to tell me what you're doing and why you need me to approve. I don't want to scroll through everything we have to find out what Supabase change you're making."
+
+So before any step that needs Sunny's approval (a Supabase change above all), say in the same message, in plain words:
+
+- **Which project:** staging (`runout_local`) or live (`runout`).
+- **What the change does:** the migration's name, and the tables, policies or functions it touches.
+- **Why it's needed now:** the pull request or issue it is for.
+- **Whether it can be undone,** and how.
+- **What happens if he declines:** what waits, and what keeps going.
+
+Never point him to an earlier comment or thread for any of these; the ask has to stand on its own.
+
 ## How work flows
 
 1. **Tickets are GitHub issues** in this repo. Phases are milestones (`Phase 0 · Foundations`, `Phase 1 · Players and registration`). Labels: `agent-ready` means an agent can pick it up, `needs-sunny` means a human step is in it, `phase-N` says which phase. Take an `agent-ready` issue, and say in it that you have started. Work that has no issue gets one first.
@@ -9,8 +23,32 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 3. **Open the pull request into `dev`**, with the issue number in the title and `Closes #N` in the description.
 4. **CI must be green.** It runs lint, type-check, unit tests, the PGlite database tests and Playwright on every pull request. Each pull request also gets a Vercel preview on the `runout-dev` project, which talks to the staging Supabase project, never the live one. The `Vercel – runout-dev` status is the preview check and must pass. Since Dec 13 the live `runout` project builds only `main`, so its status on a branch shows as skipped or, on older commits, failed; ignore it, and never change that project's settings.
 5. **Screenshots for UI changes.** Sunny asked on Dec 13 to see what you are building while you build it. Any pull request that changes what someone sees (a bug fix on a page, a new page, new wording, a new state such as an error or empty list) puts screenshots of the changed screens in its description, before and after where there was a before. Take them from the app running on test data (the Playwright fake database or the `runout-dev` preview against staging), never with real players' names or phone numbers. For the mobile app, a screenshot of the Expo web build is fine until a simulator is set up. This is so Sunny can follow along; it does not mean the pull request waits for him.
-6. **A second agent reviews** the diff against this file. Merge into `dev` yourself only when CI is green on the latest commit and nothing the review raised is still open. If the pull request touches anything under "Sunny reviews before `main`", label it `sunny-review` and merge it into `dev` anyway; Sunny goes through those before `dev` goes to `main`. A pull request that touches anything under "Where to stop and ask Sunny", or has the `needs-sunny` label, never merges until Sunny says so in it.
+6. **A second agent reviews** the diff against this file, and QA signs off where the change calls for it (see "How the agent team works"). Merge into `dev` only when CI and the `Process gate` check are green on the latest commit and nothing the review or QA raised is still open. If the pull request touches anything under "Sunny reviews before `main`", label it `sunny-review` and merge it into `dev` anyway; Sunny goes through those before `dev` goes to `main`. A pull request that touches anything under "Where to stop and ask Sunny", or has the `needs-sunny` label, never merges until Sunny says so in it.
 7. **Only Sunny merges `dev` into `main`.** `main` is production. Never push to `main`, open a pull request into `main`, or change what production runs.
+8. **Read your role first.** Each role has a definition in `.claude/agents/` and lessons in `.claude/agent-memory/<role>/MEMORY.md`; read both before working in a role. Don't edit lessons during a ticket; end a sign-off with `Lesson (<role>): ...` and the weekly retro picks it up. (These files arrive with PR #142; until it is on `dev`, read [roles.md](docs/process/roles.md).)
+
+## How the agent team works
+
+The full process is in [`docs/process/`](docs/process/workflow.md). In short:
+
+- **Separate roles, separate agents:** PM, Engineer, Reviewer, Backend QA, UI QA, Coordinator ([roles](docs/process/roles.md)). Nobody reviews or tests their own work.
+- **Issues carry the whole journey.** The PM owns requirements and the test plan for every ticket: each issue has every actor's create, edit, cancel, undo and delete, permissions, error and empty states and related data ([template](docs/process/journey-template.md)), and a test plan, and a Reviewer approves the issue before anyone builds.
+- **Sunny's comments on issues and pull requests are product input.** The PM folds them into the ticket; nobody waits for them.
+- **Pull requests use the template** (`.github/pull_request_template.md`): Ticket, Before, After, How, Decisions and assumptions, Test evidence, Sign-offs, and the screenshot markers.
+- **Sign-offs are PR comments** in this form, and count only for the commit they name:
+  ```
+  Sign-off: Reviewer: approved          (or: changes requested; roles: Reviewer, UI QA, Backend QA)
+  Head: <full 40-character sha>
+  <what was checked>
+  Lesson (Reviewer): <optional, one sentence with the evidence>
+  Role: Reviewer
+  ```
+  They count only from human accounts that are Sunny's or a collaborator's (owner, member, collaborator). Automated bot sign-offs (`claude[bot]` from PR #142's Reviewer and UI QA, `github-actions[bot]` from its Backend QA) are advisory and don't count yet; a session agent signs off. Bot trust will come with PR #142, and only together with a gate check that each bot sign-off's run link is a run of the workflow for its role, on the pull request's head commit, for that pull request. Even then a bot's sign-off won't count on a pull request the bot opened or one that changes what it loads (`.claude/`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json`, `.github/workflows/`, `.github/actions/`).
+- **The `Process gate` check** (`.github/workflows/process-gate.yml`, run from `dev` on `pull_request_target` so a pull request can't change the gate that judges it) fails unless the template is filled in, the ticket links an issue, and the Reviewer, plus UI QA and Backend QA as the path rules ask, approved the head commit. The path rules fail closed: any file not exempt (docs, `.github`, `*.md`, lint and type settings, tests) needs QA, and dependency manifests, the lockfile, `next.config`, middleware, `apps/*/lib` and server actions (`app/**/actions.ts`) need both. An edited sign-off doesn't count and blocks its role until a newer one. QA follows [qa-strategy.md](docs/process/qa-strategy.md): browser walk-through on the Vercel preview at phone and desktop width for UI, load and race tests and a Sentry check for backend. Done means [definition-of-done.md](docs/process/definition-of-done.md).
+- **Defects that escape get the role that missed them.** A defect found after merge carries one `missed-by:<role>` label (`reviewer`, `ui-qa`, `backend-qa`, `pm`, `engineer`, `coordinator`) for the role that should have caught it ([workflow](docs/process/workflow.md#defects-and-process-misses)).
+- **Decisions leave a record** in [`docs/decisions/`](docs/decisions/README.md): every non-obvious decision, assumption, question, verdict and process miss, each with a size. Nothing is decided only inside a session; GitHub issues and PR comments are the channel.
+- **Small, medium, major.** Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer." So: small, decide and document; medium, assume, document (`size: medium`) and keep building, and the Coordinator sends Sunny the batch each round; major, stop that piece only, record it (`size: major`), label `needs-sunny` and tell the Coordinator at once. Sunny corrected this the same day, in his words: "the questions like what pool formats does it support is actually a very big question that is a breaking change and you should stop to ask me. But even more important than this is your ability to be blocked from one front, but recognize other areas (UI audits, bug fixes, other big features and roadmap items that dont' conflict with the current issue) and still be autonomous." A question that shapes the data model or would be a breaking change (for example which pool formats to support) is **major**, even when it sounds like business logic: stop that piece and ask. Other business-logic questions are assume-and-document. Being blocked on one piece never stops the team: park only that piece and keep the rest of the board moving (UI audits, bug fixes, audit gaps, other roadmap features and infra that don't conflict with the open question). Nobody sits idle waiting on an answer. ([details](docs/process/workflow.md#decisions-small-medium-major)).
+- **Sunny's rules:** agents merge into `dev` only on a green gate; only Sunny merges `dev` into `main`; Stripe stays in test mode; nothing texts, emails or charges a person; pull requests that change what someone sees carry screenshots.
 
 ## Phases keep going on `dev`
 
@@ -31,6 +69,7 @@ Stop, leave the pull request or issue open with a short note of what you need, a
 - Anything that texts, emails or charges a real person. Stripe stays in test mode, with test keys only.
 - A new paid service, a new third-party account, or a store account.
 - Changing a phase's order or what is in it. Work the tickets of the current milestones; don't pull in work from later phases early.
+- A major decision: urgent, and a wrong guess means heavy rebuilding. Stop only that piece. A major decision includes any question that shapes the data model or would be a breaking change, such as which pool formats to support. Small and medium decisions are never a reason to stop. While a major question waits, keep every other piece moving.
 
 ## Sunny reviews before `main`
 
@@ -49,6 +88,13 @@ Checklist when `dev` goes to `main`:
 - **Never read from or write to the live Supabase project** (`runout`) by any route: SQL, the Supabase MCP, the CLI or a key in an env file. It holds real tournaments. If you cannot tell which project a URL or key points to, stop and ask.
 - **Build your own local database** from `packages/db/supabase/migrations`. The PGlite tests in `packages/db/tests` do this for you; use the same approach for anything new.
 - **Staging** (`runout_local` on Supabase) is shared and backs the `runout-dev` previews. Put only made-up data there. It is on the free plan and pauses after a quiet week, so a preview that cannot reach it may only need it woken.
+- **A migration pull request is not finished when it merges.** Staging fell behind `dev` on Dec 13 because no step applied merged migrations to it (#149). So for any pull request that adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the coordinator:
+  1. Posts the approval note that "Asking Sunny to approve something" requires, then applies each new migration to staging (`runout_local`) only, never live.
+  2. Checks that the SQL staging recorded for each one matches the file (compare the md5 of the two).
+  3. Runs the Supabase advisors (security and performance) on staging.
+  4. Comments on the merged pull request with the list of migrations now on staging and any advisor findings.
+- **Until staging matches `dev`, a `runout-dev` preview that needs the new schema can't be used for a UI QA or Backend QA sign-off.** QA says so in the sign-off (naming the missing migration) and waits for staging, or covers the criterion on the PGlite database where that is enough.
+- A CI check that fails when staging's applied migrations are behind `dev` is planned in [#150](https://github.com/sxnmit/runout/issues/150). It needs a read-only staging credential from Sunny; until it runs, the merge checklist in the pull request template is the reminder.
 
 ## Error monitoring
 
