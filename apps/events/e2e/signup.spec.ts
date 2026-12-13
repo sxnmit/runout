@@ -251,6 +251,43 @@ test("the director's sign-up controls wait for the saved settings, so an early t
   expect(db.get(id)?.signup).toMatchObject({ open: false, cap: 5 });
 });
 
+test("the director can say a deposit holds a spot; it is only stored, and players never see it", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director);
+
+  // Off by default.
+  const off = director.getByRole("button", { name: "No deposit needed to hold a spot. Tap to require one" });
+  await expect(off).toHaveAttribute("aria-pressed", "false");
+  await off.click();
+  const on = director.getByRole("button", { name: "Deposit needed to hold a spot" });
+  await expect(on).toHaveAttribute("aria-pressed", "true");
+  await expect(director.getByText("Runout does not take deposits")).toBeVisible();
+
+  // It is saved with the director's private copy, never the published one.
+  await expect.poll(() => (db.get(id)?.priv as { depositToHold?: boolean } | undefined)?.depositToHold).toBe(true);
+  expect(JSON.stringify(db.get(id)?.state)).not.toContain("deposit");
+
+  // It survives a reload.
+  await director.reload();
+  await openSignupsTab(director);
+  await expect(director.getByRole("button", { name: "Deposit needed to hold a spot" })).toHaveAttribute("aria-pressed", "true");
+
+  // A player signs up as usual: nothing is asked for or charged, and the page does not mention a deposit.
+  const player = await playerDevice(browser, db);
+  await player.goto(`/join/${id}`);
+  await expect(player.getByLabel("Name", { exact: true })).toBeVisible();
+  expect((await player.content()).toLowerCase()).not.toContain("deposit");
+  await signUp(player, id, "Ann Lee", "416-555-0101");
+  await expect(player.getByRole("status")).toContainText("You're in");
+  expect((await player.content()).toLowerCase()).not.toContain("deposit");
+
+  // And the director can turn it off again.
+  await director.getByRole("button", { name: "Deposit needed to hold a spot" }).click();
+  await expect(director.getByRole("button", { name: "No deposit needed to hold a spot. Tap to require one" })).toBeVisible();
+  await expect.poll(() => (db.get(id)?.priv as { depositToHold?: boolean } | undefined)?.depositToHold).toBe(false);
+});
+
 test("sign-ups need the database script, and the director is told what to run", async ({ browser }) => {
   const db: Db = new Map();
   const { page: director } = await directorWithEvent(browser, db);
