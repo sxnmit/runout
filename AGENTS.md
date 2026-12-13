@@ -5,17 +5,17 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 ## How work flows
 
 1. **Tickets are GitHub issues** in this repo. Phases are milestones (`Phase 0 · Foundations`, `Phase 1 · Players and registration`). Labels: `agent-ready` means an agent can pick it up, `needs-sunny` means a human step is in it, `phase-N` says which phase. Take an `agent-ready` issue, and say in it that you have started. Work that has no issue gets one first.
-2. **Branch** from `dev` as `agent/<issue-number>-<short-name>`. One ticket per branch, one branch per pull request.
+2. **Branch** from `dev` as `agent/<issue-number>-<short-name>`, for example `agent/41-card-draw`. One ticket per branch, one branch per pull request.
 3. **Open the pull request into `dev`**, with the issue number in the title and `Closes #N` in the description.
 4. **CI must be green.** It runs lint, type-check, unit tests, the PGlite database tests and Playwright on every pull request. Each pull request also gets a Vercel preview on the `runout-dev` project, which talks to the staging Supabase project, never the live one.
-5. **A second agent reviews** the diff against this file before merge. Fix what it finds, then merge into `dev` yourself.
+5. **A second agent reviews** the diff against this file. Merge into `dev` yourself only when CI is green on the latest commit, nothing the review raised is still open, and the pull request has no `needs-sunny` label. A pull request that touches anything under "Where to stop and ask Sunny" waits until Sunny says so in it.
 6. **Only Sunny merges `dev` into `main`.** `main` is production. Never push to `main`, open a pull request into `main`, or change what production runs.
 
 ## Where to stop and ask Sunny
 
 Stop, leave the pull request or issue open with a short note of what you need, and label it `needs-sunny`, for any of these:
 
-- Anything going to production or `main`.
+- Anything that reaches `main` or production. Sunny does that step, not you.
 - Changes to money logic: payouts, fees, refunds, Stripe.
 - Database migrations that change or delete existing data.
 - Anything that texts, emails or charges a real person.
@@ -25,7 +25,7 @@ Stop, leave the pull request or issue open with a short note of what you need, a
 
 ## Databases
 
-- **Never touch the live Supabase project** (`runout`). It holds real tournaments.
+- **Never read from or write to the live Supabase project** (`runout`) by any route: SQL, the Supabase MCP, the CLI or a key in an env file. It holds real tournaments. If you cannot tell which project a URL or key points to, stop and ask.
 - **Build your own local database** from `packages/db/supabase/migrations`. The PGlite tests in `packages/db/tests` do this for you; use the same approach for anything new.
 - **Staging** (`runout_local` on Supabase) is shared and backs the `runout-dev` previews. Put only made-up data there. It is on the free plan and pauses after a quiet week, so a preview that cannot reach it may only need it woken.
 
@@ -43,7 +43,7 @@ Sentry is wired into `apps/events` and stays off until `NEXT_PUBLIC_SENTRY_DSN` 
 - **Every user-facing flow has a browser test** in `apps/events/e2e/`. New screens add to them.
 - **The director's device is the source of truth.** Screens open from local data first and never wait on the network.
 - **Private data never reaches the public copy.** `toPublic` lists fields one by one on purpose. A new field is private until added there, and the tests check for leaks.
-- **Money is integers, never floats.** The tournament JSON in `apps/events` stores whole dollars today. Every new table stores whole cents with a currency code (`2050` and `CAD` for $20.50); convert by multiplying by 100 once, when values move into a new table.
+- **Money is integers, never floats.** The tournament JSON in `apps/events` stores whole dollars today. Every new table stores whole cents with a currency code (`2050` and `CAD` for $20.50); convert by multiplying by 100 once, when values move into a new table. That conversion is money logic, so it needs Sunny's sign-off like a payout or fee change.
 - **Errors a director can cause are thrown with a plain-language message** and shown as a toast. Never fail silently.
 - **Change `packages/db/supabase/migrations` only by adding statements that are safe to re-run.** `packages/db/tests/db.test.ts` runs the script on a real Postgres engine, so a change to it comes with a test there.
 
