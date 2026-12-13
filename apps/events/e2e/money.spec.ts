@@ -9,6 +9,8 @@ const tabs = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 const tables = (page: Page) => page.locator("section.card[aria-label^='Table']");
 const drawOnScreen = (page: Page) => page.locator("section.card[aria-label$=' draw']");
 const money = (page: Page, label: string | RegExp) => page.locator(".money", { hasText: label }).locator("b");
+// The reason under a field. Not getByRole("alert"): Next's route announcer is an alert too.
+const fieldError = (page: Page) => page.locator(".field-error");
 
 async function createWithEntry(page: Page, entry: string) {
   await page.goto("/");
@@ -19,7 +21,7 @@ async function createWithEntry(page: Page, entry: string) {
 
 /** A player on one life (a 650 rating), paid or not. */
 async function addPlayer(page: Page, name: string, paid: boolean) {
-  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Fargo rating").fill("650");
   await page.getByRole("checkbox").setChecked(paid);
   await page.getByRole("button", { name: "Add player" }).click();
@@ -43,20 +45,20 @@ test("a typo in the entry fee is refused on the new event form, not created as $
   const fee = page.getByLabel("Entry fee ($)");
   await fee.fill("2O");
   await page.getByRole("button", { name: "Create and add players" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Enter a whole dollar amount, like 20");
+  await expect(fieldError(page)).toHaveText("Enter a whole dollar amount, like 20");
   await expect(fee).toHaveAttribute("aria-invalid", "true");
   await expect(fee).toBeFocused();
   expect(new URL(page.url()).pathname).toBe("/");
 
   // Cents and negatives each say why.
   await fee.fill("20.50");
-  await expect(page.getByRole("alert")).toHaveText("Whole dollars only, like 20");
+  await expect(fieldError(page)).toHaveText("Whole dollars only, like 20");
   await fee.fill("-5");
-  await expect(page.getByRole("alert")).toHaveText("An amount can't be negative");
+  await expect(fieldError(page)).toHaveText("An amount can't be negative");
 
   // Fixing it clears the reason and creates the event at the amount typed.
   await fee.fill("20");
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(fieldError(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Create and add players" }).click();
   await page.waitForURL(/\/t\/[a-z0-9]+$/);
   await expect(page.getByRole("checkbox", { name: "Paid $20" })).toBeVisible();
@@ -68,7 +70,7 @@ test("a free event is typed as 0, and tables must be a whole number", async ({ p
   await page.getByLabel("Tables").fill("2O");
   await page.getByLabel("Entry fee ($)").fill("0");
   await page.getByRole("button", { name: "Create and add players" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Enter a whole number, like 2");
+  await expect(fieldError(page)).toHaveText("Enter a whole number, like 2");
   await expect(page.getByLabel("Tables")).toBeFocused();
   await page.getByLabel("Tables").fill("3");
   await page.getByRole("button", { name: "Create and add players" }).click();
@@ -86,7 +88,7 @@ test("a typo in a Payouts dollar field is refused and the saved amount stays", a
 
   await entry.fill("2O");
   await entry.press("Enter");
-  await expect(page.getByRole("alert")).toHaveText("Enter a whole dollar amount, like 20");
+  await expect(fieldError(page)).toHaveText("Enter a whole dollar amount, like 20");
   await expect(entry).toHaveValue("2O");
   await cut.click();
   // Leaving the field does not save it either: the pot is still worked out from $30.
@@ -94,14 +96,14 @@ test("a typo in a Payouts dollar field is refused and the saved amount stays", a
   await expect(money(page, /players ×/)).toHaveText("$30");
 
   await entry.fill("40");
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(fieldError(page)).toHaveCount(0);
   await entry.press("Enter");
   await expect(money(page, /players ×/)).toHaveText("$40");
   // The split refuses what it can't be, instead of quietly saving 50.
   const split = page.getByLabel("1st gets (%)");
   await split.fill("30");
   await split.press("Enter");
-  await expect(page.getByRole("alert")).toHaveText("At least 50");
+  await expect(fieldError(page)).toHaveText("At least 50");
   await expect(split).toHaveValue("30");
 });
 
