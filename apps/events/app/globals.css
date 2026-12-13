@@ -1,3 +1,4 @@
+/* The theme, the type classes (.title, .label, .muted, ...) and .card come from @runout/ui/theme. */
 .content {
   display: flex;
   flex-direction: column;

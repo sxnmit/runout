@@ -28,13 +28,32 @@ const env = (name) => {
 
 const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
+/**
+ * The titles from every screens*.json, by screen name. A name becomes part of a file
+ * path and a link, so only lower-case letters, digits and hyphens are taken, and a name
+ * in two files is refused rather than one app's picture silently replacing the other's.
+ */
+function readTitles(shots, titleFiles) {
+  const titles = {};
+  const from = {};
+  for (const f of titleFiles) {
+    for (const [name, title] of Object.entries(JSON.parse(readFileSync(path.join(shots, f), "utf8")))) {
+      if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`Screen name ${JSON.stringify(name)} in ${f} may use only lower-case letters, digits and hyphens`);
+      if (from[name]) throw new Error(`Screen name "${name}" is in both ${from[name]} and ${f}; rename one of them`);
+      from[name] = f;
+      titles[name] = title;
+    }
+  }
+  return titles;
+}
+
 function prepare() {
   const shots = env("SHOTS");
   const branch = env("BRANCH");
   const sha7 = env("SHA").slice(0, 7);
   const dir = `pr-${env("PR")}/${sha7}`;
   const titleFiles = readdirSync(shots).filter((f) => /^screens.*\.json$/.test(f)).sort();
-  const titles = Object.assign({}, ...titleFiles.map((f) => JSON.parse(readFileSync(path.join(shots, f), "utf8"))));
+  const titles = readTitles(shots, titleFiles);
   const baseline = path.join(branch, "dev");
   const hasBaseline = existsSync(path.join(baseline, "screens.json"));
   const url = (file) => `${env("SERVER")}/${env("REPO")}/blob/screenshots/${file}`;
