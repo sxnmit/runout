@@ -293,7 +293,7 @@ test("a sign-up that cannot reach the server says so in plain words, and works o
   const player = await playerDevice(browser, db);
   await player.context().route("**/rest/v1/rpc/register_player", (route) => route.abort("internetdisconnected"));
   await signUp(player, id, "Ann Lee", "(416) 555-0199");
-  await expect(player.getByRole("alert")).toHaveText("Could not reach the server. Check your connection and try again.");
+  await expect(player.locator("p[role=alert]")).toHaveText("Could not reach the server. Check your connection and try again.");
   await expect(player.getByRole("status")).toHaveCount(0);
   expect(db.get(id)?.signup?.registrations ?? []).toEqual([]);
 
