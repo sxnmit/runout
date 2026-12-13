@@ -9,9 +9,11 @@ name: Agent review
 # and the Claude GitHub App. Without the secret every job says so and passes, so nothing is
 # blocked; the session agents keep reviewing as before.
 #
-# pull_request (not pull_request_target): the job runs the pull request's own code for
-# Backend QA, so it must not get a write token for the base repository. Same-repo branches
-# get the secret; forks don't (and claude-code-action skips fork pull requests by default).
+# pull_request (not pull_request_target): Backend QA runs the pull request's own code, so it
+# gets no id-token and no Claude App token. It posts with the job's own GITHUB_TOKEN instead,
+# limited to comments and issues (as github-actions[bot]). That code can still read the job's
+# tokens, so only same-repo branches run it: forks get no secrets, and claude-code-action skips
+# fork pull requests by default. The Reviewer runs no pull request code.
 
 on:
   pull_request:
@@ -95,9 +97,8 @@ jobs:
       cancel-in-progress: true
     permissions:
       contents: read
-      pull-requests: read
-      issues: read
-      id-token: write
+      pull-requests: write # sign-off comment, posted with the job's GITHUB_TOKEN
+      issues: write # defects it files
     env:
       HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
       TURBO_TELEMETRY_DISABLED: 1
@@ -124,6 +125,7 @@ jobs:
         if: env.HAS_TOKEN == 'true'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }} # no OIDC, so no Claude App token in a job that runs PR code
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
@@ -143,7 +145,7 @@ jobs:
             one sign-off with `gh pr comment <PR NUMBER> --body "..."`, first line
             "Sign-off: Backend QA: approved" or "Sign-off: Backend QA: changes requested",
             second line "Head: <HEAD SHA>", then what you ran with numbers and what you didn't
-            check, then "Automated Backend QA (claude[bot]), run: <RUN>". Never edit a comment.
+            check, then "Automated Backend QA (github-actions[bot]), run: <RUN>". Never edit a comment.
           claude_args: >-
             --max-turns 60
             --allowedTools "Read,Glob,Grep,Write(//tmp/qa/**),Edit(//tmp/qa/**),Bash(npx turbo run:*),Bash(npm run:*),Bash(npm test:*),Bash(node --test:*),Bash(node /tmp/qa/:*),Bash(npx tsx /tmp/qa/:*),Bash(mkdir -p /tmp/qa:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*)"
