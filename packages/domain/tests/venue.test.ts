@@ -9,6 +9,7 @@ import {
   isPeak,
   tableTimeCents,
   taxCents,
+  type PeakSchedule,
   type TableRate,
 } from "../src/venue.ts";
 
@@ -44,6 +45,68 @@ test("a venue's own schedule replaces the default, and an empty one has no peak"
   );
 });
 
+test("a schedule with two windows is peak in either and not between them", () => {
+  const twoNights: PeakSchedule = [
+    { startDay: 2, startHour: 19, endDay: 2, endHour: 23 },
+    { startDay: 5, startHour: 20, endDay: 0, endHour: 3 },
+  ];
+  assert.equal(isPeak(at("2026-12-08T20:00:00-05:00"), TZ, twoNights), true); // Tuesday
+  assert.equal(isPeak(at("2026-12-08T23:00:00-05:00"), TZ, twoNights), false);
+  assert.equal(isPeak(at("2026-12-09T20:00:00-05:00"), TZ, twoNights), false); // Wednesday
+  assert.equal(isPeak(at("2026-12-12T23:00:00-05:00"), TZ, twoNights), true); // Saturday
+  // Tuesday 22:30 to Wednesday 00:30: one block in the first window, one after it.
+  const cents = (start: string, end: string) =>
+    tableTimeCents({ startMs: at(start), endMs: at(end), rate: RATE, tz: TZ, schedule: twoNights });
+  assert.equal(cents("2026-12-08T22:30:00-05:00", "2026-12-09T00:30:00-05:00"), 2000 + 1500);
+});
+
+// Each schedule is wrong in one place, and the error says where. The bad
+// window comes second, after one that already matches Friday 21:00, so a
+// check that stopped at the first match would let it through.
+const FRIDAY_NIGHT = { startDay: 5, startHour: 20, endDay: 0, endHour: 3 } as const;
+const BAD_SCHEDULES: [string, Record<string, number>, RegExp][] = [
+  ["a start day past Saturday", { startDay: 7 }, /Peak window 2's start day must be a whole day from 0 \(Sunday\) to 6 \(Saturday\)/],
+  ["a negative end day", { endDay: -1 }, /Peak window 2's end day must be a whole day/],
+  ["a part day", { startDay: 1.5 }, /Peak window 2's start day must be a whole day/],
+  ["a start hour of 24", { startHour: 24 }, /Peak window 2's start hour must be a whole hour from 0 to 23/],
+  ["a part hour", { endHour: 22.5 }, /Peak window 2's end hour must be a whole hour/],
+  ["a window that starts where it ends", { endDay: 1, endHour: 17 }, /Peak window 2 must start and end at different times/],
+];
+for (const [what, change, message] of BAD_SCHEDULES) {
+  test(`a peak schedule with ${what} is refused, even in a later window`, () => {
+    const schedule = [FRIDAY_NIGHT, { startDay: 1, startHour: 17, endDay: 1, endHour: 23, ...change }] as PeakSchedule;
+    const friday = at("2026-12-11T21:00:00-05:00");
+    assert.throws(() => isPeak(friday, TZ, schedule), message);
+    assert.throws(
+      () => tableTimeCents({ startMs: friday, endMs: friday + HOUR, rate: RATE, tz: TZ, schedule }),
+      message,
+    );
+    // Refused even when no block would read the schedule.
+    assert.throws(() => tableTimeCents({ startMs: friday, endMs: friday, rate: RATE, tz: TZ, schedule }), message);
+    assert.throws(
+      () => tableTimeCents({ startMs: friday, endMs: friday + HOUR, rate: { hourlyCents: 1500 }, tz: TZ, schedule }),
+      message,
+    );
+  });
+}
+
+test("a single bad window is named as the peak window", () => {
+  assert.throws(
+    () => isPeak(0, TZ, [{ startDay: 5, startHour: 20, endDay: 5, endHour: 20 }]),
+    /^Error: The peak window must start and end at different times\.$/,
+  );
+});
+
+test("a time zone the venue's clock can't read is refused in plain words", () => {
+  const message = /^Error: The venue's time zone "Mars\/Olympus" isn't recognised\.$/;
+  assert.throws(() => isPeak(0, "Mars/Olympus"), message);
+  assert.throws(() => businessDayOf(0, "Mars/Olympus"), message);
+  assert.throws(() => businessDayBounds("2026-12-10", "Mars/Olympus"), message);
+  const friday = at("2026-12-11T21:00:00-05:00");
+  assert.throws(() => tableTimeCents({ startMs: friday, endMs: friday + HOUR, rate: RATE, tz: "Mars/Olympus" }), message);
+  assert.throws(() => tableTimeCents({ startMs: friday, endMs: friday, rate: RATE, tz: "Mars/Olympus" }), message);
+});
+
 test("table time bills whole-hour blocks from the start, a short last block by its share", () => {
   assert.equal(bill("2026-12-09T18:00:00-05:00", "2026-12-09T19:00:00-05:00"), 1500);
   assert.equal(bill("2026-12-09T18:00:00-05:00", "2026-12-09T19:30:00-05:00"), 2250);
@@ -55,6 +118,11 @@ test("an hour that begins before peak bills normal, the next one begins in peak 
   assert.equal(bill("2026-12-11T19:30:00-05:00", "2026-12-11T21:30:00-05:00"), 1500 + 2000);
   // One block starting 19:59: 59 of its minutes are in peak, but it began before.
   assert.equal(bill("2026-12-11T19:59:00-05:00", "2026-12-11T20:59:00-05:00"), 1500);
+});
+
+test("a short last block that begins in peak bills its share of the peak price", () => {
+  // Friday 21:00 to 22:20: an hour at 2000, then 20 minutes at 2000 / 3 = 666.67.
+  assert.equal(bill("2026-12-11T21:00:00-05:00", "2026-12-11T22:20:00-05:00"), 2667);
 });
 
 test("an hour that begins in peak bills peak in full, even past the window's end", () => {
@@ -71,6 +139,11 @@ test("a rate with no peak price bills the normal price all week", () => {
 test("zero length bills nothing and a session that ends before it starts is refused", () => {
   assert.equal(bill("2026-12-11T20:00:00-05:00", "2026-12-11T20:00:00-05:00"), 0);
   assert.throws(() => bill("2026-12-11T20:00:00-05:00", "2026-12-11T19:59:59-05:00"), /ends before it starts/);
+  const start = at("2026-12-11T20:00:00-05:00");
+  assert.throws(
+    () => tableTimeCents({ startMs: start, endMs: start - 1, rate: RATE, tz: TZ }),
+    /^Error: This session ends before it starts\. Check the start and end times\.$/,
+  );
 });
 
 test("table time rounds once, to the nearest cent, halves up", () => {

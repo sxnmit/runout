@@ -333,7 +333,7 @@ test("money is whole cents in the venue's currency, and settings are checked", a
   await refuses(() => addRate(-1), /check constraint/);
   await refuses(() => addRate(100, "CAD", -1), /check constraint/);
   await refuses(() => addRate(12.5), /invalid input syntax for type integer/);
-  await refuses(() => addRate(1500, "USD"), /foreign key/);
+  await refuses(() => addRate(1500, "USD"), /This venue charges in CAD, so its rates must be in CAD too, not USD/);
   await addRate(0);
 
   await refuses(() => db.query("update venue.venues set currency = 'USD'"), /has rates in CAD. Remove them before changing its currency/);
@@ -359,6 +359,68 @@ test("money is whole cents in the venue's currency, and settings are checked", a
   // Table numbers are per venue: Bob's hall has its own table 1.
   const b = await createVenue(db, "Bob's Billiards");
   await db.query("insert into venue.tables (venue_id, number) values ($1, 1)", [b]);
+  await db.close();
+});
+
+test("a rate left without a currency takes its venue's, and a wrong one is refused in plain words", async () => {
+  const db = await venueDatabase();
+  const id = await hall(db);
+  await as(db, ANN);
+  assert.equal(await changed(db, "delete from venue.rates"), 1);
+  assert.equal(await changed(db, "update venue.venues set currency = 'USD'"), 1);
+
+  await as(db, DEE);
+  await db.query("insert into venue.rates (venue_id, label, hourly_cents) values ($1, 'Standard', 1500)", [id]);
+  await db.query("insert into venue.rates (venue_id, label, hourly_cents, currency) values ($1, 'Peak', 2000, 'USD')", [id]);
+  assert.deepEqual((await db.query("select label, currency from venue.rates order by label")).rows, [
+    { label: "Peak", currency: "USD" },
+    { label: "Standard", currency: "USD" },
+  ]);
+  const wrong = /This venue charges in USD, so its rates must be in USD too, not CAD\./;
+  await refuses(
+    () => db.query("insert into venue.rates (venue_id, label, hourly_cents, currency) values ($1, 'Old', 1500, 'CAD')", [id]),
+    wrong,
+  );
+  await refuses(() => db.query("update venue.rates set currency = 'CAD' where label = 'Peak'"), wrong);
+  // Setting it back to empty fills it again rather than failing.
+  assert.equal(await changed(db, "update venue.rates set currency = null where label = 'Peak'"), 1);
+
+  // Someone who isn't staff learns nothing about the venue: the policy refuses them first.
+  await as(db, BOB);
+  await refuses(
+    () => db.query("insert into venue.rates (venue_id, label, hourly_cents, currency) values ($1, 'Mine', 1, 'CAD')", [id]),
+    /row-level security/,
+  );
+
+  await asOwner(db);
+  assert.deepEqual((await db.query("select label, currency from venue.rates order by label")).rows, [
+    { label: "Peak", currency: "USD" },
+    { label: "Standard", currency: "USD" },
+  ]);
+  // The key is still there behind the trigger.
+  const { rows } = await db.query<{ n: number }>(`
+    select count(*)::int as n from pg_constraint
+     where conrelid = 'venue.rates'::regclass and contype = 'f' and confrelid = 'venue.venues'::regclass`);
+  assert.equal(rows[0].n, 1);
+  await db.close();
+});
+
+test("re-running the script takes away the old CAD default on a rate's currency", async () => {
+  const db = await venueDatabase();
+  const id = await hall(db);
+  await asOwner(db);
+  // As an earlier run of the script left it.
+  await db.exec("alter table venue.rates alter column currency set default 'CAD'");
+  await db.exec("delete from venue.rates");
+  await db.exec("update venue.venues set currency = 'USD'");
+  await db.exec(VENUE_SCRIPT);
+  assert.equal(
+    await one(db, "select column_default as r from information_schema.columns where table_schema = 'venue' and table_name = 'rates' and column_name = 'currency'"),
+    null,
+  );
+  await as(db, ANN);
+  await db.query("insert into venue.rates (venue_id, label, hourly_cents) values ($1, 'Standard', 1500)", [id]);
+  assert.equal(await one(db, "select currency as r from venue.rates"), "USD");
   await db.close();
 });
 
