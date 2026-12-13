@@ -2,15 +2,40 @@
 
 Runout runs real pool tournaments with real money on the table. A bug on the night is public and expensive, so the bar is: small, tested, and boring to read.
 
-## The board
+## How work flows
 
-The board is the doc `roadmap.md` in the Pool Tournament Hosting Project on claude.ai (its path in the Project is `claude/roadmap.md`). It is not in this repo. Read it with the Projects tool before starting, and find the item you are working on. When you open the pull request, move the item to its new column, add the pull request number, and put the item's ID in the pull request title. Work that has no item gets one first.
+1. **Tickets are GitHub issues** in this repo. Phases are milestones (`Phase 0 · Foundations`, `Phase 1 · Players and registration`). Labels: `agent-ready` means an agent can pick it up, `needs-sunny` means a human step is in it, `phase-N` says which phase. Take an `agent-ready` issue, and say in it that you have started. Work that has no issue gets one first.
+2. **Branch** from `dev` as `agent/<issue-number>-<short-name>`. One ticket per branch, one branch per pull request.
+3. **Open the pull request into `dev`**, with the issue number in the title and `Closes #N` in the description.
+4. **CI must be green.** It runs lint, type-check, unit tests, the PGlite database tests and Playwright on every pull request. Each pull request also gets a Vercel preview on the `runout-dev` project, which talks to the staging Supabase project, never the live one.
+5. **A second agent reviews** the diff against this file before merge. Fix what it finds, then merge into `dev` yourself.
+6. **Only Sunny merges `dev` into `main`.** `main` is production. Never push to `main`, open a pull request into `main`, or change what production runs.
 
-A write to the doc replaces all of it. Read it right before you write, change only your own rows, and write the whole thing back, so you never undo someone else's change. If the Project is not reachable (a scheduled run, say), carry on without it and say in the pull request description which board change is needed.
+## Where to stop and ask Sunny
+
+Stop, leave the pull request or issue open with a short note of what you need, and label it `needs-sunny`, for any of these:
+
+- Anything going to production or `main`.
+- Changes to money logic: payouts, fees, refunds, Stripe.
+- Database migrations that change or delete existing data.
+- Anything that texts, emails or charges a real person.
+- A new paid service or a new third-party account.
+- Moving to the next phase, or changing a phase's order.
+- Text players will read in public: the live view, the board, sign-up pages.
+
+## Databases
+
+- **Never touch the live Supabase project** (`runout`). It holds real tournaments.
+- **Build your own local database** from `packages/db/supabase/migrations`. The PGlite tests in `packages/db/tests` do this for you; use the same approach for anything new.
+- **Staging** (`runout_local` on Supabase) is shared and backs the `runout-dev` previews. Put only made-up data there. It is on the free plan and pauses after a quiet week, so a preview that cannot reach it may only need it woken.
+
+## Error monitoring
+
+Sentry is wired into `apps/events` and stays off until `NEXT_PUBLIC_SENTRY_DSN` is set. Nothing that names a player, a phone number or a director key may reach Sentry: keep `dataCollection` off and keep URL fragments stripped (`apps/events/sentry.shared.ts`).
 
 ## Before any change is done
 
-`npm run check` must pass. It runs lint, type-check, unit tests and the browser tests. CI runs the same on every pull request.
+`npm run check` must pass. It runs lint, type-check, unit tests and the browser tests through Turborepo. The browser tests need Playwright's Chromium (`npx playwright install chromium` in `apps/events`).
 
 ## Quality bar
 
@@ -18,7 +43,7 @@ A write to the doc replaces all of it. Read it right before you write, change on
 - **Every user-facing flow has a browser test** in `apps/events/e2e/`. New screens add to them.
 - **The director's device is the source of truth.** Screens open from local data first and never wait on the network.
 - **Private data never reaches the public copy.** `toPublic` lists fields one by one on purpose. A new field is private until added there, and the tests check for leaks.
-- **Money is whole dollars in integers.** No floats.
+- **Money is integers, never floats.** The tournament JSON in `apps/events` stores whole dollars today. Every new table stores whole cents with a currency code (`2050` and `CAD` for $20.50); convert by multiplying by 100 once, when values move into a new table.
 - **Errors a director can cause are thrown with a plain-language message** and shown as a toast. Never fail silently.
 - **Change `packages/db/supabase/migrations` only by adding statements that are safe to re-run.** `packages/db/tests/db.test.ts` runs the script on a real Postgres engine, so a change to it comes with a test there.
 
