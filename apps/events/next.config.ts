@@ -22,15 +22,17 @@ const nextConfig: NextConfig = {
 };
 
 // Source maps upload only when SENTRY_AUTH_TOKEN, SENTRY_ORG and SENTRY_PROJECT
-// are set in the build environment. Without them the build is unchanged.
-const uploadSourceMaps = Boolean(process.env.SENTRY_AUTH_TOKEN);
+// are all set in the build environment. Without them the build is unchanged
+// and the Sentry plugin prints nothing.
+const { SENTRY_AUTH_TOKEN, SENTRY_ORG, SENTRY_PROJECT } = process.env;
+const uploadSourceMaps = Boolean(SENTRY_AUTH_TOKEN && SENTRY_ORG && SENTRY_PROJECT);
 
 export default withSentryConfig(nextConfig, {
-  org: process.env.SENTRY_ORG,
-  project: process.env.SENTRY_PROJECT,
-  authToken: process.env.SENTRY_AUTH_TOKEN,
+  org: uploadSourceMaps ? SENTRY_ORG : undefined,
+  project: uploadSourceMaps ? SENTRY_PROJECT : undefined,
+  authToken: uploadSourceMaps ? SENTRY_AUTH_TOKEN : undefined,
   telemetry: false,
-  silent: !process.env.CI,
+  silent: !uploadSourceMaps || !process.env.CI,
   sourcemaps: { injectDebugIds: uploadSourceMaps, upload: uploadSourceMaps },
   release: { create: uploadSourceMaps },
 });
