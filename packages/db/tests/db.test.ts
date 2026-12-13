@@ -10,10 +10,9 @@ import { addPlayer, createTournament, currentMatches, removePlayer, reportWinner
 import { addRegistrations, type Registration as SignupRegistration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, toPublic as toPublicTeams } from "@runout/domain/teams";
 
+const script = (file: string) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
 // Every script, in the order they are run.
-const MIGRATION = ["0001_tournaments.sql", "0002_signups.sql", "0003_save_rows.sql"]
-  .map((file) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"))
-  .join("\n");
+const MIGRATION = ["0001_tournaments.sql", "0002_signups.sql", "0003_save_rows.sql"].map(script).join("\n");
 const KEY = "k".repeat(24);
 const OTHER_KEY = "x".repeat(24);
 
@@ -60,12 +59,6 @@ const publicRow = async (db: PGlite, id: string) =>
 async function refuses(run: () => Promise<unknown>, message: RegExp) {
   await assert.rejects(run, (e: Error) => message.test(e.message));
 }
-
-test("the script can be run twice", async () => {
-  const db = await freshDatabase();
-  await db.exec(MIGRATION);
-  await db.close();
-});
 
 test("a save based on an older version is refused, so no device overwrites another", async () => {
   const db = await freshDatabase();
@@ -661,6 +654,22 @@ async function assertRowsMatch(db: PGlite, t: Tournament) {
   assert.equal(new Set(rows.map((r) => r.player_id)).size, rows.length, "no player is registered twice");
 }
 
+/** The director's sign-up list, in the shape the app passes to addRegistrations. */
+const signupList = async (db: PGlite, id: string) =>
+  (await db.query<{ e: { registrations: SignupRegistration[] } }>("select public.load_registrations($1, $2) as e", [id, KEY])).rows[0].e
+    .registrations;
+
+/** How the last save's rows went, read as the database's owner. */
+async function rowsState(db: PGlite, id: string) {
+  await db.exec("reset role");
+  const { rows } = await db.query<{ rows_rev: number | null; rows_error: string | null }>(
+    "select rows_rev, rows_error from public.tournament_keys where id = $1",
+    [id],
+  );
+  await db.exec("set role anon");
+  return rows[0];
+}
+
 const typedIn = (rng: () => number, names = TYPED) =>
   names.reduce((t, p) => addPlayer(t, { name: p.name, rating: p.rating }, rng), createTournament({ name: "Thursday 9-Ball" }, rng));
 
@@ -683,9 +692,7 @@ test("every player in a saved event gets a player row and a registration row tha
   await db.query("select public.set_signup($1, $2, true, null)", [t.id, KEY]);
   await join(db, t.id, "Sam R.", "416-555-0105", { rating: 380 });
   await join(db, t.id, "Nina P.", "416-555-0106");
-  const signups = (
-    await db.query<{ e: { registrations: SignupRegistration[] } }>("select public.load_registrations($1, $2) as e", [t.id, KEY])
-  ).rows[0].e.registrations;
+  const signups = await signupList(db, t.id);
   await keep(addRegistrations(t, signups));
 
   // The night runs to the end, with a late player, saved after every result.
@@ -737,9 +744,7 @@ test("a player taken off the list keeps their registration, withdrawn, and an un
   await db.query("select public.save_tournament($1, $2, $3, $4, 0)", [t.id, KEY, JSON.stringify(toPublic(t)), JSON.stringify(t)]);
   await db.query("select public.set_signup($1, $2, true, null)", [t.id, KEY]);
   await join(db, t.id, "Sam R.", "416-555-0105");
-  const signups = (
-    await db.query<{ e: { registrations: SignupRegistration[] } }>("select public.load_registrations($1, $2) as e", [t.id, KEY])
-  ).rows[0].e.registrations;
+  const signups = await signupList(db, t.id);
   const withSam = addRegistrations(t, signups);
   await saveEvent(db, withSam, 1);
   const jo = withSam.players.find((p) => p.name === "Jo L.");
@@ -848,12 +853,17 @@ test("a failure writing the rows does not fail the save, and the next save catch
   assert.deepEqual([stored.private.players.length, stored.rev], [7, 2], "the save itself went through");
   // None of this save's rows were written, not even the ones that were fine.
   assert.deepEqual(await eventRows(db, t.id), before);
+  // The failure is kept where the owner can find it, against the revision it was for.
+  const failed = await rowsState(db, t.id);
+  assert.equal(failed.rows_rev, 2);
+  assert.match(failed.rows_error ?? "", /^23514 .*test_refuses/);
 
   await db.exec("reset role");
   await db.exec("alter table public.registrations drop constraint test_refuses");
   await db.exec("set role anon");
   assert.equal((await saveEvent(db, next, 2)).status, "saved");
   await assertRowsMatch(db, next);
+  assert.deepEqual(await rowsState(db, t.id), { rows_rev: 3, rows_error: null });
   await db.close();
 });
 
@@ -880,8 +890,12 @@ test("the rows stay private, and the function that writes them cannot be called 
   await refuses(() => db.query("select public.write_event_rows($1, $2)", [t.id, JSON.stringify(t)]), /permission denied/);
   await refuses(() => db.query("select * from public.registrations"), /permission denied/);
   await refuses(() => db.query("select * from public.players"), /permission denied/);
-  // Ratings are in the rows, never in the public copy.
-  assert.ok(!JSON.stringify(await publicRow(db, t.id)).includes("650"));
+  // Typed-in players never reach the public sign-up page, and the director's
+  // copy says nothing about how the rows went.
+  await db.query("select public.set_signup($1, $2, true, 8)", [t.id, KEY]);
+  assert.deepEqual(await info(db, t.id).then((i) => [i?.confirmed, i?.waitlisted]), [[], 0]);
+  const loaded = (await db.query<{ e: object }>("select public.load_event($1, $2) as e", [t.id, KEY])).rows[0].e;
+  assert.deepEqual(Object.keys(loaded).sort(), ["private", "rev", "state"]);
   // An event deleted by its owner takes its rows and its typed-in players with it.
   await db.exec("reset role");
   await db.query("delete from public.tournaments where id = $1", [t.id]);
@@ -889,23 +903,25 @@ test("the rows stay private, and the function that writes them cannot be called 
   await db.close();
 });
 
+/** 0002 as it was before it had the source column, which is what staging runs today. */
+const olderSignups = () =>
+  script("0002_signups.sql")
+    .replace(/alter table public\.registrations add column if not exists source [^\n]*\n/, "")
+    .replace(/ and (e\.)?source = 'signup'/g, "");
+
 test("a database that already has sign-ups upgrades in place, keeps them as sign-ups, and links them on the next save", async () => {
-  const [first, second] = ["0001_tournaments.sql", "0002_signups.sql"].map((file) =>
-    readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"),
-  );
+  assert.ok(!olderSignups().includes("source"), "the older 0002 has no source column");
   const t = typedIn(seeded(29));
   const earlier = `
-    ${first}
-    ${second}
+    ${script("0001_tournaments.sql")}
+    ${olderSignups()}
     select public.save_tournament('${t.id}', '${KEY}', '${JSON.stringify(toPublic(t))}', '${JSON.stringify(t)}', 0);
     select public.set_signup('${t.id}', '${KEY}', true, 4);
     select public.register_player('${t.id}', 'Sam R.', '416-555-0105');
   `;
   const db = await freshDatabase(earlier);
   await db.exec("set role anon");
-  const signups = (
-    await db.query<{ e: { registrations: SignupRegistration[] } }>("select public.load_registrations($1, $2) as e", [t.id, KEY])
-  ).rows[0].e.registrations;
+  const signups = await signupList(db, t.id);
   assert.deepEqual(
     signups.map((r) => [r.name, r.phone, r.status]),
     [["Sam R.", "416-555-0105", "confirmed"]],
@@ -915,5 +931,190 @@ test("a database that already has sign-ups upgrades in place, keeps them as sign
   const next = addRegistrations(t, signups);
   assert.equal((await saveEvent(db, next, 1)).status, "saved");
   await assertRowsMatch(db, next);
+  await db.close();
+});
+
+test("0003 on a database still on the older 0002 stops with a clear message, before changing anything", async () => {
+  const db = new PGlite();
+  await db.exec("create role anon nologin; create role authenticated nologin; create publication supabase_realtime;");
+  await db.exec(script("0001_tournaments.sql"));
+  await db.exec(olderSignups());
+  await refuses(() => db.exec(script("0003_save_rows.sql")), /Run 0002_signups\.sql again first/);
+  const { rows } = await db.query("select 1 from information_schema.columns where table_name = 'players' and column_name = 'only_in_event'");
+  assert.equal(rows.length, 0);
+  await db.close();
+});
+
+test("the script can be run twice, keeping saved events, sign-ups and their rows", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = typedIn(seeded(31));
+  await saveEvent(db, t, 0);
+  await db.query("select public.set_signup($1, $2, true, 2)", [t.id, KEY]);
+  await join(db, t.id, "Sam R.", "416-555-0105");
+  const next = addRegistrations(t, await signupList(db, t.id));
+  await saveEvent(db, next, 1);
+  const before = await eventRows(db, t.id);
+
+  await db.exec("reset role");
+  await db.exec(MIGRATION);
+  await db.exec("set role anon");
+
+  assert.deepEqual(await eventRows(db, t.id), before);
+  assert.deepEqual(await info(db, t.id).then((i) => [i?.open, i?.cap, i?.confirmed, i?.waitlisted]), [true, 2, ["Sam R."], 0]);
+  assert.equal((await saveEvent(db, next, 2)).status, "saved");
+  await assertRowsMatch(db, next);
+  await db.close();
+});
+
+test("running 0002 again on its own, after every script, keeps typed-in players out of sign-ups", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = typedIn(seeded(37));
+  await saveEvent(db, t, 0);
+  await db.query("select public.set_signup($1, $2, true, 1)", [t.id, KEY]);
+
+  await db.exec("reset role");
+  await db.exec(script("0002_signups.sql"));
+  await db.exec("set role anon");
+
+  // Five typed-in players, one sign-up spot: the first sign-up still gets it.
+  assert.deepEqual(await join(db, t.id, "Ann", "416-555-0101"), { status: "confirmed" });
+  assert.deepEqual(await join(db, t.id, "Ben", "416-555-0102"), { status: "waitlisted" });
+  assert.deepEqual(await info(db, t.id).then((i) => [i?.confirmed, i?.waitlisted]), [["Ann"], 1]);
+  assert.deepEqual(
+    (await registrations(db, t.id)).map((r) => r.name),
+    ["Ann", "Ben"],
+  );
+  const [ann] = await registrations(db, t.id);
+  await setStatus(db, t.id, ann.id, "withdrawn");
+  assert.deepEqual(await info(db, t.id).then((i) => i?.confirmed), ["Ben"]);
+  const typed = (await eventRows(db, t.id)).find((r) => r.source === "director");
+  await refuses(() => setStatus(db, t.id, typed?.id ?? "", "withdrawn"), /no such registration/);
+  // Saves still write the rows.
+  assert.equal((await saveEvent(db, t, 1)).status, "saved");
+  await assertRowsMatch(db, t);
+  await db.close();
+});
+
+test("a row write that gives up waiting on a lock does not fail the save", async () => {
+  const db = await freshDatabase();
+  // The public key's statements stop after 3s, which no handler can catch, so
+  // a row write waiting on a lock must give up first, with an error that is caught.
+  const { rows } = await db.query<{ config: string[] | null }>("select proconfig as config from pg_proc where proname = 'write_event_rows'");
+  assert.deepEqual(rows[0].config, ["search_path=public", "lock_timeout=300ms"]);
+  // PGlite runs a single connection, so no other session can hold a lock here.
+  // Stand in for the wait with the error lock_timeout raises (55P03).
+  await db.exec(`
+    create or replace function public.write_event_rows(p_event_id text, p_doc jsonb) returns void
+    language plpgsql as $$
+    begin
+      raise exception 'canceling statement due to lock timeout' using errcode = 'lock_not_available';
+    end;
+    $$;
+  `);
+  await db.exec("set role anon");
+  const t = typedIn(seeded(41));
+  assert.deepEqual(await saveEvent(db, t, 0), { status: "saved", rev: 1 });
+  assert.deepEqual(await eventRows(db, t.id), []);
+  assert.match((await rowsState(db, t.id)).rows_error ?? "", /^55P03 /);
+
+  // Running the scripts again puts the real function back, and the next save catches up.
+  await db.exec("reset role");
+  await db.exec(MIGRATION);
+  await db.exec("set role anon");
+  assert.equal((await saveEvent(db, t, 1)).status, "saved");
+  await assertRowsMatch(db, t);
+  assert.deepEqual(await rowsState(db, t.id), { rows_rev: 2, rows_error: null });
+  await db.close();
+});
+
+test("saves with and without the sign-up link, one after another, keep one live row per player", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = typedIn(seeded(43));
+  let rev = (await saveEvent(db, t, 0)).rev;
+  await db.query("select public.set_signup($1, $2, true, null)", [t.id, KEY]);
+  await join(db, t.id, "Sam R.", "416-555-0105");
+  const withSam = addRegistrations(t, await signupList(db, t.id));
+  const sam = withSam.players.find((p) => p.name === "Sam R.");
+  assert.ok(sam?.registrationId);
+  // An app from before private copies saves the whole event as the public
+  // copy, with no private copy, and knows nothing of registrationId.
+  const unlinked: Tournament = {
+    ...withSam,
+    players: withSam.players.map((p) => {
+      const copy = { ...p };
+      delete copy.registrationId;
+      return copy;
+    }),
+  };
+  const olderAppSaves = async () => {
+    const { rows } = await db.query<{ r: SaveResult }>("select public.save_tournament($1, $2, $3, $4) as r", [
+      t.id,
+      KEY,
+      JSON.stringify(unlinked),
+      null,
+    ]);
+    assert.equal(rows[0].r.status, "saved");
+    rev = rows[0].r.rev;
+  };
+  const currentAppSaves = async () => {
+    const r = await saveEvent(db, withSam, rev);
+    assert.equal(r.status, "saved");
+    rev = r.rev;
+  };
+  const samRows = async () =>
+    (await eventRows(db, t.id)).filter((r) => r.name === "Sam R.").map((r) => [r.source, r.status, r.entry_id === sam.id]);
+
+  await currentAppSaves();
+  assert.deepEqual(await samRows(), [["signup", "confirmed", true]]);
+
+  // Without the link Sam looks typed in: the sign-up is unlinked, still holding
+  // its spot, and a typed-in row takes the entry.
+  await olderAppSaves();
+  assert.deepEqual(await samRows(), [
+    ["signup", "confirmed", false],
+    ["director", "confirmed", true],
+  ]);
+  await assertRowsMatch(db, unlinked);
+
+  // With the link back, the typed-in row gives up the entry and is withdrawn.
+  await currentAppSaves();
+  assert.deepEqual(await samRows(), [
+    ["signup", "confirmed", true],
+    ["director", "withdrawn", false],
+  ]);
+  await assertRowsMatch(db, withSam);
+
+  // Each round trip leaves one more withdrawn row, with a players row of its own
+  // that is on no list. Like every withdrawn typed-in player they are kept, not
+  // deleted, and go when the event is deleted.
+  await olderAppSaves();
+  await currentAppSaves();
+  assert.deepEqual(await samRows(), [
+    ["signup", "confirmed", true],
+    ["director", "withdrawn", false],
+    ["director", "withdrawn", false],
+  ]);
+  await assertRowsMatch(db, withSam);
+  assert.equal((await eventRows(db, t.id)).filter((r) => r.player_name === "Sam R." && r.only_in_event === t.id).length, 2);
+  // The sign-up page counts Sam once throughout.
+  assert.deepEqual(await info(db, t.id).then((i) => i?.confirmed), ["Sam R."]);
+  await db.close();
+});
+
+test("a player list longer than an event can take sign-ups for writes no rows", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "big00001";
+  const doc = (n: number) => ({ id, players: Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Player ${i}` })) });
+  assert.equal((await save(db, id, KEY, { id }, doc(400), 0)).status, "saved");
+  assert.equal((await eventRows(db, id)).length, 400);
+  // One more and the save still goes through, but the rows are left as they were.
+  assert.equal((await save(db, id, KEY, { id }, doc(401), 1)).status, "saved");
+  const rows = await eventRows(db, id);
+  assert.equal(rows.length, 400);
+  assert.ok(rows.every((r) => r.status === "confirmed"));
   await db.close();
 });

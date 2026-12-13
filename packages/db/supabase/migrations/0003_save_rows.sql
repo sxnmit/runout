@@ -1,6 +1,6 @@
 -- Runout v3: player and registration rows written on every save.
--- Run 0001_tournaments.sql and 0002_signups.sql first, then this. Run this
--- again after running 0002 again, because it narrows 0002's sign-up functions.
+-- Run 0001_tournaments.sql and 0002_signups.sql first, then this. Whenever any
+-- of the three changes, run all of them again in number order.
 --
 -- The event JSON stays the director's source of truth. Each time it is saved,
 -- every player in it also gets a players row and a registrations row, so later
@@ -12,22 +12,44 @@
 --     could tell them apart from someone else with the same name. They get a
 --     players row of their own that belongs to this event only (only_in_event)
 --     and a registration with source 'director'. They are never merged with
---     anyone, by name or otherwise.
+--     anyone, by name or otherwise. They are not sign-ups: 0002's functions
+--     count and list source 'signup' only, so they take no sign-up spot and
+--     never show on the public sign-up page.
 --   - A typed-in player who is taken off the list keeps their registration,
 --     marked withdrawn. Nothing is deleted.
 -- No money is stored here: whether someone has paid stays in the JSON.
 --
 -- The rows are written by a trigger when the private copy is stored, inside
 -- the same transaction as the save but in a block of its own: if writing them
--- fails, only they are rolled back and the save goes through as before. Older
--- app versions keep calling save_tournament exactly as they do now.
+-- fails, only they are rolled back and the save goes through as before. A
+-- write that would wait on a lock gives up after 300ms (lock_timeout below)
+-- instead of running into the 3s limit on the public key's statements, which
+-- would cancel the whole save. The last failure, if any, is kept in
+-- tournament_keys.rows_error (see Tables below). Older app versions
+-- keep calling save_tournament exactly as they do now.
 --
 -- Rows for events saved before this script are not written until each event is
 -- saved again. Filling them in for past events is Sunny's call; when wanted,
--- run as the database owner:
+-- run as the database owner, one event at a time, each as its own statement
+-- (so each is its own transaction and holds its locks only briefly):
 --   select public.write_event_rows(t.id, coalesce(k.private, t.state))
---     from public.tournaments t join public.tournament_keys k on k.id = t.id;
--- Safe to run more than once.
+--     from public.tournaments t join public.tournament_keys k on k.id = t.id
+--    where t.id = '<event id>';
+-- If one stops with "lock not available", that event was being saved: run it
+-- again. Safe to run more than once.
+
+-- 0002 adds registrations.source and narrows its functions to sign-ups. A
+-- database still on an older 0002 would count typed-in players as sign-ups,
+-- so stop here, before anything changes.
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'registrations' and column_name = 'source'
+  ) then
+    raise exception 'public.registrations has no source column. Run 0002_signups.sql again first, then this script.';
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- Tables
@@ -43,9 +65,10 @@ alter table public.players add constraint players_by_phone_or_one_event check (
   (phone is not null and phone_key is not null and only_in_event is null)
   or (phone is null and phone_key is null and only_in_event is not null)
 );
+-- Deleting an event removes its typed-in players by this column.
+create index if not exists players_by_event on public.players (only_in_event);
 
--- Every registration made before this script came from the sign-up page.
-alter table public.registrations add column if not exists source text not null default 'signup';
+-- registrations.source comes from 0002.
 -- The player's id in the event JSON, while they are in the director's list.
 alter table public.registrations add column if not exists entry_id text;
 alter table public.registrations alter column phone drop not null;
@@ -54,18 +77,29 @@ alter table public.registrations add constraint registrations_source check (
   (source = 'signup' and phone is not null) or source = 'director'
 );
 create unique index if not exists registrations_by_entry on public.registrations (event_id, entry_id);
+create index if not exists registrations_by_player on public.registrations (player_id);
+
+-- How the last save's rows went: the revision they were written for, and the
+-- error if writing them failed (null when they were written). Only readable by
+-- the database owner, like the rest of tournament_keys. To find failures:
+--   select id, rows_rev, rows_error from public.tournament_keys where rows_error is not null;
+alter table public.tournament_keys add column if not exists rows_rev integer;
+alter table public.tournament_keys add column if not exists rows_error text;
 
 -- ---------------------------------------------------------------------------
 -- Writing the rows
 -- ---------------------------------------------------------------------------
 
 -- Brings one event's rows in line with its JSON. Safe to call any number of
--- times for the same JSON. Team events have no player list and are left alone.
+-- times for the same JSON. Team events have no player list and are left alone,
+-- and so is a list longer than an event can take sign-ups for (register_player's
+-- 400), which no real event has.
 create or replace function public.write_event_rows(p_event_id text, p_doc jsonb)
 returns void
 language plpgsql
 security definer
 set search_path = public
+set lock_timeout = '300ms'
 as $$
 declare
   v_entry jsonb;
@@ -79,6 +113,9 @@ declare
 begin
   if p_doc is null or p_doc ->> 'id' is distinct from p_event_id
      or p_doc ->> 'kind' = 'team' or jsonb_typeof(p_doc -> 'players') is distinct from 'array' then
+    return;
+  end if;
+  if jsonb_array_length(p_doc -> 'players') > 400 then
     return;
   end if;
 
@@ -119,6 +156,11 @@ begin
     select player_id into v_player from public.registrations
      where event_id = p_event_id and entry_id = v_entry_id and source = 'director';
     if v_player is null then
+      -- A new typed-in entry. If it was linked to a sign-up and is now saved
+      -- without the link (a save from the public copy, which has no
+      -- registrationId), the sign-up is unlinked and this row takes the entry.
+      -- If the link comes back on a later save, this row is withdrawn above and
+      -- its players row stays, on nobody's list, until the event is deleted.
       update public.registrations set entry_id = null
        where event_id = p_event_id and entry_id = v_entry_id and source = 'signup';
       insert into public.players (name, only_in_event) values (v_name, p_event_id) returning id into v_player;
@@ -150,15 +192,21 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_rev integer := (select rev from public.tournaments where id = new.id);
 begin
   begin
     perform public.write_event_rows(
       new.id,
       coalesce(new.private, (select state from public.tournaments where id = new.id))
     );
+    update public.tournament_keys set rows_rev = v_rev, rows_error = null
+     where id = new.id and (rows_error is not null or rows_rev is distinct from v_rev);
   exception when others then
     -- Only the rows are rolled back. The save itself must never fail because of them.
     raise warning 'player rows for event % were not written: %', new.id, sqlerrm;
+    update public.tournament_keys set rows_rev = v_rev, rows_error = left(sqlstate || ' ' || sqlerrm, 500)
+     where id = new.id;
   end;
   return null;
 end;
@@ -171,230 +219,3 @@ create trigger write_event_rows_on_save
 
 revoke all on function public.write_event_rows(text, jsonb) from public, anon, authenticated;
 revoke all on function public.write_event_rows_on_save() from public, anon, authenticated;
-
--- ---------------------------------------------------------------------------
--- The sign-up functions from 0002, narrowed to sign-ups. Typed-in players are
--- not sign-ups: they do not take a sign-up spot, do not show on the public
--- sign-up page, and do not appear in the director's sign-up list (where they
--- would be offered to add to the players a second time). Each body is 0002's
--- with only `source = 'signup'` added.
--- ---------------------------------------------------------------------------
-
-create or replace function public.promote_waitlist(p_id text)
-returns void
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  spots bigint;
-begin
-  select coalesce(s.cap, 1000000) - (select count(*) from public.registrations e where e.event_id = p_id and e.source = 'signup' and e.status = 'confirmed')
-    into spots
-    from public.signup_settings s where s.event_id = p_id;
-  if spots is null or spots <= 0 then
-    return;
-  end if;
-  update public.registrations set status = 'confirmed'
-   where id in (
-     select id from public.registrations
-      where event_id = p_id and source = 'signup' and status = 'waitlisted'
-      order by created_at, id
-      limit spots
-   );
-end;
-$$;
-
-create or replace function public.signup_info(p_event_id text)
-returns jsonb
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select jsonb_build_object(
-    'open', s.open,
-    'cap', s.cap,
-    'name', t.state ->> 'name',
-    'date', t.state ->> 'date',
-    'entryFee', t.state -> 'entryFee',
-    'started', (t.state ->> 'status') is distinct from 'setup',
-    'confirmed', coalesce((
-      select jsonb_agg(e.name order by e.created_at, e.id)
-        from public.registrations e where e.event_id = t.id and e.source = 'signup' and e.status = 'confirmed'
-    ), '[]'::jsonb),
-    'waitlisted', (select count(*) from public.registrations e where e.event_id = t.id and e.source = 'signup' and e.status = 'waitlisted')
-  )
-  from public.tournaments t
-  join public.signup_settings s on s.event_id = t.id
-  where t.id = p_event_id
-$$;
-
-create or replace function public.register_player(
-  p_event_id text,
-  p_name text,
-  p_phone text,
-  p_email text default null,
-  p_fargo_rating integer default null,
-  p_skill integer default null,
-  p_fargo_id text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_name text := btrim(coalesce(p_name, ''));
-  v_phone text := btrim(coalesce(p_phone, ''));
-  v_email text := nullif(btrim(coalesce(p_email, '')), '');
-  v_fargo_id text := nullif(btrim(coalesce(p_fargo_id, '')), '');
-  v_digits integer := length(regexp_replace(v_phone, '\D', '', 'g'));
-  v_settings public.signup_settings%rowtype;
-  v_state jsonb;
-  v_player uuid;
-  v_registration public.registrations%rowtype;
-  v_had_registration boolean;
-  v_confirmed bigint;
-  v_status text;
-begin
-  if p_event_id !~ '^[a-z0-9]{6,16}$' then
-    raise exception 'no such event';
-  end if;
-  if v_name = '' or length(v_name) > 60 then
-    raise exception 'enter your name';
-  end if;
-  if not (v_phone ~ '^[0-9 ()+.-]+$' and length(v_phone) <= 30 and v_digits between 10 and 15) then
-    raise exception 'enter a phone number the host can reach you on';
-  end if;
-  if v_email is not null and not (v_email ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' and length(v_email) <= 120) then
-    raise exception 'that does not look like an email address';
-  end if;
-  if p_fargo_rating is not null and p_fargo_rating not between 100 and 999 then
-    raise exception 'a Fargo rating is a number from 100 to 999';
-  end if;
-  if p_skill is not null and p_skill not between 1 and 9 then
-    raise exception 'a league skill level is a number from 1 to 9';
-  end if;
-  if v_fargo_id is not null and v_fargo_id !~ '^[0-9]{1,12}$' then
-    raise exception 'a Fargo ID is made of digits only';
-  end if;
-
-  -- Locking the settings row makes two people signing up for the last spot take turns.
-  select * into v_settings from public.signup_settings where event_id = p_event_id for update;
-  if not found then
-    raise exception 'sign-ups are not open for this event';
-  end if;
-  if not v_settings.open then
-    raise exception 'sign-ups are closed';
-  end if;
-  select state into v_state from public.tournaments where id = p_event_id;
-  if (v_state ->> 'status') is distinct from 'setup' then
-    raise exception 'this tournament has already started';
-  end if;
-  if (select count(*) from public.registrations where event_id = p_event_id and source = 'signup') >= 400 then
-    raise exception 'this event has reached its sign-up limit';
-  end if;
-
-  -- A returning player is found by phone. Anyone can type any phone, so a
-  -- later sign-up never changes the player row. Everything typed this time,
-  -- the Fargo ID included, is kept on the registration for the director to see.
-  insert into public.players (name, phone, phone_key, email)
-  values (v_name, v_phone, public.phone_key(v_phone), v_email)
-  on conflict (phone_key) do nothing
-  returning id into v_player;
-  if v_player is null then
-    select id into v_player from public.players where phone_key = public.phone_key(v_phone);
-  end if;
-
-  select * into v_registration from public.registrations
-   where event_id = p_event_id and player_id = v_player and source = 'signup' for update;
-  v_had_registration := found;
-  if v_had_registration and v_registration.status <> 'withdrawn' then
-    -- Whoever typed this phone may not be its owner, so the answer says only
-    -- that the number is on the list, never whether it has a spot. That much
-    -- anyone can already tell from the public summary: a sign-up that adds
-    -- nobody to it was a number already on the list.
-    return jsonb_build_object('status', 'listed');
-  end if;
-
-  select count(*) into v_confirmed from public.registrations where event_id = p_event_id and source = 'signup' and status = 'confirmed';
-  v_status := case when v_settings.cap is null or v_confirmed < v_settings.cap then 'confirmed' else 'waitlisted' end;
-
-  if v_had_registration then
-    -- Coming back after withdrawing puts them at the back of the line.
-    update public.registrations
-       set status = v_status, name = v_name, phone = v_phone, email = v_email,
-           fargo_id = v_fargo_id, fargo_rating = p_fargo_rating, skill = p_skill, created_at = now()
-     where id = v_registration.id;
-  else
-    insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status)
-    values (p_event_id, v_player, v_name, v_phone, v_email, v_fargo_id, p_fargo_rating, p_skill, v_status);
-  end if;
-  return jsonb_build_object('status', v_status);
-end;
-$$;
-
-create or replace function public.load_registrations(p_id text, p_key text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  perform public.require_director(p_id, p_key);
-  return jsonb_build_object(
-    'open', coalesce((select s.open from public.signup_settings s where s.event_id = p_id), false),
-    'cap', (select s.cap from public.signup_settings s where s.event_id = p_id),
-    'registrations', coalesce((
-      select jsonb_agg(
-        jsonb_build_object(
-          'id', e.id,
-          'playerId', e.player_id,
-          'name', e.name,
-          'phone', e.phone,
-          'email', e.email,
-          'fargoId', e.fargo_id,
-          'fargoRating', e.fargo_rating,
-          'skill', e.skill,
-          'status', e.status,
-          'at', (extract(epoch from e.created_at) * 1000)::bigint
-        ) order by e.created_at, e.id)
-        from public.registrations e
-       where e.event_id = p_id and e.source = 'signup'
-    ), '[]'::jsonb)
-  );
-end;
-$$;
-
-create or replace function public.set_registration_status(p_id text, p_key text, p_registration_id uuid, p_status text)
-returns void
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  perform public.require_director(p_id, p_key);
-  if p_status not in ('confirmed', 'waitlisted', 'withdrawn') then
-    raise exception 'bad status';
-  end if;
-  perform 1 from public.signup_settings where event_id = p_id for update;
-  update public.registrations set status = p_status where id = p_registration_id and event_id = p_id and source = 'signup';
-  if not found then
-    raise exception 'no such registration';
-  end if;
-  -- Removing someone brings the next person in line off the waiting list.
-  perform public.promote_waitlist(p_id);
-end;
-$$;
-
--- The same grants as 0002, stated again so running this script alone leaves them right.
-revoke all on function public.promote_waitlist(text) from public, anon, authenticated;
-revoke all on function public.signup_info(text) from public;
-revoke all on function public.register_player(text, text, text, text, integer, integer, text) from public;
-revoke all on function public.load_registrations(text, text) from public;
-revoke all on function public.set_registration_status(text, text, uuid, text) from public;
-grant execute on function public.signup_info(text) to anon, authenticated;
-grant execute on function public.register_player(text, text, text, text, integer, integer, text) to anon, authenticated;
-grant execute on function public.load_registrations(text, text) to anon, authenticated;
-grant execute on function public.set_registration_status(text, text, uuid, text) to anon, authenticated;
