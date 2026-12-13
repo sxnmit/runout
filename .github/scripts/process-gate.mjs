@@ -17,6 +17,7 @@
 // and this script always come from the base branch and the token can write labels.
 // Everything above main() is pure and tested in process-gate.test.mjs.
 
+import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -69,6 +70,7 @@ const BOTH = [
   /^apps\/[^/]+\/next\.config\.[cm]?[jt]s$/,
   /^apps\/[^/]+\/(middleware|proxy)\.[jt]s$/,
   /^apps\/[^/]+\/lib\//, // the director's local store and cloud saves, the sign-up calls
+  /^apps\/[^/]+\/app\/(.+\/)?actions\.[jt]sx?$/, // server actions: called from a screen, run on the server
   /^apps\/mobile\/app\.json$/,
 ];
 
@@ -210,6 +212,8 @@ export function parseSignoff(text) {
  * The verdict that counts for each role on this head commit: the latest trusted sign-off
  * naming that commit. Sign-offs for older commits, malformed ones and edited ones are listed apart.
  * An edited sign-off never counts: editing an old approval to name a new head would skip the review.
+ * It also blocks its role (verdict "edited") until a newer, unedited sign-off from that role:
+ * skipping it would let an edited "changes requested" bring back the approval before it.
  */
 export function currentSignoffs(comments, headSha) {
   const head = headSha.toLowerCase();
@@ -224,6 +228,7 @@ export function currentSignoffs(comments, headSha) {
     if (!TRUSTED.has(c.author_association)) continue;
     if (c.updated_at && c.created_at && c.updated_at !== c.created_at) {
       edited.push({ role: s.role, url: c.html_url });
+      if (s.role) latest[s.role] = { verdict: "edited", url: c.html_url };
       continue;
     }
     if (s.error) {
@@ -240,8 +245,19 @@ export function currentSignoffs(comments, headSha) {
 }
 
 /**
+ * What one `GET /issues/{n}` answer means for the gate: { exists, pullRequest }, or
+ * { exists: false, unreadable } when GitHub wouldn't say (403, a server error, no answer).
+ * A 404 is "no such issue": the gate's token has `issues: read`, so it isn't a permissions problem.
+ */
+export function issueFromResponse({ status, data }) {
+  if (status >= 200 && status < 300) return { exists: true, pullRequest: Boolean(data?.pull_request) };
+  if (status === 404 || status === 410) return { exists: false, pullRequest: false };
+  return { exists: false, pullRequest: false, unreadable: status ? `HTTP ${status}` : "no answer from GitHub" };
+}
+
+/**
  * The whole gate. `issues` maps each issue number the Ticket section names to
- * { exists, pullRequest } as read from GitHub.
+ * { exists, pullRequest, unreadable? } as read from GitHub (see issueFromResponse).
  */
 export function evaluate({ body, files, comments, headSha, repo, issues = {} }) {
   const checks = [];
@@ -259,7 +275,12 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
   if (ticket !== undefined && !isPlaceholder(ticket)) {
     const refs = findIssueRefs(ticket, repo);
     const real = refs.filter((n) => issues[n]?.exists && !issues[n]?.pullRequest);
+    const unreadable = refs.filter((n) => issues[n]?.unreadable);
     if (real.length) add("Ticket links an issue", true, real.map((n) => `#${n}`).join(", "));
+    else if (unreadable.length) {
+      const what = unreadable.map((n) => `#${n} (${issues[n].unreadable})`).join(", ");
+      add("Ticket links an issue", false, `the gate couldn't read ${what}. This is a problem with the gate, not this pull request: its job needs \`issues: read\` in .github/workflows/process-gate.yml; once it has that, re-run the gate`);
+    }
     else if (saysProcess(ticket) && !kinds.product) add("Ticket links an issue", true, "Process work: no product code or dependency changes");
     else if (saysProcess(ticket)) add("Ticket links an issue", false, '"Process" is only for changes that need no QA (docs, .github, lint and type settings) and touch nothing under apps/ or packages/; this pull request changes product code or dependencies, so it needs an issue');
     else if (refs.length) add("Ticket links an issue", false, `${refs.map((n) => `#${n}`).join(", ")} is not an open or closed issue in ${repo} (a pull request does not count)`);
@@ -273,8 +294,8 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
     const s = latest[role];
     const name = `Sign-off: ${role} (${why[role]})`;
     if (s?.verdict === "approved") add(name, true, `approved for ${headSha.slice(0, 7)} (${s.url})`);
+    else if (s?.verdict === "edited") add(name, false, `the latest ${role} sign-off was edited after it was posted, so it doesn't count and earlier ones don't either; post a new sign-off for ${headSha} (${s.url})`);
     else if (s) add(name, false, `changes requested for ${headSha.slice(0, 7)} (${s.url})`);
-    else if (edited.some((x) => x.role === role)) add(name, false, `a ${role} sign-off was edited after it was posted, so it doesn't count; post a new sign-off for ${headSha}`);
     else if (stale.some((x) => x.role === role)) add(name, false, `only for an older commit; sign off again on ${headSha}`);
     else add(name, false, `no "Sign-off: ${role}: approved" comment with "Head: ${headSha}"`);
   }
@@ -283,7 +304,7 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
   for (const m of malformed) notes.push(`A comment that looks like a sign-off was ignored: ${m.error} (${m.url})`);
   for (const e of edited) notes.push(`An edited sign-off was ignored; post a new sign-off instead of editing one (${e.url})`);
   if (kinds.unclassified.length) {
-    notes.push(`No path rule covers ${kinds.unclassified.join(", ")}, so it needs both UI QA and Backend QA. If that's wrong, add a rule in .github/scripts/process-gate.mjs.`);
+    notes.push(`No path rule covers ${kinds.unclassified.map(safeName).join(", ")}, so it needs both UI QA and Backend QA. If that's wrong, add a rule in .github/scripts/process-gate.mjs.`);
   }
   if (kinds.gate) notes.push("This pull request changes the process gate itself. The gate that ran is the one on the base branch; the Reviewer must check the gate change on its own merits.");
 
@@ -293,6 +314,14 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
 
   return { ok: checks.every((c) => c.ok), checks, notes, labels, kinds };
 }
+
+/**
+ * A file name as the summary prints it: in backticks, with control characters (newlines included),
+ * `%`, `:` and backticks percent-encoded, so a crafted name can't start a workflow command
+ * (`::set-output` and friends) or break out of its code span. Ordinary paths print unchanged.
+ */
+export const safeName = (file) =>
+  "`" + String(file).replace(/[%:`\u0000-\u001f\u007f\u2028\u2029]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")) + "`";
 
 /** A workflow command property or message, escaped so `:` `,` and newlines don't cut it short. */
 const escapeData = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
@@ -337,8 +366,8 @@ const env = (name) => {
   return value;
 };
 
-async function gh(path, { method = "GET", body, allow404 = false } = {}) {
-  const res = await fetch(`https://api.github.com/repos/${env("REPO")}${path}`, {
+const request = (path, { method = "GET", body } = {}) =>
+  fetch(`https://api.github.com/repos/${env("REPO")}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${env("GH_TOKEN")}`,
@@ -348,6 +377,9 @@ async function gh(path, { method = "GET", body, allow404 = false } = {}) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
+
+async function gh(path, { method = "GET", body, allow404 = false } = {}) {
+  const res = await request(path, { method, body });
   if (allow404 && res.status === 404) return null;
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
   return res.status === 204 ? null : res.json();
@@ -371,8 +403,12 @@ async function check() {
   const repo = env("REPO");
   const issues = {};
   for (const n of findIssueRefs(parseSections(pr.body).get("Ticket"), repo).slice(0, 10)) {
-    const issue = await gh(`/issues/${n}`, { allow404: true });
-    issues[n] = { exists: Boolean(issue), pullRequest: Boolean(issue?.pull_request) };
+    // Never throws: a 403 or an outage becomes a failed check that says so, not a crashed job.
+    const answer = await request(`/issues/${n}`).then(
+      async (res) => ({ status: res.status, data: res.ok ? await res.json().catch(() => null) : null }),
+      () => ({ status: 0, data: null }),
+    );
+    issues[n] = issueFromResponse(answer);
   }
   const result = evaluate({ body: pr.body, files: files.map((f) => f.filename), comments, headSha, repo, issues });
 
@@ -385,7 +421,10 @@ async function check() {
 
   const text = summary(result, headSha);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
-  console.log(text);
+  // The log copy holds text from the pull request (file names), so the runner reads it with
+  // workflow commands switched off; file names are escaped too (safeName).
+  const token = `gate-${randomUUID()}`;
+  console.log(`::stop-commands::${token}\n${text}\n::${token}::`);
   for (const c of result.checks.filter((c) => !c.ok)) console.log(annotation(c.name, c.detail));
   if (!result.ok) process.exitCode = 1;
 }

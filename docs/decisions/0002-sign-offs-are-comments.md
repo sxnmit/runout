@@ -17,7 +17,7 @@ A sign-off is a pull request comment whose first line is `Sign-off: <Reviewer | 
 
 The gate workflow runs on `pull_request_target`, so GitHub takes both the workflow file and the checked-out script from the base branch (`dev`), never from the pull request. A pull request can't edit, weaken or remove the gate that judges it; a change to the gate takes effect only once it is on `dev`. This is safe because the job never checks out, installs or runs the pull request's code: it reads the description, changed files and comments through the API with a token that can only read contents and write pull request labels. The path rules fail closed: a file needs both QA roles unless a rule exempts it or names the one it needs.
 
-A sign-off edited after it was posted doesn't count; a new verdict is a new comment. A sign-off comment re-runs the gate through `process-gate-comment.yml`, which GitHub runs from `main` only; until `dev` reaches `main`, the person signing off re-runs the gate by hand.
+A sign-off edited after it was posted doesn't count and blocks its role until a newer sign-off from that role (otherwise editing a "changes requested" would bring back the approval before it); a new verdict is a new comment. A sign-off comment re-runs the gate through `process-gate-comment.yml`, which GitHub runs from `main` only; until `dev` reaches `main`, the person signing off re-runs the gate by hand.
 
 The pull request that adds the gate (#100) gets no gate run of its own, since `dev` has no gate yet; it is reviewed by hand.
 

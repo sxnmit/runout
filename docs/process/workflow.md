@@ -111,7 +111,7 @@ A sign-off counts only for the commit it names. A new push needs fresh sign-offs
 |---|---|---|
 | Test only | `tests/`, `test/`, `e2e/`, `__tests__/` at a package root (`apps/<app>/e2e/...`, `packages/<pkg>/tests/...`), `playwright.config.*` at a package root, any `*.test.*` or `*.spec.*` | Reviewer only |
 | No behaviour | `docs/`, `.github/`, any `*.md`, `.gitignore`, `.gitattributes`, `.env.example`, `eslint.config.*`, `tsconfig*.json` | Reviewer only |
-| Shared | any `package.json`, `package-lock.json`, `turbo.json`, `apps/*/next.config.*`, `apps/*/middleware.*` or `proxy.*`, `apps/*/lib/` (the director's store and cloud saves, the sign-up calls), `apps/mobile/app.json` | UI QA and Backend QA |
+| Shared | any `package.json`, `package-lock.json`, `turbo.json`, `apps/*/next.config.*`, `apps/*/middleware.*` or `proxy.*`, `apps/*/lib/` (the director's store and cloud saves, the sign-up calls), server actions (`apps/*/app/**/actions.ts`), `apps/mobile/app.json` | UI QA and Backend QA |
 | User-facing | `apps/*/app/` (not route handlers), `apps/*/components/`, `apps/*/public/`, `apps/mobile/App.tsx` and `index.ts`, `packages/ui/`, any `.css` | UI QA |
 | Backend | `packages/db`, `packages/api`, `packages/mcp`, `packages/domain`, any `migrations/` folder, route handlers (`route.ts`, `app/api/`), `instrumentation*`, `sentry.*` | Backend QA |
 | Anything else | a file no rule names, for example a new `packages/<name>/` | UI QA and Backend QA, and the summary names the file so someone adds a rule |
@@ -130,7 +130,7 @@ gh api "repos/sxnmit/runout/actions/workflows/process-gate.yml/runs?event=pull_r
 gh api -X POST repos/sxnmit/runout/actions/runs/<run id>/rerun
 ```
 
-**Edited sign-offs don't count.** A sign-off whose comment was edited after it was posted is ignored and named in the summary. To change a verdict or the commit it covers, post a new sign-off.
+**Edited sign-offs don't count.** A sign-off whose comment was edited after it was posted is named in the summary and blocks its role until that role posts a newer, unedited sign-off: an edit never brings back an earlier approval. To change a verdict or the commit it covers, post a new sign-off.
 
 **It is required by agreement, not by GitHub.** `sxnmit/runout` is a private repository on the free plan, which has no branch protection. Agents merge only on a green gate; the Coordinator checks this every round and logs a `process-miss` record when it was skipped. If the repo moves to a plan with rulesets, make `Process gate / gate` a required check on `dev`.
 

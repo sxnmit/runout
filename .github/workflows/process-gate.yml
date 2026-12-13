@@ -29,13 +29,16 @@ jobs:
     permissions:
       contents: read # the base branch's gate script
       pull-requests: write # read the description, files and comments; set the two QA labels
+      issues: read # GET /issues/{n} for each issue named under ## Ticket (403 or 404 without it)
+    # Actions are pinned to full commit SHAs (version in the comment): this job holds a write token,
+    # so a moved tag must not change what runs. Bump both SHA and comment together.
     steps:
       # The base branch's script (the default ref for pull_request_target), never the pull request's.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Check the description and sign-offs

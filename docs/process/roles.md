@@ -75,4 +75,4 @@ Head: <full 40-character sha of the commit checked>
 <what was checked, evidence, defects filed>
 ```
 
-Only the commit named in `Head` is covered. A sign-off edited after it was posted doesn't count; post a new one instead. See [workflow.md](workflow.md#sign-offs) and [decision 0002](../decisions/0002-sign-offs-are-comments.md).
+Only the commit named in `Head` is covered. A sign-off edited after it was posted doesn't count, and it blocks that role (earlier sign-offs don't come back) until a newer sign-off from the role; post a new one instead of editing. See [workflow.md](workflow.md#sign-offs) and [decision 0002](../decisions/0002-sign-offs-are-comments.md).

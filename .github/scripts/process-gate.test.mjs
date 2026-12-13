@@ -12,9 +12,11 @@ import {
   findIssueRefs,
   isPlaceholder,
   isSignoffComment,
+  issueFromResponse,
   parseSections,
   parseSignoff,
   pickRun,
+  safeName,
   summary,
 } from "./process-gate.mjs";
 
@@ -145,6 +147,9 @@ test("classify: which sign-offs each kind of file calls for", () => {
     "apps/venue/middleware.ts": "ui+backend",
     "apps/events/proxy.ts": "ui+backend",
     "apps/mobile/app.json": "ui+backend",
+    "apps/events/app/actions.ts": "ui+backend", // server actions: a screen calls them, the server runs them
+    "apps/events/app/director/[id]/actions.ts": "ui+backend",
+    "apps/venue/app/(staff)/floor/actions.tsx": "ui+backend",
     // Fails closed: nothing names these, so both
     "packages/payments/src/index.ts": "ui+backend",
     "apps/events/scripts/seed.ts": "ui+backend",
@@ -292,6 +297,70 @@ test("gate: an edited sign-off doesn't count, even if it now names the head", ()
   assert.equal(evaluate({ body: filled(), files: ["docs/x.md"], comments: [edited, signoff("Reviewer")], headSha: HEAD, repo: REPO, issues: issue41 }).ok, true);
 });
 
+test("gate: editing a changes-requested sign-off doesn't bring back the approval before it", () => {
+  const base = { body: filled(), files: ["docs/x.md"], headSha: HEAD, repo: REPO, issues: issue41 };
+  const approve = signoff("Reviewer");
+  const blocked = signoff("Reviewer", "changes requested");
+  blocked.updated_at = "2026-12-13T11:59:00Z"; // a typo fix or more detail, after it was posted
+  const result = evaluate({ ...base, comments: [approve, blocked] });
+  assert.equal(result.ok, false);
+  const check = result.checks.find((c) => c.name.startsWith("Sign-off: Reviewer"));
+  assert.match(check.detail, /edited/);
+  assert.match(check.detail, new RegExp(blocked.html_url.replace(/[.?]/g, "\\$&")));
+  assert.equal(currentSignoffs([approve, blocked], HEAD).latest.Reviewer.verdict, "edited");
+  // An edited approval blocks the same way, whatever came before it.
+  const firstApproval = signoff("Reviewer");
+  const editedApproval = signoff("Reviewer");
+  editedApproval.updated_at = "2026-12-13T11:59:00Z";
+  assert.equal(evaluate({ ...base, comments: [firstApproval, editedApproval] }).ok, false);
+  // A fresh sign-off after the edited one decides, either way.
+  assert.equal(evaluate({ ...base, comments: [approve, blocked, signoff("Reviewer")] }).ok, true);
+  assert.equal(evaluate({ ...base, comments: [approve, blocked, signoff("Reviewer", "changes requested")] }).ok, false);
+  // An edit to an older comment doesn't undo a newer, unedited sign-off.
+  const oldEdited = signoff("Reviewer", "changes requested");
+  oldEdited.updated_at = "2026-12-13T11:59:00Z";
+  assert.equal(evaluate({ ...base, comments: [oldEdited, signoff("Reviewer")] }).ok, true);
+  // It blocks only its own role.
+  const both = { ...base, files: ["packages/domain/src/engine.ts"] };
+  const earlier = [signoff("Reviewer"), signoff("Backend QA")];
+  const qaEdited = signoff("Backend QA", "changes requested");
+  qaEdited.updated_at = "2026-12-13T11:59:00Z";
+  const r = evaluate({ ...both, comments: [...earlier, qaEdited] });
+  assert.deepEqual(r.checks.filter((c) => !c.ok).map((c) => c.name), ["Sign-off: Backend QA (data, API, MCP, rules or shared files changed)"]);
+});
+
+test("ticket lookup: a 403 or an outage is a clear gate failure, never a pass or a crash", () => {
+  assert.deepEqual(issueFromResponse({ status: 200, data: { number: 41 } }), { exists: true, pullRequest: false });
+  assert.deepEqual(issueFromResponse({ status: 200, data: { number: 80, pull_request: {} } }), { exists: true, pullRequest: true });
+  assert.deepEqual(issueFromResponse({ status: 404, data: null }), { exists: false, pullRequest: false });
+  assert.deepEqual(issueFromResponse({ status: 403, data: null }), { exists: false, pullRequest: false, unreadable: "HTTP 403" });
+  assert.equal(issueFromResponse({ status: 502, data: null }).unreadable, "HTTP 502");
+  assert.equal(issueFromResponse({ status: 0, data: null }).unreadable, "no answer from GitHub");
+
+  const base = { body: filled("Closes #41"), files: ["docs/x.md"], comments: [signoff("Reviewer")], headSha: HEAD, repo: REPO };
+  const denied = evaluate({ ...base, issues: { 41: issueFromResponse({ status: 403 }) } });
+  assert.equal(denied.ok, false);
+  const ticket = denied.checks.find((c) => c.name === "Ticket links an issue");
+  assert.equal(ticket.ok, false);
+  assert.match(ticket.detail, /couldn't read #41 \(HTTP 403\)/);
+  assert.match(ticket.detail, /issues: read/);
+  const missing = evaluate({ ...base, issues: { 41: issueFromResponse({ status: 404 }) } });
+  assert.match(missing.checks.find((c) => c.name === "Ticket links an issue").detail, /#41 is not an open or closed issue/);
+  // One readable real issue is enough, even if another number couldn't be read.
+  const mixed = evaluate({ ...base, body: filled("Closes #41, see #42"), issues: { 41: { exists: true, pullRequest: false }, 42: issueFromResponse({ status: 403 }) } });
+  assert.equal(mixed.ok, true);
+});
+
+test("summary: a crafted file name can't inject a workflow command", () => {
+  const evil = "packages/x/a\n::set-output name=x::y\r\n::error::`b`%0A.ts";
+  const result = evaluate({ body: filled(), files: [evil], comments: [signoff("Reviewer")], headSha: HEAD, repo: REPO, issues: issue41 });
+  const text = summary(result, HEAD);
+  for (const line of text.split(/\r?\n/)) assert.ok(!line.trimStart().startsWith("::"), JSON.stringify(line));
+  assert.ok(!text.includes("::"), "no :: left anywhere");
+  assert.match(text, /`packages\/x\/a%0A%3A%3Aset-output name=x%3A%3Ay%0D%0A%3A%3Aerror%3A%3A%60b%60%250A\.ts`/);
+  assert.equal(safeName("packages/payments/src/index.ts"), "`packages/payments/src/index.ts`");
+});
+
 test("gate: a dependency or unclassified change needs an issue and both QA roles", () => {
   const all3 = [signoff("Reviewer"), signoff("UI QA"), signoff("Backend QA")];
   const deps = evaluate({ body: filled("Process"), files: ["package.json", "package-lock.json"], comments: all3, headSha: HEAD, repo: REPO });
@@ -299,7 +368,7 @@ test("gate: a dependency or unclassified change needs an issue and both QA roles
   assert.deepEqual(deps.labels, { add: ["needs-ui-qa", "needs-backend-qa"], remove: [] });
   const fresh = evaluate({ body: filled(), files: ["packages/payments/src/index.ts"], comments: [signoff("Reviewer")], headSha: HEAD, repo: REPO, issues: issue41 });
   assert.deepEqual(fresh.checks.filter((c) => !c.ok).map((c) => c.name), ["Sign-off: UI QA (user-facing or shared files changed)", "Sign-off: Backend QA (data, API, MCP, rules or shared files changed)"]);
-  assert.match(fresh.notes.join("\n"), /No path rule covers packages\/payments\/src\/index\.ts/);
+  assert.match(fresh.notes.join("\n"), /No path rule covers `packages\/payments\/src\/index\.ts`/);
 });
 
 test("annotations: titles escape colons and commas, messages escape newlines", () => {
