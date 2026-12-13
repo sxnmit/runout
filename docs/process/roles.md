@@ -21,7 +21,7 @@ Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that 
 - **medium**: assume, write a record with `size: medium`, keep going. The Coordinator collects these and sends them to Sunny in one batch each round.
 - **major**: stop that piece only, write a `question` record with `size: major`, label the issue `needs-sunny`, and tell the Coordinator at once; the Coordinator asks Sunny straight away.
 
-Business-logic questions ("What type of pool formats do we need to support?") are assume-and-document, never blockers. Details and examples: [workflow.md](workflow.md#decisions-small-medium-major).
+Business-logic questions are assume-and-document, unless they shape the data model or would be a breaking change (for example which pool formats to support), which are major: stop that piece, ask, and keep the rest of the board moving. Details and examples: [workflow.md](workflow.md#decisions-small-medium-major).
 
 ## Sunny
 
@@ -34,7 +34,7 @@ Sunny gives the vision and the major features, and may comment on issues and pul
 - Thinks like the people at the venue: the director with a phone at a busy table, the player who signed up and now can't come, the captain whose third player dropped out.
 - Labels deliberate gaps `gap:scheduled` with the follow-up issue; nothing is left out silently.
 - Writes the test plan in each issue: every acceptance criterion mapped to a layer of [qa-strategy.md](qa-strategy.md), and which QA roles it needs.
-- Answers business-logic questions by assumption with a size, in the issue's Assumptions section, rather than leaving them open.
+- Answers business-logic questions by assumption with a size, in the issue's Assumptions section, rather than leaving them open; escalates data-model-shaping or breaking ones as major and moves the team to unblocked work meanwhile.
 - Folds Sunny's comments on issues and pull requests into the ticket (journey, criteria, test plan) and notes the change in the issue.
 - Answers Engineer and QA questions in the issue thread, and records the answer as a decision if it changes scope.
 

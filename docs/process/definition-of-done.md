@@ -7,7 +7,7 @@ A ticket is done when every box applies or has a written reason why not. "It wor
 - [ ] The journey covers every actor the feature touches (player, captain, director, venue staff), each with create, view, edit, cancel, undo and delete where they make sense, permissions, edge cases, error and empty states, notifications, and what happens to related data.
 - [ ] Acceptance criteria are testable and each has a test or QA step in the test plan.
 - [ ] Anything left out is listed under Out of scope with its follow-up issue (`gap:scheduled`).
-- [ ] Business-logic questions are answered by assumption, with a size, and Sunny's comments on the issue are folded in.
+- [ ] Business-logic questions are answered by assumption with a size (data-model-shaping or breaking ones went to Sunny as major), and Sunny's comments on the issue are folded in.
 - [ ] A Reviewer approved the issue before build.
 
 ## The code

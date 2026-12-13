@@ -29,7 +29,7 @@ labels: []
 
 ## Assumptions
 
-<!-- Business-logic questions the PM answered by assumption instead of waiting (for example which pool formats to support),
+<!-- Business-logic questions the PM answered by assumption instead of waiting (questions that shape the data model or break existing data, such as which pool formats to support, are major and go to Sunny instead),
      each with its size and how to check it: small (decided), medium (assumed; the Coordinator tells Sunny in the next batch),
      major (urgent and costly to get wrong: work on that piece waits, label needs-sunny). Sunny's comments on this issue are folded in here or above.
      "None" if none. -->

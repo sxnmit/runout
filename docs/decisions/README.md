@@ -22,7 +22,7 @@ Every record has a size, from Sunny's rule (Dec 13): "For smaller decisions you 
 - **medium**: assumed and documented; work goes on. The Coordinator sends every new medium record to Sunny in one batch each round.
 - **major**: urgent, and a wrong guess means heavy rebuilding. That piece of work stops; the record is a `question`, the issue gets `needs-sunny`, and the Coordinator asks Sunny at once.
 
-Business-logic questions ("What type of pool formats do we need to support?") are medium at most: assume, write down how to check, keep building. See [workflow.md](../process/workflow.md#decisions-small-medium-major).
+Business-logic questions are medium at most, unless they shape the data model or would be a breaking change (for example which pool formats to support): those are major.  See [workflow.md](../process/workflow.md#decisions-small-medium-major).
 
 ## Format
 

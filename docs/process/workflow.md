@@ -68,7 +68,11 @@ Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that 
 | medium | Changes what a user or director sees or can do, or a business rule, but can be changed later without heavy rebuilding | Assumes, writes a record with `size: medium`, keeps building. The Coordinator collects every new medium record each round and sends them to Sunny in one batch |
 | major | Urgent, and a wrong guess sends the work down the wrong path and means a lot of rebuilding (a data model others will build on, money, something that reaches production or real people) | Stops that piece only, writes a `question` record with `size: major`, labels the issue `needs-sunny`, and tells the Coordinator at once. Other pieces keep going |
 
-Business-logic questions are assume-and-document, not blockers. "What type of pool formats do we need to support?" gets an assumption (for example: the formats directors run today), a record saying how to check it, and work continues. When unsure between medium and major, ask one question: would a wrong guess mean heavy rebuilding? If not, it is medium: assume, write it down and keep building.
+Sunny corrected this the same day, in his words: "the questions like what pool formats does it support is actually a very big question that is a breaking change and you should stop to ask me. But even more important than this is your ability to be blocked from one front, but recognize other areas (UI audits, bug fixes, other big features and roadmap items that dont' conflict with the current issue) and still be autonomous."
+
+So: business-logic questions are assume-and-document, **except** ones that shape the data model or would be a breaking change, such as "What type of pool formats do we need to support?". Those are major: stop that piece, label the issue `needs-sunny`, send the question to the Coordinator at once, and move to unblocked work.
+
+**Never idle.** A major question parks only the piece it touches. The rest of the board keeps moving: UI audits, bug fixes, audit gaps, other roadmap features and infra that don't conflict with the open question. When unsure between medium and major, ask one question: would a wrong guess mean heavy rebuilding? If not, it is medium: assume, write it down and keep building.
 
 When Sunny answers, the record's status becomes `answered` and, if the answer differs from the assumption, a new record supersedes it and the PM updates the issue.
 
