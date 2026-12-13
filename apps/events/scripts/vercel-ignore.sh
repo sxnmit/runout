@@ -3,14 +3,39 @@
 # Vercel runs it from apps/events: exit 0 skips the deployment, exit 1 builds it.
 # The Hobby plan allows 100 deployments a day across the team, so pushes that
 # change nothing this app is built from (docs, .github, tests, migrations, other
-# apps) should not spend a build. A skipped build still counts as a deployment;
-# the project's "skip unaffected projects" setting avoids even that for pushes
-# that only touch other workspaces.
+# apps) should not spend a build. A skipped build still counts toward that daily
+# deployment limit: skipping saves build time and the build slot, not quota.
+# The project's "skip unaffected projects" setting avoids even the deployment for
+# pushes that only touch other workspaces.
+# The include list below is checked against the workspace dependencies of
+# @runout/events by apps/events/tests/vercel-ignore.test.ts.
 set -u
+
+# The live project (`runout`) builds only main. Once main has the monorepo layout
+# and live reads this vercel.json, this file overrides live's own Ignored Build
+# Step, so keep its rule here. Any other project name falls through.
+project="${VERCEL_PROJECT_NAME:-}"
+ref="${VERCEL_GIT_COMMIT_REF:-}"
+echo "Vercel project: ${project:-not set}, branch: ${ref:-not set}."
+if [ "$project" = "runout" ]; then
+  if [ "$ref" = "main" ]; then
+    echo "Live project on main: building."
+    exit 1
+  fi
+  echo "Live project builds only main: skipping."
+  exit 0
+fi
 
 base="${VERCEL_GIT_PREVIOUS_SHA:-}"
 if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
   echo "No earlier deployed commit for this branch in the clone: building."
+  exit 1
+fi
+
+# A Redeploy of the latest deployment has the same commit as its base. Build it:
+# a redeploy is how new NEXT_PUBLIC_ variables get baked in.
+if [ "$(git rev-parse "${base}^{commit}")" = "$(git rev-parse HEAD)" ]; then
+  echo "Same commit as the last deployment (a redeploy): building."
   exit 1
 fi
 
