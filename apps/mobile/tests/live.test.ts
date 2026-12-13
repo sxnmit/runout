@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addPlayer, createTournament, reportWinner, start, toPublic, currentMatches, type Tournament } from "@runout/domain/engine";
+import { addPlayer, cancelTournament, createTournament, endEarly, reportWinner, start, toPublic, currentMatches, type Tournament } from "@runout/domain/engine";
 import { eventIdFrom, liveView, staleNotice } from "../lib/standings.ts";
 import { fetchPublicEvent } from "../lib/public-event.ts";
 
@@ -109,4 +109,22 @@ test("closing the screen cancels the request it was waiting on", async () => {
   closing.abort();
   assert.deepEqual(await pending, { status: "error" });
   assert.equal(seen?.aborted, true);
+});
+
+test("a tournament stopped early shows who split, and a cancelled one says so", () => {
+  const running = start(field(["Ann", "Bo", "Cy", "Di"], 2), rngFrom(5));
+  const ended = liveView(toPublic(endEarly(running, "Bar closing")));
+  assert.ok(ended?.kind === "lives");
+  assert.equal(ended.title, "Ended early");
+  // Nobody has lost a life yet, so all four split and nobody is "2nd".
+  assert.deepEqual(ended.rows.map((r) => r.note), ["Split", "Split", "Split", "Split"]);
+  assert.equal(ended.notice, "Play stopped early. Everyone still in splits the prize. Bar closing");
+
+  const cancelled = liveView(toPublic(cancelTournament(field(["Ann", "Bo"], 2), "Venue flooded")));
+  assert.ok(cancelled?.kind === "lives");
+  assert.equal(cancelled.title, "Cancelled");
+  assert.equal(cancelled.notice, "This event was cancelled. Venue flooded");
+
+  const plain = liveView(toPublic(field(["Ann", "Bo"], 2)));
+  assert.equal(plain?.kind === "lives" && plain.notice, null);
 });

@@ -11,7 +11,9 @@ export type DbFunction =
   | "register_player"
   | "set_signup"
   | "load_registrations"
-  | "set_registration_status";
+  | "set_registration_status"
+  | "delete_event"
+  | "event_deleted";
 
 /** The shape Supabase answers in. `code` is Postgres's or PostgREST's error code. */
 export type DbReply = { data: unknown; error: { message: string; code?: string } | null };
@@ -35,6 +37,8 @@ export type Reason =
   | "stale"
   /** A rule refused the change. The message says which. */
   | "refused"
+  /** The event was deleted. Nothing can change it, and it cannot be made again under that id. */
+  | "deleted"
   /** The database has not had the script this action needs. */
   | "not-set-up"
   /** The database could not be reached. */
@@ -48,6 +52,7 @@ export const fail = (reason: Reason, error: string): Failure => ({ ok: false, re
 
 export const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 export const WRONG_KEY = "That is not the director key for this event.";
+export const DELETED = "This event was deleted. It no longer exists.";
 
 // "No function with these arguments": PostgREST's code, and Postgres's own.
 const NO_SUCH_FUNCTION = new Set(["PGRST202", "42883"]);
@@ -74,5 +79,7 @@ export function refusal(error: { message: string; code?: string }): Failure {
   if (!error.code) return fail("unreachable", UNREACHABLE);
   if (NO_SUCH_FUNCTION.has(error.code)) return fail("not-set-up", "The database is missing a script this needs. Run the migrations in packages/db.");
   if (error.message === "wrong key") return fail("not-allowed", WRONG_KEY);
+  // 0014_event_lifecycle.sql: a save, or a sign-up, for an event that was deleted.
+  if (error.message === "this event was deleted") return fail("deleted", DELETED);
   return fail("refused", sentence(error.message));
 }

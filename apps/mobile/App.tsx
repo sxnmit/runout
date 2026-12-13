@@ -127,6 +127,7 @@ function Standings({ id, theme }: { id: string; theme: Theme }) {
           <Text style={[styles.stats, { color: theme.muted }]}>
             {view.status === "setup" ? `${view.entrants} signed up` : `${view.left} of ${view.entrants} left`}
           </Text>
+          {view.notice && <Text style={[styles.stats, { color: theme.ink }]}>{view.notice}</Text>}
           {stale && <Text style={[styles.stale, { color: theme.muted }]}>{stale}</Text>}
           <Text style={[styles.label, { color: theme.muted }]}>{view.status === "setup" ? "Signed up" : "Standings"}</Text>
         </View>

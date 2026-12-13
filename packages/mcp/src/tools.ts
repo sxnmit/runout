@@ -8,11 +8,15 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   addPlayer,
   addRegistrations,
+  cancelEvent,
   createEvent,
+  deleteEvent,
+  endEarly,
   loadEvent,
   loadRegistrations,
   readPublicEvent,
   registerPlayer,
+  reopenEvent,
   reportResult,
   setRegistrationStatus,
   setSignup,
@@ -41,6 +45,7 @@ const object = (properties: Record<string, object>, required: string[] = []): To
 
 const reads = { readOnlyHint: true, openWorldHint: false };
 const writes = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const reason = { type: "string", description: "Optional, shown to players. At most 140 characters." };
 
 export const TOOLS: RunoutTool[] = [
   {
@@ -179,5 +184,36 @@ export const TOOLS: RunoutTool[] = [
     ),
     annotations: { ...writes, idempotentHint: true },
     run: (db, args) => setRegistrationStatus(db, args as Parameters<typeof setRegistrationStatus>[1]),
+  },
+  {
+    name: "cancel_event",
+    description:
+      "Calls an event off, lives or team. Its public pages say it was cancelled, with the reason, and sign-ups are refused. Everything is kept, so reopen_event puts it back. Needs the key.",
+    inputSchema: object({ ...ref, reason }, ["id", "key"]),
+    annotations: writes,
+    run: (db, args) => cancelEvent(db, args as Parameters<typeof cancelEvent>[1]),
+  },
+  {
+    name: "reopen_event",
+    description: "Takes a cancellation back. The event is as it was before. Needs the key.",
+    inputSchema: object(ref, ["id", "key"]),
+    annotations: writes,
+    run: (db, args) => reopenEvent(db, args as EventRef),
+  },
+  {
+    name: "end_event_early",
+    description:
+      "Stops a running lives tournament now. Unfinished matches are not played; everyone still alive shares first place and the prize is split evenly between them. Needs the key.",
+    inputSchema: object({ ...ref, reason }, ["id", "key"]),
+    annotations: writes,
+    run: (db, args) => endEarly(db, args as Parameters<typeof endEarly>[1]),
+  },
+  {
+    name: "delete_event",
+    description:
+      "Deletes an event for good: its public pages, the director's copy, every sign-up with its phone and email, and its saved rows. There is no undo; cancel_event is the step that can be taken back. Confirm with the director by the event's name first. Needs the key.",
+    inputSchema: object(ref, ["id", "key"]),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    run: (db, args) => deleteEvent(db, args as EventRef),
   },
 ];

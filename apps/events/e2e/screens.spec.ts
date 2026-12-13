@@ -1,9 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
+import { addPlayer, cancelTournament, createTournament, endEarly, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
+import { cancelEvent } from "@runout/domain/lifecycle";
 import type { Registration } from "@runout/domain/signup";
-import { connect, type Db } from "./fake-db";
+import { addTeam, createTeamEvent, type TeamEvent } from "@runout/domain/teams";
+import { connect, deletedIds, type Db } from "./fake-db";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
 // The "screens" job in .github/workflows/screenshots.yml runs this file
@@ -67,6 +69,23 @@ function runningEvent(): Tournament {
   });
 }
 
+/** Called off before the start, with a reason. */
+const cancelledEvent = (): Tournament => madeEarlier(() => cancelTournament(setupEvent(), "Venue lost power. Back next Thursday."));
+
+/** Stopped during round 1 with everyone still in. */
+const endedEvent = (): Tournament => madeEarlier(() => endEarly(runningEvent(), "Bar closing early"));
+
+/** A team event with two teams in, called off. */
+function cancelledTeamEvent(): TeamEvent {
+  return madeEarlier(() => {
+    const rng = seeded(3);
+    let e = createTeamEvent({ name: "Christmas Cup", date: "2026-12-19", startTime: "7 PM", venue: "Corner Pocket" }, rng);
+    e = addTeam(e, { name: "Rail Birds", players: [{ name: NAMES[0], sl: 3 }, { name: NAMES[1], sl: 5 }, { name: NAMES[2], sl: 7 }] }, e.deposit, rng);
+    e = addTeam(e, { name: "Hill Hill", players: [{ name: NAMES[3], sl: 4 }, { name: NAMES[4], sl: 5 }, { name: NAMES[5], sl: 7 }] }, e.teamFee, rng);
+    return cancelEvent(e, "Hall double-booked. Deposits are being returned.");
+  });
+}
+
 const registration = (n: number, name: string, extra: Partial<Registration> = {}): Registration => ({
   id: `reg-${n}`,
   playerId: `player-${n}`,
@@ -101,7 +120,8 @@ function devices(browser: Browser, device: Device) {
   }
 
   /** The director's phone with the event on it, once the event has reached the database. */
-  async function director(t: Tournament) {
+  async function director(t: Tournament | TeamEvent) {
+    const route = "kind" in t && t.kind === "team" ? "team" : "t";
     const page = await open();
     await page.goto("/");
     await page.evaluate(
@@ -112,10 +132,10 @@ function devices(browser: Browser, device: Device) {
       [
         `runout:t:${t.id}`,
         JSON.stringify({ t, key: DIRECTOR_KEY, undo: [], rev: 0, unsent: true }),
-        JSON.stringify([{ id: t.id, name: t.name, date: t.date, updatedAt: t.updatedAt }]),
+        JSON.stringify([{ id: t.id, name: t.name, date: t.date, updatedAt: t.updatedAt, kind: route === "team" ? "team" : undefined }]),
       ],
     );
-    await page.goto(`/t/${t.id}`);
+    await page.goto(`/${route}/${t.id}`);
     await expect(page.locator("header .live-dot")).toHaveText("Live");
     return page;
   }
@@ -127,7 +147,13 @@ function devices(browser: Browser, device: Device) {
     row.signup = { open: true, cap, registrations: structuredClone(REGISTRATIONS) };
   }
 
-  return { open, director, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
+  /** An event deleted from the database: only its tombstone is left. */
+  function deleted(id: string) {
+    db.delete(id);
+    deletedIds(db).add(id);
+  }
+
+  return { open, director, openSignups, deleted, close: () => Promise.all(contexts.map((c) => c.close())) };
 }
 
 type Devices = ReturnType<typeof devices>;
@@ -148,6 +174,22 @@ async function payouts(d: Devices, deposit: boolean) {
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
   const toggle = page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true });
   await expect(toggle).toHaveAttribute("aria-pressed", String(deposit));
+  return page;
+}
+
+/** The "This event" section at the foot of the Payouts tab of a round in play. */
+async function eventActions(d: Devices) {
+  const page = await d.director(runningEvent());
+  await tabs(page).getByRole("button", { name: "Payouts" }).click();
+  await expect(page.getByRole("region", { name: "This event" })).toBeVisible();
+  return page;
+}
+
+/** A public page of an event, opened on a player's phone once the director has published it. */
+async function publicPage(d: Devices, t: Tournament | TeamEvent, path: string) {
+  await d.director(t);
+  const page = await d.open();
+  await page.goto(path.replace(":id", t.id));
   return page;
 }
 
@@ -254,6 +296,157 @@ const SCREENS: Screen[] = [
       await page.goto(`/live/${t.id}`);
       await expect(page.getByText(t.name).first()).toBeVisible();
       await expect(page.locator("section.card[aria-label^='Table']").first()).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-event-actions",
+    title: "Director: This event (cancel, end early, remove, delete)",
+    open: eventActions,
+  },
+  {
+    name: "director-end-early",
+    title: "Director: end early, with the prize split",
+    open: async (d) => {
+      const page = await eventActions(d);
+      await page.getByRole("region", { name: "This event" }).getByRole("button", { name: "End early" }).click();
+      await expect(page.getByRole("region", { name: "End the tournament early" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-cancel-confirm",
+    title: "Director: cancel, with a reason for players",
+    open: async (d) => {
+      const page = await eventActions(d);
+      await page.getByRole("region", { name: "This event" }).getByRole("button", { name: "Cancel the event" }).click();
+      await page.getByLabel("Reason, shown to players (optional)").fill("Venue lost power. Back next Thursday.");
+      return page;
+    },
+  },
+  {
+    name: "director-delete-confirm",
+    title: "Director: delete, typing the name to confirm",
+    open: async (d) => {
+      const page = await eventActions(d);
+      await page.getByRole("region", { name: "This event" }).getByRole("button", { name: "Delete the event" }).click();
+      await page.getByLabel(/^Type the event name to confirm/).fill("Thursday 9-Ball");
+      await expect(page.getByRole("button", { name: "Delete forever" })).toBeDisabled();
+      return page;
+    },
+  },
+  {
+    name: "director-cancelled",
+    title: "Director: a cancelled event",
+    open: async (d) => {
+      const page = await d.director(cancelledEvent());
+      await expect(page.locator(".banner.called-off")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-ended-early",
+    title: "Director: Payouts after ending early",
+    open: async (d) => {
+      const page = await d.director(endedEvent());
+      await tabs(page).getByRole("button", { name: "Payouts" }).click();
+      await expect(page.locator(".money", { hasText: /^Each of/ })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-deleted",
+    title: "Director link of a deleted event",
+    open: async (d) => {
+      const id = setupEvent().id;
+      d.deleted(id);
+      const page = await d.open();
+      await page.goto(`/t/${id}#k=${DIRECTOR_KEY}`);
+      await expect(page.getByRole("heading", { name: "This event was deleted" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "home-remove",
+    title: "Home: removing an event from this phone",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      await page.goto("/");
+      await page.getByRole("button", { name: `Remove ${t.name} from this phone` }).click();
+      await expect(page.getByRole("group", { name: `Remove ${t.name}` })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "live-cancelled",
+    title: "Live view of a cancelled event (public)",
+    open: async (d) => {
+      const page = await publicPage(d, cancelledEvent(), "/live/:id");
+      await expect(page.getByText("This event was cancelled")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "live-ended-early",
+    title: "Live view of an event ended early (public)",
+    open: async (d) => {
+      const page = await publicPage(d, endedEvent(), "/live/:id");
+      await expect(page.locator(".banner", { hasText: "Ended early" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "live-deleted",
+    title: "Live view of a deleted event (public)",
+    open: async (d) => {
+      const id = setupEvent().id;
+      d.deleted(id);
+      const page = await d.open();
+      await page.goto(`/live/${id}`);
+      await expect(page.getByRole("heading", { name: "This event no longer exists" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-cancelled",
+    title: "Player sign-up page of a cancelled event",
+    open: async (d) => {
+      const t = cancelledEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      const page = await d.open();
+      await page.goto(`/join/${t.id}`);
+      await expect(page.getByText("This event was cancelled")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "team-cancelled",
+    title: "Team event sign-up page, cancelled (public)",
+    open: async (d) => {
+      const page = await publicPage(d, cancelledTeamEvent(), "/live/:id");
+      await expect(page.getByText("This event was cancelled")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "board-cancelled",
+    title: "Big-screen board of a cancelled event",
+    devices: ["tv"],
+    open: async (d) => {
+      const page = await publicPage(d, cancelledEvent(), "/live/:id/board");
+      await expect(page.getByText("This event was cancelled")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "board-ended-early",
+    title: "Big-screen board of an event ended early",
+    devices: ["tv"],
+    open: async (d) => {
+      const page = await publicPage(d, endedEvent(), "/live/:id/board");
+      await expect(page.getByText("Ended early · Prize split")).toBeVisible();
       return page;
     },
   },

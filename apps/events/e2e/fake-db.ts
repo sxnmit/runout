@@ -9,7 +9,7 @@ import { phoneKey, trimPhone, type Registration } from "@runout/domain/signup";
 
 export type Row = {
   key: string;
-  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string };
+  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string; cancelled?: unknown };
   priv: unknown;
   rev: number;
   /** Set once the director has opened sign-ups, as the database does with signup_settings. */
@@ -20,6 +20,15 @@ export type Options = {
   down?: () => boolean;
   /** Behave like a database where the script has not been re-run since revisions were added. */
   beforeRevisions?: boolean;
+};
+
+// Ids of deleted events, as packages/db/supabase/migrations/0014_event_lifecycle.sql keeps them.
+const tombstones = new WeakMap<Db, Set<string>>();
+/** The deleted events of one stand-in database. */
+export const deletedIds = (db: Db): Set<string> => {
+  let ids = tombstones.get(db);
+  if (!ids) tombstones.set(db, (ids = new Set()));
+  return ids;
 };
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
@@ -40,6 +49,8 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       const { p_id, p_key, p_state, p_private } = body;
       const sendsRevision = "p_base_rev" in body;
       if (sendsRevision && opts.beforeRevisions) return json(404, NO_SUCH_FUNCTION);
+      // A device that missed the delete can never bring the event back.
+      if (deletedIds(db).has(p_id)) return json(400, { code: "P0001", message: "this event was deleted" });
       const row = db.get(p_id);
       if (row && row.key !== p_key) return json(400, { message: "wrong key" });
       const stale = row && (sendsRevision ? body.p_base_rev !== row.rev : p_state.updatedAt < row.state.updatedAt);
@@ -70,8 +81,21 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (wantsObject) return found ? json(200, found) : json(406, { message: "no rows" });
       return json(200, found ? [found] : []);
     }
-    // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql.
     const rpc = url.pathname.split("/rpc/")[1];
+    // Deleting. Follows packages/db/supabase/migrations/0014_event_lifecycle.sql.
+    if (rpc === "event_deleted") return json(200, deletedIds(db).has(request.postDataJSON().p_id));
+    if (rpc === "delete_event") {
+      const { p_id, p_key } = request.postDataJSON();
+      if (deletedIds(db).has(p_id)) return json(200, { status: "deleted" });
+      const row = db.get(p_id);
+      if (!row) return json(400, { code: "P0001", message: "no such event" });
+      if (row.key !== p_key) return json(400, { message: "wrong key" });
+      // Sign-ups, their contact details and the private copy go with it.
+      db.delete(p_id);
+      deletedIds(db).add(p_id);
+      return json(200, { status: "deleted" });
+    }
+    // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql.
     if (rpc && ["signup_info", "register_player", "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
       const body = request.postDataJSON();
       const row = db.get(body.p_event_id ?? body.p_id);
@@ -120,6 +144,7 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       const s = row?.signup;
       if (!row || !s) return json(400, { message: "sign-ups are not open for this event" });
       if (!s.open) return json(400, { message: "sign-ups are closed" });
+      if (row.state.cancelled) return json(400, { code: "P0001", message: "this event was cancelled" });
       if (row.state.status !== "setup") return json(400, { message: "this tournament has already started" });
       const phone = trimPhone(String(body.p_phone));
       const existing = s.registrations.find((e) => phoneKey(e.phone) === phoneKey(phone));

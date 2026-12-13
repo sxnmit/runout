@@ -1,0 +1,266 @@
+// Deleting an event and cancelling one (0014_event_lifecycle.sql), on a real
+// Postgres engine (PGlite), as the app's public role unless a step says
+// otherwise: what a delete takes with it, who may delete, that a deleted event
+// never comes back, and that a cancelled event takes no sign-ups.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { PGlite } from "@electric-sql/pglite";
+import { addPlayer, createTournament, toPublic, type Tournament } from "@runout/domain/engine";
+import { cancelEvent, reopenEvent } from "@runout/domain/lifecycle";
+import { createTeamEvent, toPublic as toPublicTeam } from "@runout/domain/teams";
+import { MIGRATION, freshDatabase } from "../src/local.ts";
+
+const KEY = "k".repeat(24);
+const OTHER_KEY = "x".repeat(24);
+
+function seeded(seed: number) {
+  let s = seed;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+async function refuses(run: () => Promise<unknown>, message: RegExp) {
+  await assert.rejects(run, (e: Error) => message.test(e.message));
+}
+
+type Saved = { status: "saved" | "stale"; rev: number };
+
+/** Saves the director's copy and its public copy, as the app does. */
+async function save(db: PGlite, t: Tournament, baseRev: number | null, key = KEY) {
+  const { rows } = await db.query<{ r: Saved }>("select public.save_tournament($1, $2, $3, $4, $5) as r", [
+    t.id,
+    key,
+    JSON.stringify(toPublic(t)),
+    JSON.stringify(t),
+    baseRev,
+  ]);
+  return rows[0].r;
+}
+
+const remove = async (db: PGlite, id: string, key = KEY) =>
+  (await db.query<{ r: { status: string } }>("select public.delete_event($1, $2) as r", [id, key])).rows[0].r;
+
+const deleted = async (db: PGlite, id: string) => (await db.query<{ d: boolean }>("select public.event_deleted($1) as d", [id])).rows[0].d;
+
+const join = async (db: PGlite, id: string, name: string, phone: string, email: string | null = null) =>
+  (await db.query<{ r: { status: string } }>("select public.register_player($1, $2, $3, $4) as r", [id, name, phone, email])).rows[0].r;
+
+/** A lives event with two typed-in players, saved, with sign-ups open. */
+async function liveEvent(db: PGlite, seed: number, cap: number | null = null) {
+  const rng = seeded(seed);
+  let t = createTournament({ name: `Event ${seed}`, date: "2026-12-17" }, rng);
+  t = addPlayer(t, { name: "Typed One", lives: 2 }, rng);
+  t = addPlayer(t, { name: "Typed Two", lives: 2 }, rng);
+  assert.equal((await save(db, t, 0)).status, "saved");
+  await db.query("select public.set_signup($1, $2, true, $3)", [t.id, KEY, cap]);
+  return t;
+}
+
+/** Runs `read` as the database's owner, who can see the closed tables, then goes back to the public role. */
+async function asOwner<T>(db: PGlite, read: () => Promise<T>): Promise<T> {
+  await db.exec("reset role");
+  try {
+    return await read();
+  } finally {
+    await db.exec("set role anon");
+  }
+}
+
+/** How many rows each table holds for one event, read as the owner. */
+const rowsFor = (db: PGlite, id: string) =>
+  asOwner(db, async () => {
+    const n = async (sql: string) => (await db.query<{ n: number }>(sql, [id])).rows[0].n;
+    return {
+      tournaments: await n("select count(*)::int as n from public.tournaments where id = $1"),
+      keys: await n("select count(*)::int as n from public.tournament_keys where id = $1"),
+      settings: await n("select count(*)::int as n from public.signup_settings where event_id = $1"),
+      registrations: await n("select count(*)::int as n from public.registrations where event_id = $1"),
+      typedIn: await n("select count(*)::int as n from public.players where only_in_event = $1"),
+      matches: await n("select count(*)::int as n from public.matches where event_id = $1"),
+      games: await n("select count(*)::int as n from public.games g join public.matches m on m.id = g.match_id where m.event_id = $1"),
+    };
+  });
+
+const NONE = { tournaments: 0, keys: 0, settings: 0, registrations: 0, typedIn: 0, matches: 0, games: 0 };
+
+test("a delete removes the event and everything hanging off it, in one go, and nobody else's data", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 1);
+  const other = await liveEvent(db, 2);
+  await join(db, t.id, "Only Here", "416-555-0101", "only@example.com");
+  await join(db, t.id, "Both Places", "416-555-0102");
+  await join(db, other.id, "Both Places", "416-555-0102");
+
+  // A match and a rack between the two sign-ups, written as the owner the way P2-2's save will.
+  await asOwner(db, async () => {
+    const ids = (await db.query<{ player_id: string }>("select player_id from public.registrations where event_id = $1 and source = 'signup' order by created_at", [t.id])).rows;
+    const { rows } = await db.query<{ id: string }>(
+      "insert into public.matches (event_id, json_id, round, player_a, player_b) values ($1, 'm1', 1, $2, $3) returning id",
+      [t.id, ids[0].player_id, ids[1].player_id],
+    );
+    await db.query("insert into public.games (match_id, number, winner) values ($1, 1, $2)", [rows[0].id, ids[0].player_id]);
+  });
+
+  const before = await rowsFor(db, t.id);
+  assert.deepEqual(before, { tournaments: 1, keys: 1, settings: 1, registrations: 4, typedIn: 2, matches: 1, games: 1 });
+  const otherBefore = await rowsFor(db, other.id);
+
+  assert.deepEqual(await remove(db, t.id), { status: "deleted" });
+  assert.deepEqual(await rowsFor(db, t.id), NONE);
+  assert.equal(await deleted(db, t.id), true);
+  assert.equal(await deleted(db, other.id), false);
+
+  // The person who only signed up here is gone, phone and email with them. The one on the other event stays.
+  const people = await asOwner(db, async () => (await db.query<{ name: string; phone: string | null }>("select name, phone from public.players where only_in_event is null order by name")).rows);
+  assert.deepEqual(people, [{ name: "Both Places", phone: "416-555-0102" }]);
+  assert.deepEqual(await rowsFor(db, other.id), otherBefore);
+  assert.deepEqual(
+    (await db.query<{ i: { confirmed: string[] } }>("select public.signup_info($1) as i", [other.id])).rows[0].i.confirmed,
+    ["Both Places"],
+  );
+
+  // The public copy is gone, and sign-up says so in its own words.
+  assert.equal((await db.query("select 1 from public.tournaments where id = $1", [t.id])).rows.length, 0);
+  assert.equal((await db.query<{ i: unknown }>("select public.signup_info($1) as i", [t.id])).rows[0].i, null);
+  await refuses(() => join(db, t.id, "Too Late", "416-555-0199"), /sign-ups are not open for this event/);
+  await db.close();
+});
+
+test("a team event deletes the same way, contacts and payments with it", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const e = { ...createTeamEvent({ name: "Triple Threat" }, seeded(3)), teams: [] };
+  const priv = { ...e, teams: [{ id: "t1", name: "Breakers", players: [], captain: "Pat", contact: "416-555-0100", notes: "", paid: 100, withdrawn: false, createdAt: 1 }] };
+  await db.query("select public.save_tournament($1, $2, $3, $4, 0)", [e.id, KEY, JSON.stringify(toPublicTeam(e)), JSON.stringify(priv)]);
+  assert.deepEqual(await remove(db, e.id), { status: "deleted" });
+  const left = await asOwner(db, async () => (await db.query("select private from public.tournament_keys where id = $1", [e.id])).rows);
+  assert.deepEqual(left, []);
+  await db.close();
+});
+
+test("only the director's key deletes, and a wrong key or a bad id leaves everything as it was", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 4);
+  await join(db, t.id, "Ann", "416-555-0101");
+  const before = await rowsFor(db, t.id);
+
+  await refuses(() => remove(db, t.id, OTHER_KEY), /wrong key/);
+  await refuses(() => remove(db, t.id, ""), /wrong key/);
+  await refuses(() => db.query("select public.delete_event($1, null)", [t.id]), /wrong key/);
+  await refuses(() => remove(db, "nosuch01"), /no such event/);
+  await refuses(() => remove(db, "BAD ID"), /no such event/);
+  assert.deepEqual(await rowsFor(db, t.id), before);
+  assert.equal(await deleted(db, t.id), false);
+
+  // The public role cannot reach around the function.
+  await refuses(() => db.query("select * from public.deleted_events"), /permission denied/);
+  await refuses(() => db.query("insert into public.deleted_events (id) values ($1)", [t.id]), /permission denied/);
+  await db.query("delete from public.tournaments where id = $1", [t.id]).catch(() => {});
+  assert.deepEqual(await rowsFor(db, t.id), before);
+  await refuses(() => db.query("select public.refuse_deleted_event()"), /permission denied|trigger functions can only be called as triggers/);
+  await db.close();
+});
+
+test("deleting twice is not an error, so a retry after a lost answer is safe", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 5);
+  assert.deepEqual(await remove(db, t.id), { status: "deleted" });
+  assert.deepEqual(await remove(db, t.id), { status: "deleted" });
+  assert.deepEqual(await remove(db, t.id, OTHER_KEY), { status: "deleted" }, "nothing is left that a key could protect");
+  await db.close();
+});
+
+test("a phone that was offline during the delete cannot publish the event again", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 6);
+  await remove(db, t.id);
+
+  // The stale phone saves on top of the revision it knew, then as if new.
+  await refuses(() => save(db, { ...t, name: "Back again" }, 1), /this event was deleted/);
+  await refuses(() => save(db, { ...t, name: "Back again" }, 0), /this event was deleted/);
+  await refuses(() => save(db, t, null), /this event was deleted/);
+  assert.deepEqual(await rowsFor(db, t.id), NONE);
+  await db.close();
+});
+
+test("a cancelled event takes no sign-ups until it is reopened, and the director can still tidy the list", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  let t = await liveEvent(db, 7, 1);
+  await join(db, t.id, "Ann", "416-555-0101");
+  await join(db, t.id, "Ben", "416-555-0102");
+  await join(db, t.id, "Cy", "416-555-0103");
+
+  t = cancelEvent(t, "Snow");
+  assert.equal((await save(db, t, 1)).status, "saved");
+  await refuses(() => join(db, t.id, "Dee", "416-555-0104"), /this event was cancelled/);
+
+  const list = async () =>
+    (await db.query<{ e: { registrations: { id: string; name: string; status: string }[] } }>("select public.load_registrations($1, $2) as e", [t.id, KEY])).rows[0].e
+      .registrations;
+  const [ann] = await list();
+  // Withdrawing works, and moves Ben up from the waiting list.
+  await db.query("select public.set_registration_status($1, $2, $3, 'withdrawn')", [t.id, KEY, ann.id]);
+  assert.deepEqual((await list()).map((r) => [r.name, r.status]), [["Ann", "withdrawn"], ["Ben", "confirmed"], ["Cy", "waitlisted"]]);
+  // Coming back after withdrawing is a new place on the list, so it waits for the reopen too.
+  await refuses(() => join(db, t.id, "Ann", "416-555-0101"), /this event was cancelled/);
+  await refuses(() => db.query("select public.set_registration_status($1, $2, $3, 'confirmed')", [t.id, KEY, ann.id]), /this event was cancelled/);
+
+  t = reopenEvent(t);
+  assert.equal((await save(db, t, 2)).status, "saved");
+  assert.deepEqual(await join(db, t.id, "Dee", "416-555-0104"), { status: "waitlisted" });
+  assert.deepEqual(await join(db, t.id, "Ann", "416-555-0101"), { status: "waitlisted" });
+  await db.close();
+});
+
+test("players the director types in are still saved while the event is cancelled", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  let t = await liveEvent(db, 8);
+  t = cancelEvent(t, "");
+  assert.equal((await save(db, t, 1)).status, "saved");
+  const errors = await asOwner(db, async () => (await db.query<{ e: string | null }>("select rows_error as e from public.tournament_keys where id = $1", [t.id])).rows[0].e);
+  assert.equal(errors, null, "the typed-in rows were written without a refusal");
+  await db.close();
+});
+
+test("sign-ups racing a delete either land before it and go with it, or are refused after it", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 9, 16);
+  const calls = Array.from({ length: 40 }, (_, i) =>
+    i === 20 ? remove(db, t.id).then(() => "deleted") : join(db, t.id, `P${i}`, `416-555-${String(1000 + i)}`).then((r) => r.status, (e: Error) => e.message),
+  );
+  const results = await Promise.all(calls);
+  assert.ok(results.includes("deleted"));
+  assert.ok(results.every((r) => ["confirmed", "waitlisted", "deleted", "sign-ups are not open for this event"].includes(r)), results.join(", "));
+  assert.deepEqual(await rowsFor(db, t.id), NONE);
+  const left = await asOwner(db, async () => (await db.query<{ n: number }>("select count(*)::int as n from public.players")).rows[0].n);
+  assert.equal(left, 0, "nobody who signed up only for the deleted event is kept");
+  await db.close();
+});
+
+test("the script runs again without losing what it keeps", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const gone = await liveEvent(db, 10);
+  await remove(db, gone.id);
+  const t = cancelEvent(await liveEvent(db, 11), "");
+  await save(db, t, 1);
+
+  await db.exec("reset role");
+  await db.exec(MIGRATION);
+  await db.exec("set role anon");
+
+  assert.equal(await deleted(db, gone.id), true);
+  await refuses(() => save(db, gone, 0), /this event was deleted/);
+  await refuses(() => join(db, t.id, "Ann", "416-555-0101"), /this event was cancelled/);
+  await db.close();
+});

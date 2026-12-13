@@ -7,9 +7,13 @@ export type { EventRef } from "./check.ts";
 export {
   addPlayer,
   addRegistrations,
+  cancelEvent,
   createEvent,
+  deleteEvent,
+  endEarly,
   loadEvent,
   readPublicEvent,
+  reopenEvent,
   reportResult,
   saveEvent,
   startEvent,
