@@ -30,10 +30,10 @@ function playOut(t: Tournament): Tournament {
   return t;
 }
 
-test("sign-up shows everyone signed up, with no places yet", () => {
+test("before the start it shows the player list, with no places yet", () => {
   const view = liveView(toPublic(field(["Ann", "Bo", "Cy"], 2)));
   assert.ok(view?.kind === "lives");
-  assert.equal(view.title, "Sign-up");
+  assert.equal(view.title, "Before the start");
   assert.equal(view.entrants, 3);
   assert.deepEqual(view.rows.map((r) => r.note), [null, null, null]);
 });

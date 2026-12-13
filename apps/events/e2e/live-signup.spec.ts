@@ -1,0 +1,226 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import type { Registration } from "@runout/domain/signup";
+import { connect, type Db } from "./fake-db";
+
+// The public live view of a lives event before the start (#86): it says where
+// sign-up really stands and, while it takes players, gets them to the form in
+// one tap. The database is the in-memory stand-in in fake-db.ts.
+
+async function directorWithEvent(browser: Browser, db: Db) {
+  const context = await browser.newContext();
+  await connect(context, db);
+  const page = await context.newPage();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create and add players" }).click();
+  await page.waitForURL(/\/t\/[a-z0-9]+$/);
+  const id = page.url().split("/t/")[1];
+  // The event has to reach the database before anyone can open its live view.
+  await expect(page.locator("header .live-dot")).toHaveText("Live");
+  return { page, id };
+}
+
+async function playerOn(browser: Browser, db: Db, id: string) {
+  const context = await browser.newContext();
+  await connect(context, db);
+  const page = await context.newPage();
+  // Before the start the page asks the database about sign-ups; wait for the answer, so what is checked is what it says after.
+  const answered = page.waitForResponse("**/rest/v1/rpc/signup_info");
+  await page.goto(`/live/${id}`);
+  await answered;
+  return page;
+}
+
+const signedUp = (n: number, name: string): Registration => ({
+  id: `reg-${n}`,
+  playerId: `player-${n}`,
+  name,
+  phone: `416-555-010${n}`,
+  email: null,
+  fargoId: null,
+  fargoRating: null,
+  skill: null,
+  status: "confirmed",
+  at: n,
+});
+
+/** Sets sign-ups in the stand-in database, as the director's Sign-ups tab would. */
+function setSignups(db: Db, id: string, open: boolean, cap: number | null, registrations: Registration[] = []) {
+  const row = db.get(id);
+  if (!row) throw new Error("the event never reached the database");
+  row.signup = { open, cap, registrations };
+}
+
+const badge = (page: Page) => page.locator("header .live-dot");
+const signUpLink = (page: Page) => page.getByRole("link", { name: /^(Sign up|Join the waiting list)$/ });
+const neverClaimsOpen = async (page: Page) => {
+  await expect(page.getByText(/sign-ups? (is|are) open/i)).toHaveCount(0);
+  await expect(signUpLink(page)).toHaveCount(0);
+};
+
+async function addPlayer(page: Page, name: string) {
+  await page.getByLabel("Name").fill(name);
+  const noRating = page.getByRole("button", { name: "Don't have a Fargo rating?" });
+  if (await noRating.isVisible()) await noRating.click();
+  await page.getByRole("button", { name: "Add player" }).click();
+  await expect(page.locator(".person", { hasText: name })).toBeVisible();
+}
+
+test("with sign-ups never opened, the live view says nothing about signing up", async ({ browser }) => {
+  const db: Db = new Map();
+  const { id } = await directorWithEvent(browser, db);
+  const player = await playerOn(browser, db, id);
+
+  await expect(player.getByText("Stay on this page to watch the round 1 draw when play starts.")).toBeVisible();
+  await expect(badge(player)).toHaveText("Starting soon");
+  await expect(player.getByText("Players (0)")).toBeVisible();
+  await expect(player.getByText("No players yet.")).toBeVisible();
+  await neverClaimsOpen(player);
+  await expect(player.getByText("Sign-ups are closed")).toHaveCount(0);
+  // The note for the director shows on the director's device only.
+  await expect(player.getByText(/Only you see this/)).toHaveCount(0);
+});
+
+test("with sign-ups open, a player gets from the live link to the form in one tap", async ({ browser }) => {
+  const db: Db = new Map();
+  const { id } = await directorWithEvent(browser, db);
+  setSignups(db, id, true, 16, [signedUp(1, "Ann Lee"), signedUp(2, "Ben Ortiz")]);
+  const player = await playerOn(browser, db, id);
+
+  await expect(badge(player)).toHaveText("Sign-up open");
+  await expect(player.getByText("Sign-ups are open")).toBeVisible();
+  await expect(player.getByText("14 of 16 spots left.")).toBeVisible();
+  await player.getByRole("link", { name: "Sign up", exact: true }).click();
+  await player.waitForURL(new RegExp(`/join/${id}$`));
+  await expect(player.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(player.getByRole("button", { name: "Sign up", exact: true })).toBeVisible();
+});
+
+test("with no limit on spots, the live view counts who has signed up", async ({ browser }) => {
+  const db: Db = new Map();
+  const { id } = await directorWithEvent(browser, db);
+  setSignups(db, id, true, null, [signedUp(1, "Ann Lee")]);
+  const player = await playerOn(browser, db, id);
+
+  await expect(player.getByText("1 signed up so far.")).toBeVisible();
+  await expect(player.getByRole("link", { name: "Sign up", exact: true })).toHaveAttribute("href", `/join/${id}`);
+});
+
+test("with the field full, the live view offers the waiting list", async ({ browser }) => {
+  const db: Db = new Map();
+  const { id } = await directorWithEvent(browser, db);
+  setSignups(db, id, true, 2, [signedUp(1, "Ann Lee"), signedUp(2, "Ben Ortiz")]);
+  const player = await playerOn(browser, db, id);
+
+  await expect(badge(player)).toHaveText("Waiting list open");
+  await expect(player.getByText("The field is full")).toBeVisible();
+  await expect(player.getByText("You can still join the waiting list. The host will contact you if a spot opens up.")).toBeVisible();
+  await expect(player.getByRole("link", { name: "Sign up", exact: true })).toHaveCount(0);
+  await player.getByRole("link", { name: "Join the waiting list" }).click();
+  await player.waitForURL(new RegExp(`/join/${id}$`));
+  await expect(player.getByRole("button", { name: "Join the waiting list" })).toBeVisible();
+});
+
+test("with sign-ups closed, the live view says so and offers no way to sign up", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  setSignups(db, id, false, 16, [signedUp(1, "Ann Lee")]);
+  const player = await playerOn(browser, db, id);
+
+  await expect(badge(player)).toHaveText("Sign-up closed");
+  await expect(player.getByText("Sign-ups are closed")).toBeVisible();
+  await expect(player.getByText("Ask the host if you'd like to play.")).toBeVisible();
+  await neverClaimsOpen(player);
+  await expect(player.getByText(/Only you see this/)).toHaveCount(0);
+
+  // On the director's own phone the same page says how to let players in.
+  await director.goto(`/live/${id}`);
+  await expect(director.getByText(/Only you see this: sign-ups aren't open/)).toBeVisible();
+  await director.getByRole("link", { name: "Open them in the Sign-ups tab" }).click();
+  await director.waitForURL(new RegExp(`/t/${id}$`));
+});
+
+test("a player already on the live view sees sign-ups open, and close, without reloading", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  const player = await playerOn(browser, db, id);
+  await expect(badge(player)).toHaveText("Starting soon");
+
+  await director.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Sign-ups" }).click();
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect(player.getByRole("link", { name: "Sign up", exact: true })).toBeVisible({ timeout: 12_000 });
+  await expect(badge(player)).toHaveText("Sign-up open");
+
+  await director.getByRole("button", { name: "Sign-ups are open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await expect(player.getByText("Sign-ups are closed")).toBeVisible({ timeout: 12_000 });
+  await neverClaimsOpen(player);
+});
+
+test("once play starts, the live view drops sign-up even if it was left open", async ({ browser }) => {
+  test.slow();
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await addPlayer(director, "Ann");
+  await addPlayer(director, "Ben");
+  setSignups(db, id, true, 16);
+  const player = await playerOn(browser, db, id);
+  await expect(player.getByRole("link", { name: "Sign up", exact: true })).toBeVisible();
+
+  await director.getByRole("button", { name: "Start with 2 players" }).click();
+  await expect(player.locator("section.card[aria-label='Table 1']")).toBeVisible({ timeout: 30_000 });
+  await expect(badge(player)).toHaveText("Live");
+  await expect(player.getByText("Standings", { exact: true })).toBeVisible();
+  await neverClaimsOpen(player);
+  await expect(player.getByText("Sign-ups are closed")).toHaveCount(0);
+});
+
+test("the live view shows the event without waiting for the sign-up answer", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await addPlayer(director, "Ann");
+  setSignups(db, id, true, 16);
+  await expect.poll(() => JSON.stringify(db.get(id)?.state ?? {})).toContain("Ann");
+
+  const context = await browser.newContext();
+  await connect(context, db);
+  // The sign-up question never gets an answer.
+  await context.route("**/rest/v1/rpc/signup_info", () => {});
+  const player = await context.newPage();
+  await player.goto(`/live/${id}`);
+  await expect(player.getByText("Players (1)")).toBeVisible();
+  await expect(player.locator(".list-row", { hasText: "Ann" })).toBeVisible();
+  await expect(player.getByText("Stay on this page to watch the round 1 draw when play starts.")).toBeVisible();
+  // Until it answers, the page claims nothing either way.
+  await expect(badge(player)).toHaveText("Starting soon");
+  await neverClaimsOpen(player);
+  await expect(player.getByText("Sign-ups are closed")).toHaveCount(0);
+});
+
+test("the director is told when the live view they shared can't take sign-ups yet", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await director.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+  await director.getByRole("button", { name: "Share the live view link" }).click();
+  await expect(director.getByRole("status")).toHaveText(
+    "Sign-ups aren't open, so players who open that link can watch but not sign up. Open them in the Sign-ups tab.",
+  );
+  expect(await director.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/live/${id}$`));
+
+  // With sign-ups open, the live view is all players need, and the Sign-ups tab says so.
+  const tab = director.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Sign-ups" });
+  await tab.click();
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect(director.getByText(/The live view is the one link players need/)).toBeVisible();
+  await director.getByRole("button", { name: "Share the live view", exact: true }).click();
+  await expect(director.getByRole("status")).toHaveText("Public link copied");
+  expect(await director.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/live/${id}$`));
+  await director.getByRole("button", { name: "Share the register link" }).click();
+  await expect(director.getByRole("status")).toHaveText("Register link copied");
+  expect(await director.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/join/${id}$`));
+
+  await director.getByRole("button", { name: "Share the live view link" }).click();
+  await expect(director.getByRole("status")).toHaveText("Public link copied");
+});

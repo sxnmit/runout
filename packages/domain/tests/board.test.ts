@@ -20,11 +20,12 @@ function field(players: number, tables: number): Tournament {
 
 const names = (t: Tournament, ids: string[]) => ids.map((id) => playerById(t, id)?.name);
 
-test("before the start the board has no tables, only who is signed up", () => {
+test("before the start the board has no tables, only who is in the player list", () => {
   const board = livesBoard(toPublic(field(5, 2)));
   assert.equal(board.stage, "setup");
-  assert.equal(board.title, "Sign-up");
-  assert.equal(board.summary, "5 signed up");
+  // Not "Sign-up": sign-ups may never have been opened, and the count is the player list.
+  assert.equal(board.title, "Before the start");
+  assert.equal(board.summary, "5 players");
   assert.deepEqual(board.tables, []);
   assert.deepEqual(board.next, []);
   assert.deepEqual(board.entrants, ["P1", "P2", "P3", "P4", "P5"]);

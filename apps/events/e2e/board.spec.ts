@@ -171,8 +171,8 @@ test("the board is honest before the start, after the finish, and for events wit
   const waiting = lives(NAMES.slice(0, 3), 2);
   await store(context, waiting);
   let board = await openBoard(context, waiting.id);
-  await expect(board.getByRole("heading", { name: "Sign-up" })).toBeVisible();
-  await expect(board.getByText("3 signed up")).toBeVisible();
+  await expect(board.getByRole("heading", { name: "Before the start" })).toBeVisible();
+  await expect(board.getByText("3 players", { exact: true })).toBeVisible();
   await expect(board.getByText("Tables and next calls show here when the first round is drawn.")).toBeVisible();
   await expect(board.getByText("Priya S.", { exact: true })).toBeVisible();
   await expect(board.getByRole("region", { name: /^Table/ })).toHaveCount(0);

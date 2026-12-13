@@ -21,6 +21,7 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
+import { fetchSignupInfo } from "@/lib/signup-api";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
@@ -67,6 +68,13 @@ export default function Director() {
 
   const t = saved.t;
   const tab = picked ?? (t.status === "setup" ? "players" : "round");
+  // Players can sign up from the live view only while sign-ups are open, so say so when it is shared before the start.
+  const shareLive = async () => {
+    await share("public");
+    if (t.status !== "setup" || !cloudEnabled) return;
+    const info = await fetchSignupInfo(t.id);
+    if (info.ok && !info.value?.open) say("Sign-ups aren't open, so players who open that link can watch but not sign up. Open them in the Sign-ups tab.");
+  };
 
   return (
     <DirectorShell
@@ -77,7 +85,7 @@ export default function Director() {
         stopPlaying();
         undo();
       }}
-      onShare={() => share("public")}
+      onShare={shareLive}
       shareLabel="Share the live view link"
       tabs={[
         { id: "round", label: "Round" },
