@@ -18,11 +18,19 @@ export function configFromEnv(): Config | null {
   return url && key ? { url: url.replace(/\/+$/, ""), key } : null;
 }
 
-export async function fetchPublicEvent(id: string, config: Config, request: typeof fetch = fetch): Promise<Fetched> {
+/** `signal` cancels the request, for a screen that closes while it is pending. */
+export async function fetchPublicEvent(
+  id: string,
+  config: Config,
+  { request = fetch, signal }: { request?: typeof fetch; signal?: AbortSignal } = {},
+): Promise<Fetched> {
   const query = `select=state&id=eq.${encodeURIComponent(id)}`;
   // Venue wifi stalls more often than it fails. Give up instead of hanging.
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+  const cancel = () => abort.abort();
+  if (signal?.aborted) cancel();
+  signal?.addEventListener("abort", cancel);
   try {
     const res = await request(`${config.url}/rest/v1/tournaments?${query}`, {
       headers: { apikey: config.key, Accept: "application/json" },
@@ -36,5 +44,6 @@ export async function fetchPublicEvent(id: string, config: Config, request: type
     return { status: "error" };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
 }

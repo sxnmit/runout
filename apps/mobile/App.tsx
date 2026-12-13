@@ -1,8 +1,9 @@
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { AppState, FlatList, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from "react-native";
+import { isNewer } from "@runout/domain/sync";
 import { configFromEnv, fetchPublicEvent } from "./lib/public-event";
-import { eventIdFrom, liveView, newer, type LiveView, type Row } from "./lib/standings";
+import { eventIdFrom, liveView, staleNotice, type Health, type LiveView, type Row } from "./lib/standings";
 import { dark, light, type Theme } from "./lib/theme";
 
 const POLL_MS = 5000;
@@ -51,25 +52,36 @@ export default function App() {
 function Standings({ id, theme }: { id: string; theme: Theme }) {
   const [view, setView] = useState<LiveView | null>(null);
   const [load, setLoad] = useState<Load>("loading");
+  const [health, setHealth] = useState<Health>({ lastGood: null, failures: 0, checkedAt: 0 });
 
   useEffect(() => {
     if (!config) return;
     let stopped = false;
+    // At most one request at a time: on slow wifi a tick that finds one still
+    // pending skips, instead of stacking requests that all land at once.
+    let pending: AbortController | null = null;
     const pull = async () => {
-      // A phone in a pocket does not need to keep asking.
-      if (AppState.currentState !== "active") return;
-      const result = await fetchPublicEvent(id, config);
+      if (pending) return;
+      // A phone in a pocket does not need to keep asking. iOS reports
+      // "unknown" on a cold start, before the app is fully up, so only a
+      // state that means the app is out of sight skips.
+      if (AppState.currentState === "background" || AppState.currentState === "inactive") return;
+      const request = new AbortController();
+      pending = request;
+      const result = await fetchPublicEvent(id, config, { signal: request.signal });
+      pending = null;
       if (stopped) return;
-      if (result.status === "found") {
-        const next = liveView(result.state);
-        if (next) {
-          setView((current) => newer(current, next));
-          setLoad("ready");
-          return;
-        }
+      const now = Date.now();
+      const next = result.status === "found" ? liveView(result.state) : null;
+      if (next) {
+        setView((current) => (isNewer(next, current) ? next : current));
+        setLoad("ready");
+        setHealth({ lastGood: now, failures: 0, checkedAt: now });
+        return;
       }
       // Keep showing the last good copy through a dropped request.
       setLoad((current) => (current === "ready" ? current : result.status === "error" ? "error" : "missing"));
+      setHealth((h) => ({ ...h, failures: h.failures + 1, checkedAt: now }));
     };
     pull();
     const timer = setInterval(pull, POLL_MS);
@@ -78,6 +90,7 @@ function Standings({ id, theme }: { id: string; theme: Theme }) {
     });
     return () => {
       stopped = true;
+      pending?.abort();
       clearInterval(timer);
       sub.remove();
     };
@@ -92,6 +105,8 @@ function Standings({ id, theme }: { id: string; theme: Theme }) {
           : "This tournament hasn't been published yet. Check back in a moment.";
     return <Text style={[styles.empty, { color: theme.muted }]}>{message}</Text>;
   }
+
+  const stale = staleNotice(health);
 
   if (view.kind === "team") {
     return <Text style={[styles.empty, { color: theme.muted }]}>{view.name} is a team event. Open its live link in a browser for now.</Text>;
@@ -112,6 +127,7 @@ function Standings({ id, theme }: { id: string; theme: Theme }) {
           <Text style={[styles.stats, { color: theme.muted }]}>
             {view.status === "setup" ? `${view.entrants} signed up` : `${view.left} of ${view.entrants} left`}
           </Text>
+          {stale && <Text style={[styles.stale, { color: theme.muted }]}>{stale}</Text>}
           <Text style={[styles.label, { color: theme.muted }]}>{view.status === "setup" ? "Signed up" : "Standings"}</Text>
         </View>
       }
@@ -165,6 +181,7 @@ const styles = StyleSheet.create({
   eyebrow: { fontSize: 13 },
   title: { fontSize: 30, fontWeight: "700", letterSpacing: -0.8 },
   stats: { fontSize: 15, marginBottom: 12 },
+  stale: { fontSize: 13, marginTop: -8, marginBottom: 12 },
   label: { fontSize: 12, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase" },
   row: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   separator: { height: StyleSheet.hairlineWidth },

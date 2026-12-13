@@ -55,9 +55,24 @@ export function liveView(state: unknown): LiveView | null {
   };
 }
 
-/** Only ever move forwards, so a slow reply cannot put an older state back on screen. */
-export function newer(current: LiveView | null, next: LiveView): LiveView {
-  return current && next.updatedAt < current.updatedAt ? current : next;
+/** Failed pulls in a row before the screen admits its standings may be old. */
+const FAILS_BEFORE_WARNING = 2;
+
+/**
+ * How the poll is going: when the last pull that reached the event finished,
+ * how many pulls have failed since, and when the latest attempt finished.
+ */
+export type Health = { lastGood: number | null; failures: number; checkedAt: number };
+
+/**
+ * "Reconnecting, last updated 12s ago" once pulls keep failing, so frozen
+ * standings never pass for live ones. Null while pulls are getting through.
+ */
+export function staleNotice({ lastGood, failures, checkedAt }: Health): string | null {
+  if (lastGood === null || failures < FAILS_BEFORE_WARNING) return null;
+  const seconds = Math.max(0, Math.round((checkedAt - lastGood) / 1000));
+  const ago = seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h`;
+  return `Reconnecting, last updated ${ago} ago`;
 }
 
 /** Accepts a bare event id or a pasted live link (https://…/live/<id>). */

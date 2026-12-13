@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { addPlayer, createTournament, reportWinner, start, toPublic, currentMatches, type Tournament } from "@runout/domain/engine";
-import { eventIdFrom, liveView, newer } from "../lib/standings.ts";
+import { eventIdFrom, liveView, staleNotice } from "../lib/standings.ts";
 import { fetchPublicEvent } from "../lib/public-event.ts";
 
 function rngFrom(seed: number) {
@@ -53,7 +53,7 @@ test("a director's full copy is shown stripped, never with private fields", () =
   const view = liveView(full);
   assert.ok(view?.kind === "lives");
   assert.ok(!JSON.stringify(view).includes(full.seed));
-  assert.ok(!JSON.stringify(view).includes("paid"));
+  for (const row of view.rows) assert.deepEqual(Object.keys(row).sort(), ["id", "lives", "name", "note"], "a row carries only what the screen shows");
 });
 
 test("team events and unreadable rows are told apart from tournaments", () => {
@@ -62,13 +62,13 @@ test("team events and unreadable rows are told apart from tournaments", () => {
   assert.equal(liveView({ name: "no players" }), null);
 });
 
-test("an older reply never replaces a newer one on screen", () => {
-  const t = toPublic(field(["Ann", "Bo"], 2));
-  const later = liveView({ ...t, updatedAt: t.updatedAt + 10 });
-  const earlier = liveView(t);
-  assert.ok(later && earlier);
-  assert.equal(newer(later, earlier), later);
-  assert.equal(newer(earlier, later), later);
+test("standings that stop updating say so after two failed pulls", () => {
+  const lastGood = 1_000_000;
+  assert.equal(staleNotice({ lastGood, failures: 0, checkedAt: lastGood }), null);
+  assert.equal(staleNotice({ lastGood, failures: 1, checkedAt: lastGood + 8_000 }), null, "one dropped request is not worth a warning");
+  assert.equal(staleNotice({ lastGood, failures: 2, checkedAt: lastGood + 12_400 }), "Reconnecting, last updated 12s ago");
+  assert.equal(staleNotice({ lastGood, failures: 30, checkedAt: lastGood + 150_000 }), "Reconnecting, last updated 2m ago");
+  assert.equal(staleNotice({ lastGood: null, failures: 5, checkedAt: lastGood }), null, "before the first copy the screen has its own message");
 });
 
 test("a pasted live link opens the same event as its id", () => {
@@ -86,13 +86,27 @@ test("the app asks only for the public copy of one event, with the publishable k
     }) as typeof fetch;
   const config = { url: "https://staging.example", key: "pk" };
 
-  assert.deepEqual(await fetchPublicEvent("a b", config, reply([{ state: { id: "x" } }])), { status: "found", state: { id: "x" } });
+  assert.deepEqual(await fetchPublicEvent("a b", config, { request: reply([{ state: { id: "x" } }]) }), { status: "found", state: { id: "x" } });
   assert.equal(calls[0].url, "https://staging.example/rest/v1/tournaments?select=state&id=eq.a%20b");
   assert.equal(calls[0].headers.apikey, "pk");
-  assert.deepEqual(await fetchPublicEvent("x", config, reply([])), { status: "missing" });
-  assert.deepEqual(await fetchPublicEvent("x", config, reply({}, false)), { status: "error" });
+  assert.deepEqual(await fetchPublicEvent("x", config, { request: reply([]) }), { status: "missing" });
+  assert.deepEqual(await fetchPublicEvent("x", config, { request: reply({}, false) }), { status: "error" });
   const broken = (async () => {
     throw new Error("offline");
   }) as typeof fetch;
-  assert.deepEqual(await fetchPublicEvent("x", config, broken), { status: "error" });
+  assert.deepEqual(await fetchPublicEvent("x", config, { request: broken }), { status: "error" });
+});
+
+test("closing the screen cancels the request it was waiting on", async () => {
+  let seen: AbortSignal | undefined;
+  const hang = ((_url: string, init?: RequestInit) =>
+    new Promise((_resolve, reject) => {
+      seen = init?.signal ?? undefined;
+      seen?.addEventListener("abort", () => reject(new Error("aborted")));
+    })) as typeof fetch;
+  const closing = new AbortController();
+  const pending = fetchPublicEvent("x", { url: "https://staging.example", key: "pk" }, { request: hang, signal: closing.signal });
+  closing.abort();
+  assert.deepEqual(await pending, { status: "error" });
+  assert.equal(seen?.aborted, true);
 });

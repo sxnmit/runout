@@ -6,6 +6,7 @@
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Tournament } from "@runout/domain/engine";
+import { isNewer } from "@runout/domain/sync";
 
 /** Anything Runout stores: a lives tournament or a team event. */
 export type Stored = { id: string; name: string; date: string; updatedAt: number; kind?: string };
@@ -191,14 +192,13 @@ export function watch<T extends Stored = Tournament>(
   publicView: (local: Stored) => T = (x) => x as T,
 ): () => void {
   let stopped = false;
-  let last = -1;
+  let seen: T | null = null;
   let answered = false;
-  // Only ever move forwards, so a slow reply cannot put an older state back on screen.
   const emit = (t: T | null) => {
     if (stopped) return;
-    if (t ? t.updatedAt <= last : answered) return;
+    if (t ? !isNewer(t, seen) : answered) return;
     answered = true;
-    if (t) last = t.updatedAt;
+    if (t) seen = t;
     onChange(t);
   };
   const pull = async () => {
