@@ -80,10 +80,11 @@ test("the public can read the public copy and nothing else", async () => {
   await save(db, id, KEY, { id, n: "public" }, { id, secret: "private" }, 0);
 
   assert.equal((await publicRow(db, id)).state.n, "public");
-  // Direct writes are blocked. Depending on the engine this is an error or zero rows changed.
-  await db.query("update public.tournaments set state = '{}'").catch(() => {});
-  await db.query("delete from public.tournaments").catch(() => {});
-  await db.query("insert into public.tournaments (id, state) values ('sneaky01', '{}')").catch(() => {});
+  // Direct writes are refused outright, not only filtered by row level security.
+  await refuses(() => db.query("update public.tournaments set state = '{}'"), /permission denied/);
+  await refuses(() => db.query("delete from public.tournaments"), /permission denied/);
+  await refuses(() => db.query("insert into public.tournaments (id, state) values ('sneaky01', '{}')"), /permission denied/);
+  await refuses(() => db.query("truncate public.tournaments cascade"), /permission denied/);
   assert.equal((await publicRow(db, id)).state.n, "public");
   assert.equal(await publicRow(db, "sneaky01"), undefined);
   // The table holding keys and private copies cannot be read at all.
@@ -519,28 +520,40 @@ test("the public role can run the app's functions and no others", async () => {
 });
 
 test("the public role can read the public tables and views and touch nothing else", async () => {
-  // Supabase hands anon every new table and view in public, so one that forgets its revoke shows up here.
+  // Supabase hands anon and authenticated every new table and view in public, so one that forgets its revoke shows up here.
   const db = await freshDatabase();
-  const sweep = `
+  const sweep = (role: string) => `
     select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where n.nspname = 'public' and c.relkind in ('r', 'v', 'm', 'p', 'f')
-       and (has_table_privilege('anon', c.oid, 'select, insert, update, delete, truncate, references, trigger')
-            or has_any_column_privilege('anon', c.oid, 'select, insert, update, references'))
+       and (has_table_privilege('${role}', c.oid, 'select, insert, update, delete, truncate, references, trigger')
+            or has_any_column_privilege('${role}', c.oid, 'select, insert, update, references'))
      order by 1`;
-  const writable = `
+  const writable = (role: string) => `
     select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where n.nspname = 'public' and c.relkind in ('r', 'v', 'm', 'p', 'f')
-       and (has_table_privilege('anon', c.oid, 'insert, update, delete, truncate, references, trigger')
-            or has_any_column_privilege('anon', c.oid, 'insert, update, references'))
+       and (has_table_privilege('${role}', c.oid, 'insert, update, delete, truncate, references, trigger')
+            or has_any_column_privilege('${role}', c.oid, 'insert, update, references'))
      order by 1`;
   for (let run = 0; run < 2; run++) {
-    assert.deepEqual((await db.query<{ name: string }>(sweep)).rows.map((r) => r.name), ["public_games", "public_matches", "tournaments"]);
-    // 0001 grants select on tournaments but never takes back the default grant of everything else.
-    // Row level security stops the writes today; this should become [] once a migration revokes the rest.
-    assert.deepEqual((await db.query<{ name: string }>(writable)).rows.map((r) => r.name), ["tournaments"]);
+    for (const role of ["anon", "authenticated"]) {
+      assert.deepEqual((await db.query<{ name: string }>(sweep(role))).rows.map((r) => r.name), ["public_games", "public_matches", "tournaments"], role);
+      // tournaments is read-only, like the views.
+      assert.deepEqual((await db.query<{ name: string }>(writable(role))).rows.map((r) => r.name), [], role);
+    }
     // Running the scripts again does not hand anything back.
     await db.exec(MIGRATION);
   }
+  await db.close();
+});
+
+test("a signed-in user can read events and save through the key, but not write the table", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role authenticated");
+  const id = "event006";
+  assert.deepEqual(await save(db, id, KEY, { id, n: "signed in" }, { id, secret: 1 }, 0), { status: "saved", rev: 1 });
+  assert.equal((await publicRow(db, id)).state.n, "signed in");
+  await refuses(() => db.query("update public.tournaments set state = '{}'"), /permission denied/);
+  await refuses(() => db.query("insert into public.tournaments (id, state) values ('sneaky02', '{}')"), /permission denied/);
   await db.close();
 });
 
