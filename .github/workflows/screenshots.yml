@@ -1,6 +1,7 @@
 name: Screenshots
 
-# Pictures of the main screens on test data (apps/events/e2e/screens.spec.ts).
+# Pictures of the main screens on test data (apps/events/e2e/screens.spec.ts and
+# apps/venue/e2e/screens.spec.ts, into one folder).
 # On a pull request into dev they go in its description, next to dev's pictures
 # where a screen changed. On dev they become the pictures the next pull request
 # is compared with. They live on the orphan branch `screenshots`, never on dev or
@@ -11,6 +12,7 @@ on:
     branches: [dev]
     paths:
       - "apps/events/**"
+      - "apps/venue/**"
       - "packages/domain/**"
       - "packages/ui/**"
       - "package-lock.json"
@@ -20,6 +22,7 @@ on:
     branches: [dev]
     paths:
       - "apps/events/**"
+      - "apps/venue/**"
       - "packages/domain/**"
       - "packages/ui/**"
       - "package-lock.json"
@@ -71,6 +74,10 @@ jobs:
       # Builds against a stand-in database address; the spec answers every request itself.
       - run: npm run screens
         working-directory: apps/events
+      - run: npm run screens
+        working-directory: apps/venue
+        env:
+          SCREENS_DIR: ${{ env.SHOTS }}
 
       - name: Check out the screenshots branch
         run: |
@@ -98,7 +105,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             rm -rf "$BRANCH/dev"
             mkdir -p "$BRANCH/dev"
-            cp "$SHOTS"/*.png "$SHOTS/screens.json" "$BRANCH/dev/"
+            cp "$SHOTS"/*.png "$SHOTS"/screens*.json "$BRANCH/dev/"
             message="dev at ${SHA::7}"
           else
             node .github/scripts/screenshots.mjs prepare
@@ -132,5 +139,7 @@ jobs:
         if: failure()
         with:
           name: screenshots-traces
-          path: apps/events/test-results
+          path: |
+            apps/events/test-results
+            apps/venue/test-results
           retention-days: 7
