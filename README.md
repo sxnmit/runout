@@ -48,7 +48,7 @@ Scan the QR code with Expo Go on a phone, then type an event id or paste its liv
 
 ## Put it on your phone (about 15 minutes)
 
-1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `packages/db/supabase/migrations/0001_tournaments.sql`, then `0002_signups.sql` from the same folder (player sign-up). Run them again whenever a file changes: both are safe to re-run, and the app keeps working in the meantime without the newer protections. Until 0002 has been run, the Sign-ups tab tells the director what is missing.
+1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run every file in `packages/db/supabase/migrations`, in number order: `0001_tournaments.sql`, `0002_signups.sql` (player sign-up), `0003_save_rows.sql` (player rows on each save), and any newer ones. Whenever any of them changes, run all of them again, in the same order, not only the one that changed: each is safe to re-run, and the app keeps working in the meantime without the newer protections. Until 0002 has been run, the Sign-ups tab tells the director what is missing.
 2. **Hosting.** Import this repo at vercel.com and set the Root Directory to `apps/events`. Add two environment variables from Supabase's API settings:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
