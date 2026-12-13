@@ -8,19 +8,34 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 2. **Branch** from `dev` as `agent/<issue-number>-<short-name>`, for example `agent/41-card-draw`. One ticket per branch, one branch per pull request.
 3. **Open the pull request into `dev`**, with the issue number in the title and `Closes #N` in the description.
 4. **CI must be green.** It runs lint, type-check, unit tests, the PGlite database tests and Playwright on every pull request. Each pull request also gets a Vercel preview on the `runout-dev` project, which talks to the staging Supabase project, never the live one.
-5. **A second agent reviews** the diff against this file. Merge into `dev` yourself only when CI is green on the latest commit, nothing the review raised is still open, and the pull request has no `needs-sunny` label. A pull request that touches anything under "Where to stop and ask Sunny" waits until Sunny says so in it.
+5. **A second agent reviews** the diff against this file. Merge into `dev` yourself only when CI is green on the latest commit and nothing the review raised is still open. If the pull request touches anything under "Sunny reviews before `main`", label it `sunny-review` and merge it into `dev` anyway; Sunny goes through those before `dev` goes to `main`. A pull request with the `needs-sunny` label never merges until Sunny says so in it.
 6. **Only Sunny merges `dev` into `main`.** `main` is production. Never push to `main`, open a pull request into `main`, or change what production runs.
+
+## Phases keep going on `dev`
+
+Phases run one after another on `dev` without waiting for Sunny (his call, Dec 13). Several agents work at once, one ticket each. The real-event checks at the end of each phase in the plan now apply only before Sunny merges `dev` into `main`.
+
+To keep branches from colliding:
+
+- Take only an issue nobody has claimed, and say in it that you have started.
+- Schema migrations go in order. The issue names its migration number (`0003_...`); never pick a number yourself, and rebase onto `dev` before merging if another migration landed first.
+- If your change needs another ticket's work that is not on `dev` yet, wait for it rather than copying it.
 
 ## Where to stop and ask Sunny
 
 Stop, leave the pull request or issue open with a short note of what you need, and label it `needs-sunny`, for any of these:
 
 - Anything that reaches `main` or production. Sunny does that step, not you.
+- The live Supabase project, by any route (see Databases).
+- Anything that texts, emails or charges a real person. Stripe stays in test mode, with test keys only.
+- A new paid service, a new third-party account, or a store account.
+
+## Sunny reviews before `main`
+
+These merge into `dev` like any other work, with the `sunny-review` label, and Sunny goes through them before he merges `dev` into `main`:
+
 - Changes to money logic: payouts, fees, refunds, Stripe.
 - Database migrations that change or delete existing data.
-- Anything that texts, emails or charges a real person.
-- A new paid service or a new third-party account.
-- Moving to the next phase, or changing a phase's order.
 - Text players will read in public: the live view, the board, sign-up pages.
 
 ## Databases
@@ -43,7 +58,7 @@ Sentry is wired into `apps/events` and stays off until `NEXT_PUBLIC_SENTRY_DSN` 
 - **Every user-facing flow has a browser test** in `apps/events/e2e/`. New screens add to them.
 - **The director's device is the source of truth.** Screens open from local data first and never wait on the network.
 - **Private data never reaches the public copy.** `toPublic` lists fields one by one on purpose. A new field is private until added there, and the tests check for leaks.
-- **Money is integers, never floats.** The tournament JSON in `apps/events` stores whole dollars today. Every new table stores whole cents with a currency code (`2050` and `CAD` for $20.50); convert by multiplying by 100 once, when values move into a new table. That conversion is money logic, so it needs Sunny's sign-off like a payout or fee change.
+- **Money is integers, never floats.** The tournament JSON in `apps/events` stores whole dollars today. Every new table stores whole cents with a currency code (`2050` and `CAD` for $20.50); convert by multiplying by 100 once, when values move into a new table. That conversion is money logic, so it gets the `sunny-review` label like a payout or fee change.
 - **Errors a director can cause are thrown with a plain-language message** and shown as a toast. Never fail silently.
 - **Change `packages/db/supabase/migrations` only by adding statements that are safe to re-run.** `packages/db/tests/db.test.ts` runs the script on a real Postgres engine, so a change to it comes with a test there.
 
