@@ -40,6 +40,10 @@ These merge into `dev` like any other work, with the `sunny-review` label, and S
 - Database migrations that change or delete existing data.
 - Text players will read in public: the live view, the board, sign-up pages.
 
+Checklist when `dev` goes to `main`:
+
+- **Vercel build guard.** `apps/events/vercel.json` runs `apps/events/scripts/vercel-ignore.sh`, which overrides the live `runout` project's own Ignored Build Step once live builds from `apps/events`. The script keeps live on `main` only by reading `VERCEL_PROJECT_NAME`. On live's first `main` deployment after the move, open the build log and check that the step printed `Vercel project: runout, branch: main.`, and that the next push to any other branch shows `Live project builds only main: skipping.` If it printed `Vercel project: not set`, the variable is not reaching the step and live would build a preview, against live's environment, for every branch: fix that before anything else lands.
+
 ## Databases
 
 - **Never read from or write to the live Supabase project** (`runout`) by any route: SQL, the Supabase MCP, the CLI or a key in an env file. It holds real tournaments. If you cannot tell which project a URL or key points to, stop and ask.
