@@ -1,0 +1,249 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { addPlayer, createTournament, reportWinner, start, type Tournament } from "@runout/domain/engine";
+import type { Registration } from "@runout/domain/signup";
+import { connect, type Db } from "./fake-db";
+
+// Screenshots of the main screens on made-up data, for pull request descriptions.
+// The "screens" job in .github/workflows/screenshots.yml runs this file
+// (`npm run screens` in apps/events) and puts the pictures in the pull request.
+//
+// To add a screen, add one entry to SCREENS at the bottom: a name (the file is
+// <name>.<device>.png), a title for the table, and `open`, which returns the page
+// to photograph once it has settled. Everything runs at a fixed time on fixed
+// data, so a picture only changes when the screen does.
+
+const OUT = path.resolve(process.env.SCREENS_DIR ?? "screenshots");
+const SIZES = {
+  phone: { width: 390, height: 844 },
+  desktop: { width: 1440, height: 900 },
+  tv: { width: 1920, height: 1080 },
+} as const;
+type Device = keyof typeof SIZES;
+
+/** Thursday Dec 10, 2026, 8:15 PM in Toronto. Every device reads this time. */
+const NOW = Date.parse("2026-12-10T20:15:00-05:00");
+const DIRECTOR_KEY = "screens-director-key";
+const NAMES = ["Marcus T.", "Priya S.", "Dev K.", "Jo L.", "Sam R.", "Alex W.", "Nina P.", "Chris D.", "Omar H."];
+
+function seeded(seed: number) {
+  let s = seed;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** Builds data as if it was made ten minutes before NOW, so no draw is fresh enough to play. */
+function madeEarlier<T>(make: () => T): T {
+  const realNow = Date.now;
+  Date.now = () => NOW - 10 * 60_000;
+  try {
+    return make();
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+function setupEvent(): Tournament {
+  return madeEarlier(() => {
+    const rng = seeded(42);
+    let t = createTournament({ name: "Thursday 9-Ball Lives", date: "2026-12-10", entryFee: 30, tables: 2 }, rng);
+    NAMES.forEach((name, i) => {
+      t = addPlayer(t, { name, rating: i === 5 ? null : 380 + i * 35, paid: i !== 3 }, rng);
+    });
+    return t;
+  });
+}
+
+/** Round 1 under way, with one result in. */
+function runningEvent(): Tournament {
+  return madeEarlier(() => {
+    const rng = seeded(7);
+    const t = start(setupEvent(), rng);
+    const first = t.matches.find((m) => m.table != null && !m.winner);
+    return first ? reportWinner(t, first.id, first.a, rng) : t;
+  });
+}
+
+const registration = (n: number, name: string, extra: Partial<Registration> = {}): Registration => ({
+  id: `reg-${n}`,
+  playerId: `player-${n}`,
+  name,
+  phone: `416-555-010${n}`,
+  email: null,
+  fargoId: null,
+  fargoRating: null,
+  skill: null,
+  status: "confirmed",
+  at: NOW - (60 - n * 5) * 60_000,
+  ...extra,
+});
+const REGISTRATIONS = [
+  registration(1, "Ann Lee", { email: "ann@example.com", fargoRating: 640 }),
+  registration(2, "Ben Ortiz", { fargoRating: 520 }),
+  registration(3, "Cara Diaz"),
+  registration(4, "Dan Wu", { email: "dan@example.com", fargoRating: 455, status: "waitlisted" }),
+];
+
+/** Devices sharing one stand-in database, all reading the same fixed time. */
+function devices(browser: Browser, device: Device) {
+  const db: Db = new Map();
+  const contexts: BrowserContext[] = [];
+
+  async function open() {
+    const context = await browser.newContext({ viewport: SIZES[device] });
+    contexts.push(context);
+    await context.clock.setFixedTime(NOW);
+    await connect(context, db);
+    return context.newPage();
+  }
+
+  /** The director's phone with the event on it, once the event has reached the database. */
+  async function director(t: Tournament) {
+    const page = await open();
+    await page.goto("/");
+    await page.evaluate(
+      ([slot, saved, index]) => {
+        localStorage.setItem(slot, saved);
+        localStorage.setItem("runout:index", index);
+      },
+      [
+        `runout:t:${t.id}`,
+        JSON.stringify({ t, key: DIRECTOR_KEY, undo: [], rev: 0, unsent: true }),
+        JSON.stringify([{ id: t.id, name: t.name, date: t.date, updatedAt: t.updatedAt }]),
+      ],
+    );
+    await page.goto(`/t/${t.id}`);
+    await expect(page.locator("header .live-dot")).toHaveText("Live");
+    return page;
+  }
+
+  /** Sign-ups open on an event already in the database. */
+  function openSignups(id: string, cap: number) {
+    const row = db.get(id);
+    if (!row) throw new Error("the event never reached the database");
+    row.signup = { open: true, cap, registrations: structuredClone(REGISTRATIONS) };
+  }
+
+  return { open, director, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
+}
+
+type Devices = ReturnType<typeof devices>;
+type Screen = {
+  name: string;
+  title: string;
+  /** Phone and desktop unless set. */
+  devices?: Device[];
+  open: (d: Devices) => Promise<Page>;
+};
+
+const tabs = (page: Page) => page.getByRole("navigation", { name: "Sections" });
+
+const SCREENS: Screen[] = [
+  {
+    name: "home",
+    title: "Home: new event",
+    open: async (d) => {
+      const page = await d.open();
+      await page.goto("/");
+      await expect(page.getByRole("button", { name: "Create and add players" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-setup",
+    title: "Director: players before the start",
+    open: async (d) => {
+      const page = await d.director(setupEvent());
+      await expect(page.locator(".person", { hasText: NAMES[0] })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-running",
+    title: "Director: round in play",
+    open: async (d) => {
+      const page = await d.director(runningEvent());
+      await expect(page.locator("section.card[aria-label^='Table']").first()).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-signups",
+    title: "Director: Sign-ups tab",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      d.openSignups(t.id, 3);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await expect(page.locator(".person", { hasText: REGISTRATIONS[0].name })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join",
+    title: "Player sign-up page",
+    open: async (d) => {
+      const t = setupEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      const page = await d.open();
+      await page.goto(`/join/${t.id}`);
+      await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "live",
+    title: "Live view (public)",
+    open: async (d) => {
+      const t = runningEvent();
+      await d.director(t);
+      const page = await d.open();
+      await page.goto(`/live/${t.id}`);
+      await expect(page.getByText(t.name).first()).toBeVisible();
+      await expect(page.locator("section.card[aria-label^='Table']").first()).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "board",
+    title: "Big-screen board",
+    devices: ["tv"],
+    open: async (d) => {
+      const t = runningEvent();
+      await d.director(t);
+      const page = await d.open();
+      await page.goto(`/live/${t.id}/board`);
+      await expect(page.getByRole("region", { name: /^Table \d+$/ }).first()).toBeVisible();
+      return page;
+    },
+  },
+];
+
+for (const screen of SCREENS) {
+  for (const device of screen.devices ?? (["phone", "desktop"] as const)) {
+    test(`${screen.name} on ${device}`, async ({ browser }) => {
+      const d = devices(browser, device);
+      try {
+        const page = await screen.open(d);
+        await page.evaluate(() => document.fonts.ready);
+        // A window as tall as the page, rather than a full-page shot, so bars fixed to the bottom stay at the bottom.
+        const height = await page.evaluate(() => document.documentElement.scrollHeight);
+        await page.setViewportSize({ width: SIZES[device].width, height: Math.min(Math.max(height, SIZES[device].height), 4000) });
+        await page.screenshot({ path: path.join(OUT, `${screen.name}.${device}.png`), animations: "disabled", caret: "hide" });
+      } finally {
+        await d.close();
+      }
+    });
+  }
+}
+
+/** The titles, for the table in the pull request. Read by .github/scripts/screenshots.mjs. */
+test.afterAll(async () => {
+  await mkdir(OUT, { recursive: true });
+  const titles = Object.fromEntries(SCREENS.map((s) => [s.name, s.title]));
+  await writeFile(path.join(OUT, "screens.json"), JSON.stringify(titles, null, 2));
+});

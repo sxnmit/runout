@@ -54,6 +54,17 @@ Sentry is wired into `apps/events` and stays off until `NEXT_PUBLIC_SENTRY_DSN` 
 
 `npm run check` must pass. It runs lint, type-check, unit tests and the browser tests through Turborepo. The browser tests need Playwright's Chromium (`npx playwright install chromium` in `apps/events`).
 
+If the change adds a screen or changes how one looks, add or update its entry in `apps/events/e2e/screens.spec.ts` (see Screenshots in pull requests).
+
+## Screenshots in pull requests
+
+A pull request that changes what someone sees shows the changed screens in its description, before and after. CI makes the pictures, since agents' sandboxes have no browser:
+
+- The `Screenshots` workflow (`.github/workflows/screenshots.yml`) runs on every pull request into `dev` that touches `apps/events`, `packages/domain` or `packages/ui`. It runs `apps/events/e2e/screens.spec.ts` on the fake database at a fixed time, at phone (390 wide) and desktop (1440 wide) size, and the board at TV size.
+- It pushes the pictures to the orphan branch `screenshots` (`pr-<number>/<commit>/`) and writes them into the description between `<!-- screenshots:start -->` and `<!-- screenshots:end -->`. Screens that differ from `dev` show `dev`'s picture beside the new one; the rest sit in a collapsed list. When you edit the description, keep those two markers; the next push rewrites what is between them.
+- **To add a screen**, add one entry to `SCREENS` in `screens.spec.ts`: a `name` (the file becomes `<name>.<device>.png`), a `title` for the table, `devices` if it is not phone and desktop, and `open`, which sets up made-up data with the helpers there (`d.director(event)`, `d.open()`, `d.openSignups(id, spots)`), goes to the page and waits for it to settle. Use made-up names, `555` phone numbers and `example.com` emails only.
+- `npm run screens` in `apps/events` makes the same pictures locally in `apps/events/screenshots/` where Chromium is installed. The job never blocks merging.
+
 ## Quality bar
 
 - **Rules live in `packages/domain` as pure functions** (`engine.ts`, `teams.ts`): no UI, storage or network. Every rule change comes with a unit test.

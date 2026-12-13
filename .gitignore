@@ -51,3 +51,6 @@ playwright-report
 # expo
 .expo/
 /apps/mobile/dist
+
+# screenshots for pull requests (apps/events/e2e/screens.spec.ts)
+/apps/events/screenshots
