@@ -1101,3 +1101,202 @@ test("a player list longer than an event can take sign-ups for writes no rows", 
   assert.ok(rows.every((r) => r.status === "confirmed"));
   await db.close();
 });
+
+// ---------------------------------------------------------------------------
+// Matches and games
+// ---------------------------------------------------------------------------
+
+/** A saved event with its typed-in players' rows, and each player's id by name, read as the owner. */
+async function eventWithPlayers(db: PGlite, seed: number) {
+  const t = typedIn(seeded(seed));
+  await saveEvent(db, t, 0);
+  const rows = await eventRows(db, t.id);
+  const id = (name: string) => {
+    const row = rows.find((r) => r.name === name);
+    assert.ok(row, `${name} has a registration`);
+    return row.player_id;
+  };
+  await db.exec("reset role");
+  return { t, id };
+}
+
+type MatchInsert = { round?: number; race?: number | null; table?: number | null; winner?: string | null; started?: string; finished?: string };
+
+/** Adds a match as the database's owner, the way the save will (P2-2), and returns its row id. */
+async function addMatch(db: PGlite, eventId: string, jsonId: string, a: string, b: string, m: MatchInsert = {}) {
+  const { rows } = await db.query<{ id: string }>(
+    `insert into public.matches (event_id, json_id, round, race, table_number, player_a, player_b, winner, started_at, finished_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
+    [eventId, jsonId, m.round ?? 1, m.race ?? null, m.table ?? null, a, b, m.winner ?? null, m.started ?? null, m.finished ?? null],
+  );
+  return rows[0].id;
+}
+
+type GameInsert = { winner?: string | null; breaker?: string | null; breakAndRun?: boolean; scratchOnBreak?: boolean; scratchOnMoneyBall?: boolean };
+
+async function addGame(db: PGlite, matchId: string, number: number, g: GameInsert = {}) {
+  await db.query(
+    `insert into public.games (match_id, number, winner, breaker, break_and_run, scratch_on_break, scratch_on_money_ball)
+     values ($1, $2, $3, $4, $5, $6, $7)`,
+    [matchId, number, g.winner ?? null, g.breaker ?? null, g.breakAndRun ?? false, g.scratchOnBreak ?? false, g.scratchOnMoneyBall ?? false],
+  );
+}
+
+const count = async (db: PGlite, table: string) => (await db.query<{ n: number }>(`select count(*)::int as n from public.${table}`)).rows[0].n;
+
+test("matches and games are closed to the public, and the public views show names and sides, never player ids", async () => {
+  const db = await freshDatabase();
+  const { t, id } = await eventWithPlayers(db, 47);
+  const match = await addMatch(db, t.id, "m1", id("Marcus T."), id("Priya S."), {
+    race: 5,
+    table: 3,
+    winner: id("Priya S."),
+    started: "2026-12-10T20:00:00Z",
+    finished: "2026-12-10T20:40:00Z",
+  });
+  await addGame(db, match, 1, { winner: id("Priya S."), breaker: id("Priya S."), breakAndRun: true });
+  await addGame(db, match, 2, { winner: id("Marcus T."), breaker: id("Marcus T."), scratchOnMoneyBall: false });
+  await addGame(db, match, 3, { winner: id("Priya S."), breaker: id("Marcus T."), scratchOnBreak: true });
+
+  await db.exec("set role anon");
+  await refuses(() => db.query("select * from public.matches"), /permission denied/);
+  await refuses(() => db.query("select * from public.games"), /permission denied/);
+
+  const matches = (await db.query<Record<string, unknown>>("select * from public.public_matches where event_id = $1", [t.id])).rows;
+  assert.deepEqual(matches, [
+    {
+      id: match,
+      event_id: t.id,
+      json_id: "m1",
+      round: 1,
+      race: 5,
+      table_number: 3,
+      player_a_name: "Marcus T.",
+      player_b_name: "Priya S.",
+      winner: "b",
+      started_at: new Date("2026-12-10T20:00:00Z"),
+      finished_at: new Date("2026-12-10T20:40:00Z"),
+    },
+  ]);
+  const games = (await db.query<Record<string, unknown>>("select * from public.public_games where match_id = $1 order by number", [match])).rows;
+  assert.deepEqual(
+    games.map((g) => [g.number, g.winner, g.breaker, g.break_and_run, g.scratch_on_break, g.scratch_on_money_ball]),
+    [
+      [1, "b", "b", true, false, false],
+      [2, "a", "a", false, false, false],
+      [3, "b", "a", false, true, false],
+    ],
+  );
+  assert.deepEqual(Object.keys(games[0]).sort(), ["break_and_run", "breaker", "match_id", "number", "scratch_on_break", "scratch_on_money_ball", "winner"]);
+
+  // The views are for reading only: no grant to change them, and joins Postgres cannot write through.
+  await refuses(() => db.query("delete from public.public_games"), /permission denied|cannot delete from view/);
+  await refuses(() => db.query("update public.public_matches set winner = 'a'"), /permission denied|cannot update view/);
+  await refuses(() => db.query("insert into public.matches (event_id, json_id, round, player_a, player_b) values ($1, 'x', 1, $2, $3)", [t.id, id("Dev K."), id("Jo L.")]), /permission denied/);
+  await db.close();
+});
+
+test("a match only names two different players registered in its event, and its winner is one of them", async () => {
+  const db = await freshDatabase();
+  const one = await eventWithPlayers(db, 53);
+  const other = await eventWithPlayers(db, 59);
+  const [marcus, priya, dev] = [one.id("Marcus T."), one.id("Priya S."), one.id("Dev K.")];
+
+  await refuses(() => addMatch(db, one.t.id, "m1", marcus, other.id("Priya S.")), /matches_player_b_registered/);
+  await refuses(() => addMatch(db, one.t.id, "m1", marcus, marcus), /matches_two_players/);
+  await refuses(() => addMatch(db, one.t.id, "m1", marcus, priya, { winner: dev }), /matches_winner_played/);
+  await refuses(
+    () => addMatch(db, one.t.id, "m1", marcus, priya, { started: "2026-12-10T21:00:00Z", finished: "2026-12-10T20:00:00Z" }),
+    /matches_finished_after_start/,
+  );
+  await refuses(() => addMatch(db, one.t.id, "m1", marcus, priya, { round: 0 }), /check constraint/);
+  await addMatch(db, one.t.id, "m1", marcus, priya);
+  // One row per match in the JSON, so the save can find it again.
+  await refuses(() => addMatch(db, one.t.id, "m1", marcus, dev), /duplicate key/);
+  // The same JSON id in another event is another match.
+  await addMatch(db, other.t.id, "m1", other.id("Marcus T."), other.id("Priya S."));
+  assert.equal(await count(db, "matches"), 2);
+  await db.close();
+});
+
+test("a game's breaker and winner play in its match, and a break-and-run is a clean rack won by the breaker", async () => {
+  const db = await freshDatabase();
+  const { t, id } = await eventWithPlayers(db, 61);
+  const [marcus, priya, dev] = [id("Marcus T."), id("Priya S."), id("Dev K.")];
+  const match = await addMatch(db, t.id, "m1", marcus, priya);
+
+  await refuses(() => addGame(db, match, 1, { winner: dev }), /winner of a game must be one of the two players/);
+  await refuses(() => addGame(db, match, 1, { breaker: dev }), /breaker of a game must be one of the two players/);
+  await refuses(() => addGame(db, match, 1, { winner: priya, breaker: marcus, breakAndRun: true }), /games_break_and_run_by_breaker/);
+  await refuses(() => addGame(db, match, 1, { winner: marcus, breaker: marcus, breakAndRun: true, scratchOnBreak: true }), /games_break_and_run_clean/);
+  await refuses(() => addGame(db, "00000000-0000-0000-0000-000000000000", 1, { winner: marcus }), /foreign key/);
+
+  // A rack still being played has no winner yet.
+  await addGame(db, match, 1, { breaker: marcus });
+  await refuses(() => addGame(db, match, 1, { winner: marcus }), /duplicate key/);
+  await refuses(() => db.query("update public.games set winner = $1 where match_id = $2", [dev, match]), /winner of a game must be one/);
+  await db.query("update public.games set winner = $1 where match_id = $2", [priya, match]);
+  assert.equal(await count(db, "games"), 1);
+  await db.close();
+});
+
+test("the public views show the name typed for this event, and a deleted event takes its matches and games with it", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "match001";
+  await signupEvent(db, id, null);
+  await join(db, id, "Sam R.", "416-555-0105");
+  await join(db, id, "Nina P.", "416-555-0106");
+  const elsewhere = "match002";
+  await signupEvent(db, elsewhere, null);
+  // Sam signs up for another event under another name: same player row, a name of its own there.
+  await join(db, elsewhere, "Sammy", "4165550105");
+  await join(db, elsewhere, "Nina P.", "416-555-0106");
+
+  await db.exec("reset role");
+  const ids = async (event: string) =>
+    (await db.query<{ name: string; player_id: string }>("select name, player_id from public.registrations where event_id = $1 order by created_at", [event])).rows.map(
+      (r) => r.player_id,
+    );
+  const [sam, nina] = await ids(id);
+  assert.deepEqual(await ids(elsewhere), [sam, nina], "one player row each across both events");
+  const here = await addMatch(db, id, "m1", sam, nina, { winner: sam });
+  await addGame(db, here, 1, { winner: sam, breaker: nina });
+  await addMatch(db, elsewhere, "m1", nina, sam);
+
+  await db.exec("set role anon");
+  const names = async (event: string) =>
+    (await db.query<{ a: string; b: string }>("select player_a_name as a, player_b_name as b from public.public_matches where event_id = $1", [event])).rows;
+  assert.deepEqual(await names(id), [{ a: "Sam R.", b: "Nina P." }]);
+  assert.deepEqual(await names(elsewhere), [{ a: "Nina P.", b: "Sammy" }]);
+
+  await db.exec("reset role");
+  await db.query("delete from public.tournaments where id = $1", [id]);
+  assert.deepEqual([await count(db, "matches"), await count(db, "games")], [1, 0]);
+  // The other event's match and both players are still there.
+  assert.equal((await db.query("select 1 from public.players")).rows.length, 2);
+  await db.close();
+});
+
+test("running the scripts again keeps matches and games, and saving an event writes none yet", async () => {
+  const db = await freshDatabase();
+  const { t, id } = await eventWithPlayers(db, 67);
+  const match = await addMatch(db, t.id, "m1", id("Jo L."), id("Alex W."), { table: 1 });
+  await addGame(db, match, 1, { winner: id("Jo L."), breaker: id("Alex W.") });
+  const before = (await db.query("select * from public.public_games")).rows;
+
+  await db.exec(MIGRATION);
+  assert.deepEqual((await db.query("select * from public.public_games")).rows, before);
+  assert.deepEqual([await count(db, "matches"), await count(db, "games")], [1, 1]);
+  await db.exec("set role anon");
+  await refuses(() => db.query("select * from public.matches"), /permission denied/);
+  assert.equal((await db.query("select * from public.public_matches")).rows.length, 1);
+
+  // Writing match rows on save is P2-2. Until then a running event's save leaves these tables alone.
+  const running = start(t, seeded(71));
+  assert.ok(running.matches.length > 0);
+  assert.equal((await saveEvent(db, running, 1)).status, "saved");
+  await db.exec("reset role");
+  assert.deepEqual([await count(db, "matches"), await count(db, "games")], [1, 1]);
+  await db.close();
+});
