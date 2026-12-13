@@ -2,33 +2,43 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
+    branches: [main, dev]
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+  NEXT_TELEMETRY_DISABLED: 1
+
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
       - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
+      # Lint, type-check, unit tests and the database tests on PGlite, in every package.
+      - run: npx turbo run lint typecheck test --cache-dir=.turbo/cache
       - run: npx playwright install --with-deps chromium
+        working-directory: apps/events
       # Builds against a stand-in database address, then drives the real UI.
-      - run: npm run test:e2e
+      - run: npx turbo run test:e2e --cache-dir=.turbo/cache
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: playwright-traces
-          path: test-results
+          path: apps/events/test-results
           retention-days: 7

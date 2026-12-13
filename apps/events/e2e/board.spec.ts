@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, createTournament, matchesOnTables, reportWinner, start, type Tournament } from "../lib/engine.ts";
-import { createTeamEvent } from "../lib/teams.ts";
+import { addPlayer, createTournament, matchesOnTables, reportWinner, start, type Tournament } from "@runout/domain/engine";
+import { createTeamEvent } from "@runout/domain/teams";
 
 // The board is one screen on a TV. These tests seed an event the way the
 // director's device stores it, then read the board at 1920x1080.

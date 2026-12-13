@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { boardGrid, deckGrid, livesBoard, slotGrid } from "../lib/board.ts";
-import { addPlayer, createTournament, currentDraw, matchesOnTables, playerById, reportWinner, start, toPublic, type Tournament } from "../lib/engine.ts";
+import { boardGrid, deckGrid, livesBoard, slotGrid } from "../src/board.ts";
+import { addPlayer, createTournament, currentDraw, matchesOnTables, playerById, reportWinner, start, toPublic, type Tournament } from "../src/engine.ts";
 
 function rngFrom(seed: number) {
   let s = seed >>> 0;

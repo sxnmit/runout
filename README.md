@@ -36,8 +36,8 @@ Open http://localhost:3000. With no database connected it still works. Everythin
 
 ## Put it on your phone (about 15 minutes)
 
-1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `supabase/migrations/0001_tournaments.sql`. Run it again whenever that file changes: it is safe to re-run, and the app keeps working in the meantime without the newer protections.
-2. **Hosting.** Import this repo at vercel.com. Add two environment variables from Supabase's API settings:
+1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `packages/db/supabase/migrations/0001_tournaments.sql`. Run it again whenever that file changes: it is safe to re-run, and the app keeps working in the meantime without the newer protections.
+2. **Hosting.** Import this repo at vercel.com and set the Root Directory to `apps/events`. Add two environment variables from Supabase's API settings:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 3. **Install.** Open the Vercel URL on your phone and use Add to Home Screen.
@@ -46,19 +46,21 @@ The header shows "Live" when changes are reaching the database, and "Saved offli
 
 ## How it is put together
 
+The repo is an npm workspaces monorepo run with Turborepo.
+
 | Path | What it is |
 |---|---|
-| `lib/engine.ts` | The lives tournament rules as pure functions. No UI or network, so it can move to a native app unchanged. |
-| `lib/teams.ts` | Team events: registration, deposits, budget, and the public copy. |
-| `lib/board.ts` | What the big-screen board shows, as a plain shape any format can produce. |
-| `lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
-| `lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
-| `lib/use-public-event.ts` | Follow the public copy of one event. Shared by the live view and the board. |
-| `components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
-| `tests/` | Unit tests for the rules. |
-| `e2e/` | Browser tests for every flow. |
-| `public/sw.js` | Service worker for offline reloads. |
-| `supabase/migrations/` | Database setup. |
+| `apps/events` | Today's Runout app: director screens, live view, big-screen board. |
+| `apps/events/lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
+| `apps/events/lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
+| `apps/events/lib/use-public-event.ts` | Follow the public copy of one event. Shared by the live view and the board. |
+| `apps/events/components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
+| `apps/events/e2e/` | Browser tests for every flow. |
+| `apps/events/public/sw.js` | Service worker for offline reloads. |
+| `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), with their unit tests. |
+| `packages/db` | The one Supabase migrations folder, and `tests/db.test.ts`, which runs it on Postgres (PGlite). |
+| `packages/ui` | Shared components for the web apps (empty for now). |
+| `packages/api` | Typed actions such as create event or register a player (empty for now). |
 
 ## Checks
 
@@ -66,11 +68,11 @@ The header shows "Live" when changes are reaching the database, and "Saved offli
 npm run check      # everything below, in order
 npm run lint
 npm run typecheck
-npm test           # rules: unit tests, including 300 simulated tournaments
+npm test           # unit and database tests in every package, including 300 simulated tournaments
 npm run test:e2e   # builds, then drives the real screens in Chrome
 ```
 
-The browser tests cover a full lives tournament, the big-screen board, team registration, an offline reload, and syncing between devices against a stand-in database. `tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request.
+The browser tests cover a full lives tournament, the big-screen board, team registration, an offline reload, and syncing between devices against a stand-in database. `packages/db/tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request.
 
 ## Known limits
 

@@ -9,6 +9,8 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Shared rules ship as TypeScript source from the workspace.
+  transpilePackages: ["@runout/domain"],
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },

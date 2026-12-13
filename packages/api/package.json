@@ -1,0 +1,10 @@
+{
+  "name": "@runout/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Typed actions (create event, register, report game), later served as an MCP server.",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -5,7 +5,7 @@
 // pushed to the cloud so the public live view can follow along.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Tournament } from "./engine";
+import type { Tournament } from "@runout/domain/engine";
 
 /** Anything Runout stores: a lives tournament or a team event. */
 export type Stored = { id: string; name: string; date: string; updatedAt: number; kind?: string };

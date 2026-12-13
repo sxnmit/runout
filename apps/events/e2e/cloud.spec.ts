@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 // The suite is built against a database address nothing listens on (see the
 // test:e2e script). Here the database is replaced by an in-memory stand-in that
-// follows the same rules as supabase/migrations (tests/db.test.ts checks the
+// follows the same rules as packages/db/supabase/migrations (packages/db/tests/db.test.ts checks the
 // real script): key check, a save based on an old revision is refused, private
 // data only with the key. Each browser context is a separate device.
 

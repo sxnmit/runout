@@ -9,7 +9,7 @@ import { useParams } from "next/navigation";
 import { useCallback, type CSSProperties } from "react";
 import { DrawReveal, latestDraw, useEventWithDraws } from "@/components/draw";
 import { Balls, Logo, StatusDot, ThemeToggle } from "@/components/ui";
-import { boardGrid, livesBoard, type Board, type BoardMatch } from "@/lib/board";
+import { boardGrid, livesBoard, type Board, type BoardMatch } from "@runout/domain/board";
 import { isTeam } from "@/lib/use-public-event";
 
 /** The next calls that fit beside the tables at a size worth reading. The rest are counted. */
