@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { NumberField } from "@/components/fields";
-import { updateSettings, type Tournament } from "@runout/domain/engine";
+import type { Tournament } from "@runout/domain/engine";
 import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
@@ -80,7 +80,6 @@ export function SignupsTab({
   const removed = registrations.filter((e) => e.status === "withdrawn");
   const locked = t.status !== "setup";
   const toAdd = registrationsToAdd(t, registrations);
-  const deposit = t.depositToHold === true;
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
     const result = await saveSignup(id, directorKey, nextOpen, nextCap);
@@ -142,14 +141,6 @@ export function SignupsTab({
           {locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
         </button>
         <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
-        <button
-          className={`btn${deposit ? " primary" : ""}`}
-          aria-pressed={deposit}
-          onClick={() => apply((x) => updateSettings(x, { depositToHold: x.depositToHold !== true }))}
-        >
-          {deposit ? "Deposit needed to hold a spot" : "No deposit needed to hold a spot. Tap to require one"}
-        </button>
-        {deposit && <p className="small muted">Kept as a note for you. Runout does not take deposits, and players do not see this.</p>}
         <button className="btn" onClick={() => share("register")}>
           Share the register link
         </button>

@@ -26,6 +26,10 @@ async function playerDevice(browser: Browser, db: Db) {
 
 const openSignupsTab = (page: Page) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Sign-ups" }).click();
 
+const openPayoutsTab = (page: Page) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Payouts" }).click();
+
+const depositButton = (page: Page) => page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true });
+
 async function openSignups(page: Page, spots?: number) {
   await openSignupsTab(page);
   await page.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
@@ -256,13 +260,15 @@ test("the director can say a deposit holds a spot; it is only stored, and player
   const { page: director, id } = await directorWithEvent(browser, db);
   await openSignups(director);
 
-  // Off by default.
-  const off = director.getByRole("button", { name: "No deposit needed to hold a spot. Tap to require one" });
-  await expect(off).toHaveAttribute("aria-pressed", "false");
-  await off.click();
-  const on = director.getByRole("button", { name: "Deposit needed to hold a spot" });
-  await expect(on).toHaveAttribute("aria-pressed", "true");
-  await expect(director.getByText("Runout does not take deposits")).toBeVisible();
+  // It sits with the money settings, off by default, with the note pointing at it.
+  await openPayoutsTab(director);
+  const deposit = depositButton(director);
+  await expect(deposit).toHaveAttribute("aria-pressed", "false");
+  await expect(deposit).toContainText("Off");
+  await expect(deposit).toHaveAccessibleDescription(/won't ask players for a deposit or track who paid/);
+  await deposit.click();
+  await expect(deposit).toHaveAttribute("aria-pressed", "true");
+  await expect(deposit).toContainText("On");
 
   // It is saved with the director's private copy, never the published one.
   await expect.poll(() => (db.get(id)?.priv as { depositToHold?: boolean } | undefined)?.depositToHold).toBe(true);
@@ -270,8 +276,8 @@ test("the director can say a deposit holds a spot; it is only stored, and player
 
   // It survives a reload.
   await director.reload();
-  await openSignupsTab(director);
-  await expect(director.getByRole("button", { name: "Deposit needed to hold a spot" })).toHaveAttribute("aria-pressed", "true");
+  await openPayoutsTab(director);
+  await expect(depositButton(director)).toHaveAttribute("aria-pressed", "true");
 
   // A player signs up as usual: nothing is asked for or charged, and the page does not mention a deposit.
   const player = await playerDevice(browser, db);
@@ -282,10 +288,24 @@ test("the director can say a deposit holds a spot; it is only stored, and player
   await expect(player.getByRole("status")).toContainText("You're in");
   expect((await player.content()).toLowerCase()).not.toContain("deposit");
 
-  // And the director can turn it off again.
-  await director.getByRole("button", { name: "Deposit needed to hold a spot" }).click();
-  await expect(director.getByRole("button", { name: "No deposit needed to hold a spot. Tap to require one" })).toBeVisible();
+  // The director can turn it off again.
+  await depositButton(director).click();
+  await expect(depositButton(director)).toHaveAttribute("aria-pressed", "false");
   await expect.poll(() => (db.get(id)?.priv as { depositToHold?: boolean } | undefined)?.depositToHold).toBe(false);
+
+  // Once the tournament has started it can no longer be changed, like opening or closing sign-ups.
+  await director.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: /^Players/ }).click();
+  for (const name of ["Ben", "Cal"]) {
+    await director.getByLabel("Name", { exact: true }).fill(name);
+    const noRating = director.getByRole("button", { name: "Don't have a Fargo rating?" });
+    if (await noRating.isVisible()) await noRating.click();
+    await director.getByRole("button", { name: "Add player" }).click();
+    await expect(director.locator(".person", { hasText: name })).toBeVisible();
+  }
+  await director.getByRole("button", { name: "Start with 2 players" }).click();
+  await director.getByRole("button", { name: "Skip" }).click();
+  await openPayoutsTab(director);
+  await expect(depositButton(director)).toBeDisabled();
 });
 
 test("sign-ups need the database script, and the director is told what to run", async ({ browser }) => {

@@ -373,9 +373,18 @@ const games = (t: Tournament) => t.matches.filter((m) => m.winner).length + 1;
 
 test("the deposit-to-hold flag is off until the director turns it on, and is only stored", () => {
   const t0 = createTournament({}, rngFrom(53));
-  // New tournaments and ones saved before the flag existed both read as off.
-  assert.equal(t0.depositToHold === true, false);
-  assert.equal(upgrade({ ...t0 }).depositToHold === true, false);
+  // A new tournament does not carry the field at all, so it reads as off.
+  assert.ok(!("depositToHold" in t0));
+  // Saves from before the flag existed, at either older version, upgrade to off.
+  const { seed, draws, ...rest } = t0;
+  assert.ok(seed && draws);
+  const v1 = { ...rest, v: 1 as const, byes: [] };
+  const v2 = { ...rest, draws, v: 2 as const };
+  for (const old of [v1, v2]) {
+    const t = upgrade(old);
+    assert.equal(t.v, 3);
+    assert.equal(t.depositToHold === true, false, `v${old.v} save reads as off`);
+  }
 
   const on = updateSettings(t0, { depositToHold: true });
   assert.equal(on.depositToHold, true);
