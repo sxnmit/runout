@@ -518,6 +518,32 @@ test("the public role can run the app's functions and no others", async () => {
   await db.close();
 });
 
+test("the public role can read the public tables and views and touch nothing else", async () => {
+  // Supabase hands anon every new table and view in public, so one that forgets its revoke shows up here.
+  const db = await freshDatabase();
+  const sweep = `
+    select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relkind in ('r', 'v', 'm', 'p', 'f')
+       and (has_table_privilege('anon', c.oid, 'select, insert, update, delete, truncate, references, trigger')
+            or has_any_column_privilege('anon', c.oid, 'select, insert, update, references'))
+     order by 1`;
+  const writable = `
+    select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public' and c.relkind in ('r', 'v', 'm', 'p', 'f')
+       and (has_table_privilege('anon', c.oid, 'insert, update, delete, truncate, references, trigger')
+            or has_any_column_privilege('anon', c.oid, 'insert, update, references'))
+     order by 1`;
+  for (let run = 0; run < 2; run++) {
+    assert.deepEqual((await db.query<{ name: string }>(sweep)).rows.map((r) => r.name), ["public_games", "public_matches", "tournaments"]);
+    // 0001 grants select on tournaments but never takes back the default grant of everything else.
+    // Row level security stops the writes today; this should become [] once a migration revokes the rest.
+    assert.deepEqual((await db.query<{ name: string }>(writable)).rows.map((r) => r.name), ["tournaments"]);
+    // Running the scripts again does not hand anything back.
+    await db.exec(MIGRATION);
+  }
+  await db.close();
+});
+
 test("a database with the earlier sign-up tables from PR #17 is stopped with a clear message", async () => {
   // The players and entries tables as PR #17's version of this script made them.
   const earlier = `

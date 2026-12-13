@@ -48,8 +48,8 @@ jobs:
     permissions:
       contents: write # the screenshots branch
       pull-requests: write # the pull request's description
+    # GH_TOKEN is set only on the steps that use it, so npm ci and the app builds never see it.
     env:
-      GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       SERVER: ${{ github.server_url }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -80,6 +80,8 @@ jobs:
           SCREENS_DIR: ${{ env.SHOTS }}
 
       - name: Check out the screenshots branch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           url="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
@@ -127,10 +129,14 @@ jobs:
 
       - name: Put the pictures in the pull request
         if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/screenshots.mjs body
 
       - name: Say in the pull request that the pictures failed
         if: failure() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           node .github/scripts/screenshots.mjs failed
           node .github/scripts/screenshots.mjs body
