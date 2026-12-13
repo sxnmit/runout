@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
-import { addTeam, createTeamEvent, recordPayment, toPublic, type TeamEvent } from "@runout/domain/teams";
+import { addTeam, createTeamEvent, recordPayment, setWithdrawn, toPublic, type TeamEvent } from "@runout/domain/teams";
 import { MIGRATION, freshDatabase } from "../src/local.ts";
 
 const KEY = "k".repeat(24);
@@ -127,7 +127,7 @@ test("every field is checked on the server, against the event's team size and sk
   const phone = "416-555-0101";
 
   await refuses(() => register(db, id, "  ", phone), /team's name/);
-  await refuses(() => register(db, id, "x".repeat(61), phone), /team's name/);
+  await refuses(() => register(db, id, "x".repeat(61), phone), /team name is too long/);
   await refuses(() => register(db, id, "Rail Birds", phone, trio("a"), null, " "), /captain's name/);
   await refuses(() => register(db, id, "Rail Birds", ""), /phone number/);
   await refuses(() => register(db, id, "Rail Birds", "call me"), /phone number/);
@@ -163,10 +163,10 @@ test("the same captain's phone, however it is typed, is registered once", async 
   await register(db, id, "Rail Birds", "(416) 555-0101");
   assert.deepEqual(await register(db, id, "Other Name", "+1 416 555 0101", trio("Other")), { status: "listed" });
   assert.deepEqual(await register(db, id, "Rail Birds", "416.555.0101"), { status: "listed" });
-  // Declined or added, the phone has still asked: the answer stays the same and no second row is made.
+  // Added, the phone has still asked: the answer stays the same and no second row is made.
   const [first] = (await requests(db, id)).requests;
-  await setStatus(db, id, first.id, "declined");
-  assert.deepEqual(await register(db, id, "Rail Birds", "4165550101"), { status: "listed" });
+  await setStatus(db, id, first.id, "added");
+  assert.deepEqual(await register(db, id, "Rail Birds B", "4165550101", trio("B")), { status: "listed" });
   assert.equal((await requests(db, id)).requests.length, 1);
 
   // A different event is a different list.
@@ -207,30 +207,248 @@ test("spots left follow the teams whose deposit is in, and a full field asks for
   await save(db, recordPayment(e, e.teams[1].id, 100), 2);
   assert.equal((await info(db, id))?.spotsLeft, 0);
   assert.deepEqual(await register(db, id, "Four", "416-555-0104"), { status: "waitlisted" });
+  // The director's list works the waiting list out now: with no spot left, both wait.
   assert.deepEqual(
     (await requests(db, id)).requests.map((r) => [r.teamName, r.waitlist]),
     [
-      ["Three", false],
+      ["Three", true],
       ["Four", true],
     ],
   );
   await db.close();
 });
 
-test("an event takes at most 200 team requests", async () => {
+/** Puts `count` requests straight into the table, as junk from many phones would. */
+async function flood(db: PGlite, id: string, count: number, status = "new") {
+  await db.exec("reset role");
+  await db.query(
+    `insert into public.team_requests (event_id, team_name, captain_name, captain_phone, phone_key, players, status)
+     select $1, 'Team ' || n || ' ' || $2, 'Captain', '416' || lpad(n::text, 7, '0'), '416' || lpad(n::text, 7, '0'), '[]'::jsonb, $2
+       from generate_series((select count(*) from public.team_requests where event_id = $1) + 1, (select count(*) from public.team_requests where event_id = $1) + $3) n`,
+    [id, status, count],
+  );
+  await db.exec("set role anon");
+}
+
+test("an event takes at most 200 open team requests, and declined ones make room", async () => {
   const db = await freshDatabase();
   await db.exec("set role anon");
   const id = "teamsu10";
   await teamEvent(db, id, { maxTeams: 24 });
-  await db.exec("reset role");
-  await db.query(
-    `insert into public.team_requests (event_id, team_name, captain_name, captain_phone, phone_key, players)
-     select $1, 'Team ' || n, 'Captain', '416555' || lpad(n::text, 4, '0'), '416555' || lpad(n::text, 4, '0'), '[]'::jsonb
-       from generate_series(1, 200) n`,
-    [id],
-  );
-  await db.exec("set role anon");
+  await flood(db, id, 200);
   await refuses(() => register(db, id, "One Too Many", "905-555-0101"), /reached its sign-up limit/);
+
+  // The director declines the junk; a real team can ask again.
+  const junk = (await requests(db, id)).requests;
+  for (const r of junk.slice(0, 5)) await setStatus(db, id, r.id, "declined");
+  assert.deepEqual(await register(db, id, "Real Team", "905-555-0101"), { status: "requested" });
+
+  // However many are declined, an event holds at most 1000 rows.
+  await flood(db, id, 799, "declined");
+  assert.equal((await requests(db, id)).requests.length, 1000);
+  await refuses(() => register(db, id, "Late Team", "905-555-0102"), /reached its sign-up limit/);
+  // A declined captain asking again reuses their own row, so the limit does not stop them.
+  const declinedPhone = junk[0].phone;
+  assert.deepEqual(await register(db, id, "Back Again", declinedPhone, trio("Back")), { status: "requested" });
+  await db.close();
+});
+
+test("a declined request can be restored to its place, and its captain can ask again", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsu16";
+  await teamEvent(db, id);
+  await register(db, id, "Rail Birds", "416-555-0101", trio("Rail"), "cap@example.com", "Marcus T.");
+  await register(db, id, "Hill Hill", "416-555-0102", trio("Hill"));
+  const [rail] = (await requests(db, id)).requests;
+
+  await setStatus(db, id, rail.id, "declined");
+  assert.deepEqual((await info(db, id))?.requested, ["Hill Hill"]);
+  // Restoring puts it back where it was in line, ahead of the later team.
+  await setStatus(db, id, rail.id, "new");
+  assert.deepEqual((await info(db, id))?.requested, ["Rail Birds", "Hill Hill"]);
+  assert.deepEqual(
+    (await requests(db, id)).requests.map((r) => [r.teamName, r.status]),
+    [
+      ["Rail Birds", "new"],
+      ["Hill Hill", "new"],
+    ],
+  );
+
+  // Declined, the captain asks again with a fixed roster: same row, new details, back of the line.
+  await setStatus(db, id, rail.id, "declined");
+  const fixed = [{ name: "Marcus T.", sl: 3 }, { name: "Priya S.", sl: 5 }, { name: "Dev K.", sl: 6 }];
+  assert.deepEqual(await register(db, id, "Rail  Birds", "+1 (416) 555-0101", fixed, null, "Marcus T."), { status: "requested" });
+  const list = (await requests(db, id)).requests;
+  assert.equal(list.length, 2);
+  assert.deepEqual(
+    list.map((r) => [r.teamName, r.status, r.phone, r.email]),
+    [
+      ["Hill Hill", "new", "416-555-0102", null],
+      ["Rail Birds", "new", "+1 (416) 555-0101", null],
+    ],
+  );
+  assert.equal(list[1].id, rail.id);
+  assert.deepEqual(list[1].players, fixed);
+  // Now open again, the phone is listed.
+  assert.deepEqual(await register(db, id, "Rail Birds", "416-555-0101"), { status: "listed" });
+  await db.close();
+});
+
+test("a restore is refused when its name or players have been taken since", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsu17";
+  const e = await teamEvent(db, id);
+  await register(db, id, "Rail Birds", "416-555-0101", trio("Rail"));
+  const [rail] = (await requests(db, id)).requests;
+  await setStatus(db, id, rail.id, "declined");
+
+  // Another captain takes the name.
+  await register(db, id, "rail birds", "416-555-0102", trio("Other"));
+  await refuses(() => setStatus(db, id, rail.id, "new"), /^another team already has that name$/);
+  const other = (await requests(db, id)).requests.find((r) => r.id !== rail.id);
+  await setStatus(db, id, other?.id ?? "", "declined");
+
+  // The director puts one of its players on a team.
+  await save(db, addTeam(e, { name: "Dead Stroke", players: [{ name: "rail  2", sl: 4 }, { name: "Nina P.", sl: 2 }, { name: "Omar H.", sl: 7 }] }), 1);
+  await refuses(() => setStatus(db, id, rail.id, "new"), /^Rail 2 is already on Dead Stroke$/);
+  assert.equal((await requests(db, id)).requests.find((r) => r.id === rail.id)?.status, "declined");
+  await db.close();
+});
+
+test("a player already on a team or in another request is refused, so every request can be added", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsu18";
+  let e = await teamEvent(db, id);
+  e = addTeam(e, { name: "Dead Stroke", players: trio("Ann") });
+  await save(db, e, 1);
+
+  // On the board.
+  await refuses(() => register(db, id, "Rail Birds", "416-555-0101", [{ name: "Zed", sl: 3 }, { name: " ANN   2 ", sl: 5 }, { name: "Yan", sl: 7 }]), /^ANN 2 is already on Dead Stroke$/);
+  // In another request waiting for the host.
+  await register(db, id, "Cue Crew", "416-555-0102", trio("Cue"));
+  await refuses(() => register(db, id, "Rail Birds", "416-555-0101", [{ name: "Zed", sl: 3 }, { name: "cue 3", sl: 5 }, { name: "Yan", sl: 7 }]), /^cue 3 is already on Cue Crew$/);
+  assert.equal((await requests(db, id)).requests.length, 1, "neither refusal left a request");
+
+  // A declined request holds nobody.
+  const [cue] = (await requests(db, id)).requests;
+  await setStatus(db, id, cue.id, "declined");
+  assert.deepEqual(await register(db, id, "Rail Birds", "416-555-0101", [{ name: "Zed", sl: 3 }, { name: "cue 3", sl: 5 }, { name: "Yan", sl: 7 }]), { status: "requested" });
+
+  // A team the director withdraws frees its players once the event is saved.
+  await refuses(() => register(db, id, "Hill Hill", "416-555-0103", [{ name: "Ann 1", sl: 3 }, { name: "Bo", sl: 3 }, { name: "Cy", sl: 3 }]), /Ann 1 is already on Dead Stroke/);
+  await save(db, setWithdrawn(e, e.teams[0].id, true), 2);
+  assert.deepEqual(await register(db, id, "Hill Hill", "416-555-0103", [{ name: "Ann 1", sl: 3 }, { name: "Bo", sl: 3 }, { name: "Cy", sl: 3 }]), { status: "requested" });
+  await db.close();
+});
+
+test("an added team's name and players stay taken until the director saves without it", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsu19";
+  let e = await teamEvent(db, id);
+  await register(db, id, "Rail Birds", "416-555-0101", trio("Rail"));
+  const [rail] = (await requests(db, id)).requests;
+
+  // Marked added before the director's save reaches the database: still taken.
+  await setStatus(db, id, rail.id, "added");
+  await refuses(() => register(db, id, "Rail Birds", "416-555-0102", trio("Other")), /another team already has that name/);
+  await refuses(() => register(db, id, "Hill Hill", "416-555-0102", [{ name: "rail 1", sl: 3 }, { name: "Bo", sl: 3 }, { name: "Cy", sl: 3 }]), /rail 1 is already on Rail Birds/);
+
+  // The save carries the team, so the board keeps it taken.
+  e = addTeam(e, { name: "Rail Birds", players: trio("Rail") });
+  await save(db, e, 1);
+  await refuses(() => register(db, id, "Rail Birds", "416-555-0102", trio("Other")), /another team already has that name/);
+
+  // Withdrawn and saved: the name and players are free for another team.
+  await save(db, setWithdrawn(e, e.teams[0].id, true), 2);
+  assert.deepEqual(await register(db, id, "Rail Birds", "416-555-0102", trio("Rail")), { status: "requested" });
+  await db.close();
+});
+
+test("a request moves only new to added or declined, and declined back to new", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsu20";
+  await teamEvent(db, id);
+  await register(db, id, "Rail Birds", "416-555-0101");
+  await register(db, id, "Hill Hill", "416-555-0102");
+  const [rail, hill] = (await requests(db, id)).requests;
+
+  await setStatus(db, id, rail.id, "added");
+  // A second tap, or a second device, changes nothing and is not an error.
+  await setStatus(db, id, rail.id, "added");
+  await refuses(() => setStatus(db, id, rail.id, "new"), /already on your team list/);
+  await refuses(() => setStatus(db, id, rail.id, "declined"), /withdraw it in the Teams tab/);
+
+  await setStatus(db, id, hill.id, "declined");
+  await setStatus(db, id, hill.id, "declined");
+  await refuses(() => setStatus(db, id, hill.id, "added"), /restore this request before adding/);
+  await refuses(() => setStatus(db, id, hill.id, null as unknown as string), /bad status/);
+  assert.deepEqual(
+    (await requests(db, id)).requests.map((r) => r.status),
+    ["added", "declined"],
+  );
+  await db.close();
+});
+
+test("team names are stored cleaned, compared without case or extra spaces, and hidden characters are refused", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsu21";
+  await teamEvent(db, id);
+  const tab = String.fromCharCode(9);
+  await register(db, id, `  Rail ${tab}  Birds `, "416-555-0101", [{ name: " Ann   Lee ", sl: 3 }, { name: "Ben", sl: 4 }, { name: "Cat", sl: 5 }], null, " Marcus   T. ");
+  const [r] = (await requests(db, id)).requests;
+  assert.deepEqual([r.teamName, r.captainName, r.players[0].name], ["Rail Birds", "Marcus T.", "Ann Lee"]);
+  assert.deepEqual((await info(db, id))?.requested, ["Rail Birds"]);
+  await refuses(() => register(db, id, "RAIL   BIRDS", "416-555-0102", trio("x")), /another team already has that name/);
+  await refuses(() => register(db, id, "Hill", "416-555-0102", [{ name: "ann lee", sl: 3 }, { name: "B", sl: 3 }, { name: "C", sl: 3 }]), /ann lee is already on Rail Birds/);
+
+  const hidden = (code: number) => `Rail${String.fromCharCode(code)}Birds`;
+  for (const code of [0x202e, 0x2066, 0x200f, 0x0007, 0x200b, 0xfeff, 0x0085]) {
+    await refuses(() => register(db, id, hidden(code), "416-555-0103", trio("y")), /team name has a character that can't be shown/);
+  }
+  await refuses(() => register(db, id, "Hill", "416-555-0103", trio("y"), null, hidden(0x202e)), /captain's name has a character/);
+  await refuses(() => register(db, id, "Hill", "416-555-0103", [{ name: hidden(0x2067), sl: 3 }, { name: "B", sl: 3 }, { name: "C", sl: 3 }]), /player 1's name has a character/);
+  // Accents and emoji are ordinary.
+  assert.deepEqual(await register(db, id, "Les Bérets 🎱", "416-555-0104", trio("z")), { status: "requested" });
+  await db.close();
+});
+
+test("the director's waiting list follows the deposits, oldest request first", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsu22";
+  let e = await teamEvent(db, id, { maxTeams: 3 });
+  e = addTeam(e, { name: "One", players: trio("One") }, 100);
+  await save(db, e, 1);
+  for (const [n, team] of ["Two", "Three", "Four"].entries()) await register(db, id, team, `416-555-010${n}`);
+  const waiting = async () => (await requests(db, id)).requests.map((r) => [r.teamName, r.waitlist]);
+  // Two spots left: the first two new requests fit, the third waits.
+  assert.deepEqual(await waiting(), [
+    ["Two", false],
+    ["Three", false],
+    ["Four", true],
+  ]);
+  // Another deposit comes in: one spot left.
+  e = addTeam(e, { name: "Five", players: trio("Five") }, 100);
+  await save(db, e, 2);
+  assert.deepEqual(await waiting(), [
+    ["Two", false],
+    ["Three", true],
+    ["Four", true],
+  ]);
+  // Declining the first request moves the others up.
+  const [two] = (await requests(db, id)).requests;
+  await setStatus(db, id, two.id, "declined");
+  assert.deepEqual(await waiting(), [
+    ["Two", false],
+    ["Three", false],
+    ["Four", true],
+  ]);
   await db.close();
 });
 
@@ -303,10 +521,11 @@ test("running the scripts again keeps every request and setting", async () => {
   await db.close();
 });
 
-// PGlite has one connection and runs these one after another, so this checks
-// that one phone never makes two rows. The settings row lock in register_team,
-// and the unique (event_id, phone_key), are what make that hold on Supabase.
-test("the same team sent twice at once is one request", async () => {
+// PGlite has one connection and runs these one after another, so this does not
+// race: it checks that the same phone sent twice in a row makes one row. On
+// Supabase the settings row lock in register_team and unique (event_id,
+// phone_key) are what keep two at once to one row.
+test("the same team sent twice in a row is one request", async () => {
   const db = await freshDatabase();
   await db.exec("set role anon");
   const id = "teamsu15";
