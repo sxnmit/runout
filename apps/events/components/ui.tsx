@@ -81,7 +81,7 @@ export function ThemeToggle() {
   );
 }
 
-export function Balls({ lives, lost = 0 }: { lives: number; lost?: number }) {
+export function Balls({ lives }: { lives: number }) {
   const label = `${lives} ${lives === 1 ? "life" : "lives"}`;
   if (lives > 6) {
     return (
@@ -94,9 +94,6 @@ export function Balls({ lives, lost = 0 }: { lives: number; lost?: number }) {
     <span className="balls" role="img" aria-label={label}>
       {Array.from({ length: lives }, (_, i) => (
         <span key={i} className={`ball b${(i % 5) + 1}`} />
-      ))}
-      {Array.from({ length: lost }, (_, i) => (
-        <span key={`g${i}`} className="ball gone" />
       ))}
     </span>
   );

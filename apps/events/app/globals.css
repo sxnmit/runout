@@ -385,12 +385,6 @@ p {
 .ball.b3 { background: var(--ball-3); }
 .ball.b4 { background: var(--ball-4); }
 .ball.b5 { background: var(--ball-5); }
-.ball.gone {
-  width: 10px;
-  height: 10px;
-  border: 1px solid var(--muted);
-}
-
 .confirm {
   display: grid;
   grid-template-columns: 1fr auto;

@@ -68,7 +68,7 @@ export function DirectorShell<Tab extends string>({
 }
 
 /** Shown when the event is not on this device, or the link is for the other kind of event. */
-export function EventUnavailable({ status, fixHref }: { status: "missing" | "wrong-kind"; fixHref?: string }) {
+export function EventUnavailable({ status, fixHref }: { status: "missing" | "wrong-kind"; fixHref: string }) {
   return (
     <main className="app">
       <header className="top">
@@ -80,7 +80,7 @@ export function EventUnavailable({ status, fixHref }: { status: "missing" | "wro
             ? "This event isn't saved on this device. Open it on the phone that created it, or use the director link."
             : "This link opens a different kind of event."}
         </p>
-        {status === "wrong-kind" && fixHref ? (
+        {status === "wrong-kind" ? (
           <Link className="btn primary" href={fixHref}>
             Open it the right way
           </Link>
