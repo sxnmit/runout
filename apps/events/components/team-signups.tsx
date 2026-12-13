@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { isOnTeamList, requestToTeam, type TeamRequest } from "@runout/domain/team-signup";
 import { addTeam, teamSl, type TeamEvent } from "@runout/domain/teams";
 import { fetchTeamRequests, saveTeamSignup, setTeamRequestStatus, type TeamSignupAdmin } from "@/lib/signup-api";
@@ -56,6 +56,11 @@ export function TeamSignupsTab({
   say: (msg: string) => void;
 }) {
   const { data, problem, refresh } = requests;
+
+  // The list is kept up to date in the background; opening the tab fetches it now.
+  useEffect(() => {
+    if (cloudEnabled) void refresh();
+  }, [refresh]);
 
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
