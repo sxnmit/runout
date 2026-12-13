@@ -230,7 +230,10 @@ for (const screen of SCREENS) {
       try {
         const page = await screen.open(d);
         await page.evaluate(() => document.fonts.ready);
-        await page.screenshot({ path: path.join(OUT, `${screen.name}.${device}.png`), fullPage: true, animations: "disabled", caret: "hide" });
+        // A window as tall as the page, rather than a full-page shot, so bars fixed to the bottom stay at the bottom.
+        const height = await page.evaluate(() => document.documentElement.scrollHeight);
+        await page.setViewportSize({ width: SIZES[device].width, height: Math.min(Math.max(height, SIZES[device].height), 4000) });
+        await page.screenshot({ path: path.join(OUT, `${screen.name}.${device}.png`), animations: "disabled", caret: "hide" });
       } finally {
         await d.close();
       }

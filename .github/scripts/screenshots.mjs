@@ -104,14 +104,14 @@ async function body() {
   if (!res.ok) throw new Error(`reading the pull request: ${res.status}`);
   const current = (await res.json()).body ?? "";
   const block = readFileSync(env("BLOCK"), "utf8");
-  const at = current.indexOf(START);
-  const end = current.indexOf(END, at);
+  // Only markers on lines of their own count, so a description that mentions them in passing keeps its text.
+  const existing = current.match(/^<!-- screenshots:start -->\r?$[\s\S]*?^<!-- screenshots:end -->(?=\r?$)/m);
   let next;
-  if (at >= 0 && end >= 0) {
-    next = current.slice(0, at) + block + current.slice(end + END.length);
+  if (existing) {
+    next = current.replace(existing[0], () => block);
   } else {
-    // Above the "Generated with" footer if there is one, so the footer stays last.
-    const footer = current.search(/^.*Generated with \[Claude Code\].*$/m);
+    // Above the "Generated with" footer (and its rule) if there is one, so the footer stays last.
+    const footer = current.search(/^(---\r?\n)?.*Generated (with|by) \[Claude Code\].*$/m);
     next = footer >= 0 ? `${current.slice(0, footer)}${block}\n\n${current.slice(footer)}` : `${current.trimEnd()}\n\n${block}\n`;
   }
   if (next === current) return;
