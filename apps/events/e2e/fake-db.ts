@@ -175,8 +175,10 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
     if (rpc && TEAM_RPCS.includes(rpc)) {
       const body = request.postDataJSON();
       const row = db.get(body.p_event_id ?? body.p_id);
+      // A function that raises answers with Postgres's code for it, as PostgREST does.
+      const refuse = (message: string) => json(400, { code: "P0001", message });
       const directorOnly = rpc !== "team_signup_info" && rpc !== "register_team";
-      if (directorOnly && !(row && row.key === body.p_key)) return json(400, { message: "wrong key" });
+      if (directorOnly && !(row && row.key === body.p_key)) return refuse("wrong key");
       const isTeamEvent = row?.state.kind === "team";
       const spotsLeft = (r: Row) => Math.max(0, (r.state.maxTeams ?? 0) - (r.state.teams ?? []).filter((t) => t.secured).length);
       const byAge = (list: FakeTeamRequest[]) => [...list].sort((a, b) => a.at - b.at);
@@ -197,7 +199,7 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
 
       if (rpc === "team_signup_info") return json(200, row ? info(row) : null);
       if (rpc === "set_team_signup") {
-        if (!row || !isTeamEvent) return json(400, { message: "team sign-ups are for team events" });
+        if (!row || !isTeamEvent) return refuse("team sign-ups are for team events");
         row.teamSignup = { open: body.p_open, requests: row.teamSignup?.requests ?? [] };
         return json(200, info(row));
       }
@@ -213,14 +215,14 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (rpc === "set_team_request_status") {
         const found = row?.teamSignup?.requests.find((x) => x.id === body.p_request_id);
         const to = body.p_status;
-        if (!["new", "added", "declined"].includes(to)) return json(400, { message: "bad status" });
-        if (!row || !found) return json(400, { message: "no such request" });
+        if (!["new", "added", "declined"].includes(to)) return refuse("bad status");
+        if (!row || !found) return refuse("no such request");
         if (found.status === to) return json(200, null);
-        if (found.status === "added") return json(400, { message: "this team is already on your team list. To take it off, withdraw it in the Teams tab" });
-        if (found.status === "declined" && to === "added") return json(400, { message: "restore this request before adding the team" });
+        if (found.status === "added") return refuse("this team is already on your team list. To take it off, withdraw it in the Teams tab");
+        if (found.status === "declined" && to === "added") return refuse("restore this request before adding the team");
         if (to === "new") {
           const taken = conflict(row, { teamName: found.teamName, captainName: found.captainName, captainPhone: found.phone, email: "", players: found.players }, found.id);
-          if (taken) return json(400, { message: taken });
+          if (taken) return refuse(taken);
         }
         found.status = to;
         found.statusAt = tick();
@@ -228,19 +230,19 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       }
       // register_team
       const s = row?.teamSignup;
-      if (!row || !s) return json(400, { message: "sign-ups are not open for this event" });
-      if (!s.open) return json(400, { message: "sign-ups are closed" });
+      if (!row || !s) return refuse("sign-ups are not open for this event");
+      if (!s.open) return refuse("sign-ups are closed");
       const team: TeamSignupInput = { teamName: body.p_team_name, captainName: body.p_captain_name, captainPhone: body.p_captain_phone, email: body.p_email ?? "", players: body.p_players };
       const problems = teamSignupProblems(team, { teamSize: row.state.teamSize ?? 0, slCap: row.state.slCap ?? 0 });
-      if (problems.length) return json(400, { message: problems[0].message });
+      if (problems.length) return refuse(problems[0].message);
       const phone = trimPhone(String(body.p_captain_phone));
       const existing = s.requests.find((x) => phoneKey(x.phone) === phoneKey(phone));
       // Never the existing request's status: whoever typed the phone may not own it. A declined request is asked again.
       if (existing && existing.status !== "declined") return json(200, { status: "listed" });
       const open = s.requests.filter((x) => x.status !== "declined").length;
-      if (open >= 200 || (!existing && s.requests.length >= 1000)) return json(400, { message: "this event has reached its sign-up limit" });
+      if (open >= 200 || (!existing && s.requests.length >= 1000)) return refuse("this event has reached its sign-up limit");
       const taken = conflict(row, team, existing?.id);
-      if (taken) return json(400, { message: taken });
+      if (taken) return refuse(taken);
       const waitlist = spotsLeft(row) === 0;
       const fields = {
         teamName: cleanName(team.teamName),
