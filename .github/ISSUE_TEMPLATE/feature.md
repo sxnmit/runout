@@ -27,6 +27,13 @@ labels: []
 |---|---|---|---|---|---|---|
 | 1 | | | | | | |
 
+## Assumptions
+
+<!-- Business-logic questions the PM answered by assumption instead of waiting (for example which pool formats to support),
+     each with its size and how to check it: small (decided), medium (assumed; the Coordinator tells Sunny in the next batch),
+     major (urgent and costly to get wrong: work on that piece waits, label needs-sunny). Sunny's comments on this issue are folded in here or above.
+     "None" if none. -->
+
 ## Out of scope
 
 <!-- What this deliberately doesn't do, each with its follow-up issue (label gap:scheduled). "Nothing" if nothing. -->

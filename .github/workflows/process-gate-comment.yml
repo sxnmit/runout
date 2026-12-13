@@ -1,10 +1,11 @@
 name: Process gate (sign-off comment)
 
 # Sign-offs are pull request comments (docs/process/roles.md). When one is posted, edited or
-# deleted, this re-runs the latest Process gate run for the pull request's head commit, so the
-# gate's check on that commit reflects it. GitHub runs issue_comment workflows from the default
-# branch (main), so this starts working once dev reaches main; until then, re-run the gate by
-# hand after a sign-off (docs/process/workflow.md).
+# deleted, this re-runs the latest Process gate run for the pull request, so the gate's check
+# reflects it (an edited sign-off is re-read and then ignored by the gate). It checks out the
+# default branch's script only and never the pull request's code. GitHub runs issue_comment
+# workflows from the default branch (main), so this starts working once dev reaches main; until
+# then, re-run the gate by hand after a sign-off (docs/process/workflow.md).
 
 on:
   issue_comment:
@@ -18,9 +19,13 @@ permissions: {}
 
 jobs:
   rerun:
+    # contains() ignores case. The trigger is deliberately loose ("sign-off" or "signoff" anywhere,
+    # now or before an edit); the script then re-runs only if the comment parses as a sign-off,
+    # with the same parser the gate uses, so the two can't disagree.
     if: >-
       github.event.issue.pull_request &&
-      (contains(github.event.comment.body, 'Sign-off:') || contains(github.event.changes.body.from, 'Sign-off:'))
+      (contains(github.event.comment.body, 'sign-off') || contains(github.event.comment.body, 'signoff') ||
+       contains(github.event.changes.body.from, 'sign-off') || contains(github.event.changes.body.from, 'signoff'))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
@@ -40,4 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.issue.number }}
+          # Passed as data in the environment, never inside the run line.
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_BODY_BEFORE: ${{ github.event.changes.body.from }}
         run: node .github/scripts/process-gate.mjs rerun

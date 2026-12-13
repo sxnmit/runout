@@ -4,9 +4,15 @@ name: Process gate
 # right roles signed off on its head commit (docs/process/workflow.md). Also labels the
 # pull request needs-ui-qa / needs-backend-qa from the files it changes.
 # A sign-off comment re-runs this through process-gate-comment.yml.
+#
+# pull_request_target, not pull_request: GitHub then takes this file and the checkout below from
+# the base branch (dev), so a pull request can't edit, weaken or remove the gate that judges it.
+# That is safe only because this job never checks out, installs or runs the pull request's code:
+# it reads the pull request's description, files and comments through the API. Keep it that way;
+# never add a checkout of the head ref or sha here (decision 0002).
 
 on:
-  pull_request:
+  pull_request_target:
     branches: [dev]
     types: [opened, edited, synchronize, reopened, labeled, unlabeled, ready_for_review]
 
@@ -18,26 +24,15 @@ permissions: {}
 
 jobs:
   gate:
-    # A fork's pull request gets a read-only token and could not label itself; none are expected.
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read # the gate script
+      contents: read # the base branch's gate script
       pull-requests: write # read the description, files and comments; set the two QA labels
     steps:
-      # The gate that runs is the base branch's, so a pull request can't loosen the gate it is judged by.
+      # The base branch's script (the default ref for pull_request_target), never the pull request's.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      # Only while the gate is not on the base branch yet (the pull request that adds it).
-      - uses: actions/checkout@v4
-        if: hashFiles('base/.github/scripts/process-gate.mjs') == ''
-        with:
-          path: base
           persist-credentials: false
           sparse-checkout: .github/scripts
       - uses: actions/setup-node@v4
@@ -48,4 +43,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-        run: node base/.github/scripts/process-gate.mjs check
+        run: node .github/scripts/process-gate.mjs check

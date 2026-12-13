@@ -29,10 +29,12 @@ For every pull request labelled `needs-ui-qa`:
 2. **Walk-through on the deployed preview.** Open the pull request's `runout-dev` Vercel preview (made-up data only, never real names or phones). Walk every actor's journey at **390 wide (phone)** and **1440 wide (desktop)**, and the board at TV size if it changed. Take **full-page** screenshots of every state visited, not just the top of the screen.
 3. **Accessibility basics.** Every control reachable and usable by keyboard, visible focus, labels on inputs, buttons named for what they do, text readable at 200% zoom, colour not the only signal.
 4. **UX and aesthetic critique.** A short paragraph: does it match Runout's look, is anything cramped, misaligned, truncated or ugly, is the wording plain, does every state tell the person what to do next, would a director at a busy venue understand it in five seconds. Aesthetic issues are findings too (usually `severity:low` or `medium`).
-5. **Sentry.** After the walk-through, check Sentry for new errors from the preview.
+5. **Sentry.** After the walk-through, check Sentry for new errors from the preview. Filter by `environment:preview` (what `apps/events/sentry.shared.ts` sets from `VERCEL_ENV` on a preview), so errors from production or local runs don't hide or pose as the preview's.
 6. **Sign off** with the head SHA, the screenshots (or links to them), the critique, and the defects filed.
 
 **When there is no preview.** The Vercel Hobby plan has a daily deploy cap. If the head commit has no preview yet, the walk-through waits for one; it is not skipped and the sign-off is not given. QA says so in a comment (`UI QA: waiting for a preview of <sha>`) so the trail shows the wait.
+
+**Saving previews.** The cap is shared by every pull request, and the `runout-dev` project builds a preview for every push, including pull requests that change only `docs/` or `.github/`. Skipping those would save deploys, but it can't be done safely in the repo today: the setting that does it (an `ignoreCommand` in `vercel.json`, or the project's Ignored Build Step) has to live in the Vercel project's root directory, the live `runout` project builds from the same repository, and a wrong command there could skip a production build. So it stays a Vercel project setting on `runout-dev` only, for Sunny to set if the cap keeps biting (for example an Ignored Build Step that exits 0 when a commit changes nothing outside `docs/`, `.github/` and `*.md`). Until then, the Coordinator avoids pushing docs-only commits in bursts.
 
 ## Backend QA: what a sign-off means
 
@@ -42,7 +44,7 @@ For every pull request labelled `needs-backend-qa`:
 2. **Database.** Migrations apply from scratch and re-run without error; the migration number is the one assigned ([decision 0003](../decisions/0003-migration-numbers.md)); RLS is on; anon and authenticated can't read private tables; `security definer` functions set `search_path`. Data a migration changes or deletes is called out for `sunny-review`.
 3. **Concurrency and load.** Fire many calls at once and check the invariants hold. For example: 50 parallel `register_player` or `register_team` calls against PGlite for an event with 16 spots must leave exactly 16 confirmed and the rest waitlisted, no duplicates by phone, and the per-event row cap enforced. Two directors saving the same event at once must not lose a write. Record the numbers in the sign-off.
 4. **Staging, when it matters.** For changes that depend on real Postgres behaviour PGlite may not share (locks, timing), repeat the load test against staging (`runout_local`) with made-up data. Never the live `runout` project.
-5. **Sentry.** After testing the preview, check Sentry for new errors and that nothing names a player, phone or director key.
+5. **Sentry.** After testing the preview, check Sentry, filtered by `environment:preview`, for new errors and that nothing names a player, phone or director key.
 6. **Sign off** with the head SHA, what ran, the numbers, and the defects filed.
 
 ## Filing defects

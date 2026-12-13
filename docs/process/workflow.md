@@ -13,13 +13,14 @@ The channel is GitHub: issues and pull request comments. A decision made only in
 
 ### 1. Issue (PM)
 
-The PM opens a GitHub issue from [`.github/ISSUE_TEMPLATE/feature.md`](../../.github/ISSUE_TEMPLATE/feature.md). It is not a one-liner. It holds:
+The PM owns the requirements and the test plan for every ticket (Sunny agreed to this on Dec 13): Sunny gives the larger vision and the major features, and the PM turns each one into a ticket with the full user journey around it, not just the piece he named. The PM opens a GitHub issue from [`.github/ISSUE_TEMPLATE/feature.md`](../../.github/ISSUE_TEMPLATE/feature.md). It is not a one-liner. It holds:
 
 - **The user journey for every actor** it touches (player, captain, director, later venue staff), written with [journey-template.md](journey-template.md). For each actor: how they create, view, edit, cancel, undo and delete; what they may and may not do; edge cases; error and empty states; what they are told and when; and what happens to related data (a player who unregisters frees a spot; a deleted tournament's sign-ups go somewhere sensible).
 - **Acceptance criteria**, each one testable.
 - **A test plan**: which layer of [qa-strategy.md](qa-strategy.md) covers each criterion, and whether it needs UI QA, Backend QA or both.
 - **Out of scope**, said out loud, with the issue number of anything deferred. A gap that is on purpose gets `gap:scheduled`; a gap that slipped gets `gap:slipped`.
 - The migration number, if it adds one (numbers are handed out by the Coordinator, see [decision 0003](../decisions/0003-migration-numbers.md)).
+- **Assumptions**: business-logic questions the PM answered by assumption (see [Decisions](#decisions-small-medium-major)), each with its size.
 
 ### 2. Issue review (Reviewer)
 
@@ -29,9 +30,9 @@ A Reviewer who did not write the issue reads it before anyone builds. The questi
 
 - Branch from `dev` as `agent/<issue>-<short-name>`. One ticket, one branch, one pull request into `dev`.
 - Follow [AGENTS.md](../../AGENTS.md) for the quality bar.
-- Every non-obvious choice or assumption gets a record in [`docs/decisions/`](../decisions/README.md), in the same pull request. If the issue is unclear, ask in the issue (and label `needs-sunny` if only Sunny can answer); don't guess silently.
+- Every non-obvious choice or assumption gets a record in [`docs/decisions/`](../decisions/README.md), in the same pull request, with its size. If the issue is unclear, follow [Decisions](#decisions-small-medium-major): decide or assume, write it down, and keep building. Stop only for a major decision. Never guess silently.
 - Write the tests the issue's test plan names. Run `npx turbo run lint typecheck test` before pushing.
-- Open the pull request with the template ([`.github/pull_request_template.md`](../../.github/pull_request_template.md)). Every section is filled in; "None" is a fine answer for Decisions, an empty section is not.
+- Open the pull request with the template ([`.github/pull_request_template.md`](../../.github/pull_request_template.md)). Every section is filled in. "None" is accepted only under Decisions and assumptions; anywhere else it fails the gate.
 
 ### 4. Code review (Reviewer)
 
@@ -57,6 +58,24 @@ Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits fo
 
 Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it.
 
+## Decisions: small, medium, major
+
+Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer."
+
+| Size | What it is | What the agent does |
+|---|---|---|
+| small | Reversible, local, a reviewer could reasonably go either way (a name, a default, a layout, an error's wording) | Decides, writes it down (decision record or the PR's Decisions section), keeps building |
+| medium | Changes what a user or director sees or can do, or a business rule, but can be changed later without heavy rebuilding | Assumes, writes a record with `size: medium`, keeps building. The Coordinator collects every new medium record each round and sends them to Sunny in one batch |
+| major | Urgent, and a wrong guess sends the work down the wrong path and means a lot of rebuilding (a data model others will build on, money, something that reaches production or real people) | Stops that piece only, writes a `question` record with `size: major`, labels the issue `needs-sunny`, and tells the Coordinator at once. Other pieces keep going |
+
+Business-logic questions are assume-and-document, not blockers. "What type of pool formats do we need to support?" gets an assumption (for example: the formats directors run today), a record saying how to check it, and work continues. When unsure between medium and major, ask one question: would a wrong guess mean heavy rebuilding? If not, it is medium: assume, write it down and keep building.
+
+When Sunny answers, the record's status becomes `answered` and, if the answer differs from the assumption, a new record supersedes it and the PM updates the issue.
+
+## Sunny's input on GitHub
+
+Sunny may comment on issues and pull requests, and sometimes shapes the roadmap there. His comments (account `sxnmit`) are product input, not a stage in the process and not a sign-off. The PM folds each one into the ticket: updates the journey, acceptance criteria or test plan, notes the change in the issue, and writes a decision record if it changes scope. If his comment lands on a pull request already in build, the PM updates the issue and the Engineer and Reviewer work from the updated issue. Agents don't wait for his comments; he reads the trail when he wants to.
+
 ## Sign-offs
 
 All agents post through the same GitHub account, so GitHub's own approve button can't tell them apart. A sign-off is a pull request comment in this exact form:
@@ -71,30 +90,49 @@ Read the diff against AGENTS.md and the journey in #41. Cancel and delete both c
 - Second line: `Head:` and the **full** 40-character SHA of the commit that was checked.
 - Then at least one line saying what was checked and where the evidence is.
 
-A sign-off counts only for the commit it names. A new push needs fresh sign-offs. The latest sign-off from a role for the current head wins, so `changes requested` after `approved` takes the approval back. See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
+A sign-off counts only for the commit it names. A new push needs fresh sign-offs, and an edited sign-off doesn't count (post a new one). The latest sign-off from a role for the current head wins, so `changes requested` after `approved` takes the approval back. See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 
 ## The process gate
 
 `.github/workflows/process-gate.yml` runs on every pull request into `dev` (opened, edited, pushed, labelled, reopened) and fails unless:
 
-1. Every template section (`Ticket`, `Before`, `After`, `How`, `Decisions and assumptions`, `Test evidence`, `Sign-offs`) is there, and none but `Sign-offs` is still a placeholder (empty, only the template's comment, `TODO`, `TBD`, `N/A` and the like).
-2. `## Ticket` names a real issue in this repo (`#N` or its link; a pull request number doesn't count). `Process` is accepted instead only when nothing under `apps/`, `packages/` or `package-lock.json` changes.
+1. Every template section (`Ticket`, `Before`, `After`, `How`, `Decisions and assumptions`, `Test evidence`, `Sign-offs`) is there as a `##` heading (case and a trailing colon don't matter, so `## before:` counts), and none but `Sign-offs` is still a placeholder (empty, only the template's comment, `TODO`, `TBD`, `N/A` and the like). `None` is accepted only under `Decisions and assumptions`.
+2. `## Ticket` names a real issue in this repo (`#N` or its link; a pull request number doesn't count). `Process` is accepted instead only when every file is one that needs no QA (see below) and nothing under `apps/` or `packages/` changes.
 3. There is a `Reviewer: approved` sign-off for the head commit.
-4. There is a `UI QA: approved` sign-off for the head when user-facing files change: `apps/*/app`, `apps/*/components`, `apps/*/lib`, `apps/*/public`, `packages/ui`, any `.css`, the mobile `App.tsx`. Route handlers under `app/` count as backend instead.
-5. There is a `Backend QA: approved` sign-off for the head when `packages/db`, `packages/api`, `packages/mcp`, `packages/domain`, any `migrations/` folder, route handlers, middleware or Sentry/instrumentation files change.
+4. UI QA and Backend QA sign-offs for the head commit, as the path rules ask.
 
-Test files alone (`tests/`, `e2e/`, `*.test.*`, `*.spec.*`) don't call for QA sign-offs. The job summary lists each check with what is missing. The gate script is `.github/scripts/process-gate.mjs`; its tests run with every `npx turbo run test`.
+**Path rules fail closed.** A changed file needs both UI QA and Backend QA unless a rule says otherwise. In order:
 
-The gate that runs is the copy on the base branch, so a pull request can't loosen the rules it is judged by. A pull request that changes the gate is called out in the summary, and the Reviewer checks the gate change itself.
+| Rule | Files | Needs |
+|---|---|---|
+| Test only | `tests/`, `test/`, `e2e/`, `__tests__/` at a package root (`apps/<app>/e2e/...`, `packages/<pkg>/tests/...`), `playwright.config.*` at a package root, any `*.test.*` or `*.spec.*` | Reviewer only |
+| No behaviour | `docs/`, `.github/`, any `*.md`, `.gitignore`, `.gitattributes`, `.env.example`, `eslint.config.*`, `tsconfig*.json` | Reviewer only |
+| Shared | any `package.json`, `package-lock.json`, `turbo.json`, `apps/*/next.config.*`, `apps/*/middleware.*` or `proxy.*`, `apps/*/lib/` (the director's store and cloud saves, the sign-up calls), `apps/mobile/app.json` | UI QA and Backend QA |
+| User-facing | `apps/*/app/` (not route handlers), `apps/*/components/`, `apps/*/public/`, `apps/mobile/App.tsx` and `index.ts`, `packages/ui/`, any `.css` | UI QA |
+| Backend | `packages/db`, `packages/api`, `packages/mcp`, `packages/domain`, any `migrations/` folder, route handlers (`route.ts`, `app/api/`), `instrumentation*`, `sentry.*` | Backend QA |
+| Anything else | a file no rule names, for example a new `packages/<name>/` | UI QA and Backend QA, and the summary names the file so someone adds a rule |
 
-**Re-running after a sign-off.** When a sign-off comment is posted, edited or deleted, `process-gate-comment.yml` re-runs the latest gate run for the head commit. GitHub only runs comment workflows from the default branch (`main`), so until Sunny merges this into `main`, whoever posts a sign-off re-runs the gate by hand:
+A test classifies every tracked file in the repo and fails if any falls through to "anything else", so a new folder gets a rule in the same pull request that adds it. The job summary lists each check with what is missing. The gate script is `.github/scripts/process-gate.mjs`; its tests run in CI's `check` job and locally with `node --test .github/scripts/*.test.mjs` (they are not part of `npx turbo run test`).
+
+**The gate can't be changed by the pull request it judges.** The workflow runs on `pull_request_target`, so GitHub takes the workflow file and the checked-out script from `dev`, not from the pull request. A pull request that edits the gate is judged by the old gate; its change takes effect only once it is on `dev`. The job never checks out or runs the pull request's code (it reads the description, files and comments through the API), which is what makes `pull_request_target` safe here; never add a checkout of the pull request's head to it. The summary calls out a pull request that changes the gate, and the Reviewer checks that change on its own merits.
+
+**Bootstrapping.** The pull request that adds the gate (#100) has no gate run of its own, because `dev` has no gate yet. It is reviewed by hand; the gate first runs, from `dev`, on the next pull request after it merges.
+
+**Re-running after a sign-off.** When a sign-off comment is posted, edited or deleted, `process-gate-comment.yml` re-runs the latest gate run for the pull request. Its trigger ignores case and is loose on purpose; the script re-runs only if the comment parses as a sign-off. GitHub only runs comment workflows from the default branch (`main`), so until Sunny merges this into `main`, whoever posts a sign-off re-runs the gate by hand (put the pull request's number in place of `<PR>`):
 
 ```
-gh api "repos/sxnmit/runout/actions/workflows/process-gate.yml/runs?head_sha=<head sha>" --jq '.workflow_runs[0].id'
+gh api "repos/sxnmit/runout/actions/workflows/process-gate.yml/runs?event=pull_request_target&per_page=100" \
+  --jq '[.workflow_runs[] | select(any(.pull_requests[]; .number == <PR>))][0].id'
 gh api -X POST repos/sxnmit/runout/actions/runs/<run id>/rerun
 ```
 
+**Edited sign-offs don't count.** A sign-off whose comment was edited after it was posted is ignored and named in the summary. To change a verdict or the commit it covers, post a new sign-off.
+
 **It is required by agreement, not by GitHub.** `sxnmit/runout` is a private repository on the free plan, which has no branch protection. Agents merge only on a green gate; the Coordinator checks this every round and logs a `process-miss` record when it was skipped. If the repo moves to a plan with rulesets, make `Process gate / gate` a required check on `dev`.
+
+**What the gate proves.** All agents post as one GitHub account, so the gate proves a sign-off's format and the commit it covers, not which agent wrote it. Role separation is enforced by the Coordinator starting a separate agent per role and by the trail, until each role has its own GitHub identity.
+
+**Not checked yet:** the issue review (stage 2). The gate only checks that the Ticket names an existing issue, not that it has `Issue review: approved` or `agent-ready`. Follow-up: #109.
 
 ## Defects and process misses
 

@@ -7,9 +7,14 @@
 //                                 needs-ui-qa / needs-backend-qa labels, writes the job summary
 //                                 and exits 1 when the gate is not met
 //   node process-gate.mjs rerun   after a sign-off comment, re-runs the latest gate run for the
-//                                 pull request's head commit, so its check turns green or red
+//                                 pull request, so its check turns green or red
 //
-// Environment: GH_TOKEN, REPO (owner/name), PR (number), GITHUB_STEP_SUMMARY (optional).
+// Environment: GH_TOKEN, REPO (owner/name), PR (number), GITHUB_STEP_SUMMARY (optional);
+// for rerun also COMMENT_BODY and COMMENT_BODY_BEFORE (the comment now and before an edit).
+//
+// The script never checks out or runs the pull request's code: it reads the pull request only
+// through the API. That is what makes it safe to run on pull_request_target, where the workflow
+// and this script always come from the base branch and the token can write labels.
 // Everything above main() is pure and tested in process-gate.test.mjs.
 
 import { appendFileSync } from "node:fs";
@@ -34,13 +39,45 @@ export const ROLES = ["Reviewer", "UI QA", "Backend QA"];
 /** Only people with a stake in the repository can sign off; anyone else's comment is ignored. */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
+// Path rules. They fail closed: a file needs QA unless a rule below says it doesn't.
+// Order: test-only, then exempt, then "both", then the UI and backend lists; a file that
+// matches none of them is unclassified and needs both sign-offs until someone adds a rule.
+
+/** Tests, test stand-ins and test runner config, at a package root. They change no behaviour by themselves. */
+const TEST_ONLY = [
+  /^(apps|packages)\/[^/]+\/(tests?|e2e|__tests__)\//,
+  /^(apps|packages)\/[^/]+\/playwright\.config\.[cm]?[jt]s$/,
+  /\.(test|spec)\.[cm]?[jt]sx?$/,
+];
+
+/** Files that change nothing a person sees or the server does: process, docs, CI, lint and type settings. */
+const EXEMPT = [
+  /^docs\//,
+  /^\.github\//,
+  /\.md$/i,
+  /(^|\/)\.git(ignore|attributes)$/,
+  /(^|\/)\.env\.example$/,
+  /(^|\/)eslint\.config\.[cm]?[jt]s$/,
+  /(^|\/)tsconfig(\.[\w-]+)?\.json$/,
+];
+
+/** Files that reach every screen and every server call: dependencies, build and app config, shared client logic. */
+const BOTH = [
+  /(^|\/)package\.json$/,
+  /^package-lock\.json$/,
+  /^turbo\.json$/,
+  /^apps\/[^/]+\/next\.config\.[cm]?[jt]s$/,
+  /^apps\/[^/]+\/(middleware|proxy)\.[jt]s$/,
+  /^apps\/[^/]+\/lib\//, // the director's local store and cloud saves, the sign-up calls
+  /^apps\/mobile\/app\.json$/,
+];
+
 /** Paths a player, captain, director or venue staff member sees or touches. */
 const UI_PATHS = [
   /^apps\/[^/]+\/app\//,
   /^apps\/[^/]+\/components\//,
-  /^apps\/[^/]+\/lib\//,
   /^apps\/[^/]+\/public\//,
-  /^apps\/mobile\/App\.tsx$/,
+  /^apps\/mobile\/(App\.tsx|index\.ts)$/,
   /^packages\/ui\//,
   /\.css$/,
 ];
@@ -51,34 +88,55 @@ const BACKEND_PATHS = [
   /(^|\/)migrations\//,
   /^apps\/[^/]+\/app\/(.+\/)?route\.[jt]sx?$/,
   /^apps\/[^/]+\/app\/api\//,
-  /^apps\/[^/]+\/(middleware|proxy|instrumentation(-client)?)\.[jt]s$/,
+  /^apps\/[^/]+\/instrumentation(-client)?\.[jt]s$/,
   /^apps\/[^/]+\/sentry\.[a-z.]+\.ts$/,
 ];
 
 /** A route handler draws nothing, so it needs Backend QA only. */
 const NOT_UI = [/^apps\/[^/]+\/app\/(.+\/)?route\.[jt]sx?$/, /^apps\/[^/]+\/app\/api\//];
 
-/** Tests and screenshot specs change no behaviour by themselves. */
-const TEST_ONLY = [/(^|\/)(tests?|e2e|__tests__)\//, /\.(test|spec)\.[cm]?[jt]sx?$/];
-
 /** Files that make up the gate itself; a change to them is called out for the Reviewer. */
 const GATE_FILES = [/^\.github\/workflows\/process-gate/, /^\.github\/scripts\/process-gate/, /^\.github\/pull_request_template\.md$/];
 
 const matches = (patterns, file) => patterns.some((p) => p.test(file));
 
+/**
+ * Which sign-offs one file calls for, and the rule that decided it:
+ * test, exempt, both, matched (by the UI or backend list) or unclassified (needs both).
+ */
+export function classifyFile(file) {
+  if (matches(TEST_ONLY, file)) return { ui: false, backend: false, rule: "test" };
+  if (matches(EXEMPT, file)) return { ui: false, backend: false, rule: "exempt" };
+  if (matches(BOTH, file)) return { ui: true, backend: true, rule: "both" };
+  const ui = matches(UI_PATHS, file) && !matches(NOT_UI, file);
+  const backend = matches(BACKEND_PATHS, file);
+  if (ui || backend) return { ui, backend, rule: "matched" };
+  return { ui: true, backend: true, rule: "unclassified" };
+}
+
 /** Which sign-offs the changed files call for. */
 export function classify(files) {
-  const behaviour = files.filter((f) => !matches(TEST_ONLY, f));
+  const each = files.map((f) => ({ file: f, ...classifyFile(f) }));
   return {
-    ui: behaviour.some((f) => matches(UI_PATHS, f) && !matches(NOT_UI, f)),
-    backend: behaviour.some((f) => matches(BACKEND_PATHS, f)),
-    // "Process" may stand in for an issue only when no product code or dependency changes.
-    product: files.some((f) => /^(apps|packages)\//.test(f) || f === "package-lock.json"),
+    ui: each.some((f) => f.ui),
+    backend: each.some((f) => f.backend),
+    // "Process" may stand in for an issue only when every file is exempt or a test outside apps/ and packages/.
+    product: each.some((f) => f.ui || f.backend || /^(apps|packages)\//.test(f.file)),
     gate: files.some((f) => matches(GATE_FILES, f)),
+    unclassified: each.filter((f) => f.rule === "unclassified").map((f) => f.file),
   };
 }
 
-/** The text under each `## Heading`, keyed by heading. Headings inside code fences don't count. */
+/** A heading's name as the template spells it, so `## before:` and `## Before` read the same. */
+const canonicalHeading = (name) => {
+  const plain = name.replace(/\s*:\s*$/, "").replace(/\s+/g, " ").trim();
+  return REQUIRED_SECTIONS.find((s) => s.toLowerCase() === plain.toLowerCase()) ?? plain;
+};
+
+/**
+ * The text under each `## Heading`, keyed by heading. Headings inside code fences don't count.
+ * Template headings are matched without case or a trailing colon; deeper headings stay inside their section.
+ */
 export function parseSections(body) {
   const sections = new Map();
   let current = null;
@@ -87,7 +145,7 @@ export function parseSections(body) {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
     const heading = !fence && line.match(/^##\s+(.+?)\s*#*\s*$/);
     if (heading) {
-      current = heading[1].trim();
+      current = canonicalHeading(heading[1]);
       if (!sections.has(current)) sections.set(current, []);
       continue;
     }
@@ -98,10 +156,17 @@ export function parseSections(body) {
 
 const stripComments = (text) => text.replace(/<!--[\s\S]*?-->/g, "");
 
-/** True when a section still holds only the template's guidance or a stand-in like TODO. */
-export function isPlaceholder(text) {
+/** Sections where "None" is a real answer; everywhere else it means the section was skipped. */
+const NONE_ALLOWED = new Set(["Decisions and assumptions"]);
+
+/**
+ * True when a section still holds only the template's guidance or a stand-in like TODO.
+ * "None" counts as filled in only when `section` is one where it is a real answer.
+ */
+export function isPlaceholder(text, section) {
   const left = stripComments(text ?? "").trim();
   if (!left) return true;
+  if (/^none\.?$/i.test(left)) return !NONE_ALLOWED.has(section);
   return /^(todo|tbd|tbc|wip|tk|n\/?a|-+|\.{2,}|_+|\?+|xxx+|fill (this )?in\b.*)$/i.test(left);
 }
 
@@ -143,18 +208,24 @@ export function parseSignoff(text) {
 
 /**
  * The verdict that counts for each role on this head commit: the latest trusted sign-off
- * naming that commit. Sign-offs for older commits, and malformed ones, are listed apart.
+ * naming that commit. Sign-offs for older commits, malformed ones and edited ones are listed apart.
+ * An edited sign-off never counts: editing an old approval to name a new head would skip the review.
  */
 export function currentSignoffs(comments, headSha) {
   const head = headSha.toLowerCase();
   const latest = {};
   const stale = [];
   const malformed = [];
+  const edited = [];
   const ordered = [...comments].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id);
   for (const c of ordered) {
     const s = parseSignoff(c.body);
     if (!s) continue;
     if (!TRUSTED.has(c.author_association)) continue;
+    if (c.updated_at && c.created_at && c.updated_at !== c.created_at) {
+      edited.push({ role: s.role, url: c.html_url });
+      continue;
+    }
     if (s.error) {
       malformed.push({ url: c.html_url, error: s.error });
       continue;
@@ -165,7 +236,7 @@ export function currentSignoffs(comments, headSha) {
     }
     latest[s.role] = { verdict: s.verdict, url: c.html_url };
   }
-  return { latest, stale, malformed };
+  return { latest, stale, malformed, edited };
 }
 
 /**
@@ -180,7 +251,7 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
 
   for (const name of REQUIRED_SECTIONS) {
     if (!sections.has(name)) add(`Section "${name}"`, false, `missing; add a "## ${name}" heading (see .github/pull_request_template.md)`);
-    else if (!PRESENCE_ONLY.has(name) && isPlaceholder(sections.get(name))) add(`Section "${name}"`, false, "still the template's placeholder; fill it in");
+    else if (!PRESENCE_ONLY.has(name) && isPlaceholder(sections.get(name), name)) add(`Section "${name}"`, false, "still the template's placeholder; fill it in");
     else add(`Section "${name}"`, true, "filled in");
   }
 
@@ -190,25 +261,30 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
     const real = refs.filter((n) => issues[n]?.exists && !issues[n]?.pullRequest);
     if (real.length) add("Ticket links an issue", true, real.map((n) => `#${n}`).join(", "));
     else if (saysProcess(ticket) && !kinds.product) add("Ticket links an issue", true, "Process work: no product code or dependency changes");
-    else if (saysProcess(ticket)) add("Ticket links an issue", false, '"Process" is only for changes outside apps/, packages/ and package-lock.json; this pull request changes product code, so it needs an issue');
+    else if (saysProcess(ticket)) add("Ticket links an issue", false, '"Process" is only for changes that need no QA (docs, .github, lint and type settings) and touch nothing under apps/ or packages/; this pull request changes product code or dependencies, so it needs an issue');
     else if (refs.length) add("Ticket links an issue", false, `${refs.map((n) => `#${n}`).join(", ")} is not an open or closed issue in ${repo} (a pull request does not count)`);
     else add("Ticket links an issue", false, `name the issue as #N or https://github.com/${repo}/issues/N`);
   }
 
-  const { latest, stale, malformed } = currentSignoffs(comments, headSha);
+  const { latest, stale, malformed, edited } = currentSignoffs(comments, headSha);
   const needed = ["Reviewer", ...(kinds.ui ? ["UI QA"] : []), ...(kinds.backend ? ["Backend QA"] : [])];
-  const why = { Reviewer: "every pull request", "UI QA": "user-facing files changed", "Backend QA": "data, API, MCP or rules files changed" };
+  const why = { Reviewer: "every pull request", "UI QA": "user-facing or shared files changed", "Backend QA": "data, API, MCP, rules or shared files changed" };
   for (const role of needed) {
     const s = latest[role];
     const name = `Sign-off: ${role} (${why[role]})`;
     if (s?.verdict === "approved") add(name, true, `approved for ${headSha.slice(0, 7)} (${s.url})`);
     else if (s) add(name, false, `changes requested for ${headSha.slice(0, 7)} (${s.url})`);
+    else if (edited.some((x) => x.role === role)) add(name, false, `a ${role} sign-off was edited after it was posted, so it doesn't count; post a new sign-off for ${headSha}`);
     else if (stale.some((x) => x.role === role)) add(name, false, `only for an older commit; sign off again on ${headSha}`);
     else add(name, false, `no "Sign-off: ${role}: approved" comment with "Head: ${headSha}"`);
   }
 
   const notes = [];
   for (const m of malformed) notes.push(`A comment that looks like a sign-off was ignored: ${m.error} (${m.url})`);
+  for (const e of edited) notes.push(`An edited sign-off was ignored; post a new sign-off instead of editing one (${e.url})`);
+  if (kinds.unclassified.length) {
+    notes.push(`No path rule covers ${kinds.unclassified.join(", ")}, so it needs both UI QA and Backend QA. If that's wrong, add a rule in .github/scripts/process-gate.mjs.`);
+  }
   if (kinds.gate) notes.push("This pull request changes the process gate itself. The gate that ran is the one on the base branch; the Reviewer must check the gate change on its own merits.");
 
   const labels = { add: [], remove: [] };
@@ -216,6 +292,25 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
   (kinds.backend ? labels.add : labels.remove).push("needs-backend-qa");
 
   return { ok: checks.every((c) => c.ok), checks, notes, labels, kinds };
+}
+
+/** A workflow command property or message, escaped so `:` `,` and newlines don't cut it short. */
+const escapeData = (s) => String(s).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+const escapeProperty = (s) => escapeData(s).replace(/:/g, "%3A").replace(/,/g, "%2C");
+
+/** One `::error` annotation for a failed check. */
+export const annotation = (title, message) => `::error title=${escapeProperty(title)}::${escapeData(message)}`;
+
+/** True when a comment's text is a sign-off, well formed or not (the same test the gate uses). */
+export const isSignoffComment = (text) => parseSignoff(text) !== null;
+
+/**
+ * The gate run to re-run for a pull request: the newest pull_request_target run that names it,
+ * or, when GitHub leaves `pull_requests` empty, the newest one on its head commit.
+ */
+export function pickRun(runs, prNumber, headSha) {
+  const mine = runs.filter((r) => (r.pull_requests ?? []).some((p) => p.number === prNumber) || r.head_sha === headSha);
+  return mine.sort((a, b) => b.run_number - a.run_number)[0];
 }
 
 /** The job summary, in Markdown. */
@@ -291,21 +386,26 @@ async function check() {
   const text = summary(result, headSha);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   console.log(text);
-  for (const c of result.checks.filter((c) => !c.ok)) console.log(`::error title=${c.name}::${c.detail}`);
+  for (const c of result.checks.filter((c) => !c.ok)) console.log(annotation(c.name, c.detail));
   if (!result.ok) process.exitCode = 1;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function rerun() {
+  // The workflow's trigger is loose (any comment mentioning a sign-off); the parser decides.
+  if (!isSignoffComment(process.env.COMMENT_BODY) && !isSignoffComment(process.env.COMMENT_BODY_BEFORE)) {
+    return console.log("The comment is not a sign-off; nothing to re-run.");
+  }
   const pr = await gh(`/pulls/${env("PR")}`);
   if (pr.state !== "open") return console.log(`#${pr.number} is ${pr.state}; nothing to re-run.`);
+  // The gate runs on pull_request_target, so its runs belong to the base branch; find this pull request's.
   const find = async () => {
-    const runs = await gh(`/actions/workflows/process-gate.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=20`, { allow404: true });
-    return (runs?.workflow_runs ?? []).sort((a, b) => b.run_number - a.run_number)[0];
+    const runs = await gh(`/actions/workflows/process-gate.yml/runs?event=pull_request_target&per_page=100`, { allow404: true });
+    return pickRun(runs?.workflow_runs ?? [], pr.number, pr.head.sha);
   };
   let run = await find();
-  if (!run) return console.log(`No process gate run for ${pr.head.sha} yet; it will read the sign-off when it runs.`);
+  if (!run) return console.log(`No process gate run for #${pr.number} yet; it will read the sign-off when it runs.`);
   // A run still going may have read the comments before this one arrived, so wait for it, then run it again.
   for (let i = 0; i < 18 && run.status !== "completed"; i++) {
     await sleep(10_000);

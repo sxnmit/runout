@@ -4,6 +4,7 @@
 - **date:** 2026-12-13
 - **role:** Coordinator
 - **type:** process
+- **size:** medium
 - **status:** accepted
 
 ## Context

@@ -4,6 +4,7 @@
 - **date:** 2026-12-13
 - **role:** Coordinator
 - **type:** decision
+- **size:** small
 - **status:** accepted
 
 ## Context

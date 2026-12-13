@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   REQUIRED_SECTIONS,
+  annotation,
   classify,
+  classifyFile,
   currentSignoffs,
   evaluate,
   findIssueRefs,
   isPlaceholder,
+  isSignoffComment,
   parseSections,
   parseSignoff,
+  pickRun,
   summary,
 } from "./process-gate.mjs";
 
@@ -39,14 +44,10 @@ const filled = (ticket = "Closes #41") =>
   ].join("\n");
 
 let id = 0;
-const comment = (body, extra = {}) => ({
-  id: ++id,
-  body,
-  author_association: "OWNER",
-  created_at: `2026-12-13T10:${String(id).padStart(2, "0")}:00Z`,
-  html_url: `https://github.com/${REPO}/pull/1#issuecomment-${id}`,
-  ...extra,
-});
+const comment = (body, extra = {}) => {
+  const at = `2026-12-13T10:${String(++id).padStart(2, "0")}:00Z`;
+  return { id, body, author_association: "OWNER", created_at: at, updated_at: at, html_url: `https://github.com/${REPO}/pull/1#issuecomment-${id}`, ...extra };
+};
 const signoff = (role, verdict = "approved", head = HEAD, body = "Read the diff against AGENTS.md.") =>
   comment(`Sign-off: ${role}: ${verdict}\nHead: ${head}\n${body}`);
 const issue41 = { 41: { exists: true, pullRequest: false } };
@@ -65,11 +66,31 @@ test("the unfilled template fails on every section a person must write, and only
 
 test("placeholders: comments, blanks and stand-ins don't count as filled in", () => {
   for (const text of ["", "  \n", "<!-- what changed -->", "TODO", "tbd", "N/A", "...", "-", "Fill in later"]) {
-    assert.equal(isPlaceholder(text), true, JSON.stringify(text));
+    assert.equal(isPlaceholder(text, "How"), true, JSON.stringify(text));
   }
-  for (const text of ["None", "Closes #4", "Players could not unregister.", "<!-- x --> Real text"]) {
-    assert.equal(isPlaceholder(text), false, JSON.stringify(text));
+  for (const text of ["Closes #4", "Players could not unregister.", "<!-- x --> Real text", "None of the screens change."]) {
+    assert.equal(isPlaceholder(text, "After"), false, JSON.stringify(text));
   }
+});
+
+test('"None" is an answer only under Decisions and assumptions', () => {
+  assert.equal(isPlaceholder("None", "Decisions and assumptions"), false);
+  assert.equal(isPlaceholder("none.", "Decisions and assumptions"), false);
+  for (const section of ["Ticket", "Before", "After", "How", "Test evidence"]) {
+    assert.equal(isPlaceholder("None", section), true, section);
+  }
+  const body = filled().replace("- engine.test.ts: cancel rules", "None");
+  const result = evaluate({ body, files: ["docs/x.md"], comments: [signoff("Reviewer")], headSha: HEAD, repo: REPO, issues: issue41 });
+  assert.deepEqual(result.checks.filter((c) => !c.ok).map((c) => c.name), ['Section "Test evidence"']);
+});
+
+test("sections: template headings match without case or a trailing colon", () => {
+  const s = parseSections("## ticket\n#3\n## Before:\nA\n##   decisions AND assumptions :\nNone\n## Notes\nx");
+  assert.deepEqual([...s.keys()], ["Ticket", "Before", "Decisions and assumptions", "Notes"]);
+  const body = filled().replace("## Before", "## before:").replace("## Test evidence", "## Test Evidence");
+  assert.equal(evaluate({ body, files: ["docs/x.md"], comments: [signoff("Reviewer")], headSha: HEAD, repo: REPO, issues: issue41 }).ok, true);
+  // A paragraph that only starts with "Before:" is not a heading.
+  assert.equal(parseSections("## Ticket\n#3\nBefore: x").has("Before"), false);
 });
 
 test("sections: headings inside code fences are text, deeper headings stay inside their section", () => {
@@ -86,21 +107,92 @@ test("issue references: #N, Closes #N and links to this repo's issues, but not o
   assert.deepEqual(findIssueRefs("<!-- Closes #N --> nothing", REPO), []);
 });
 
-test("classify: which sign-offs the changed files call for", () => {
-  assert.deepEqual(classify(["docs/process/workflow.md", "AGENTS.md"]), { ui: false, backend: false, product: false, gate: false });
-  assert.equal(classify(["apps/events/app/live/[id]/page.tsx"]).ui, true);
-  assert.equal(classify(["apps/venue/components/floor.tsx"]).ui, true);
-  assert.equal(classify(["packages/ui/src/button.tsx"]).ui, true);
-  assert.equal(classify(["apps/events/app/globals.css"]).ui, true);
-  assert.equal(classify(["apps/events/lib/use-event.ts"]).ui, true);
-  for (const f of ["packages/db/supabase/migrations/0010_x.sql", "packages/api/src/signup.ts", "packages/mcp/src/server.ts", "packages/domain/src/engine.ts"]) {
-    assert.deepEqual([classify([f]).backend, classify([f]).ui], [true, false], f);
+const kind = (f) => {
+  const c = classifyFile(f);
+  return c.rule === "test" || c.rule === "exempt" ? c.rule : [c.ui && "ui", c.backend && "backend"].filter(Boolean).join("+");
+};
+
+test("classify: which sign-offs each kind of file calls for", () => {
+  const expected = {
+    // Screens
+    "apps/events/app/live/[id]/page.tsx": "ui",
+    "apps/events/app/test/page.tsx": "ui", // a route named test is a screen, not a test
+    "apps/venue/components/floor.tsx": "ui",
+    "apps/events/public/sw.js": "ui",
+    "apps/mobile/App.tsx": "ui",
+    "apps/mobile/index.ts": "ui",
+    "packages/ui/src/button.tsx": "ui",
+    "apps/events/app/globals.css": "ui",
+    // Data, API, MCP, rules, monitoring
+    "packages/db/supabase/migrations/0010_x.sql": "backend",
+    "packages/api/src/signup.ts": "backend",
+    "packages/mcp/src/server.ts": "backend",
+    "packages/domain/src/engine.ts": "backend",
+    "apps/events/app/api/cron/route.ts": "backend",
+    "apps/events/app/feed/route.ts": "backend",
+    "apps/events/instrumentation.ts": "backend",
+    "apps/events/sentry.shared.ts": "backend",
+    // Shared by every screen and every server call
+    "apps/events/lib/store.ts": "ui+backend",
+    "apps/events/lib/signup-api.ts": "ui+backend",
+    "apps/mobile/lib/public-event.ts": "ui+backend",
+    "package.json": "ui+backend",
+    "apps/events/package.json": "ui+backend",
+    "packages/domain/package.json": "ui+backend",
+    "package-lock.json": "ui+backend",
+    "turbo.json": "ui+backend",
+    "apps/events/next.config.ts": "ui+backend",
+    "apps/venue/middleware.ts": "ui+backend",
+    "apps/events/proxy.ts": "ui+backend",
+    "apps/mobile/app.json": "ui+backend",
+    // Fails closed: nothing names these, so both
+    "packages/payments/src/index.ts": "ui+backend",
+    "apps/events/scripts/seed.ts": "ui+backend",
+    "vercel.json": "ui+backend",
+    // Tests at a package root, or by suffix
+    "apps/events/e2e/screens.spec.ts": "test",
+    "apps/events/e2e/fake-db.ts": "test",
+    "packages/db/tests/db.test.ts": "test",
+    "apps/mobile/tests/live.test.ts": "test",
+    "apps/events/playwright.config.ts": "test",
+    "packages/domain/src/engine.test.ts": "test",
+    // No behaviour
+    "docs/process/workflow.md": "exempt",
+    "AGENTS.md": "exempt",
+    "apps/events/README.md": "exempt",
+    ".github/workflows/ci.yml": "exempt",
+    ".github/scripts/process-gate.mjs": "exempt",
+    ".gitignore": "exempt",
+    "apps/events/.env.example": "exempt",
+    "apps/events/eslint.config.mjs": "exempt",
+    "packages/api/tsconfig.json": "exempt",
+  };
+  for (const [file, want] of Object.entries(expected)) assert.equal(kind(file), want, file);
+  // A test folder deeper than the package root is not a test folder.
+  assert.equal(classifyFile("apps/events/app/tests/page.tsx").rule, "matched");
+  assert.equal(classifyFile("packages/payments/src/index.ts").rule, "unclassified");
+});
+
+test("classify: every tracked file falls under a rule, so a new folder can't slip through unnoticed", () => {
+  const files = execFileSync("git", ["ls-files"], { cwd: new URL("../..", import.meta.url), encoding: "utf8" }).split("\n").filter(Boolean);
+  assert.ok(files.some((f) => f.startsWith("apps/")) && files.some((f) => f.startsWith("packages/")), "git ls-files found the repo");
+  const unclassified = files.filter((f) => classifyFile(f).rule === "unclassified");
+  assert.deepEqual(unclassified, [], "add a path rule in process-gate.mjs for these files");
+  // Every file under apps/ and packages/ either needs QA or is a test or non-behavioural config.
+  for (const f of files.filter((f) => /^(apps|packages)\//.test(f))) {
+    const c = classifyFile(f);
+    assert.ok(c.ui || c.backend || c.rule === "test" || c.rule === "exempt", f);
   }
-  // A route handler is backend, not a screen.
-  assert.deepEqual(classify(["apps/events/app/api/cron/route.ts"]), { ui: false, backend: true, product: true, gate: false });
+});
+
+test("classify: what a whole pull request calls for", () => {
+  assert.deepEqual(classify(["docs/process/workflow.md", "AGENTS.md", ".github/workflows/ci.yml"]), { ui: false, backend: false, product: false, gate: false, unclassified: [] });
+  assert.deepEqual(classify(["apps/events/app/api/cron/route.ts"]), { ui: false, backend: true, product: true, gate: false, unclassified: [] });
   // Tests alone change no behaviour, but they are still product code for the Ticket rule.
-  assert.deepEqual(classify(["apps/events/e2e/screens.spec.ts", "packages/db/tests/db.test.ts"]), { ui: false, backend: false, product: true, gate: false });
-  assert.equal(classify(["package-lock.json"]).product, true);
+  assert.deepEqual(classify(["apps/events/e2e/screens.spec.ts", "packages/db/tests/db.test.ts"]), { ui: false, backend: false, product: true, gate: false, unclassified: [] });
+  // A dependency bump outside apps/ and packages/ is product code that needs both QA roles.
+  assert.deepEqual(classify(["package.json", "package-lock.json"]), { ui: true, backend: true, product: true, gate: false, unclassified: [] });
+  assert.deepEqual(classify(["packages/payments/src/index.ts"]).unclassified, ["packages/payments/src/index.ts"]);
   assert.equal(classify([".github/scripts/process-gate.mjs"]).gate, true);
 });
 
@@ -187,4 +279,48 @@ test("gate: a malformed sign-off is reported, not silently counted", () => {
   assert.equal(result.ok, false);
   assert.match(result.notes.join("\n"), /looks like a sign-off was ignored.*Head/);
   assert.match(summary(result, HEAD), /\*\*FAIL\*\*/);
+});
+
+test("gate: an edited sign-off doesn't count, even if it now names the head", () => {
+  const edited = signoff("Reviewer");
+  edited.updated_at = "2026-12-13T11:59:00Z";
+  const result = evaluate({ body: filled(), files: ["docs/x.md"], comments: [edited], headSha: HEAD, repo: REPO, issues: issue41 });
+  assert.equal(result.ok, false);
+  assert.match(result.checks.find((c) => c.name.startsWith("Sign-off: Reviewer")).detail, /edited/);
+  assert.match(result.notes.join("\n"), /edited sign-off was ignored/);
+  // A fresh sign-off after it counts.
+  assert.equal(evaluate({ body: filled(), files: ["docs/x.md"], comments: [edited, signoff("Reviewer")], headSha: HEAD, repo: REPO, issues: issue41 }).ok, true);
+});
+
+test("gate: a dependency or unclassified change needs an issue and both QA roles", () => {
+  const all3 = [signoff("Reviewer"), signoff("UI QA"), signoff("Backend QA")];
+  const deps = evaluate({ body: filled("Process"), files: ["package.json", "package-lock.json"], comments: all3, headSha: HEAD, repo: REPO });
+  assert.equal(deps.checks.find((c) => c.name === "Ticket links an issue").ok, false);
+  assert.deepEqual(deps.labels, { add: ["needs-ui-qa", "needs-backend-qa"], remove: [] });
+  const fresh = evaluate({ body: filled(), files: ["packages/payments/src/index.ts"], comments: [signoff("Reviewer")], headSha: HEAD, repo: REPO, issues: issue41 });
+  assert.deepEqual(fresh.checks.filter((c) => !c.ok).map((c) => c.name), ["Sign-off: UI QA (user-facing or shared files changed)", "Sign-off: Backend QA (data, API, MCP, rules or shared files changed)"]);
+  assert.match(fresh.notes.join("\n"), /No path rule covers packages\/payments\/src\/index\.ts/);
+});
+
+test("annotations: titles escape colons and commas, messages escape newlines", () => {
+  assert.equal(annotation("Sign-off: UI QA (a, b)", "line 1\nline 2 at 100%"), "::error title=Sign-off%3A UI QA (a%2C b)::line 1%0Aline 2 at 100%25");
+});
+
+test("re-run trigger: only a comment the parser reads as a sign-off, in any case", () => {
+  assert.equal(isSignoffComment(`sign-off: reviewer: approved\nHead: ${HEAD}\nx`), true);
+  assert.equal(isSignoffComment("Signoff: UI QA: approved"), true, "malformed still re-runs, so the gate can report it");
+  assert.equal(isSignoffComment("Waiting on the sign-off from UI QA."), false);
+  assert.equal(isSignoffComment(undefined), false);
+});
+
+test("re-run: picks the newest gate run for this pull request", () => {
+  const runs = [
+    { id: 1, run_number: 10, head_sha: "c".repeat(40), pull_requests: [{ number: 7 }] },
+    { id: 2, run_number: 12, head_sha: "c".repeat(40), pull_requests: [{ number: 8 }] },
+    { id: 3, run_number: 11, head_sha: "c".repeat(40), pull_requests: [{ number: 7 }] },
+    { id: 4, run_number: 13, head_sha: HEAD, pull_requests: [] },
+  ];
+  assert.equal(pickRun(runs, 7, OLD).id, 3);
+  assert.equal(pickRun(runs, 9, HEAD).id, 4);
+  assert.equal(pickRun(runs, 9, OLD), undefined);
 });

@@ -7,13 +7,14 @@ A ticket is done when every box applies or has a written reason why not. "It wor
 - [ ] The journey covers every actor the feature touches (player, captain, director, venue staff), each with create, view, edit, cancel, undo and delete where they make sense, permissions, edge cases, error and empty states, notifications, and what happens to related data.
 - [ ] Acceptance criteria are testable and each has a test or QA step in the test plan.
 - [ ] Anything left out is listed under Out of scope with its follow-up issue (`gap:scheduled`).
+- [ ] Business-logic questions are answered by assumption, with a size, and Sunny's comments on the issue are folded in.
 - [ ] A Reviewer approved the issue before build.
 
 ## The code
 
 - [ ] Meets the quality bar in [AGENTS.md](../../AGENTS.md): rules in `packages/domain` with unit tests, money in integer cents with a currency, private fields kept out of the public copy, plain-language errors shown as toasts, migrations safe to re-run.
 - [ ] Every acceptance criterion is implemented, including the unhappy paths.
-- [ ] Non-obvious choices and assumptions have records in `docs/decisions/`.
+- [ ] Non-obvious choices and assumptions have records in `docs/decisions/`, each with its size; medium ones reached the Coordinator's batch for Sunny, and no major one is still open.
 - [ ] No slop: nothing unused, nothing duplicated, no suppressions, no `any`.
 
 ## The tests

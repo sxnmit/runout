@@ -8,11 +8,21 @@ The Coordinator mirrors new records into the Notion "Agent decision log" (https:
 
 - **decision**: a choice a reviewer might question (data model, rule interpretation, trade-off, library, naming that matters).
 - **assumption**: something you took as true without confirming (how directors run a night, what a field means). Say how to check it.
-- **question**: something only Sunny or the PM can answer. Also ask it in the issue, label `needs-sunny` if it is his.
+- **question**: something only Sunny or the PM can answer. Write down the assumption you are building on meanwhile; only a major question stops work. Also ask it in the issue, and label it `needs-sunny` if it is his and major.
 - **defect**: a defect that changed the plan or the design (ordinary defects are just issues).
 - **verdict**: a reviewer or QA call that sets a precedent ("we accept X for now because Y").
 - **process-miss**: something reached Sunny that a stage should have caught. Says which stage and what changes.
 - **process**: how the team works.
+
+## Size
+
+Every record has a size, from Sunny's rule (Dec 13): "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer."
+
+- **small**: decided and documented; work goes on.
+- **medium**: assumed and documented; work goes on. The Coordinator sends every new medium record to Sunny in one batch each round.
+- **major**: urgent, and a wrong guess means heavy rebuilding. That piece of work stops; the record is a `question`, the issue gets `needs-sunny`, and the Coordinator asks Sunny at once.
+
+Business-logic questions ("What type of pool formats do we need to support?") are medium at most: assume, write down how to check, keep building. See [workflow.md](../process/workflow.md#decisions-small-medium-major).
 
 ## Format
 
@@ -24,7 +34,8 @@ File name: `NNNN-short-name.md`, numbered in order. Copy [0000-template.md](0000
 | date | `YYYY-MM-DD` |
 | role | PM, Engineer, Reviewer, Backend QA, UI QA, Coordinator, or Sunny |
 | type | decision, assumption, question, defect, verdict, process-miss, process |
-| status | proposed, accepted, superseded by NNNN, answered |
+| size | small, medium or major (required) |
+| status | proposed (its pull request hasn't merged, or it waits on Sunny), accepted, superseded by NNNN, answered |
 | context | what prompted it, in two or three sentences |
 | decision | what was decided (or assumed, asked, found) |
 | alternatives | what else was considered and why not |
@@ -35,10 +46,10 @@ Keep each record short enough to read in a minute.
 
 ## Index
 
-| id | type | title |
-|---|---|---|
-| [0001](0001-github-is-the-channel.md) | process | GitHub issues and PR comments are the agent communication channel |
-| [0002](0002-sign-offs-are-comments.md) | process | Sign-offs are role-tagged PR comments tied to the head SHA |
-| [0003](0003-migration-numbers.md) | decision | Migration numbers 0006 to 0009, Phase 3 from 0010 |
-| [0004](0004-process-miss-team-signup.md) | process-miss | Team events showed "Sign-up open" with no way to sign up |
-| [0005](0005-team-signup-design.md) | decision | Team sign-up requests live in their own table |
+| id | type | size | status | title |
+|---|---|---|---|---|
+| [0001](0001-github-is-the-channel.md) | process | medium | accepted | GitHub issues and PR comments are the agent communication channel |
+| [0002](0002-sign-offs-are-comments.md) | process | medium | accepted | Sign-offs are role-tagged PR comments tied to the head SHA |
+| [0003](0003-migration-numbers.md) | decision | small | accepted | Migration numbers 0006 to 0009, Phase 3 from 0010 |
+| [0004](0004-process-miss-team-signup.md) | process-miss | medium | accepted | Team events showed "Sign-up open" with no way to sign up |
+| [0005](0005-team-signup-design.md) | decision | medium | proposed | Team sign-up requests live in their own table |

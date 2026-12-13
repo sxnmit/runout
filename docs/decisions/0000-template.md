@@ -4,6 +4,7 @@
 - **date:** YYYY-MM-DD
 - **role:** PM | Engineer | Reviewer | Backend QA | UI QA | Coordinator | Sunny
 - **type:** decision | assumption | question | defect | verdict | process-miss | process
+- **size:** small | medium | major (required; see docs/process/workflow.md#decisions-small-medium-major)
 - **status:** proposed | accepted | superseded by NNNN | answered
 
 ## Context

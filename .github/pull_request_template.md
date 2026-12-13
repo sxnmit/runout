@@ -1,7 +1,8 @@
 ## Ticket
 
 <!-- The issue this finishes, as "Closes #N". Work with no issue gets one first (docs/process/workflow.md).
-     "Process" stands in for an issue only for process or docs infrastructure that changes nothing under apps/, packages/ or package-lock.json. -->
+     "Process" stands in for an issue only when every file needs no QA (docs/, .github/, *.md, lint and type settings)
+     and nothing under apps/ or packages/ changes. Any package.json or package-lock.json change needs an issue. -->
 
 ## Before
 
@@ -17,7 +18,9 @@
 
 ## Decisions and assumptions
 
-<!-- Links to docs/decisions/NNNN-*.md for every non-obvious choice or assumption, or "None". -->
+<!-- Links to docs/decisions/NNNN-*.md for every non-obvious choice or assumption, each with its size
+     (small: decided and documented; medium: assumed, documented, Coordinator tells Sunny; major: work stopped, see the record).
+     "None" is accepted here and nowhere else. -->
 
 ## Test evidence
 

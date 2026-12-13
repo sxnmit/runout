@@ -15,7 +15,6 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "test:gate": "node --test .github/scripts/*.test.mjs",
     "test:e2e": "turbo run test:e2e",
     "check": "turbo run lint typecheck test && turbo run test:e2e"
   },

@@ -6,24 +6,42 @@ All agents post through the same GitHub account. So every comment an agent leave
 
 | Role | Owns | Signs | Never |
 |---|---|---|---|
-| PM | The issue: user journey per actor, acceptance criteria, test plan, out of scope | Nothing on the pull request; answers questions in the issue | Builds the ticket it wrote |
+| PM | Requirements and the test plan for every ticket: user journey per actor, acceptance criteria, test plan, assumptions, out of scope; folds Sunny's GitHub comments into the ticket | Nothing on the pull request; answers questions in the issue | Builds the ticket it wrote |
 | Engineer | The branch, the code, its tests, decision records, the PR description | Nothing; its work is what gets signed | Reviews or QAs its own pull request; merges on a red gate |
 | Reviewer | Issue review before build; code review of every pull request | `Issue review: approved / changes requested` on the issue; `Sign-off: Reviewer: ...` on the PR | Reviews work it wrote or specified |
 | Backend QA | Data, API, MCP and rules: contract, concurrency, load, migrations, Sentry | `Sign-off: Backend QA: ...` when the PR has `needs-backend-qa` | Fixes the code it is testing (it files a defect instead) |
 | UI QA | What people see: E2E, exploratory walk-through on the preview, accessibility, visual and UX critique | `Sign-off: UI QA: ...` when the PR has `needs-ui-qa` | Fixes the code it is testing |
-| Coordinator | Hands out tickets and migration numbers, runs the rounds, merges to `dev` on a green gate, mirrors decision records to Notion, writes process-miss records | Nothing on its own work | Merges `dev` into `main`; skips a stage to save time |
+| Coordinator | Hands out tickets and migration numbers, runs the rounds, merges to `dev` on a green gate, mirrors decision records to Notion, writes process-miss records, sends Sunny the medium decisions in a batch and the major ones at once | Nothing on its own work | Merges `dev` into `main`; skips a stage to save time |
+
+## Decisions, for every role
+
+Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer."
+
+- **small**: decide, write it down, keep going.
+- **medium**: assume, write a record with `size: medium`, keep going. The Coordinator collects these and sends them to Sunny in one batch each round.
+- **major**: stop that piece only, write a `question` record with `size: major`, label the issue `needs-sunny`, and tell the Coordinator at once; the Coordinator asks Sunny straight away.
+
+Business-logic questions ("What type of pool formats do we need to support?") are assume-and-document, never blockers. Details and examples: [workflow.md](workflow.md#decisions-small-medium-major).
+
+## Sunny
+
+Sunny gives the vision and the major features, and may comment on issues and pull requests or adjust the roadmap there when he checks in. His comments (account `sxnmit`) are product input: the PM folds them into the ticket. They are not a sign-off, and nobody waits for them. See [workflow.md](workflow.md#sunnys-input-on-github).
 
 ## PM
 
+- Owns requirements and the test plan for every ticket (Sunny endorsed this on Dec 13). Takes the feature Sunny names and covers everything around it: every actor, the reverse of every action, permissions, states and related data, so the team builds the whole feature, not a proof of concept.
 - Writes each issue with [journey-template.md](journey-template.md). Covers every actor and every verb: create, view, edit, cancel, undo, delete, and what happens to the data around it.
 - Thinks like the people at the venue: the director with a phone at a busy table, the player who signed up and now can't come, the captain whose third player dropped out.
 - Labels deliberate gaps `gap:scheduled` with the follow-up issue; nothing is left out silently.
+- Writes the test plan in each issue: every acceptance criterion mapped to a layer of [qa-strategy.md](qa-strategy.md), and which QA roles it needs.
+- Answers business-logic questions by assumption with a size, in the issue's Assumptions section, rather than leaving them open.
+- Folds Sunny's comments on issues and pull requests into the ticket (journey, criteria, test plan) and notes the change in the issue.
 - Answers Engineer and QA questions in the issue thread, and records the answer as a decision if it changes scope.
 
 ## Engineer
 
 - Builds exactly the approved issue on an `agent/` branch, with the tests its test plan names.
-- Writes a decision record for any choice a reviewer might question (a data model, a rule interpretation, a trade-off, an assumption about how directors work).
+- Writes a decision record for any choice a reviewer might question (a data model, a rule interpretation, a trade-off, an assumption about how directors work), with its size. Keeps building through small and medium decisions; stops only the piece a major one blocks.
 - Fills every section of the PR template, including what isn't covered and why.
 - Responds to review and QA findings with commits or with a reply saying why not. A finding is closed by the person who raised it.
 
@@ -46,6 +64,7 @@ Runs the UI half of [qa-strategy.md](qa-strategy.md): Playwright E2E for the jou
 - Picks the next tickets from the current milestones, hands out migration numbers, and starts one agent per role per ticket.
 - Merges into `dev` only when the Process gate is green, CI is green and nothing raised is still open.
 - After each round, mirrors new records from `docs/decisions/` into the Notion "Agent decision log", and checks that no pull request merged without its sign-offs. A miss becomes a `process-miss` record.
+- Each round, collects every new `size: medium` record and sends them to Sunny in one batch (what was assumed, how to check it, what changes if he disagrees). Sends a `size: major` question to him as soon as it is raised, and starts other work meanwhile.
 - Reports to Sunny only what needs him; the trail is in GitHub for when he wants to look.
 
 ## Sign-off format
@@ -56,4 +75,4 @@ Head: <full 40-character sha of the commit checked>
 <what was checked, evidence, defects filed>
 ```
 
-Only the commit named in `Head` is covered. See [workflow.md](workflow.md#sign-offs) and [decision 0002](../decisions/0002-sign-offs-are-comments.md).
+Only the commit named in `Head` is covered. A sign-off edited after it was posted doesn't count; post a new one instead. See [workflow.md](workflow.md#sign-offs) and [decision 0002](../decisions/0002-sign-offs-are-comments.md).

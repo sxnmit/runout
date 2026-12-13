@@ -17,7 +17,8 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 The full process is in [`docs/process/`](docs/process/workflow.md). In short:
 
 - **Separate roles, separate agents:** PM, Engineer, Reviewer, Backend QA, UI QA, Coordinator ([roles](docs/process/roles.md)). Nobody reviews or tests their own work.
-- **Issues carry the whole journey.** The PM writes each issue with every actor's create, edit, cancel, undo and delete, permissions, error and empty states and related data ([template](docs/process/journey-template.md)), and a Reviewer approves the issue before anyone builds.
+- **Issues carry the whole journey.** The PM owns requirements and the test plan for every ticket: each issue has every actor's create, edit, cancel, undo and delete, permissions, error and empty states and related data ([template](docs/process/journey-template.md)), and a test plan, and a Reviewer approves the issue before anyone builds.
+- **Sunny's comments on issues and pull requests are product input.** The PM folds them into the ticket; nobody waits for them.
 - **Pull requests use the template** (`.github/pull_request_template.md`): Ticket, Before, After, How, Decisions and assumptions, Test evidence, Sign-offs, and the screenshot markers.
 - **Sign-offs are PR comments** in this form, and count only for the commit they name:
   ```
@@ -25,8 +26,9 @@ The full process is in [`docs/process/`](docs/process/workflow.md). In short:
   Head: <full 40-character sha>
   <what was checked>
   ```
-- **The `Process gate` check** (`.github/workflows/process-gate.yml`) fails unless the template is filled in, the ticket links an issue, and the Reviewer, plus UI QA for user-facing files and Backend QA for data, API, MCP or rules files, approved the head commit. QA follows [qa-strategy.md](docs/process/qa-strategy.md): browser walk-through on the Vercel preview at phone and desktop width for UI, load and race tests and a Sentry check for backend. Done means [definition-of-done.md](docs/process/definition-of-done.md).
-- **Decisions leave a record** in [`docs/decisions/`](docs/decisions/README.md): every non-obvious decision, assumption, question, verdict and process miss. Nothing is decided only inside a session; GitHub issues and PR comments are the channel.
+- **The `Process gate` check** (`.github/workflows/process-gate.yml`, run from `dev` on `pull_request_target` so a pull request can't change the gate that judges it) fails unless the template is filled in, the ticket links an issue, and the Reviewer, plus UI QA and Backend QA as the path rules ask, approved the head commit. The path rules fail closed: any file not exempt (docs, `.github`, `*.md`, lint and type settings, tests) needs QA, and dependency manifests, the lockfile, `next.config`, middleware and `apps/*/lib` need both. An edited sign-off doesn't count. QA follows [qa-strategy.md](docs/process/qa-strategy.md): browser walk-through on the Vercel preview at phone and desktop width for UI, load and race tests and a Sentry check for backend. Done means [definition-of-done.md](docs/process/definition-of-done.md).
+- **Decisions leave a record** in [`docs/decisions/`](docs/decisions/README.md): every non-obvious decision, assumption, question, verdict and process miss, each with a size. Nothing is decided only inside a session; GitHub issues and PR comments are the channel.
+- **Small, medium, major.** Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer." So: small, decide and document; medium, assume, document (`size: medium`) and keep building, and the Coordinator sends Sunny the batch each round; major, stop that piece only, record it (`size: major`), label `needs-sunny` and tell the Coordinator at once. Business-logic questions like "What type of pool formats do we need to support?" are assume-and-document, never blockers ([details](docs/process/workflow.md#decisions-small-medium-major)).
 - **Sunny's rules:** agents merge into `dev` only on a green gate; only Sunny merges `dev` into `main`; Stripe stays in test mode; nothing texts, emails or charges a person; pull requests that change what someone sees carry screenshots.
 
 ## Phases keep going on `dev`
@@ -48,6 +50,7 @@ Stop, leave the pull request or issue open with a short note of what you need, a
 - Anything that texts, emails or charges a real person. Stripe stays in test mode, with test keys only.
 - A new paid service, a new third-party account, or a store account.
 - Changing a phase's order or what is in it. Work the tickets of the current milestones; don't pull in work from later phases early.
+- A major decision: urgent, and a wrong guess means heavy rebuilding. Stop only that piece. Small and medium decisions, and business-logic questions, are never a reason to stop: assume, record it with its size and keep building.
 
 ## Sunny reviews before `main`
 
