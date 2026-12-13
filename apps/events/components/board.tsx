@@ -8,7 +8,8 @@
 import { useParams } from "next/navigation";
 import { useCallback, type CSSProperties } from "react";
 import { DrawReveal, latestDraw, useEventWithDraws } from "@/components/draw";
-import { Balls, Logo, StatusDot, ThemeToggle } from "@/components/ui";
+import { Logo, ThemeToggle } from "@runout/ui";
+import { Balls, StatusDot } from "@/components/ui";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@runout/domain/board";
 import { isTeam } from "@/lib/use-public-event";
 

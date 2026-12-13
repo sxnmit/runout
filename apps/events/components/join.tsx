@@ -2,7 +2,8 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Logo, Sights, ThemeToggle, formatDate } from "@/components/ui";
+import { Logo, ThemeToggle } from "@runout/ui";
+import { Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { fetchSignupInfo, register, type SignupInfo, type SignupReply } from "@/lib/signup-api";

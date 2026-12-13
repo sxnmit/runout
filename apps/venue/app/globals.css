@@ -1,0 +1,177 @@
+/* Back-office shell. Phone first: header, page, then the section tabs at the bottom.
+   From tablet width the tabs become a sidebar. The theme comes from @runout/ui/theme. */
+.venue {
+  display: grid;
+  grid-template-areas: "top" "main" "nav";
+  grid-template-rows: auto 1fr auto;
+  min-height: 100dvh;
+}
+
+.venue > .top {
+  grid-area: top;
+}
+
+.venue-main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 4px 16px 24px;
+}
+
+.venue-nav {
+  grid-area: nav;
+  position: sticky;
+  bottom: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.venue-nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.venue-nav > ul {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  height: 64px;
+}
+
+.venue-nav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.venue-nav a[aria-current="page"] {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+/* Admin's pages are listed on the Admin page on a phone; the sidebar lists them too. */
+.venue-subnav {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .venue {
+    grid-template-areas: "top top" "nav main";
+    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .venue-nav {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    padding: 8px 12px 24px;
+    background: none;
+    border-top: 0;
+  }
+
+  .venue-nav > ul {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    height: auto;
+  }
+
+  .venue-nav a {
+    justify-content: flex-start;
+    height: 44px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  .venue-nav a[aria-current="page"] {
+    background: var(--accent-soft);
+  }
+
+  /* On an Admin page, only the page itself is filled in, not Admin above it. */
+  .venue-nav li:has(.venue-subnav [aria-current="page"]) > a {
+    background: none;
+  }
+
+  .venue-subnav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 2px 0 0 12px;
+  }
+
+  .venue-subnav a {
+    height: 40px;
+    font-size: 14px;
+  }
+
+  .venue-main {
+    margin: 0;
+    padding: 4px 24px 32px;
+  }
+}
+
+/* Pages */
+.page-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0 4px;
+}
+
+.page-head a {
+  text-decoration: none;
+}
+
+.placeholder {
+  gap: 6px;
+  padding: 16px;
+}
+
+.placeholder p:last-child {
+  line-height: 1.5;
+}
+
+.link-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.link-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.link-list a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  padding: 0 16px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.link-list a::after {
+  content: "›";
+  color: var(--muted);
+  font-size: 20px;
+}
