@@ -4,39 +4,11 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
+import { MIGRATION, freshDatabase } from "../src/local.ts";
 
-// Every script, in the order they are run.
-const MIGRATION = ["0001_tournaments.sql", "0002_signups.sql"]
-  .map((file) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"))
-  .join("\n");
 const KEY = "k".repeat(24);
 const OTHER_KEY = "x".repeat(24);
-
-/**
- * A database set up the way Supabase sets one up: the roles, the realtime
- * publication, and its default grants, which give anon and authenticated every
- * new table and function in public unless a script takes them back by name.
- */
-async function freshDatabase(before = ""): Promise<PGlite> {
-  const db = new PGlite();
-  await db.exec(`
-    create role anon nologin;
-    create role authenticated nologin;
-    create publication supabase_realtime;
-    alter default privileges in schema public grant all on tables to anon, authenticated;
-    alter default privileges in schema public grant all on functions to anon, authenticated;
-  `);
-  try {
-    if (before) await db.exec(before);
-    await db.exec(MIGRATION);
-  } catch (e) {
-    await db.close();
-    throw e;
-  }
-  return db;
-}
 
 type SaveResult = { status: "saved" | "stale"; rev: number };
 

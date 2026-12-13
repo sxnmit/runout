@@ -266,3 +266,21 @@ test("sign-ups need the database script, and the director is told what to run", 
   await expect(director.getByText("Sign-ups are not set up on the database yet.")).toBeVisible();
   await expect(director.getByText("0002_signups.sql")).toBeVisible();
 });
+
+test("the register page says when it cannot reach the server, or sign-up is not set up", async ({ browser }) => {
+  const player = await playerDevice(browser, new Map());
+  await player.context().route("**/rest/v1/rpc/signup_info", (route) => route.abort("internetdisconnected"));
+  await player.goto("/join/event001");
+  await expect(player.getByText("Could not reach the server. Check your connection and try again.")).toBeVisible();
+
+  const other = await playerDevice(browser, new Map());
+  await other.context().route("**/rest/v1/rpc/signup_info", (route) =>
+    route.fulfill({
+      status: 404,
+      headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+      body: JSON.stringify({ code: "PGRST202", message: "Could not find the function" }),
+    }),
+  );
+  await other.goto("/join/event001");
+  await expect(other.getByText("Sign-up is not available yet.")).toBeVisible();
+});
