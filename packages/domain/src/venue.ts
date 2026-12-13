@@ -49,6 +49,12 @@ const requireHour = (label: string, v: number) => {
   }
 };
 
+const requireDay = (label: string, v: number) => {
+  if (!Number.isInteger(v) || v < 0 || v > 6) {
+    throw new Error(`${label} must be a whole day from 0 (Sunday) to 6 (Saturday).`);
+  }
+};
+
 /** n / d rounded to the nearest integer, halves up. n >= 0, d > 0. */
 const divideHalfUp = (n: bigint, d: bigint) => Number((2n * n + d) / (2n * d));
 
@@ -58,16 +64,20 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 const formatterFor = (tz: string) => {
   let f = formatters.get(tz);
   if (!f) {
-    f = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
+    try {
+      f = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    } catch {
+      throw new Error(`The venue's time zone "${tz}" isn't recognised.`);
+    }
     formatters.set(tz, f);
   }
   return f;
@@ -124,19 +134,40 @@ const minuteOfWeek = (w: Wall) => {
   return weekday * 24 * 60 + w.hour * 60 + w.minute;
 };
 
-const inWindow = (m: number, win: PeakWindow) => {
-  requireHour("A peak window's start hour", win.startHour);
-  requireHour("A peak window's end hour", win.endHour);
-  const start = win.startDay * 24 * 60 + win.startHour * 60;
-  const end = win.endDay * 24 * 60 + win.endHour * 60;
-  if (start === end) throw new Error("A peak window must start and end at different times.");
-  return start < end ? m >= start && m < end : m >= start || m < end;
+const windowStart = (win: PeakWindow) => win.startDay * 24 * 60 + win.startHour * 60;
+const windowEnd = (win: PeakWindow) => win.endDay * 24 * 60 + win.endHour * 60;
+
+/**
+ * Checks every window before any is used, so a bad window later in the list
+ * is refused even when an earlier one already decides the answer.
+ */
+const checkSchedule = (schedule: PeakSchedule) => {
+  schedule.forEach((win, i) => {
+    const name = schedule.length === 1 ? "The peak window" : `Peak window ${i + 1}`;
+    requireDay(`${name}'s start day`, win.startDay);
+    requireHour(`${name}'s start hour`, win.startHour);
+    requireDay(`${name}'s end day`, win.endDay);
+    requireHour(`${name}'s end hour`, win.endHour);
+    if (windowStart(win) === windowEnd(win)) {
+      throw new Error(`${name} must start and end at different times.`);
+    }
+  });
+};
+
+/** isPeak for a schedule already checked. */
+const inSchedule = (ms: number, tz: string, schedule: PeakSchedule) => {
+  const m = minuteOfWeek(wallAt(ms, tz));
+  return schedule.some((win) => {
+    const start = windowStart(win);
+    const end = windowEnd(win);
+    return start < end ? m >= start && m < end : m >= start || m < end;
+  });
 };
 
 /** Whether the instant `ms` falls in a peak window, read on the venue's clock. */
 export function isPeak(ms: number, tz: string, schedule: PeakSchedule = DEFAULT_PEAK_SCHEDULE): boolean {
-  const m = minuteOfWeek(wallAt(ms, tz));
-  return schedule.some((win) => inWindow(m, win));
+  checkSchedule(schedule);
+  return inSchedule(ms, tz, schedule);
 }
 
 /**
@@ -167,11 +198,15 @@ export function tableTimeCents(input: {
   requireCents("The hourly price", rate.hourlyCents);
   const peak = rate.peakHourlyCents ?? null;
   if (peak !== null) requireCents("The peak hourly price", peak);
+  // Checked up front so a bad schedule or time zone is refused even when no
+  // block would reach it, such as a zero-length session or one with no peak price.
+  checkSchedule(schedule);
+  formatterFor(tz);
 
   let centMs = 0n;
   for (let blockStart = startMs; blockStart < endMs; blockStart += HOUR_MS) {
     const length = Math.min(HOUR_MS, endMs - blockStart);
-    const price = peak !== null && isPeak(blockStart, tz, schedule) ? peak : rate.hourlyCents;
+    const price = peak !== null && inSchedule(blockStart, tz, schedule) ? peak : rate.hourlyCents;
     centMs += BigInt(price) * BigInt(length);
   }
   return divideHalfUp(centMs, BigInt(HOUR_MS));
