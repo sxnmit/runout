@@ -159,7 +159,7 @@ test("the public role reads nothing and can run nothing in the venue schema", as
      where n.nspname = 'venue' and has_function_privilege('authenticated', p.oid, 'execute') order by 1`);
   assert.deepEqual(
     callable.map((r) => r.proname),
-    ["accept_invite", "create_invite", "create_venue", "end_session", "has_role", "my_role", "start_session", "start_tab"],
+    ["accept_invite", "create_invite", "create_venue", "end_session", "has_role", "move_session", "my_role", "start_session", "start_tab", "tidy_label"],
   );
   await db.close();
 });
@@ -453,8 +453,10 @@ test("the script runs again cleanly, after all the others or on its own, and kee
 // ---------------------------------------------------------------------------
 
 type Session = {
+  id: string;
   venue_id: string;
   table_id: string | null;
+  tab_id: string | null;
   rate_id: string | null;
   hourly_cents: number | null;
   peak_hourly_cents: number | null;
@@ -465,6 +467,10 @@ type Session = {
   started_at: Date;
   ended_at: Date | null;
   source: string;
+  timezone: string | null;
+  peak_days: number[] | null;
+  peak_start_hour: number | null;
+  peak_end_hour: number | null;
 };
 
 /** Ann's hall from `hall`, with its table and rate ids. */
@@ -476,14 +482,23 @@ async function hallWithIds(db: PGlite) {
   return { venueId, tableId, rateId };
 }
 
-const startSession = (db: PGlite, tableId: string, rateId: string | null, label: string | null = null) =>
-  one<string>(db, "select venue.start_session($1, $2, $3) as r", [tableId, rateId, label]);
+const startSession = (db: PGlite, tableId: string, rateId: string | null, label: string | null = null, tabId: string | null = null) =>
+  one<string>(db, "select venue.start_session($1, $2, $3, $4) as r", [tableId, rateId, label, tabId]);
+const MISSING = "00000000-0000-4000-8000-000000000999";
 const startTab = (db: PGlite, venueId: string, label: string | null) =>
   one<string>(db, "select venue.start_tab($1, $2) as r", [venueId, label]);
 const endSession = async (db: PGlite, id: string) =>
   (await db.query<Session>("select * from venue.end_session($1)", [id])).rows[0];
 const session = async (db: PGlite, id: string) =>
   (await db.query<Session>("select * from venue.sessions where id = $1", [id])).rows[0];
+const moveSession = (db: PGlite, id: string, tableId: string | null, rateId: string | null = null) =>
+  one<string>(db, "select venue.move_session($1, $2, $3) as r", [id, tableId, rateId]);
+
+/** A second copy of the open table time, for the database's owner with the start trigger off. */
+const COPY_OPEN_TABLE_TIME = `
+  insert into venue.sessions (venue_id, table_id, tab_id, rate_id, hourly_cents, currency, timezone, peak_days)
+  select venue_id, table_id, tab_id, rate_id, 1, currency, timezone, peak_days from venue.sessions
+   where table_id is not null and ended_at is null`;
 
 test("two starts on one table: the first wins and the second gets a plain error", async () => {
   const db = await venueDatabase();
@@ -494,14 +509,10 @@ test("two starts on one table: the first wins and the second gets a plain error"
   await refuses(() => startSession(db, tableId, rateId, "Pat"), /^Table 1 already has a session running\. End it before starting a new one\.$/);
 
   await asOwner(db);
-  assert.deepEqual((await db.query("select id from venue.sessions where ended_at is null")).rows, [{ id: first }]);
+  assert.deepEqual((await db.query("select id from venue.sessions where ended_at is null and table_id is not null")).rows, [{ id: first }]);
   // The unique index holds even if the trigger is out of the way.
   await db.exec("alter table venue.sessions disable trigger open_session");
-  await refuses(
-    () =>
-      db.query("insert into venue.sessions (venue_id, table_id, rate_id, hourly_cents, currency) select venue_id, table_id, rate_id, 1, currency from venue.sessions"),
-    /sessions_one_open_per_table/,
-  );
+  await refuses(() => db.query(COPY_OPEN_TABLE_TIME), /sessions_one_open_per_table/);
   await db.exec("alter table venue.sessions enable trigger open_session");
 
   // Once it ends, the table can start again.
@@ -566,25 +577,30 @@ test("nobody sets their own price, start or end time, and nobody deletes a sessi
   );
   // A plain insert of the allowed columns follows the same rules as start_session.
   await db.query("insert into venue.sessions (table_id, rate_id) values ($1, $2)", [tableId, rateId]);
-  const id = await one<string>(db, "select id as r from venue.sessions");
+  const id = await one<string>(db, "select id as r from venue.sessions where table_id is not null");
   assert.equal((await session(db, id)).hourly_cents, 1500);
+  assert.ok((await session(db, id)).tab_id, "and goes on a tab of its own");
 
   await refuses(() => db.query("update venue.sessions set hourly_cents = 0"), /permission denied/);
   await refuses(() => db.query("update venue.sessions set started_at = now() + interval '1 hour'"), /permission denied/);
   await refuses(() => db.query("update venue.sessions set closed_by = $1", [CAL]), /permission denied/);
   await refuses(() => db.query("delete from venue.sessions"), /permission denied/);
   // Ending it straight away with a time from the past still stamps now.
-  assert.equal(await changed(db, "update venue.sessions set ended_at = '2000-01-01'"), 1);
+  assert.equal(await changed(db, "update venue.sessions set ended_at = '2000-01-01' where id = $1", [id]), 1);
   const ended = await session(db, id);
   assert.ok(ended.ended_at && ended.ended_at.getUTCFullYear() > 2000);
   assert.equal(ended.closed_by, ANN);
 
   // Even the database's owner cannot re-price or move a session.
   await asOwner(db);
-  await refuses(() => db.query("update venue.sessions set hourly_cents = 1"), /table, price and start time cannot change/);
-  await refuses(() => db.query("update venue.sessions set table_id = null"), /table, price and start time cannot change/);
-  await refuses(() => db.query("update venue.sessions set rate_id = gen_random_uuid()"), /table, price and start time cannot change/);
-  assert.equal(await one(db, "select count(*)::int as r from venue.sessions where venue_id = $1", [venueId]), 1);
+  const moveInstead = /^A session's table, tab, price and start time can't change\. To change tables, move the session: that ends it here and starts it on the new table, on the same tab\.$/;
+  await refuses(() => db.query("update venue.sessions set hourly_cents = 1 where id = $1", [id]), moveInstead);
+  await refuses(() => db.query("update venue.sessions set table_id = null where id = $1", [id]), moveInstead);
+  await refuses(() => db.query("update venue.sessions set rate_id = gen_random_uuid() where id = $1", [id]), moveInstead);
+  await refuses(() => db.query("update venue.sessions set tab_id = null where id = $1", [id]), moveInstead);
+  await refuses(() => db.query("update venue.sessions set peak_start_hour = 20, peak_end_hour = 2 where id = $1", [id]), moveInstead);
+  await refuses(() => db.query("update venue.sessions set timezone = 'UTC' where id = $1", [id]), moveInstead);
+  assert.equal(await one(db, "select count(*)::int as r from venue.sessions where venue_id = $1", [venueId]), 2);
   await db.close();
 });
 
@@ -655,8 +671,13 @@ test("a venue's currency can't change while a session or tab is open", async () 
   // Other settings still change while sessions are open.
   assert.equal(await changed(db, "update venue.venues set tax_rate_bp = 500, currency = 'CAD' where id = $1", [venueId]), 1);
 
+  // Ending the table time leaves its tab open, so the currency still holds.
   await as(db, CAL);
   await endSession(db, id);
+  await as(db, DEE);
+  await refuses(() => db.query("update venue.venues set currency = 'USD' where id = $1", [venueId]), /tabs open in CAD/);
+  await as(db, CAL);
+  await endSession(db, (await session(db, id)).tab_id as string);
   await as(db, DEE);
   await refuses(() => db.query("update venue.venues set currency = 'USD' where id = $1", [venueId]), /tabs open in CAD/);
   await as(db, CAL);
@@ -761,10 +782,13 @@ test("another venue can't see, start, rename or end a venue's sessions", async (
   assert.equal((await db.query("select 1 from venue.sessions")).rows.length, 0);
 
   await asOwner(db);
-  const { rows } = await db.query<{ label: string; ended_at: Date | null }>("select label, ended_at from venue.sessions order by label");
+  const { rows } = await db.query<{ label: string; tab: boolean; ended_at: Date | null }>(
+    "select label, table_id is null as tab, ended_at from venue.sessions order by label, tab",
+  );
   assert.deepEqual(rows, [
-    { label: "Bar", ended_at: null },
-    { label: "Sam", ended_at: null },
+    { label: "Bar", tab: true, ended_at: null },
+    { label: "Sam", tab: false, ended_at: null },
+    { label: "Sam", tab: true, ended_at: null },
   ]);
   await db.close();
 });
@@ -789,6 +813,185 @@ test("a table with sessions on record is kept; deleting the venue takes everythi
   await db.close();
 });
 
+test("table time goes on a tab, its own or an open one; ending it keeps the tab; closing the tab stops the clock", async () => {
+  const db = await venueDatabase();
+  const { venueId, tableId, rateId } = await hallWithIds(db);
+  await as(db, DEE);
+  const table2 = await one<string>(db, "insert into venue.tables (venue_id, number) values ($1, 2) returning id as r", [venueId]);
+  await as(db, BOB);
+  const bobsTab = await startTab(db, await createVenue(db, "Bob's Billiards"), "Bob's bar");
+
+  // With no tab given, one opens for it, named after the player or else the table.
+  await as(db, CAL);
+  const sam = await startSession(db, tableId, rateId, "Sam");
+  const samTab = await session(db, (await session(db, sam)).tab_id as string);
+  assert.deepEqual(
+    [samTab.venue_id, samTab.table_id, samTab.tab_id, samTab.label, samTab.currency, samTab.hourly_cents, samTab.opened_by, samTab.ended_at],
+    [venueId, null, null, "Sam", "CAD", null, CAL, null],
+  );
+  const nameless = await startSession(db, table2, rateId);
+  assert.equal((await session(db, (await session(db, nameless)).tab_id as string)).label, "Table 2");
+
+  // Stopping the clock leaves the bill open for the bar.
+  await endSession(db, sam);
+  assert.equal((await session(db, samTab.id)).ended_at, null);
+
+  // A walk-up tab gets a table later, on the same bill.
+  const jordan = await startTab(db, venueId, "Jordan");
+  const play = await startSession(db, tableId, rateId, null, jordan);
+  assert.equal((await session(db, play)).tab_id, jordan);
+
+  // Closing the tab ends its table time in the same step.
+  const closed = await endSession(db, jordan);
+  const stopped = await session(db, play);
+  assert.deepEqual([stopped.ended_at, stopped.closed_by], [closed.ended_at, CAL]);
+
+  // Only an open tab at this venue takes table time.
+  await refuses(() => startSession(db, tableId, rateId, null, jordan), /^The tab "Jordan" is closed\. Pick an open tab, or start the table on a new one\.$/);
+  await refuses(() => startSession(db, tableId, rateId, null, nameless), /^That tab was not found\. Pick an open tab at this venue\.$/);
+  await refuses(() => startSession(db, tableId, rateId, null, MISSING), /^That tab was not found\. Pick an open tab at this venue\.$/);
+  await refuses(() => startSession(db, tableId, rateId, null, bobsTab), /^That tab was not found\. Pick an open tab at this venue\.$/);
+  await refuses(
+    () => db.query("insert into venue.sessions (venue_id, label, tab_id) values ($1, 'Side', $2)", [venueId, samTab.id]),
+    /^Only table time goes on a tab\. Pick a table\.$/,
+  );
+  // The refused starts left no tab behind.
+  await asOwner(db);
+  assert.equal(await one(db, "select count(*)::int as r from venue.sessions where venue_id = $1 and table_id is null", [venueId]), 3);
+  await db.close();
+});
+
+test("moving players to another table keeps them on the same tab, all or nothing", async () => {
+  const db = await venueDatabase();
+  const { venueId, tableId, rateId } = await hallWithIds(db);
+  await as(db, DEE);
+  const table2 = await one<string>(db, "insert into venue.tables (venue_id, number) values ($1, 2) returning id as r", [venueId]);
+  const table3 = await one<string>(db, "insert into venue.tables (venue_id, number) values ($1, 3) returning id as r", [venueId]);
+  const barBox = await one<string>(db, "insert into venue.rates (venue_id, label, hourly_cents) values ($1, 'Bar box', 900) returning id as r", [venueId]);
+  await as(db, CAL);
+  const sam = await startSession(db, tableId, rateId, "Sam");
+  const tab = (await session(db, sam)).tab_id as string;
+  await startSession(db, table3, rateId, "Pat");
+
+  // Table 3 is busy: refused, and Sam's clock keeps running on table 1.
+  await refuses(() => moveSession(db, sam, table3), /^Table 3 already has a session running\. End it before starting a new one\.$/);
+  assert.equal((await session(db, sam)).ended_at, null);
+  await refuses(() => moveSession(db, sam, tableId), /^Pick a different table to move to\.$/);
+  await refuses(() => moveSession(db, sam, null), /^Pick a table\.$/);
+  await refuses(() => moveSession(db, tab, table2), /^A tab has no table to move\. Start a table on the tab instead\.$/);
+  assert.equal((await session(db, sam)).ended_at, null);
+
+  // Moved to the bar box at its own rate: same name, same tab, no gap on the bill.
+  const moved = await moveSession(db, sam, table2, barBox);
+  const before = await session(db, sam);
+  const after = await session(db, moved);
+  assert.equal(before.closed_by, CAL);
+  assert.deepEqual(before.ended_at, after.started_at);
+  assert.deepEqual(
+    [after.table_id, after.tab_id, after.label, after.rate_id, after.hourly_cents, after.ended_at],
+    [table2, tab, "Sam", barBox, 900, null],
+  );
+  // With no rate given, it stays on the rate it was on.
+  const back = await moveSession(db, moved, tableId);
+  assert.deepEqual([(await session(db, back)).rate_id, (await session(db, back)).hourly_cents], [barBox, 900]);
+  await refuses(() => moveSession(db, sam, table3), /^This session has already ended\. Start a table on its tab instead\.$/);
+
+  // Another venue can't find it.
+  await as(db, BOB);
+  await refuses(() => moveSession(db, back, table2), /^That session was not found\.$/);
+  await asOwner(db);
+  assert.equal(await one(db, "select count(*)::int as r from venue.sessions where tab_id = $1", [tab]), 3, "three stretches of play on one bill");
+  assert.equal(await one(db, "select count(*)::int as r from venue.sessions where venue_id = $1 and table_id is null", [venueId]), 2, "Sam's tab and Pat's");
+  await db.close();
+});
+
+test("a table with sessions stays at its venue, and stays available while one runs", async () => {
+  const db = await venueDatabase();
+  const { venueId, tableId, rateId } = await hallWithIds(db);
+  await as(db, BOB);
+  const b = await createVenue(db, "Bob's Billiards");
+  const invite = await createInvite(db, b, "owner");
+  await as(db, ANN);
+  await acceptInvite(db, invite);
+  await as(db, CAL);
+  const id = await startSession(db, tableId, rateId);
+
+  await as(db, DEE);
+  for (const status of ["inactive", "maintenance"]) {
+    await refuses(
+      () => db.query("update venue.tables set status = $1 where id = $2", [status, tableId]),
+      new RegExp(`^Table 1 has a session running\\. End it or move it to another table before setting the table to ${status}\\.$`),
+    );
+  }
+  assert.equal(await changed(db, "update venue.tables set name = 'Corner' where id = $1", [tableId]), 1, "other changes still go");
+  await as(db, ANN);
+  const stays = /^Table 1 has sessions on record at this venue, so it can't move to another one\. Add it there as a new table\.$/;
+  await refuses(() => db.query("update venue.tables set venue_id = $1, number = 7 where id = $2", [b, tableId]), stays);
+
+  // Once it ends the table can go out of service, but it never leaves the venue.
+  await as(db, CAL);
+  await endSession(db, id);
+  await as(db, DEE);
+  assert.equal(await changed(db, "update venue.tables set status = 'maintenance' where id = $1", [tableId]), 1);
+  await as(db, ANN);
+  await refuses(() => db.query("update venue.tables set venue_id = $1, number = 7 where id = $2", [b, tableId]), stays);
+  // A table with no history can still move.
+  const fresh = await one<string>(db, "insert into venue.tables (venue_id, number) values ($1, 2) returning id as r", [venueId]);
+  assert.equal(await changed(db, "update venue.tables set venue_id = $1 where id = $2", [b, fresh]), 1);
+
+  // The key from session to table and venue holds even with the trigger off.
+  await asOwner(db);
+  await db.exec("alter table venue.tables disable trigger check_table_change");
+  await refuses(() => db.query("update venue.tables set venue_id = $1, number = 7 where id = $2", [b, tableId]), /sessions_table_at_venue/);
+  await db.exec("alter table venue.tables enable trigger check_table_change");
+  await db.close();
+});
+
+test("table time keeps the peak hours and time zone it started under", async () => {
+  const db = await venueDatabase();
+  const { venueId, tableId, rateId } = await hallWithIds(db);
+  await as(db, DEE);
+  await db.query("update venue.venues set peak_days = '{5,6}', peak_start_hour = 20, peak_end_hour = 2 where id = $1", [venueId]);
+  await as(db, CAL);
+  const id = await startSession(db, tableId, rateId, "Sam");
+  const snapshot = (s: Session) => [s.timezone, s.peak_days, s.peak_start_hour, s.peak_end_hour];
+  assert.deepEqual(snapshot(await session(db, id)), ["America/Toronto", [5, 6], 20, 2]);
+  assert.deepEqual(snapshot(await session(db, (await session(db, id)).tab_id as string)), [null, null, null, null], "a tab has no clock");
+
+  // The manager changes the peak hours and the time zone mid-game; Sam's bill doesn't move.
+  await as(db, DEE);
+  await db.query("update venue.venues set peak_days = '{1}', peak_start_hour = 18, peak_end_hour = 23, timezone = 'America/Vancouver' where id = $1", [venueId]);
+  await as(db, CAL);
+  assert.deepEqual(snapshot(await endSession(db, id)), ["America/Toronto", [5, 6], 20, 2]);
+  // A venue with no peak hours copies none.
+  await as(db, DEE);
+  await db.query("update venue.venues set peak_days = '{}', peak_start_hour = null, peak_end_hour = null where id = $1", [venueId]);
+  await as(db, CAL);
+  assert.deepEqual(snapshot(await session(db, await startSession(db, tableId, rateId))), ["America/Vancouver", [], null, null]);
+  await db.close();
+});
+
+test("who opened or closed a session, its source and its tournament link can only be cleared", async () => {
+  const db = await venueDatabase();
+  const { venueId, tableId, rateId } = await hallWithIds(db);
+  await as(db, CAL);
+  const id = await startSession(db, tableId, rateId);
+  await endSession(db, id);
+  const tab = await startTab(db, venueId, "Bar");
+  await asOwner(db);
+  await db.query("insert into public.tournaments (id, state) values ('ev1', '{}')");
+  const record = /^Who opened or closed a session, and the tournament match it came from, can't be changed\.$/;
+  await refuses(() => db.query("update venue.sessions set opened_by = $1 where id = $2", [DEE, id]), record);
+  await refuses(() => db.query("update venue.sessions set closed_by = $1 where id = $2", [DEE, id]), record);
+  await refuses(() => db.query("update venue.sessions set closed_by = $1 where id = $2", [DEE, tab]), record);
+  await refuses(() => db.query("update venue.sessions set source = 'match' where id = $1", [id]), record);
+  await refuses(() => db.query("update venue.sessions set event_id = 'ev1' where id = $1", [tab]), record);
+  // Deleting the user still clears them.
+  await db.query("delete from auth.users where id = $1", [CAL]);
+  assert.deepEqual([(await session(db, id)).opened_by, (await session(db, id)).closed_by], [null, null]);
+  await db.close();
+});
+
 test("the sessions script runs again cleanly and keeps open sessions open", async () => {
   const db = await venueDatabase();
   const { venueId, tableId, rateId } = await hallWithIds(db);
@@ -800,9 +1003,12 @@ test("the sessions script runs again cleanly and keeps open sessions open", asyn
   await db.exec(SESSIONS_SCRIPT);
 
   await as(db, CAL);
-  assert.equal((await db.query("select 1 from venue.sessions where ended_at is null")).rows.length, 2);
+  assert.equal((await db.query("select 1 from venue.sessions where ended_at is null")).rows.length, 3, "the table time, its tab and the bar tab");
   await refuses(() => startSession(db, tableId, rateId), /already has a session running/);
   assert.equal((await endSession(db, id)).hourly_cents, 1500);
+  await asOwner(db);
+  assert.equal(await one(db, "select count(*)::int as r from pg_proc where proname = 'start_session'"), 1, "the old three-argument start_session is gone");
+  await as(db, CAL);
   await as(db, null);
   await refuses(() => db.query("select * from venue.sessions"), /permission denied/);
   await db.close();
