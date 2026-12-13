@@ -7,18 +7,18 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 1. **Tickets are GitHub issues** in this repo. Phases are milestones (`Phase 0 · Foundations`, `Phase 1 · Players and registration`). Labels: `agent-ready` means an agent can pick it up, `needs-sunny` means a human step is in it, `phase-N` says which phase. Take an `agent-ready` issue, and say in it that you have started. Work that has no issue gets one first.
 2. **Branch** from `dev` as `agent/<issue-number>-<short-name>`, for example `agent/41-card-draw`. One ticket per branch, one branch per pull request.
 3. **Open the pull request into `dev`**, with the issue number in the title and `Closes #N` in the description.
-4. **CI must be green.** It runs lint, type-check, unit tests, the PGlite database tests and Playwright on every pull request. Each pull request also gets a Vercel preview on the `runout-dev` project, which talks to the staging Supabase project, never the live one. The `Vercel – runout-dev` status is the preview check and must pass. The `Vercel – runout` status (the live project) fails on every branch until Sunny's cutover, because that project still builds from the repo root; ignore it, and never change that project's settings.
-5. **A second agent reviews** the diff against this file. Merge into `dev` yourself only when CI is green on the latest commit and nothing the review raised is still open. If the pull request touches anything under "Sunny reviews before `main`", label it `sunny-review` and merge it into `dev` anyway; Sunny goes through those before `dev` goes to `main`. A pull request with the `needs-sunny` label never merges until Sunny says so in it.
+4. **CI must be green.** It runs lint, type-check, unit tests, the PGlite database tests and Playwright on every pull request. Each pull request also gets a Vercel preview on the `runout-dev` project, which talks to the staging Supabase project, never the live one. The `Vercel – runout-dev` status is the preview check and must pass. The `Vercel – runout` status (the live project) fails on every branch until Sunny's cutover, because that project still builds from the repo root; ignore it until the production cutover (#25) is done, and never change that project's settings.
+5. **A second agent reviews** the diff against this file. Merge into `dev` yourself only when CI is green on the latest commit and nothing the review raised is still open. If the pull request touches anything under "Sunny reviews before `main`", label it `sunny-review` and merge it into `dev` anyway; Sunny goes through those before `dev` goes to `main`. A pull request that touches anything under "Where to stop and ask Sunny", or has the `needs-sunny` label, never merges until Sunny says so in it.
 6. **Only Sunny merges `dev` into `main`.** `main` is production. Never push to `main`, open a pull request into `main`, or change what production runs.
 
 ## Phases keep going on `dev`
 
-Phases run one after another on `dev` without waiting for Sunny (his call, Dec 13). Several agents work at once, one ticket each. The real-event checks at the end of each phase in the plan now apply only before Sunny merges `dev` into `main`.
+Phases run one after another on `dev` without waiting for Sunny (his call, Dec 13). Several agents work at once, one ticket each. The real-event gate for each phase (its milestone's description and the plan) now applies only before Sunny merges `dev` into `main`.
 
 To keep branches from colliding:
 
 - Take only an issue nobody has claimed, and say in it that you have started.
-- Schema migrations go in order. The issue names its migration number (`0003_...`); never pick a number yourself, and rebase onto `dev` before merging if another migration landed first.
+- Schema migrations go in order. The issue names its migration number (`0003_...`); never pick a number yourself (if the issue names none, ask in it and label it `needs-sunny`), and rebase onto `dev` before merging if another migration landed first.
 - If your change needs another ticket's work that is not on `dev` yet, wait for it rather than copying it.
 
 ## Where to stop and ask Sunny
@@ -29,6 +29,7 @@ Stop, leave the pull request or issue open with a short note of what you need, a
 - The live Supabase project, by any route (see Databases).
 - Anything that texts, emails or charges a real person. Stripe stays in test mode, with test keys only.
 - A new paid service, a new third-party account, or a store account.
+- Changing a phase's order or what is in it. Work the tickets of the current milestones; don't pull in work from later phases early.
 
 ## Sunny reviews before `main`
 
