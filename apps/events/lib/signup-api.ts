@@ -1,7 +1,7 @@
 "use client";
 
 // The database calls behind player sign-up. The rules are in packages/domain/src/signup.ts and
-// packages/db/supabase/migrations/0002_signups.sql and 0015_signup_codes.sql; this only sends and receives.
+// packages/db/supabase/migrations/0002_signups.sql and 0011_signup_codes.sql; this only sends and receives.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {

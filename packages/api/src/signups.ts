@@ -1,5 +1,5 @@
 // Player sign-up. The rules are in packages/domain/src/signup.ts and in
-// packages/db/supabase/migrations/0002_signups.sql and 0015_signup_codes.sql,
+// packages/db/supabase/migrations/0002_signups.sql and 0011_signup_codes.sql,
 // which check everything again; these actions check first so a mistake comes
 // back in plain words.
 
@@ -28,7 +28,7 @@ export type SignupAdmin = { open: boolean; cap: number | null; registrations: Re
  * typed the phone may not be its owner, and it carries no code.
  * A new place on the list carries the sign-up's private code, which sees and
  * cancels this one sign-up. It is missing on a database without
- * 0015_signup_codes.sql.
+ * 0011_signup_codes.sql.
  */
 export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } | { status: "listed" };
 
@@ -73,7 +73,7 @@ export async function registerPlayer(db: Db, input: { id: string; player: Signup
     p_fargo_id: p.fargoId.trim() || null,
   };
   const withCode = await call(db, "sign_up", args);
-  // A database that has not had 0015 yet still takes sign-ups, without a code.
+  // A database that has not had 0011 yet still takes sign-ups, without a code.
   if (!withCode.ok && withCode.reason === "not-set-up") return (await call(db, "register_player", args)) as Result<SignupReply>;
   return withCode as Result<SignupReply>;
 }

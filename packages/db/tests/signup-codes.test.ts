@@ -1,5 +1,5 @@
 // A player cancels their own sign-up with the private code their device got
-// when they signed up (0015_signup_codes.sql), on a real Postgres engine.
+// when they signed up (0011_signup_codes.sql), on a real Postgres engine.
 // Everything runs as the app's public role unless a step says otherwise.
 
 import test from "node:test";
@@ -172,23 +172,32 @@ test("a cancel after the start is refused in plain words, and the spot stays", a
   await db.close();
 });
 
-test("a cancel on a cancelled event takes the player off and moves nobody up", async () => {
+test("a cancel on a cancelled event moves the next person up, and after a reopen nobody new gets ahead of them", async () => {
   const db = await anon();
   await event(db, "codes016", 1);
   const ann = await codeFor(db, "codes016", "Ann", "416-555-0101");
   await codeFor(db, "codes016", "Ben", "416-555-0102");
+  const save = (state: object, version: number) =>
+    db.query("select public.save_tournament($1, $2, $3, $4, $5)", [
+      "codes016",
+      KEY,
+      JSON.stringify({ id: "codes016", name: "Thursday", status: "setup", ...state }),
+      JSON.stringify({ id: "codes016" }),
+      version,
+    ]);
   // The director calls the night off (#82): a `cancelled` field in the published copy.
-  await db.query("select public.save_tournament($1, $2, $3, $4, $5)", [
-    "codes016",
-    KEY,
-    JSON.stringify({ id: "codes016", name: "Thursday", status: "setup", cancelled: { at: 1, reason: "Snow" } }),
-    JSON.stringify({ id: "codes016" }),
-    1,
-  ]);
+  await save({ cancelled: { at: 1, reason: "Snow" } }, 1);
   assert.deepEqual(await cancel(db, "codes016", ann), { name: "Ann", status: "withdrawn", withdrawnBy: "player" });
-  // Ben would otherwise be told "You're in" for a night that is not happening.
-  assert.deepEqual(await info(db, "codes016"), [[], 1]);
-  assert.equal((await byName(db, "codes016", "Ben")).status, "waitlisted");
+  // Ben moves up now, as he would for a director's Remove. Reopening promotes
+  // nobody, so this is his only chance to take the spot before someone new.
+  assert.deepEqual(await info(db, "codes016"), [["Ben"], 0]);
+  assert.equal((await byName(db, "codes016", "Ben")).status, "confirmed");
+
+  // The director reopens: a plain save without the field.
+  await save({}, 2);
+  const dee = await signUp(db, "codes016", "Dee", "416-555-0104");
+  assert.equal(dee.status, "waitlisted", "Dee waits behind Ben, who was first in line");
+  assert.deepEqual(await info(db, "codes016"), [["Ben"], 1]);
   await db.close();
 });
 

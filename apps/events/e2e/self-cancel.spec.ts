@@ -47,6 +47,9 @@ async function cancelSpot(page: Page) {
   await page.getByRole("group", { name: "Cancel your spot" }).getByRole("button", { name: "Yes, cancel my spot" }).click();
 }
 
+/** The private code this phone keeps for event `id`, or null. */
+const held = (page: Page, id: string) => page.evaluate((key) => localStorage.getItem(key), `runout:signup:${id}`);
+
 /** The names on the public list of the sign-up page. */
 const publicList = (page: Page) => page.locator(".list-row");
 
@@ -255,9 +258,23 @@ test("on a shared phone, someone else can sign up, and the first sign-up is one 
   await expect(shared.getByRole("status")).toContainText("Signed up as Ann Lee.");
 
   await shared.getByRole("button", { name: "Sign up someone else on this phone" }).click();
+  // Signing someone up here replaces Ann's code on this phone, so the form says so.
+  await expect(shared.getByText("Copy Ann Lee's private link first: signing someone up here replaces it on this phone.")).toBeVisible();
+  // Clearing the details would forget Ann's sign-up on this phone too (#146), so it asks first.
   await shared.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
-  // Clearing the details forgets Ann's sign-up on this phone too (#146).
+  const clear = shared.getByRole("group", { name: "Clear these details" });
+  await expect(clear).toContainText("This phone also forgets Ann Lee's sign-up.");
+  await expect(clear.getByText("Clear these details?")).toBeFocused();
+  await clear.getByRole("button", { name: "Keep it here" }).click();
+  await expect(shared.getByRole("button", { name: "Not Ann Lee? Clear these details" })).toBeFocused();
+  await expect(shared.getByRole("button", { name: "Back to Ann Lee's sign-up" })).toBeVisible();
+  expect(await held(shared, id)).toMatch(/^[0-9a-f]{32}$/);
+
+  await shared.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
+  await clear.getByRole("button", { name: "Clear and forget it" }).click();
   await expect(shared.getByRole("button", { name: "Back to Ann Lee's sign-up" })).toHaveCount(0);
+  await expect(shared.getByText("signing someone up here replaces it", { exact: false })).toHaveCount(0);
+  expect(await held(shared, id)).toBeNull();
   await expect(shared.getByLabel("Name", { exact: true })).toBeFocused();
   await shared.getByLabel("Name", { exact: true }).fill("Ben Ortiz");
   await shared.getByLabel("Phone", { exact: true }).fill("416-555-0102");
@@ -265,8 +282,6 @@ test("on a shared phone, someone else can sign up, and the first sign-up is one 
   await expect(shared.getByRole("status")).toContainText("Signed up as Ben Ortiz.");
   await expect(publicList(shared)).toHaveText(["1. Ann Lee", "2. Ben Ortiz"]);
 });
-
-const held = (page: Page, id: string) => page.evaluate((key) => localStorage.getItem(key), `runout:signup:${id}`);
 
 test("the next person on a shared phone can forget the sign-up it holds", async ({ browser }) => {
   const db: Db = new Map();
@@ -295,6 +310,42 @@ test("the next person on a shared phone can forget the sign-up it holds", async 
   await expect(shared.getByLabel("Name", { exact: true })).toBeVisible();
   await expect(shared.getByText("Signed up as Ann Lee.")).toHaveCount(0);
   expect(db.get(id)?.signup?.registrations.map((r) => r.status)).toEqual(["confirmed"]);
+});
+
+test("a check still on its way when the sign-up is forgotten does not bring it back", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+  const shared = await phone(browser, db);
+  await signUp(shared, id, "Ann Lee", "416-555-0101");
+  await expect(shared.getByRole("status")).toContainText("Signed up as Ann Lee.");
+
+  // Hold the next status check until after the forget.
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let asked = () => {};
+  const sent = new Promise<void>((resolve) => (asked = resolve));
+  await shared.route("**/rest/v1/rpc/my_signup", async (route) => {
+    asked();
+    await released;
+    await route.fallback();
+  });
+  // Coming back to the tab checks straight away, as the poll does.
+  await shared.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await sent;
+
+  await shared.getByRole("button", { name: "Forget this sign-up on this phone" }).click();
+  await shared.getByRole("group", { name: "Forget this sign-up on this phone" }).getByRole("button", { name: "Forget it on this phone" }).click();
+  await expect(shared.getByRole("status")).toHaveText("This phone has forgotten that sign-up. Its private link still opens it.");
+
+  // The late answer still says Ann is in, for the code this phone no longer holds.
+  const answered = shared.waitForResponse("**/rest/v1/rpc/my_signup");
+  release();
+  expect(await (await answered).json()).toMatchObject({ name: "Ann Lee", status: "confirmed" });
+  await shared.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  await expect(shared.getByRole("status")).toHaveText("This phone has forgotten that sign-up. Its private link still opens it.");
+  await expect(shared.getByRole("button", { name: "Can't make it? Cancel my spot" })).toHaveCount(0);
+  expect(await held(shared, id)).toBeNull();
 });
 
 test("Clear these details forgets the held sign-up, and it stays forgotten after a reload", async ({ browser }) => {

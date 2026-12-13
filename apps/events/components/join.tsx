@@ -141,6 +141,17 @@ function SignUp({
     if (focusStatus) statusRef.current?.focus();
   }, [focusStatus]);
   const nameRef = useRef<HTMLInputElement>(null);
+  // "Clear these details" would also forget a sign-up this phone still holds:
+  // ask first, as "Forget this sign-up" does.
+  const [askClear, setAskClear] = useState(false);
+  const clearQuestion = useRef<HTMLParagraphElement>(null);
+  const clearButton = useRef<HTMLButtonElement>(null);
+  const clearAsked = useRef(false);
+  useEffect(() => {
+    if (askClear) clearQuestion.current?.focus();
+    else if (clearAsked.current) clearButton.current?.focus();
+    clearAsked.current = askClear;
+  }, [askClear]);
 
   const left = spotsLeft(info.cap, info.confirmed.length);
   const set = (key: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => setEdits((x) => ({ ...x, [key]: e.target.value }));
@@ -159,6 +170,8 @@ function SignUp({
     setJoined(null);
     setAnother(false);
     setForgotHere(false);
+    clearAsked.current = false;
+    setAskClear(false);
     nameRef.current?.focus();
   };
 
@@ -188,6 +201,7 @@ function SignUp({
       remember(reply.code, { name: input.name.trim(), status: reply.status, withdrawnBy: null });
       setJoined(null);
       setAnother(false);
+      setAskClear(false);
     } else {
       setJoined(reply);
     }
@@ -207,6 +221,10 @@ function SignUp({
   const showHeld = mine.kind === "found" && mine.signup.status !== "withdrawn" && !another;
   // Something on this device to forget: the details it remembers, or a sign-up it holds.
   const clearable = remembered || mine.kind === "found" || mine.kind === "unknown";
+  // A sign-up this phone holds that is (or may still be) on the list: clearing
+  // forgets it, and a sign-up from the form replaces it (one per event).
+  const holdsLive = (mine.kind === "found" && mine.signup.status !== "withdrawn") || mine.kind === "unknown";
+  const holder = held && held.status !== "withdrawn" ? held.name : null;
 
   const when = [info.date && formatDate(info.date)].filter(Boolean).join(" · ");
   const closedReason = info.started ? "This tournament has already started." : !info.open ? "Sign-ups are closed for now." : null;
@@ -285,7 +303,14 @@ function SignUp({
             {status}
           </div>
           {!joined && another && held && (
-            <button type="button" className="link-btn" onClick={() => setAnother(false)}>
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                setAnother(false);
+                setAskClear(false);
+              }}
+            >
               Back to {held.name}&apos;s sign-up
             </button>
           )}
@@ -314,11 +339,34 @@ function SignUp({
           ) : (
             <form className="card" onSubmit={submit} noValidate>
               <span className="label">{left === 0 ? "Join the waiting list" : "Sign up"}</span>
-              {clearable && (
-                <button type="button" className="link-btn" onClick={notMe}>
-                  Not {me.name || held?.name || "you"}? Clear these details
-                </button>
+              {holdsLive && (
+                <p id="replaces-note" className="small muted" style={{ margin: 0 }}>
+                  {holder
+                    ? `Copy ${holder}'s private link first: signing someone up here replaces it on this phone.`
+                    : "Signing someone up here replaces the sign-up this phone holds. Copy its private link first."}
+                </p>
               )}
+              {clearable &&
+                (askClear ? (
+                  <div className="stack" style={{ gap: 8 }} role="group" aria-label="Clear these details">
+                    <p ref={clearQuestion} tabIndex={-1} style={{ margin: 0 }}>
+                      <strong>Clear these details?</strong> This phone also forgets {holder ? `${holder}'s` : "its"} sign-up. The spot
+                      stays, and the private link is then the only way back to it.
+                    </p>
+                    <div className="btn-row">
+                      <button type="button" className="btn" onClick={notMe}>
+                        Clear and forget it
+                      </button>
+                      <button type="button" className="btn" onClick={() => setAskClear(false)}>
+                        Keep it here
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button type="button" ref={clearButton} className="link-btn" onClick={holdsLive ? () => setAskClear(true) : notMe}>
+                    Not {me.name || held?.name || "you"}? Clear these details
+                  </button>
+                ))}
               <label className="field">
                 <span>Name</span>
                 <input ref={nameRef} className="input" value={form.name} onChange={set("name")} autoComplete="name" autoCapitalize="words" />

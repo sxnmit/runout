@@ -1,4 +1,4 @@
-// Races around a player cancelling their own sign-up (0015_signup_codes.sql),
+// Races around a player cancelling their own sign-up (0011_signup_codes.sql),
 // on a real Postgres server. PGlite has one connection, so it runs every call
 // one after another and cannot show a call waiting on another's lock.
 //
@@ -136,5 +136,32 @@ describe("sign-up code races on a real Postgres server", { skip: !SERVER && "set
     // Ben waited longer than Cy, so Ben gets Ann's spot.
     assert.equal(await statusOf(id, "Ben"), "confirmed/-");
     assert.equal(await statusOf(id, "Cy"), "waitlisted/-");
+  });
+
+  test("a cancel on a cancelled event moves the next person up, and after a reopen nobody new gets ahead of them", async () => {
+    const id = await event(1);
+    const save = (extra: object, version: number) => {
+      const state = JSON.stringify({ id, name: "Race night", date: "2026-12-17", entryFee: 30, status: "setup", ...extra });
+      return value(`set role anon; select public.save_tournament('${id}', '${KEY}', $j$${state}$j$::jsonb, '{}'::jsonb, ${version});`);
+    };
+    const ann = await value(`set role anon; ${signUp(id, "Ann", "416 555 0401")}`);
+    await value(`set role anon; ${signUp(id, "Ben", "416 555 0402")}`);
+    // The director calls the night off (#82): the `cancelled` field, which
+    // 0010's trigger reads to refuse new places on the list.
+    await save({ cancelled: { at: 1, reason: "Snow" } }, 1);
+    if ((await value("select to_regproc('public.refuse_signup_when_cancelled') is not null")) === "t") {
+      const refused = await psql(`set role anon; ${signUp(id, "Cy", "416 555 0403")}`);
+      assert.match(refused.err, /this event was cancelled/, "0010 takes no sign-up while the event is cancelled");
+    }
+    assert.equal(await value(`set role anon; ${cancel(id, ann)}`), "withdrawn");
+    assert.equal(await statusOf(id, "Ann"), "withdrawn/player");
+    // Ben moves up now, as for a director's Remove: reopening promotes nobody.
+    assert.equal(await statusOf(id, "Ben"), "confirmed/-");
+
+    // The director reopens: a plain save without the field.
+    await save({}, 2);
+    assert.equal(await value(`set role anon; select public.sign_up('${id}', 'Dee', '416 555 0404') ->> 'status';`), "waitlisted");
+    assert.equal(await statusOf(id, "Ben"), "confirmed/-", "Ben, first in line, keeps the spot");
+    assert.equal(await value(`set role anon; select public.signup_info('${id}') ->> 'waitlisted';`), "1");
   });
 });

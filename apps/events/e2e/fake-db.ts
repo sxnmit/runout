@@ -14,7 +14,7 @@ export type Row = {
   rev: number;
   /**
    * Set once the director has opened sign-ups, as the database does with signup_settings.
-   * `codes` maps each sign-up's private code to its registration id (0015_signup_codes.sql
+   * `codes` maps each sign-up's private code to its registration id (0011_signup_codes.sql
    * keeps only a hash; this stand-in has nothing to hide).
    */
   signup?: { open: boolean; cap: number | null; registrations: Registration[]; codes?: Record<string, string> };
@@ -75,7 +75,7 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       return json(200, found ? [found] : []);
     }
     // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql
-    // and 0015_signup_codes.sql.
+    // and 0011_signup_codes.sql.
     const rpc = url.pathname.split("/rpc/")[1];
     const open = ["signup_info", "register_player", "sign_up", "my_signup", "cancel_signup"];
     if (rpc && [...open, "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
@@ -126,8 +126,9 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         if (e.status !== "withdrawn") {
           e.status = "withdrawn";
           e.cancelledAt = Date.now();
-          // A cancelled event (#82) moves nobody up, as 0015 says.
-          if (!row.state.cancelled) promote(row.signup);
+          // The waiting list moves up, as a director's Remove does, even on a
+          // cancelled event (#82), as 0011 says.
+          promote(row.signup);
         }
         return json(200, mine(e));
       }

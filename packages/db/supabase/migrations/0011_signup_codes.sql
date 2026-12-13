@@ -1,4 +1,4 @@
--- Runout v15: a player cancels their own sign-up. Run 0001 to 0014 first, then
+-- Runout v11: a player cancels their own sign-up. Run 0001 to 0010 first, then
 -- this. Whenever any of them changes, run all of them again in number order.
 -- Safe to run more than once.
 --
@@ -21,9 +21,8 @@
 --                           is for older app versions; their sign-ups get no code.
 --   my_signup(id, code)     the code holder's own sign-up: name and status.
 --   cancel_signup(id, code) withdraws that sign-up and moves the waiting list
---                           up, as a director's Remove does (but not for a
---                           cancelled event). Refused once the tournament has
---                           started.
+--                           up, as a director's Remove does (a cancelled event
+--                           too). Refused once the tournament has started.
 --   load_registrations      as in 0002, plus cancelledAt for a sign-up the
 --                           player cancelled themselves.
 -- Nothing here changes or deletes existing data. Sign-ups made before this
@@ -198,7 +197,7 @@ begin
   if v_registration is null then
     raise exception 'this sign-up link does not work. Ask the host';
   end if;
-  -- The published copy, taken after the settings row as delete_event (0014)
+  -- The published copy, taken after the settings row as delete_event (0010)
   -- does. For share: a start or a cancel being saved right now is waited for
   -- and then read, rather than the copy before it.
   select state into v_state from public.tournaments where id = p_event_id for share;
@@ -207,9 +206,12 @@ begin
   end if;
   update public.registrations set status = 'withdrawn', withdrawn_by = 'player'
    where id = v_registration and status <> 'withdrawn';
-  -- A cancelled event (the `cancelled` field, #82) gives nobody a spot: the
-  -- player still comes off the list, and nobody waiting is told "You're in".
-  if found and jsonb_typeof(v_state -> 'cancelled') is distinct from 'object' then
+  -- The next person waiting moves up, as a director's Remove does, even on a
+  -- cancelled event (#82): reopening it promotes nobody, so a spot left empty
+  -- here would go to whoever signs up next, ahead of the waiting list. While
+  -- the event is cancelled the join page shows the cancelled notice, not
+  -- "You're in".
+  if found then
     perform public.promote_waitlist(p_event_id);
   end if;
   return public.my_signup(p_event_id, p_code);

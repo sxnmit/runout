@@ -1,5 +1,5 @@
 // A player cancels their own sign-up with its private code: the actions over
-// 0015_signup_codes.sql, against a local Postgres (PGlite) as the public role.
+// 0011_signup_codes.sql, against a local Postgres (PGlite) as the public role.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -123,7 +123,7 @@ test("signing up again after cancelling works, at the back of the line, with a n
 test("a database without the cancel script still takes sign-ups, with no code", async () => {
   const { db, pg } = await localDb();
   const ref = await eventWithSpots(db, 2);
-  // As a database that has had 0002 but not 0015 answers.
+  // As a database that has had 0002 but not 0011 answers.
   const older: Db = {
     rpc: (fn, args) =>
       ["sign_up", "my_signup", "cancel_signup"].includes(fn)
@@ -138,7 +138,7 @@ test("a database without the cancel script still takes sign-ups, with no code", 
 });
 
 test("a cancel the database answers with nothing is a dead link, never a sign-up of null", async () => {
-  // What an older 0015 answered when a sign-up again replaced the code mid-cancel.
+  // What an earlier draft of 0011 answered when a sign-up again replaced the code mid-cancel.
   const db: Db = {
     rpc: async () => ({ data: null, error: null }),
     publicEvent: async () => ({ data: null, error: null }),

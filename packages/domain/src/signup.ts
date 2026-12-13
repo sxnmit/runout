@@ -37,7 +37,7 @@ export type Registration = {
   /**
    * When the player cancelled this sign-up themselves, in milliseconds since
    * 1970. Null when they did not (still on the list, or the director removed
-   * them). Missing from a database without 0015_signup_codes.sql.
+   * them). Missing from a database without 0011_signup_codes.sql.
    */
   cancelledAt?: number | null;
 };
