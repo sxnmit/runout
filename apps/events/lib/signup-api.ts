@@ -1,14 +1,32 @@
 "use client";
 
-// The database calls behind player sign-up. The rules are in packages/domain/src/signup.ts and
-// packages/db/supabase/migrations/0002_signups.sql; this only sends and receives.
+// The database calls behind player and team sign-up. The rules are in
+// packages/domain/src/signup.ts and team-signup.ts, and in the migrations
+// 0002_signups.sql and 0009_team_signups.sql; this only sends and receives.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
+import {
+  loadTeamRequests,
+  registerPlayer,
+  registerTeam as registerTeamAction,
+  setTeamRequestStatus as setTeamRequestStatusAction,
+  setTeamSignup,
+  signupInfo,
+  teamSignupInfo,
+  type Db,
+  type Result as ApiResult,
+  type SignupAdmin,
+  type SignupInfo,
+  type SignupReply,
+  type TeamSignupAdmin,
+  type TeamSignupInfo,
+  type TeamSignupReply,
+} from "@runout/api";
 import { cloud } from "./store";
 import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
+import type { TeamRequestStatus, TeamSignupInput } from "@runout/domain/team-signup";
 
-export type { SignupAdmin, SignupInfo, SignupReply };
+export type { SignupAdmin, SignupInfo, SignupReply, TeamSignupAdmin, TeamSignupInfo, TeamSignupReply };
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean };
 
@@ -62,3 +80,15 @@ export const saveSignup = (id: string, key: string, open: boolean, cap: number |
 
 export const setRegistrationStatus = (id: string, key: string, registrationId: string, status: RegistrationStatus) =>
   call<null>("set_registration_status", { p_id: id, p_key: key, p_registration_id: registrationId, p_status: status });
+
+/** Null value means this team event does not take sign-ups. */
+export const fetchTeamSignupInfo = (id: string) => viaApi((db) => teamSignupInfo(db, { id }));
+
+export const registerTeam = (id: string, team: TeamSignupInput) => viaApi<TeamSignupReply>((db) => registerTeamAction(db, { id, team }));
+
+export const fetchTeamRequests = (id: string, key: string) => viaApi((db) => loadTeamRequests(db, { id, key }));
+
+export const saveTeamSignup = (id: string, key: string, open: boolean) => viaApi((db) => setTeamSignup(db, { id, key, open }));
+
+export const setTeamRequestStatus = (id: string, key: string, requestId: string, status: TeamRequestStatus) =>
+  viaApi((db) => setTeamRequestStatusAction(db, { id, key, requestId, status }));

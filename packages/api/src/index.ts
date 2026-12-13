@@ -29,3 +29,13 @@ export {
   type SignupInfo,
   type SignupReply,
 } from "./signups.ts";
+export {
+  loadTeamRequests,
+  registerTeam,
+  setTeamRequestStatus,
+  setTeamSignup,
+  teamSignupInfo,
+  type TeamSignupAdmin,
+  type TeamSignupInfo,
+  type TeamSignupReply,
+} from "./team-signups.ts";

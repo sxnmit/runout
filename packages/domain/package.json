@@ -10,6 +10,7 @@
     "./board": "./src/board.ts",
     "./random": "./src/random.ts",
     "./signup": "./src/signup.ts",
+    "./team-signup": "./src/team-signup.ts",
     "./sync": "./src/sync.ts",
     "./venue": "./src/venue.ts"
   },

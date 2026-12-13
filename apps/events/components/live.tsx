@@ -9,6 +9,7 @@ import { RoundBoard, RoundHead, Sights, StandingsList, StatusDot, WinnerBanner }
 import TeamPublic from "@/components/team-public";
 import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
+import { useTeamSignupInfo } from "@/lib/use-team-signup";
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
@@ -16,20 +17,22 @@ export default function Live() {
 
   const team = event && isTeam(event) ? event : null;
   const t = event && !isTeam(event) ? event : null;
+  const signup = useTeamSignupInfo(team ? id : null);
+  const signupOpen = signup.info?.open === true;
 
   return (
     <main className="app wide">
       <header className="top">
         <Logo />
         <div className="top-actions">
-          {team && <span className="live-dot">Sign-up open</span>}
+          {team && signup.info !== undefined && <span className={`live-dot${signupOpen ? "" : " off"}`}>{signupOpen ? "Sign-up open" : "Sign-up closed"}</span>}
           {t && <StatusDot status={t.status} />}
           <ThemeToggle />
         </div>
       </header>
       <div className="content">
         {team ? (
-          <TeamPublic e={team} />
+          <TeamPublic e={team} signup={signup} />
         ) : !t ? (
           <p className="empty">{checked ? "This tournament hasn't been published yet. Check back in a moment." : "Loading"}</p>
         ) : (
