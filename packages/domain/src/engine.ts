@@ -16,6 +16,8 @@ export type Player = {
   byes: number;
   /** Elimination order (1 = first out). null while still alive. */
   out: number | null;
+  /** The registration this player came from, if any. Private: never published. */
+  registrationId?: string;
 };
 
 export type Match = {
@@ -55,6 +57,12 @@ export type Tournament = {
   houseFee: number;
   firstPct: number;
   tables: number;
+  /**
+   * The director's choice of whether a player must pay a deposit to hold a
+   * spot. Stored only: nothing takes, refunds or checks a deposit yet. Missing
+   * on tournaments saved before it existed, which means off. Private.
+   */
+  depositToHold?: boolean;
   status: "setup" | "running" | "done";
   round: number;
   players: Player[];
@@ -169,15 +177,19 @@ function inOpenMatch(t: Tournament, playerId: string): boolean {
 
 export function addPlayer(
   t0: Tournament,
-  input: { name: string; rating?: number | null; lives?: number; paid?: boolean },
+  input: { name: string; rating?: number | null; lives?: number; paid?: boolean; registrationId?: string },
   rng: Rng = Math.random,
 ): Tournament {
   const name = input.name.trim();
   if (!name) throw new Error("Player needs a name");
-  if (t0.status !== "setup") throw new Error("The player list is locked once the tournament starts");
+  if (t0.status === "done") throw new Error("This tournament is finished");
   const t = clone(t0);
   const rating = input.rating ?? null;
   const lives = Math.max(1, input.lives ?? livesForRating(rating));
+  // A late player sits out the round in play and is in the next draw. They start
+  // level with whoever has had the fewest byes, so arriving late neither earns
+  // nor costs them one.
+  const byes = t.status === "running" ? Math.min(...alive(t).map((p) => p.byes)) : 0;
   t.players.push({
     id: uid(6, rng),
     name,
@@ -185,14 +197,15 @@ export function addPlayer(
     lives,
     startLives: lives,
     paid: input.paid ?? false,
-    byes: 0,
+    byes,
     out: null,
+    ...(input.registrationId ? { registrationId: input.registrationId } : {}),
   });
   return touch(t);
 }
 
 export function removePlayer(t0: Tournament, id: string): Tournament {
-  if (t0.status !== "setup") throw new Error("The player list is locked once the tournament starts");
+  if (t0.status !== "setup") throw new Error("Players cannot be removed once the tournament starts");
   const t = clone(t0);
   t.players = t.players.filter((p) => p.id !== id);
   return touch(t);
@@ -389,9 +402,10 @@ export function payouts(t: Tournament): Payouts {
 
 export function updateSettings(
   t0: Tournament,
-  patch: Partial<Pick<Tournament, "name" | "date" | "entryFee" | "houseFee" | "firstPct" | "tables">>,
+  patch: Partial<Pick<Tournament, "name" | "date" | "entryFee" | "houseFee" | "firstPct" | "tables" | "depositToHold">>,
 ): Tournament {
   const t = { ...clone(t0), ...patch };
+  if ("depositToHold" in patch) t.depositToHold = patch.depositToHold === true;
   t.entryFee = Math.max(0, Math.round(t.entryFee) || 0);
   t.houseFee = Math.max(0, Math.round(t.houseFee) || 0);
   t.firstPct = Math.min(100, Math.max(50, Math.round(t.firstPct) || 70));

@@ -8,7 +8,7 @@ Run pool tournaments from your phone. It runs lives tournaments on the night and
 - A draw cannot be re-rolled. Each tournament has a private seed fixed when it is created, and every round's shuffle is worked out from it. Undoing a result and entering it again deals the same draw.
 - Matches are called to tables automatically. Tap the winner, confirm, and the loser drops a life.
 - Undo for mis-taps, plus manual life changes for corrections, rebuys and withdrawals.
-- The player list locks at Start. Nobody can be added once the first round is drawn.
+- A player who arrives after Start can still be added. They sit out the round in play and are in the next draw. Nobody can be removed once the first round is drawn.
 - Payouts: pot, your cut per player, and the 1st and 2nd split.
 - A read-only live view at `/live/<id>` for players' phones.
 - A big-screen board at `/live/<id>/board` for the bar TV or a hall: every table's match and the next calls, sized to be read from across the room. It follows the tournament on its own and has nothing to tap. Share it from Payouts, or open it from the link on the live view.
@@ -36,7 +36,7 @@ Run both from the repo root. Open http://localhost:3000. To connect a database, 
 
 ## Put it on your phone (about 15 minutes)
 
-1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `packages/db/supabase/migrations/0001_tournaments.sql`. Run it again whenever that file changes: it is safe to re-run, and the app keeps working in the meantime without the newer protections.
+1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run `packages/db/supabase/migrations/0001_tournaments.sql`, then `0002_signups.sql` from the same folder (player sign-up). Run them again whenever a file changes: both are safe to re-run, and the app keeps working in the meantime without the newer protections. Until 0002 has been run, the Sign-ups tab tells the director what is missing.
 2. **Hosting.** Import this repo at vercel.com and set the Root Directory to `apps/events`. Add two environment variables from Supabase's API settings:
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
@@ -54,10 +54,11 @@ The repo is an npm workspaces monorepo run with Turborepo.
 | `apps/events/lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
 | `apps/events/lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
 | `apps/events/lib/use-public-event.ts` | Follow the public copy of one event. Shared by the live view and the board. |
+| `apps/events/lib/signup-api.ts` | The database calls behind player sign-up. The public sign-up page is `/join/<event id>`. |
 | `apps/events/components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
 | `apps/events/e2e/` | Browser tests for every flow. |
 | `apps/events/public/sw.js` | Service worker for offline reloads. |
-| `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), with their unit tests. |
+| `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up form checks, phone matching, turning registrations into players), with their unit tests. |
 | `packages/db` | The one Supabase migrations folder, and `tests/db.test.ts`, which runs it on Postgres (PGlite). |
 | `packages/ui` | Shared components for the web apps (empty for now). |
 | `packages/api` | Typed actions such as create event or register a player (empty for now). |

@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import {
@@ -21,9 +22,9 @@ import {
   type Tournament,
 } from "@runout/domain/engine";
 import { cloudEnabled, type Stored } from "@/lib/store";
-import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
+import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
-type Tab = "round" | "players" | "payouts";
+type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
 
 // Before seeds, a lives tournament was published whole. Such a copy can still
@@ -35,7 +36,7 @@ const fromLegacyPublic = (copy: Stored): Tournament | null => {
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
-  const { saved, status, sync, toast, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
+  const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
     kind: "lives",
     route: "t",
     // The seed stays behind the director key. Everything else is public.
@@ -81,6 +82,7 @@ export default function Director() {
       tabs={[
         { id: "round", label: "Round" },
         { id: "players", label: `Players (${t.players.length})` },
+        { id: "signups", label: "Sign-ups" },
         { id: "payouts", label: "Payouts" },
       ]}
       tab={tab}
@@ -93,6 +95,7 @@ export default function Director() {
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
       )}
       {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
+      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
       {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
     </DirectorShell>
   );
@@ -116,7 +119,7 @@ function RoundTab({
   if (t.status === "setup") {
     return (
       <div className="stack">
-        <p className="empty">Add your players, then start. The list locks once the first round is drawn.</p>
+        <p className="empty">Add your players, then start. Anyone who arrives late can still be added, and joins from the next round.</p>
         <button className="btn" onClick={goPlayers}>
           Go to players
         </button>
@@ -198,9 +201,10 @@ function PlayersTab({
         </button>
       )}
 
-      {t.status === "setup" && (
+      {t.status !== "done" && (
         <form className="card" onSubmit={add}>
-          <span className="label">Add a player</span>
+          <span className="label">{t.status === "setup" ? "Add a player" : "Add a late player"}</span>
+          {t.status === "running" && <p className="small muted">They sit out round {t.round} and are in the next draw.</p>}
           <label className="field">
             <span>Name</span>
             <input
@@ -329,9 +333,10 @@ function PayoutsTab({
 }: {
   t: Tournament;
   apply: Apply;
-  share: (which: "public" | "board" | "director") => void;
+  share: (which: ShareLink) => void;
 }) {
   const p = payouts(t);
+  const deposit = t.depositToHold === true;
   return (
     <div className="stack">
       <WinnerBanner t={t} />
@@ -379,6 +384,20 @@ function PayoutsTab({
         />
         <NumberField label="1st gets (%)" value={t.firstPct} onCommit={(n) => apply((x) => updateSettings(x, { firstPct: n }))} />
       </div>
+      <button
+        className={`btn${deposit ? " primary" : ""}`}
+        style={{ justifyContent: "space-between" }}
+        aria-pressed={deposit}
+        aria-describedby="deposit-note"
+        disabled={t.status !== "setup"}
+        onClick={() => apply((x) => updateSettings(x, { depositToHold: x.depositToHold !== true }))}
+      >
+        Deposit needed to hold a spot
+        <span aria-hidden="true">{deposit ? "On" : "Off"}</span>
+      </button>
+      <p id="deposit-note" className="small muted">
+        Just a note for you. Runout won&apos;t ask players for a deposit or track who paid, and players don&apos;t see this.
+      </p>
       <NumberField label="Tables" value={t.tables} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
 
       <span className="label muted">Links</span>

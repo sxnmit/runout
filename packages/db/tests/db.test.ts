@@ -7,11 +7,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 
-const MIGRATION = readFileSync(new URL("../supabase/migrations/0001_tournaments.sql", import.meta.url), "utf8");
+// Every script, in the order they are run.
+const MIGRATION = ["0001_tournaments.sql", "0002_signups.sql"]
+  .map((file) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"))
+  .join("\n");
 const KEY = "k".repeat(24);
 const OTHER_KEY = "x".repeat(24);
 
-/** A database set up the way Supabase sets one up: the roles, the realtime publication, open default grants. */
+/**
+ * A database set up the way Supabase sets one up: the roles, the realtime
+ * publication, and its default grants, which give anon and authenticated every
+ * new table and function in public unless a script takes them back by name.
+ */
 async function freshDatabase(before = ""): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(`
@@ -19,9 +26,15 @@ async function freshDatabase(before = ""): Promise<PGlite> {
     create role authenticated nologin;
     create publication supabase_realtime;
     alter default privileges in schema public grant all on tables to anon, authenticated;
+    alter default privileges in schema public grant all on functions to anon, authenticated;
   `);
-  if (before) await db.exec(before);
-  await db.exec(MIGRATION);
+  try {
+    if (before) await db.exec(before);
+    await db.exec(MIGRATION);
+  } catch (e) {
+    await db.close();
+    throw e;
+  }
   return db;
 }
 
@@ -141,5 +154,422 @@ test("a database set up by the earlier script upgrades in place and keeps its ev
   assert.deepEqual([row.state.n, row.rev], ["from before", 0]);
   // An app that has never seen a revision for this event starts from 0, which matches.
   assert.deepEqual(await save(db, "old00001", KEY, { id: "old00001", n: "carried on" }, { id: "old00001", secret: "kept" }, 0), { status: "saved", rev: 1 });
+  await db.close();
+});
+
+// ---------------------------------------------------------------------------
+// Player sign-up
+// ---------------------------------------------------------------------------
+
+type Registration = {
+  id: string;
+  playerId: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  fargoId: string | null;
+  fargoRating: number | null;
+  skill: number | null;
+  status: string;
+};
+type Info = { open: boolean; cap: number | null; name: string; started: boolean; confirmed: string[]; waitlisted: number } | null;
+
+/** An event that exists and takes sign-ups, with the director's key. */
+async function signupEvent(db: PGlite, id: string, cap: number | null, open = true, state: object = {}) {
+  await save(db, id, KEY, { id, name: "Thursday", date: "2026-12-10", entryFee: 30, status: "setup", ...state }, { id }, 0);
+  await db.query("select public.set_signup($1, $2, $3, $4)", [id, KEY, open, cap]);
+}
+
+type Extra = { email?: string; rating?: number; skill?: number; fargoId?: string };
+const join = async (db: PGlite, id: string, name: string, phone: string, extra: Extra = {}) =>
+  (
+    await db.query<{ r: { status: string } }>("select public.register_player($1, $2, $3, $4, $5, $6, $7) as r", [
+      id,
+      name,
+      phone,
+      extra.email ?? null,
+      extra.rating ?? null,
+      extra.skill ?? null,
+      extra.fargoId ?? null,
+    ])
+  ).rows[0].r;
+
+const info = async (db: PGlite, id: string) => (await db.query<{ i: Info }>("select public.signup_info($1) as i", [id])).rows[0].i;
+const registrations = async (db: PGlite, id: string) =>
+  (await db.query<{ e: { open: boolean; cap: number | null; registrations: Registration[] } }>("select public.load_registrations($1, $2) as e", [id, KEY]))
+    .rows[0].e.registrations;
+const setStatus = (db: PGlite, id: string, registrationId: string, status: string) =>
+  db.query("select public.set_registration_status($1, $2, $3, $4)", [id, KEY, registrationId, status]);
+
+/** The players table, read as the database's owner because the public role cannot. */
+async function players(db: PGlite) {
+  await db.exec("reset role");
+  const { rows } = await db.query<{ name: string; phone: string; email: string | null }>(
+    "select name, phone, email from public.players order by created_at, id",
+  );
+  await db.exec("set role anon");
+  return rows;
+}
+
+test("sign-ups fill the spots, then the waiting list, and nobody jumps the line", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup01";
+  await signupEvent(db, id, 2);
+
+  assert.deepEqual(await join(db, id, "Ann", "416-555-0101"), { status: "confirmed" });
+  assert.deepEqual(await join(db, id, "Ben", "416-555-0102"), { status: "confirmed" });
+  assert.deepEqual(await join(db, id, "Cat", "416-555-0103"), { status: "waitlisted" });
+  assert.deepEqual(await join(db, id, "Dan", "416-555-0104"), { status: "waitlisted" });
+  assert.deepEqual(await info(db, id).then((i) => [i?.confirmed, i?.waitlisted]), [["Ann", "Ben"], 2]);
+
+  // Removing a confirmed player brings in the person who has waited longest.
+  const [ann] = await registrations(db, id);
+  await setStatus(db, id, ann.id, "withdrawn");
+  assert.deepEqual(await info(db, id).then((i) => [i?.confirmed, i?.waitlisted]), [["Ben", "Cat"], 1]);
+
+  // Raising the number of spots does the same.
+  await db.query("select public.set_signup($1, $2, true, 5)", [id, KEY]);
+  assert.deepEqual(await info(db, id).then((i) => [i?.confirmed, i?.waitlisted]), [["Ben", "Cat", "Dan"], 0]);
+  await db.close();
+});
+
+test("a returning player is found by phone, however it is typed", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup02";
+  await signupEvent(db, id, null);
+
+  await join(db, id, "Ben", "(416) 555-0102");
+  assert.deepEqual(await join(db, id, "Benny", "+1 416 555 0102"), { status: "listed" });
+  assert.equal((await join(db, id, "Ben", "416.555.0102")).status, "listed");
+  assert.equal((await join(db, id, "Ben", "14165550102")).status, "listed");
+  await join(db, id, "Ann", "+44 20 7946 0958");
+  assert.equal((await join(db, id, "Ann", "442079460958")).status, "listed");
+  assert.equal((await registrations(db, id)).length, 2);
+
+  // The same player signing up for a second event lands on the same player row.
+  const other = "signup03";
+  await signupEvent(db, other, null);
+  await join(db, other, "Ben", "4165550102", { email: "ben@example.com" });
+  assert.equal((await players(db)).length, 2);
+  const [first] = await registrations(db, id);
+  const [second] = await registrations(db, other);
+  assert.equal(first.playerId, second.playerId);
+  await db.close();
+});
+
+test("the database reads a phone the same way the app does", async () => {
+  // Same cases as phoneKey in packages/domain/tests/signup.test.ts.
+  const db = await freshDatabase();
+  const cases: [string, string][] = [
+    ["(416) 555-0102", "4165550102"],
+    ["+1 416 555 0102", "4165550102"],
+    ["1-416-555-0102", "4165550102"],
+    ["416.555.0102", "4165550102"],
+    ["+44 20 7946 0958", "442079460958"],
+    ["+1 (416) 555-0102 ", "4165550102"],
+  ];
+  for (const [typed, key] of cases) {
+    const { rows } = await db.query<{ k: string }>("select public.phone_key($1) as k", [typed]);
+    assert.equal(rows[0].k, key, typed);
+  }
+  await db.close();
+});
+
+test("someone typing another player's phone cannot change their details", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup04";
+  await signupEvent(db, id, null);
+
+  await join(db, id, "Ann", "416-555-0101", { email: "ann@example.com", fargoId: "111" });
+  await join(db, id, "Not Ann", "4165550101", { email: "someone-else@example.com", fargoId: "999" });
+  // A second event: the impostor gets a registration of their own, but Ann's player row is untouched.
+  const other = "signup14";
+  await signupEvent(db, other, null);
+  await join(db, other, "Not Ann", "(416) 555-0101", { email: "someone-else@example.com", fargoId: "999" });
+  assert.deepEqual(await players(db), [{ name: "Ann", phone: "416-555-0101", email: "ann@example.com" }]);
+  const [row] = await registrations(db, id);
+  assert.deepEqual([row.name, row.email, row.fargoId], ["Ann", "ann@example.com", "111"]);
+  // The director of the second event sees what the impostor typed, as typed for that event only.
+  const [typed] = await registrations(db, other);
+  assert.deepEqual([typed.name, typed.email, typed.fargoId], ["Not Ann", "someone-else@example.com", "999"]);
+  await db.close();
+});
+
+test("a Fargo ID is kept on the registration, never written onto someone else's player", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await signupEvent(db, "signup18", null);
+  await signupEvent(db, "signup19", null);
+  // Ben signs up without a Fargo ID. A stranger then uses Ben's phone with one, for another event.
+  await join(db, "signup18", "Ben", "416-555-0102");
+  await join(db, "signup19", "Ben", "4165550102", { fargoId: "222" });
+  assert.equal((await registrations(db, "signup18"))[0].fargoId, null, "Ben's sign-up does not gain the stranger's Fargo ID");
+  assert.equal((await registrations(db, "signup19"))[0].fargoId, "222");
+  // A later sign-up by Ben does not pick it up either: each registration has only what was typed for it.
+  await signupEvent(db, "signup20", null);
+  await join(db, "signup20", "Ben", "416-555-0102");
+  assert.equal((await registrations(db, "signup20"))[0].fargoId, null);
+  await db.close();
+});
+
+test("each registration keeps the phone and email typed for it", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await signupEvent(db, "signup15", null);
+  await signupEvent(db, "signup16", null);
+  await join(db, "signup15", "Ann", "416-555-0101");
+  await join(db, "signup16", "Ann", "+1 416 555 0101", { email: "ann@example.com" });
+  assert.deepEqual(
+    (await registrations(db, "signup15")).map((e) => [e.phone, e.email]),
+    [["416-555-0101", null]],
+  );
+  assert.deepEqual(
+    (await registrations(db, "signup16")).map((e) => [e.phone, e.email]),
+    [["+1 416 555 0101", "ann@example.com"]],
+  );
+  await db.close();
+});
+
+test("someone who withdrew goes to the back of the line when they come back", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup05";
+  await signupEvent(db, id, 1);
+
+  await join(db, id, "Ann", "416-555-0101");
+  await join(db, id, "Ben", "416-555-0102");
+  const [ann] = await registrations(db, id);
+  await setStatus(db, id, ann.id, "withdrawn");
+  assert.deepEqual(await join(db, id, "Ann", "416 555 0101", { rating: 540, skill: 4, email: "ann@example.com", fargoId: "777" }), {
+    status: "waitlisted",
+  });
+  const back = (await registrations(db, id)).find((e) => e.name === "Ann");
+  assert.deepEqual(
+    [back?.fargoRating, back?.skill, back?.status, back?.phone, back?.email, back?.fargoId],
+    [540, 4, "waitlisted", "416 555 0101", "ann@example.com", "777"],
+  );
+  await db.close();
+});
+
+test("sign-ups are refused when closed, started, missing or invalid", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const phone = "416-555-0101";
+  await signupEvent(db, "signup06", null, false);
+  await refuses(() => join(db, "signup06", "Ann", phone), /closed/);
+
+  await signupEvent(db, "signup07", null, true, { status: "running" });
+  await refuses(() => join(db, "signup07", "Ann", phone), /already started/);
+
+  await save(db, "plain001", KEY, { id: "plain001" }, null, 0);
+  await refuses(() => join(db, "plain001", "Ann", phone), /not open/);
+  await refuses(() => join(db, "nothere1", "Ann", phone), /not open/);
+  await refuses(() => join(db, "BAD ID", "Ann", phone), /no such event/);
+
+  await signupEvent(db, "signup08", null);
+  await refuses(() => join(db, "signup08", "  ", phone), /name/);
+  await refuses(() => join(db, "signup08", "x".repeat(61), phone), /name/);
+  // The phone is required; an email does not stand in for it.
+  await refuses(() => join(db, "signup08", "Ann", ""), /phone number/);
+  await refuses(() => join(db, "signup08", "Ann", "ann@example.com"), /phone number/);
+  await refuses(() => join(db, "signup08", "Ann", "call me"), /phone number/);
+  await refuses(() => join(db, "signup08", "Ann", "555-0199"), /phone number/);
+  await refuses(() => join(db, "signup08", "Ann", "1".repeat(16)), /phone number/);
+  await refuses(() => join(db, "signup08", "Ann", `416${" ".repeat(30)}5550101`), /phone number/);
+  // Only plain spaces count as spacing, the same as isPhone in packages/domain/src/signup.ts.
+  await refuses(() => join(db, "signup08", "Ann", "416\u00a0555\u00a00101"), /phone number/);
+  await refuses(() => join(db, "signup08", "Ann", "416-555-0101\n"), /phone number/);
+  await refuses(() => join(db, "signup08", "Ann", phone, { email: "not an email" }), /email/);
+  await refuses(() => join(db, "signup08", "Ann", phone, { email: `${"a".repeat(120)}@example.com` }), /email/);
+  await refuses(() => join(db, "signup08", "Ann", phone, { rating: 54 }), /100 to 999/);
+  await refuses(() => join(db, "signup08", "Ann", phone, { skill: 12 }), /1 to 9/);
+  await refuses(() => join(db, "signup08", "Ann", phone, { fargoId: "ab1" }), /digits only/);
+  assert.equal((await registrations(db, "signup08")).length, 0, "nothing above left a sign-up behind");
+  assert.equal((await players(db)).length, 0, "nor a player");
+  await db.close();
+});
+
+test("the public sees names only, and the director's functions need the key", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup09";
+  await signupEvent(db, id, 8);
+  await join(db, id, "Ann", "(416) 555-0199", { email: "ann-private@example.com", fargoId: "4242" });
+
+  const shown = JSON.stringify(await info(db, id));
+  assert.ok(shown.includes("Ann"));
+  for (const secret of ["555", "0199", "ann-private", "4242"]) {
+    assert.ok(!shown.includes(secret), `the public summary leaks ${secret}`);
+  }
+  assert.equal(await info(db, "nothere1"), null);
+  // Neither does the event's public copy, nor the summary set_signup returns.
+  assert.ok(!JSON.stringify(await publicRow(db, id)).includes("0199"));
+  const summary = (await db.query<{ s: unknown }>("select public.set_signup($1, $2, true, 8) as s", [id, KEY])).rows[0].s;
+  assert.ok(!JSON.stringify(summary).includes("0199"));
+
+  // The director sees phone, email and Fargo ID.
+  const [ann] = await registrations(db, id);
+  assert.deepEqual([ann.phone, ann.email, ann.fargoId], ["(416) 555-0199", "ann-private@example.com", "4242"]);
+
+  await refuses(() => db.query("select public.load_registrations($1, $2)", [id, OTHER_KEY]), /wrong key/);
+  await refuses(() => db.query("select public.set_signup($1, $2, true, 3)", [id, OTHER_KEY]), /wrong key/);
+  await refuses(() => db.query("select public.set_registration_status($1, $2, $3, 'withdrawn')", [id, OTHER_KEY, ann.id]), /wrong key/);
+  await refuses(() => db.query("select public.set_signup($1, null, true, 3)", [id]), /wrong key/);
+
+  // The tables themselves cannot be read or written at all.
+  await refuses(() => db.query("select * from public.players"), /permission denied/);
+  await refuses(() => db.query("select * from public.registrations"), /permission denied/);
+  await refuses(() => db.query("select * from public.signup_settings"), /permission denied/);
+  await refuses(() => db.query("update public.registrations set status = 'confirmed'"), /permission denied/);
+  await refuses(() => db.query("insert into public.players (name, phone, phone_key) values ('x', '1', '1')"), /permission denied/);
+  await refuses(() => db.query("select public.phone_key('416-555-0101')"), /permission denied/);
+  await refuses(() => db.query("select public.promote_waitlist($1)", [id]), /permission denied/);
+  await refuses(() => db.query("select public.require_director($1, $2)", [id, KEY]), /permission denied/);
+  await db.close();
+});
+
+test("director checks: bad spots, bad status, wrong event, and team events", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup10";
+  await signupEvent(db, id, 4);
+  await join(db, id, "Ann", "416-555-0101");
+  const [ann] = await registrations(db, id);
+
+  await refuses(() => db.query("select public.set_signup($1, $2, true, 0)", [id, KEY]), /between 1 and 200/);
+  await refuses(() => db.query("select public.set_signup($1, $2, true, 201)", [id, KEY]), /between 1 and 200/);
+  await refuses(() => setStatus(db, id, ann.id, "banned"), /bad status/);
+
+  // A registration only answers to the event it belongs to.
+  const other = "signup11";
+  await signupEvent(db, other, 4);
+  await refuses(() => setStatus(db, other, ann.id, "withdrawn"), /no such registration/);
+  assert.equal((await registrations(db, id))[0].status, "confirmed");
+
+  await save(db, "teamevt1", KEY, { id: "teamevt1", kind: "team", name: "Teams" }, null, 0);
+  await refuses(() => db.query("select public.set_signup('teamevt1', $1, true, 3)", [KEY]), /single-player/);
+
+  // Closing sign-ups stops new people but keeps the list.
+  await db.query("select public.set_signup($1, $2, false, 4)", [id, KEY]);
+  await refuses(() => join(db, id, "Ben", "416-555-0102"), /closed/);
+  assert.equal((await registrations(db, id)).length, 1);
+  await db.close();
+});
+
+// PGlite has one connection and runs these calls one after another, so this
+// checks that sign-ups are counted in order against the cap, not that two
+// connections take turns. The settings row lock in register_player is what
+// makes that hold on Supabase, where calls do run at the same time.
+test("sign-ups sent together are counted in order, and never overfill the spots", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup12";
+  await signupEvent(db, id, 3);
+
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => join(db, id, `P${i}`, `416-555-010${i}`)));
+  assert.equal(results.filter((r) => r.status === "confirmed").length, 3);
+  assert.equal(results.filter((r) => r.status === "waitlisted").length, 5);
+  await db.close();
+});
+
+test("running the scripts again keeps every player, registration and setting", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup17";
+  await signupEvent(db, id, 1);
+  await join(db, id, "Ann", "416-555-0101", { email: "ann@example.com" });
+  await join(db, id, "Ben", "416-555-0102");
+
+  await db.exec("reset role");
+  await db.exec(MIGRATION);
+  await db.exec("set role anon");
+
+  assert.deepEqual(await info(db, id).then((i) => [i?.open, i?.cap, i?.confirmed, i?.waitlisted]), [true, 1, ["Ann"], 1]);
+  assert.deepEqual(
+    (await registrations(db, id)).map((e) => [e.name, e.phone, e.email, e.status]),
+    [
+      ["Ann", "416-555-0101", "ann@example.com", "confirmed"],
+      ["Ben", "416-555-0102", null, "waitlisted"],
+    ],
+  );
+  // Still found by phone, and the tables are still closed to the public.
+  assert.equal((await join(db, id, "Ann", "4165550101")).status, "listed");
+  await refuses(() => db.query("select * from public.players"), /permission denied/);
+  await db.close();
+});
+
+test("a phone already on the list gets the same answer whether that person has a spot or is waiting", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "signup21";
+  await signupEvent(db, id, 1);
+  await join(db, id, "Ann", "416-555-0101");
+  await join(db, id, "Ben", "416-555-0102");
+  // A stranger trying each number learns that it is on the list, and nothing about the spot.
+  assert.deepEqual(await join(db, id, "Who", "4165550101"), { status: "listed" });
+  assert.deepEqual(await join(db, id, "Who", "4165550102"), { status: "listed" });
+  assert.deepEqual(
+    (await registrations(db, id)).map((e) => [e.name, e.status]),
+    [
+      ["Ann", "confirmed"],
+      ["Ben", "waitlisted"],
+    ],
+  );
+  await db.close();
+});
+
+test("the public role can run the app's functions and no others", async () => {
+  const db = await freshDatabase();
+  const { rows } = await db.query<{ name: string }>(`
+    select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')
+     order by 1`);
+  assert.deepEqual(
+    rows.map((r) => r.name),
+    [
+      "load_event",
+      "load_private",
+      "load_registrations",
+      "register_player",
+      "save_tournament",
+      "set_registration_status",
+      "set_signup",
+      "signup_info",
+    ],
+  );
+  // Running the scripts again does not hand the helpers back.
+  await db.exec(MIGRATION);
+  await db.exec("set role anon");
+  await refuses(() => db.query("select public.promote_waitlist('signup01')"), /permission denied/);
+  await db.close();
+});
+
+test("a database with the earlier sign-up tables from PR #17 is stopped with a clear message", async () => {
+  // The players and entries tables as PR #17's version of this script made them.
+  const earlier = `
+    create table public.tournaments (id text primary key, state jsonb not null, updated_at timestamptz not null default now());
+    create table public.players (id uuid primary key default gen_random_uuid(), name text not null, contact text not null, contact_key text not null unique, fargo_id text, created_at timestamptz not null default now());
+    create table public.entries (id uuid primary key default gen_random_uuid(), event_id text not null references public.tournaments (id), player_id uuid not null references public.players (id), name text not null, status text not null);
+    insert into public.players (name, contact, contact_key) values ('Ann', '416-555-0101', '4165550101');
+  `;
+  await refuses(() => freshDatabase(earlier), /earlier sign-up script and has no phone_key column/);
+});
+
+test("a registrations table made before the Fargo ID moved onto it gains the column and keeps its rows", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await signupEvent(db, "signup22", null);
+  await join(db, "signup22", "Ann", "416-555-0101");
+  await db.exec("reset role");
+  await db.exec("alter table public.registrations drop column fargo_id");
+  await db.exec(MIGRATION);
+  await db.exec("set role anon");
+  assert.deepEqual(
+    (await registrations(db, "signup22")).map((e) => [e.name, e.fargoId]),
+    [["Ann", null]],
+  );
   await db.close();
 });

@@ -8,12 +8,14 @@ import {
   currentDraw,
   currentMatches,
   livesForRating,
+  matchesOnTables,
   payouts,
   removePlayer,
   reportWinner,
   standings,
   start,
   toPublic,
+  updateSettings,
   upgrade,
   type Tournament,
 } from "../src/engine.ts";
@@ -203,15 +205,100 @@ test("a new round is drawn only when every match of the round is played", () => 
   assert.equal(t.draws[1].order.length, 8, "everyone alive is reshuffled");
 });
 
-test("the player list locks at the start", () => {
+test("a late player sits out the round in play and is in the next draw", () => {
   const rng = rngFrom(9);
-  let t = createTournament({}, rng);
-  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name }, rng);
-  t = removePlayer(t, t.players[2].id);
-  assert.equal(t.players.length, 2);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C", "D", "E"]) t = addPlayer(t, { name, lives: 3 }, rng);
+  t = removePlayer(t, t.players[4].id);
+  assert.equal(t.players.length, 4);
   t = start(t, rng);
-  assert.throws(() => addPlayer(t, { name: "Late" }, rng), /locked/);
-  assert.throws(() => removePlayer(t, t.players[0].id), /locked/);
+  assert.throws(() => removePlayer(t, t.players[0].id), /cannot be removed/);
+
+  const roundOne = structuredClone(currentMatches(t));
+  t = addPlayer(t, { name: "Late", lives: 2, paid: true }, rng);
+  const late = t.players[4];
+  assert.equal(late.name, "Late");
+  assert.equal(late.lives, 2);
+  // Nothing about the round in play changes.
+  assert.equal(t.round, 1);
+  assert.equal(t.draws.length, 1);
+  assert.deepEqual(currentMatches(t), roundOne);
+  assert.ok(!t.draws[0].order.includes(late.id));
+
+  for (const m of roundOne) t = reportWinner(t, m.id, m.a, rng);
+  assert.equal(t.round, 2);
+  const drawn = [...t.draws[1].order, t.draws[1].bye];
+  assert.ok(drawn.includes(late.id), "the late player is in the round 2 draw");
+  assert.equal(drawn.length, 5);
+});
+
+test("a late player starts level on byes, so arriving late neither earns nor costs one", () => {
+  const rng = rngFrom(4);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, lives: 5 }, rng);
+  t = start(t, rng);
+  // Three players: one has had a bye, two have not.
+  assert.deepEqual(t.players.map((p) => p.byes).sort(), [0, 0, 1]);
+  t = addPlayer(t, { name: "Late" }, rng);
+  assert.equal(t.players[3].byes, 0);
+});
+
+/** Reports every match left in the round in play, player A winning each. */
+function playRound(t: Tournament, rng: () => number): Tournament {
+  const round = t.round;
+  while (t.round === round && t.status === "running") {
+    const [m] = matchesOnTables(t);
+    t = reportWinner(t, m.id, m.a, rng);
+  }
+  return t;
+}
+
+test("a late player who arrives once everyone has had a bye starts on one bye too", () => {
+  const rng = rngFrom(5);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, lives: 9 }, rng);
+  t = start(t, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  // Round 3 is drawn: each of the three has sat out once.
+  assert.equal(t.round, 3);
+  assert.deepEqual(t.players.map((p) => p.byes), [1, 1, 1]);
+  t = addPlayer(t, { name: "Late" }, rng);
+  assert.equal(t.players[3].byes, 1);
+});
+
+test("a player knocked out before their bye does not pull a late player's byes down", () => {
+  const rng = rngFrom(6);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, lives: 9 }, rng);
+  t = addPlayer(t, { name: "D", lives: 1 }, rng);
+  const [a, b, c, d] = t.players.map((p) => p.id);
+  t = start(t, rng);
+  // Four players, so no bye in round 1. D loses and is out on 0 byes.
+  const dMatch = currentMatches(t).find((m) => m.a === d || m.b === d);
+  assert.ok(dMatch);
+  t = reportWinner(t, dMatch.id, dMatch.a === d ? dMatch.b : dMatch.a, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  // Round 4 is drawn: the three still alive have each sat out once.
+  assert.equal(t.round, 4);
+  const byes = new Map(t.players.map((p) => [p.id, p.byes]));
+  assert.deepEqual([a, b, c, d].map((id) => byes.get(id)), [1, 1, 1, 0]);
+  assert.equal(t.players[3].lives, 0);
+  t = addPlayer(t, { name: "Late" }, rng);
+  assert.equal(t.players[4].byes, 1);
+});
+
+test("nobody can be added to a finished tournament", () => {
+  const rng = rngFrom(2);
+  let t = createTournament({}, rng);
+  for (const name of ["A", "B"]) t = addPlayer(t, { name, lives: 1 }, rng);
+  t = start(t, rng);
+  const [m] = currentMatches(t);
+  t = reportWinner(t, m.id, m.a, rng);
+  assert.equal(t.status, "done");
+  assert.throws(() => addPlayer(t, { name: "Late" }, rng), /finished/);
 });
 
 test("tournaments saved before draws were recorded get their history rebuilt", () => {
@@ -284,9 +371,39 @@ test("a round's draw cannot be re-rolled: undoing and re-entering a result gives
 
 const games = (t: Tournament) => t.matches.filter((m) => m.winner).length + 1;
 
+test("the deposit-to-hold flag is off until the director turns it on, and is only stored", () => {
+  const t0 = createTournament({}, rngFrom(53));
+  // A new tournament does not carry the field at all, so it reads as off.
+  assert.ok(!("depositToHold" in t0));
+  // Saves from before the flag existed, at either older version, upgrade to off.
+  const { seed, draws, ...rest } = t0;
+  assert.ok(seed && draws);
+  const v1 = { ...rest, v: 1 as const, byes: [] };
+  const v2 = { ...rest, draws, v: 2 as const };
+  for (const old of [v1, v2]) {
+    const t = upgrade(old);
+    assert.equal(t.v, 3);
+    assert.equal(t.depositToHold === true, false, `v${old.v} save reads as off`);
+  }
+
+  const on = updateSettings(t0, { depositToHold: true });
+  assert.equal(on.depositToHold, true);
+  assert.equal(t0.depositToHold, undefined, "the original is not changed");
+  // Changing another setting keeps it.
+  assert.equal(updateSettings(on, { tables: 4 }).depositToHold, true);
+  // Turning it on touches nothing about money: the entry fee and payouts are the same.
+  assert.equal(on.entryFee, t0.entryFee);
+  assert.deepEqual(payouts(on), payouts(t0));
+
+  assert.equal(updateSettings(on, { depositToHold: false }).depositToHold, false);
+  // Anything but a plain true, as from a hand-edited save, counts as off.
+  assert.equal(updateSettings(on, { depositToHold: "yes" as unknown as boolean }).depositToHold, false);
+});
+
 test("the public copy holds only what the public may see", () => {
   const rng = rngFrom(51);
   let t = createTournament({ houseFee: 7, firstPct: 65 }, rng);
+  t = updateSettings(t, { depositToHold: true });
   t = addPlayer(t, { name: "A", rating: 512, paid: true }, rng);
   t = addPlayer(t, { name: "B", rating: 431, paid: false }, rng);
   t = addPlayer(t, { name: "C", paid: true }, rng);
@@ -299,8 +416,18 @@ test("the public copy holds only what the public may see", () => {
   for (const p of pub.players) assert.deepEqual(Object.keys(p).sort(), ["id", "lives", "name", "out"]);
 
   const text = JSON.stringify(pub);
-  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating", "512"]) {
+  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating", "deposit"]) {
     assert.ok(!text.includes(secret), `public copy leaks ${secret}`);
+  }
+  // Ratings are numbers, so look for them as whole values anywhere in the copy.
+  // Matching their digits in the JSON text would also hit timestamps by chance.
+  const values: unknown[] = [];
+  JSON.parse(text, (_key, value: unknown) => {
+    values.push(value);
+    return value;
+  });
+  for (const rating of [512, 431]) {
+    assert.ok(!values.includes(rating) && !values.includes(String(rating)), `public copy leaks rating ${rating}`);
   }
   // Everything the live view shows is still there.
   assert.deepEqual(pub.draws, t.draws);
