@@ -10,7 +10,8 @@
     "./board": "./src/board.ts",
     "./random": "./src/random.ts",
     "./signup": "./src/signup.ts",
-    "./sync": "./src/sync.ts"
+    "./sync": "./src/sync.ts",
+    "./venue": "./src/venue.ts"
   },
   "scripts": {
     "lint": "eslint",
