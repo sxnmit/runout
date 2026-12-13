@@ -127,7 +127,14 @@ function devices(browser: Browser, device: Device) {
     row.signup = { open: true, cap, registrations: structuredClone(REGISTRATIONS) };
   }
 
-  return { open, director, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
+  /** Sign-ups closed again after people signed up. */
+  function closeSignups(id: string) {
+    openSignups(id, 16);
+    const signup = db.get(id)?.signup;
+    if (signup) signup.open = false;
+  }
+
+  return { open, director, openSignups, closeSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
 }
 
 type Devices = ReturnType<typeof devices>;
@@ -148,6 +155,20 @@ async function payouts(d: Devices, deposit: boolean) {
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
   const toggle = page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true });
   await expect(toggle).toHaveAttribute("aria-pressed", String(deposit));
+  return page;
+}
+
+/**
+ * The public live view of an event that has not started, after `signups` has
+ * set sign-ups up, on a player's phone or the director's own.
+ */
+async function liveBeforeStart(d: Devices, signups: (id: string) => void, on: "player" | "director" = "player") {
+  const t = setupEvent();
+  const director = await d.director(t);
+  signups(t.id);
+  const page = on === "director" ? director : await d.open();
+  await page.goto(`/live/${t.id}`);
+  await expect(page.getByText(/Stay on this page to watch the round 1 draw/)).toBeVisible();
   return page;
 }
 
@@ -256,6 +277,31 @@ const SCREENS: Screen[] = [
       await expect(page.locator("section.card[aria-label^='Table']").first()).toBeVisible();
       return page;
     },
+  },
+  {
+    name: "live-signup-none",
+    title: "Live view before the start, sign-ups never opened",
+    open: (d) => liveBeforeStart(d, () => {}),
+  },
+  {
+    name: "live-signup-open",
+    title: "Live view before the start, sign-ups open",
+    open: (d) => liveBeforeStart(d, (id) => d.openSignups(id, 16)),
+  },
+  {
+    name: "live-signup-full",
+    title: "Live view before the start, field full",
+    open: (d) => liveBeforeStart(d, (id) => d.openSignups(id, 3)),
+  },
+  {
+    name: "live-signup-closed",
+    title: "Live view before the start, sign-ups closed",
+    open: (d) => liveBeforeStart(d, (id) => d.closeSignups(id)),
+  },
+  {
+    name: "live-signup-closed-director",
+    title: "Live view on the director's phone, sign-ups closed",
+    open: (d) => liveBeforeStart(d, (id) => d.closeSignups(id), "director"),
   },
   {
     name: "board",
