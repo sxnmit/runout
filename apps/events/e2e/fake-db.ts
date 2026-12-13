@@ -1,5 +1,5 @@
 import type { BrowserContext } from "@playwright/test";
-import { phoneKey, type Registration } from "@runout/domain/signup";
+import { phoneKey, trimPhone, type Registration } from "@runout/domain/signup";
 
 // The suite is built against a database address nothing listens on (see the
 // test:e2e script). Here the database is replaced by an in-memory stand-in that
@@ -121,9 +121,10 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (!row || !s) return json(400, { message: "sign-ups are not open for this event" });
       if (!s.open) return json(400, { message: "sign-ups are closed" });
       if (row.state.status !== "setup") return json(400, { message: "this tournament has already started" });
-      const phone = String(body.p_phone).trim();
+      const phone = trimPhone(String(body.p_phone));
       const existing = s.registrations.find((e) => phoneKey(e.phone) === phoneKey(phone));
-      if (existing && existing.status !== "withdrawn") return json(200, { status: existing.status, already: true });
+      // Never the existing registration's status: whoever typed the phone may not own it.
+      if (existing && existing.status !== "withdrawn") return json(200, { status: "listed" });
       const status = s.cap == null || s.registrations.filter((e) => e.status === "confirmed").length < s.cap ? "confirmed" : "waitlisted";
       const registration: Registration = {
         id: crypto.randomUUID(),
@@ -138,7 +139,7 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         at: Date.now(),
       };
       s.registrations = [...s.registrations.filter((e) => e !== existing), registration];
-      return json(200, { status, already: false });
+      return json(200, { status });
     }
     return json(404, { message: "not mocked" });
   });

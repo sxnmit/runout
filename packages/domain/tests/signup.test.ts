@@ -1,7 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTournament, start, toPublic, type Tournament } from "../src/engine.ts";
-import { addRegistrations, checkSignup, isEmail, isPhone, phoneKey, registrationsToAdd, spotsLeft, type Registration, type SignupInput } from "../src/signup.ts";
+import {
+  addRegistrations,
+  checkSignup,
+  isEmail,
+  isPhone,
+  phoneKey,
+  registrationsToAdd,
+  spotsLeft,
+  trimPhone,
+  type Registration,
+  type SignupInput,
+} from "../src/signup.ts";
 
 const input = (over: Partial<SignupInput> = {}): SignupInput => ({
   name: "Ann Lee",
@@ -49,6 +60,17 @@ test("emails and phone numbers are told apart", () => {
   assert.ok(!isPhone("416-555-0199 ext abc"));
   assert.ok(!isPhone("1".repeat(16)), "longer than any phone number");
   assert.ok(!isPhone(`416${" ".repeat(30)}5550199`), "too long to store");
+});
+
+test("a phone is accepted exactly when the database would accept it", () => {
+  // register_player allows plain spaces only and trims only plain spaces (btrim).
+  assert.ok(isPhone("  416 555 0199  "));
+  assert.equal(trimPhone("  416 555 0199  "), "416 555 0199", "what is sent is what was checked");
+  assert.ok(!isPhone("416\u00a0555\u00a00199"), "a non-breaking space");
+  assert.ok(!isPhone("416-555-0199\n"), "a trailing newline");
+  assert.ok(!isPhone("416\t555 0199"), "a tab");
+  assert.equal(trimPhone("416-555-0199\n"), "416-555-0199\n", "only plain spaces are trimmed");
+  assert.match(checkSignup(input({ phone: "416-555-0199\n" }))[0], /does not look like a phone number/);
 });
 
 test("one phone number typed many ways is one player", () => {

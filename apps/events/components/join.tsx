@@ -5,12 +5,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, Sights, ThemeToggle, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
-import { fetchSignupInfo, register, type SignupInfo } from "@/lib/signup-api";
+import { fetchSignupInfo, register, type SignupInfo, type SignupReply } from "@/lib/signup-api";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
 
 // This phone remembers who it belongs to, so signing up again is two taps.
+// On a shared device, "Not you?" forgets it.
 const ME = "runout:me";
 function readMe(): Form {
   try {
@@ -27,6 +28,13 @@ function writeMe(form: Form) {
     // Nothing to do: the player just types it again next time.
   }
 }
+function forgetMe() {
+  try {
+    localStorage.removeItem(ME);
+  } catch {
+    // Nothing was stored, so there is nothing to forget.
+  }
+}
 
 const toInput = (f: Form): SignupInput => ({
   name: f.name,
@@ -38,7 +46,6 @@ const toInput = (f: Form): SignupInput => ({
 });
 
 type View = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; info: SignupInfo | null };
-type Joined = { status: "confirmed" | "waitlisted"; already: boolean };
 
 const POLL_MS = 8000;
 
@@ -92,7 +99,9 @@ export default function Join() {
 
 function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange: (info: SignupInfo) => void }) {
   const hydrated = useHydrated();
-  const me = useMemo(() => (hydrated ? readMe() : EMPTY), [hydrated]);
+  const [forgotten, setForgotten] = useState(false);
+  const me = useMemo(() => (hydrated && !forgotten ? readMe() : EMPTY), [hydrated, forgotten]);
+  const remembered = Boolean(me.name || me.phone);
   const [edits, setEdits] = useState<Partial<Form>>({});
   const form: Form = { ...me, ...edits };
   const [more, setMore] = useState(false);
@@ -100,7 +109,7 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
   const showMore = more || Boolean(me.email || me.fargoRating || me.skill || me.fargoId);
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [joined, setJoined] = useState<Joined | null>(null);
+  const [joined, setJoined] = useState<SignupReply | null>(null);
   // A second tap while the first is still in flight must not send twice.
   const inFlight = useRef(false);
 
@@ -108,6 +117,14 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
   const set = (key: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => setEdits((x) => ({ ...x, [key]: e.target.value }));
   const digits = (key: keyof Form, max: number) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setEdits((x) => ({ ...x, [key]: e.target.value.replace(/[^0-9]/g, "").slice(0, max) }));
+
+  const notMe = () => {
+    forgetMe();
+    setForgotten(true);
+    setEdits({});
+    setMore(false);
+    setProblem(null);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -157,12 +174,14 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
           {joined ? (
             <div className="banner stack" style={{ gap: 4 }} role="status">
               <span className="label">
-                {joined.already ? "You're already signed up" : joined.status === "confirmed" ? "You're in" : "You're on the waiting list"}
+                {joined.status === "listed" ? "You're on the list" : joined.status === "confirmed" ? "You're in" : "You're on the waiting list"}
               </span>
               <span>
-                {joined.status === "confirmed"
-                  ? `Entry is $${info.entryFee}. Pay the host when you arrive.`
-                  : "The host will contact you if a spot opens up."}
+                {joined.status === "listed"
+                  ? "This number is already signed up for this event. Ask the host if you're not sure about your spot."
+                  : joined.status === "confirmed"
+                    ? `Entry is $${info.entryFee}. Pay the host when you arrive.`
+                    : "The host will contact you if a spot opens up."}
               </span>
             </div>
           ) : closedReason ? (
@@ -170,6 +189,11 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
           ) : (
             <form className="card" onSubmit={submit} noValidate>
               <span className="label">{left === 0 ? "Join the waiting list" : "Sign up"}</span>
+              {remembered && (
+                <button type="button" className="link-btn" onClick={notMe}>
+                  Not {me.name || "you"}? Clear these details
+                </button>
+              )}
               <label className="field">
                 <span>Name</span>
                 <input className="input" value={form.name} onChange={set("name")} autoComplete="name" autoCapitalize="words" />

@@ -57,9 +57,24 @@ export function SignupsTab({
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
   }
 
-  const open = data?.open ?? false;
-  const cap = data?.cap ?? null;
-  const registrations = data?.registrations ?? [];
+  if (!data) {
+    return problem ? (
+      <div className="stack">
+        <p className="empty">{problem.message}</p>
+        {problem.scriptMissing && (
+          <p className="small muted">
+            In the Supabase SQL editor, paste and run <code>packages/db/supabase/migrations/0002_signups.sql</code>, then reopen this tab.
+          </p>
+        )}
+      </div>
+    ) : (
+      // Nothing to change until the settings have loaded: a tap now would send
+      // a closed list with no limit and overwrite what the database holds.
+      <p className="empty">Loading sign-ups</p>
+    );
+  }
+
+  const { open, cap, registrations } = data;
   const confirmed = registrations.filter((e) => e.status === "confirmed");
   const waiting = registrations.filter((e) => e.status === "waitlisted");
   const removed = registrations.filter((e) => e.status === "withdrawn");
@@ -112,19 +127,6 @@ export function SignupsTab({
       </div>
     );
   };
-
-  if (problem && !data) {
-    return (
-      <div className="stack">
-        <p className="empty">{problem.message}</p>
-        {problem.scriptMissing && (
-          <p className="small muted">
-            In the Supabase SQL editor, paste and run <code>packages/db/supabase/migrations/0002_signups.sql</code>, then reopen this tab.
-          </p>
-        )}
-      </div>
-    );
-  }
 
   return (
     <div className="stack">

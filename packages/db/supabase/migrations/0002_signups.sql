@@ -3,13 +3,28 @@
 -- Three tables, none readable or writable directly by the app's public key:
 --   players         one row per person, found again by their phone
 --   registrations   one row per player per event, with a status and the
---                   phone and email as typed for that event
+--                   phone, email and Fargo ID as typed for that event
 --   signup_settings one row per event that takes sign-ups: open or closed, and a cap
 -- Everything goes through the functions below. The public can read a short
 -- summary (names only) and sign up. Phone, email and Fargo ID come back only
 -- with the director's key. Nothing here stores money: the entry fee stays in
 -- the event and payment is marked on the director's player list.
 -- Safe to run more than once.
+
+-- PR #17's earlier version of this script made a players table keyed by a
+-- contact column, and an entries table. "create table if not exists" would
+-- leave that players table as it is and sign-up would fail later, on the night.
+-- Stop here instead, before this script changes anything.
+do $$
+begin
+  if to_regclass('public.players') is not null and not exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'players' and column_name = 'phone_key'
+  ) then
+    raise exception 'public.players was made by an earlier sign-up script and has no phone_key column. '
+      'Move or drop public.players and public.entries (after saving anything in them you want to keep), then run this script again.';
+  end if;
+end $$;
 
 create table if not exists public.players (
   id uuid primary key default gen_random_uuid(),
@@ -20,7 +35,6 @@ create table if not exists public.players (
   -- The phone in one canonical form (public.phone_key), so one person is one row.
   phone_key text not null unique,
   email text,
-  fargo_id text,
   created_at timestamptz not null default now()
 );
 
@@ -37,12 +51,16 @@ create table if not exists public.registrations (
   name text not null,
   phone text not null,
   email text,
+  fargo_id text,
   fargo_rating integer,
   skill integer,
   status text not null check (status in ('confirmed', 'waitlisted', 'withdrawn')),
   created_at timestamptz not null default now(),
   unique (event_id, player_id)
 );
+
+-- For databases that ran this script before the Fargo ID moved onto the registration.
+alter table public.registrations add column if not exists fargo_id text;
 
 create index if not exists registrations_by_event on public.registrations (event_id, created_at);
 
@@ -55,7 +73,9 @@ revoke all on public.signup_settings from anon, authenticated;
 revoke all on public.registrations from anon, authenticated;
 
 -- ---------------------------------------------------------------------------
--- Helpers. Not callable from the app.
+-- Helpers, for the functions below only. Supabase grants every new function in
+-- public to anon and authenticated by default, so they are revoked from both
+-- by name after this block, not only from public.
 -- ---------------------------------------------------------------------------
 
 -- The same person typing "(416) 555-0199" and "+1 416 555 0199" is one player.
@@ -114,9 +134,9 @@ begin
 end;
 $$;
 
-revoke all on function public.phone_key(text) from public;
-revoke all on function public.require_director(text, text) from public;
-revoke all on function public.promote_waitlist(text) from public;
+revoke all on function public.phone_key(text) from public, anon, authenticated;
+revoke all on function public.require_director(text, text) from public, anon, authenticated;
+revoke all on function public.promote_waitlist(text) from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- What the public sees: the event, whether sign-ups are open, and names only.
@@ -217,19 +237,25 @@ begin
     raise exception 'this event has reached its sign-up limit';
   end if;
 
-  -- A returning player is found by phone. Anyone can type any phone, so the
-  -- player's saved name, phone and email are never changed by a later sign-up;
-  -- a Fargo ID is only filled in if missing. What was typed this time is kept
-  -- on the registration.
-  insert into public.players (name, phone, phone_key, email, fargo_id)
-  values (v_name, v_phone, public.phone_key(v_phone), v_email, v_fargo_id)
-  on conflict (phone_key) do update set fargo_id = coalesce(public.players.fargo_id, excluded.fargo_id)
+  -- A returning player is found by phone. Anyone can type any phone, so a
+  -- later sign-up never changes the player row. Everything typed this time,
+  -- the Fargo ID included, is kept on the registration for the director to see.
+  insert into public.players (name, phone, phone_key, email)
+  values (v_name, v_phone, public.phone_key(v_phone), v_email)
+  on conflict (phone_key) do nothing
   returning id into v_player;
+  if v_player is null then
+    select id into v_player from public.players where phone_key = public.phone_key(v_phone);
+  end if;
 
   select * into v_registration from public.registrations where event_id = p_event_id and player_id = v_player for update;
   v_had_registration := found;
   if v_had_registration and v_registration.status <> 'withdrawn' then
-    return jsonb_build_object('status', v_registration.status, 'already', true);
+    -- Whoever typed this phone may not be its owner, so the answer says only
+    -- that the number is on the list, never whether it has a spot. That much
+    -- anyone can already tell from the public summary: a sign-up that adds
+    -- nobody to it was a number already on the list.
+    return jsonb_build_object('status', 'listed');
   end if;
 
   select count(*) into v_confirmed from public.registrations where event_id = p_event_id and status = 'confirmed';
@@ -239,13 +265,13 @@ begin
     -- Coming back after withdrawing puts them at the back of the line.
     update public.registrations
        set status = v_status, name = v_name, phone = v_phone, email = v_email,
-           fargo_rating = p_fargo_rating, skill = p_skill, created_at = now()
+           fargo_id = v_fargo_id, fargo_rating = p_fargo_rating, skill = p_skill, created_at = now()
      where id = v_registration.id;
   else
-    insert into public.registrations (event_id, player_id, name, phone, email, fargo_rating, skill, status)
-    values (p_event_id, v_player, v_name, v_phone, v_email, p_fargo_rating, p_skill, v_status);
+    insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status)
+    values (p_event_id, v_player, v_name, v_phone, v_email, v_fargo_id, p_fargo_rating, p_skill, v_status);
   end if;
-  return jsonb_build_object('status', v_status, 'already', false);
+  return jsonb_build_object('status', v_status);
 end;
 $$;
 
@@ -295,13 +321,13 @@ begin
           'name', e.name,
           'phone', e.phone,
           'email', e.email,
-          'fargoId', p.fargo_id,
+          'fargoId', e.fargo_id,
           'fargoRating', e.fargo_rating,
           'skill', e.skill,
           'status', e.status,
           'at', (extract(epoch from e.created_at) * 1000)::bigint
         ) order by e.created_at, e.id)
-        from public.registrations e join public.players p on p.id = e.player_id
+        from public.registrations e
        where e.event_id = p_id
     ), '[]'::jsonb)
   );

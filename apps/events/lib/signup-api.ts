@@ -4,7 +4,7 @@
 // packages/db/supabase/migrations/0002_signups.sql; this only sends and receives.
 
 import { cloud } from "./store";
-import type { Registration, RegistrationStatus, SignupInput } from "@runout/domain/signup";
+import { trimPhone, type Registration, type RegistrationStatus, type SignupInput } from "@runout/domain/signup";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean };
 
@@ -47,11 +47,18 @@ async function call<T>(fn: string, args: Record<string, unknown>): Promise<Resul
 /** Null value means this event does not take sign-ups. */
 export const fetchSignupInfo = (id: string) => call<SignupInfo | null>("signup_info", { p_event_id: id });
 
+/**
+ * The answer to a sign-up. "listed" means the phone was already on the list for
+ * this event; it never says whether that person has a spot, because whoever
+ * typed the phone may not be its owner.
+ */
+export type SignupReply = { status: "confirmed" | "waitlisted" | "listed" };
+
 export const register = (id: string, input: SignupInput) =>
-  call<{ status: "confirmed" | "waitlisted"; already: boolean }>("register_player", {
+  call<SignupReply>("register_player", {
     p_event_id: id,
     p_name: input.name,
-    p_phone: input.phone,
+    p_phone: trimPhone(input.phone),
     p_email: input.email.trim() || null,
     p_fargo_rating: input.fargoRating,
     p_skill: input.skill,

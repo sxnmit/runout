@@ -37,14 +37,15 @@ async function openSignups(page: Page, spots?: number) {
   }
 }
 
-async function signUp(page: Page, id: string, name: string, phone: string, extra: { email?: string; rating?: string } = {}) {
+async function signUp(page: Page, id: string, name: string, phone: string, extra: { email?: string; rating?: string; fargoId?: string } = {}) {
   await page.goto(`/join/${id}`);
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Phone", { exact: true }).fill(phone);
-  if (extra.email || extra.rating) {
+  if (extra.email || extra.rating || extra.fargoId) {
     await page.getByRole("button", { name: "Add email or rating (optional)" }).click();
     if (extra.email) await page.getByLabel("Email", { exact: true }).fill(extra.email);
     if (extra.rating) await page.getByLabel("Fargo rating").fill(extra.rating);
+    if (extra.fargoId) await page.getByLabel("Fargo ID").fill(extra.fargoId);
   }
   // When the spots are full the same button says it is the waiting list.
   await page.getByRole("button", { name: /^(Sign up|Join the waiting list)$/ }).click();
@@ -56,19 +57,20 @@ test("a player signs up from the link and the director brings them into the game
   await openSignups(director);
 
   const player = await playerDevice(browser, db);
-  await signUp(player, id, "Ann Lee", "(416) 555-0199", { email: "ann@example.com", rating: "640" });
+  await signUp(player, id, "Ann Lee", "(416) 555-0199", { email: "ann@example.com", rating: "640", fargoId: "12410" });
   await expect(player.getByRole("status")).toContainText("You're in");
   await expect(player.getByRole("status")).toContainText("Entry is $30");
   // The page shows the name, never the phone or email.
   await expect(player.locator(".list-row", { hasText: "Ann Lee" })).toBeVisible();
   await expect(player.locator(".live-grid")).not.toContainText("555-0199");
 
-  // The director sees the phone, email and rating, and can add them to the player list.
+  // The director sees the phone, email, rating and Fargo ID, and can add them to the player list.
   const row = director.locator(".person", { hasText: "Ann Lee" });
   await expect(row).toBeVisible({ timeout: 12_000 });
   await expect(row).toContainText("(416) 555-0199");
   await expect(row).toContainText("ann@example.com");
   await expect(row).toContainText("Fargo 640");
+  await expect(row).toContainText("ID 12410");
   await row.getByRole("button", { name: "Add to players" }).click();
   await expect(row).toContainText("In the player list");
   await expect(row.getByRole("button", { name: "Remove" })).toHaveCount(0);
@@ -112,8 +114,11 @@ test("when the spots are full, the next player waits, and moves up when a spot o
   await expect(director.getByText("1 removed")).toBeVisible();
 
   // Signing up again with the same number, typed another way, is recognised, not counted twice.
+  // The answer says the number is on the list but not whether it has a spot, since anyone can type a number.
   await signUp(ben, id, "Ben", "+1 (416) 555 0102");
-  await expect(ben.getByRole("status")).toContainText("You're already signed up");
+  await expect(ben.getByRole("status")).toContainText("You're on the list");
+  await expect(ben.getByRole("status")).not.toContainText("Entry is");
+  await expect(ben.getByRole("status")).not.toContainText("waiting list");
 });
 
 test("the form says what is wrong and sends nothing until it is right", async ({ browser }) => {
@@ -198,6 +203,52 @@ test("a phone remembers the player, so signing up again is quick", async ({ brow
   await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("416-555-0101");
   // A remembered email is shown, not sent unseen.
   await expect(player.getByLabel("Email", { exact: true })).toHaveValue("ann@example.com");
+
+  // On a shared tablet at the door, the next person clears them.
+  await player.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
+  await expect(player.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("");
+  await expect(player.getByLabel("Email", { exact: true })).toHaveCount(0);
+  await player.reload();
+  await expect(player.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("");
+  await expect(player.getByRole("button", { name: /Clear these details/ })).toHaveCount(0);
+});
+
+test("the director's sign-up controls wait for the saved settings, so an early tap changes nothing", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 5);
+  await expect.poll(() => db.get(id)?.signup?.cap).toBe(5);
+
+  // The next time the tab opens, the database is slow to answer.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await director.route("**/rest/v1/rpc/load_registrations", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const sent: unknown[] = [];
+  director.on("request", (r) => {
+    if (r.url().endsWith("/rpc/set_signup")) sent.push(r.postDataJSON());
+  });
+  await director.reload();
+  await openSignupsTab(director);
+  await expect(director.getByText("Loading sign-ups")).toBeVisible();
+  // Nothing to tap that could send a closed list with no limit.
+  await expect(director.getByRole("button", { name: /^Sign-ups are/ })).toHaveCount(0);
+  await expect(director.getByLabel("Spots (0 for no limit)")).toHaveCount(0);
+
+  release();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect(director.getByLabel("Spots (0 for no limit)")).toHaveValue("5");
+  expect(sent).toEqual([]);
+
+  // Closing keeps the 5 spots it loaded.
+  await director.getByRole("button", { name: "Sign-ups are open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  expect(sent).toEqual([{ p_id: id, p_key: expect.any(String), p_open: false, p_cap: 5 }]);
+  expect(db.get(id)?.signup).toMatchObject({ open: false, cap: 5 });
 });
 
 test("sign-ups need the database script, and the director is told what to run", async ({ browser }) => {

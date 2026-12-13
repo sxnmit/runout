@@ -16,7 +16,7 @@ export type SignupInput = {
   fargoRating: number | null;
   /** League skill level, 1 to 9. */
   skill: number | null;
-  /** Fargo's player number. Kept on the player so results can be sent to Fargo later. */
+  /** Fargo's player number, as typed. Kept on this registration only; the director sees it. */
   fargoId: string;
 };
 
@@ -37,15 +37,23 @@ export type Registration = {
 };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_CHARS = /^[\d\s()+.-]+$/;
+// Exactly what register_player accepts: digits, plain spaces and ( ) + . -
+const PHONE_CHARS = /^[0-9 ()+.-]+$/;
 const digitsIn = (s: string) => s.replace(/\D/g, "");
+
+/**
+ * The phone with plain spaces taken off both ends, as the database's btrim
+ * does. Other whitespace, like a non-breaking space or a newline, is left in,
+ * so the form refuses it just as the database would.
+ */
+export const trimPhone = (s: string) => s.replace(/^ +| +$/g, "");
 
 export const isEmail = (s: string) => {
   const t = s.trim();
   return EMAIL.test(t) && t.length <= 120;
 };
 export const isPhone = (s: string) => {
-  const t = s.trim();
+  const t = trimPhone(s);
   const n = digitsIn(t).length;
   return PHONE_CHARS.test(t) && t.length <= 30 && n >= 10 && n <= 15;
 };
@@ -67,7 +75,7 @@ export function checkSignup(input: SignupInput): string[] {
   const name = input.name.trim();
   if (!name) problems.push("Enter your name");
   else if (name.length > 60) problems.push("That name is too long");
-  const phone = input.phone.trim();
+  const phone = trimPhone(input.phone);
   if (!phone) problems.push("Enter your phone number so the host can reach you");
   else if (!isPhone(phone)) problems.push("That does not look like a phone number");
   const email = input.email.trim();
