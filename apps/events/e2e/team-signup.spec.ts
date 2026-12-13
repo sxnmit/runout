@@ -195,7 +195,7 @@ test("a decline asks first, can be restored, and a declined captain can ask agai
   await register(captain, "Rail Birds", "Marcus T.", "416-555-0142", RAIL_BIRDS);
   await expect(captain.getByRole("status")).toContainText("Registration sent");
 
-  const request = director.getByRole("region", { name: "Rail Birds" });
+  const request = director.getByRole("region", { name: "Rail Birds", exact: true });
   await expect(request).toBeVisible({ timeout: 12_000 });
   // Decline asks first, and "Keep it" leaves the request as it was.
   await request.getByRole("button", { name: "Decline" }).click();
