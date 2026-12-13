@@ -3,7 +3,11 @@
   "director-setup": "Director: players before the start",
   "director-running": "Director: round in play",
   "director-signups": "Director: Sign-ups tab",
+  "director-signups-not-set-up": "Director: Sign-ups tab before the migrations are run",
+  "director-payouts-deposit-off": "Director: Payouts tab, deposit note off",
+  "director-payouts-deposit-on": "Director: Payouts tab, deposit note on",
   "join": "Player sign-up page",
+  "join-unreachable": "Player sign-up page when the server can't be reached",
   "live": "Live view (public)",
   "board": "Big-screen board"
 }
