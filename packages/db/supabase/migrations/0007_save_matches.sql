@@ -39,6 +39,14 @@
 --
 -- The public view of matches now takes player names from the event's public
 -- copy, so a director's rename reaches it (see public_matches below).
+--
+-- 0004 is left exactly as it was applied, so its header still says nothing
+-- writes these rows yet and its view comment still says names come from the
+-- registrations. This script is what changes both. Applied scripts change only
+-- by adding statements (AGENTS.md), and a comment is not worth an exception.
+--
+-- Running this script changes no row in any table: it replaces three
+-- functions and the public_matches view, and a second run changes nothing.
 -- Safe to run more than once.
 
 do $$

@@ -7,8 +7,8 @@
 --            players, the winner and when it started and finished
 --   games    one row per rack in a match: who broke, who won, and whether it
 --            was a break-and-run or ended on a scratch
--- 0007_save_matches.sql writes these rows from the event JSON on each save; the
--- JSON stays the director's source of truth.
+-- Nothing writes these rows yet. Writing them from the event JSON on each save
+-- is the next script's job (P2-2); the JSON stays the director's source of truth.
 -- The public reads results through two views, public_matches and public_games,
 -- which give player names and an 'a' or 'b' side, never player ids, phones or
 -- anything else from the players and registrations tables.
@@ -116,9 +116,8 @@ revoke all on function public.check_game_players() from public, anon, authentica
 -- The views run with their owner's rights, so they can read the closed tables
 -- above, and they list each column one by one, like toPublic in
 -- packages/domain. A new column on matches or games stays private until it is
--- added here. Player names here come from the event's registrations; a sign-up
--- keeps the name the player typed, not a director's rename, so 0007 replaces
--- public_matches to take names from the event's public copy instead.
+-- added here. Player names are the ones typed for this event, which the public
+-- copy of the event already shows.
 create or replace view public.public_matches as
   select
     m.id,

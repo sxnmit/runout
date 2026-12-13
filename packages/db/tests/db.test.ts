@@ -4,12 +4,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { addPlayer, createTournament, currentMatches, matchesOnTables, removePlayer, reportWinner, standings, start, toPublic, type Tournament } from "@runout/domain/engine";
 import { addRegistrations, type Registration as SignupRegistration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, toPublic as toPublicTeams } from "@runout/domain/teams";
-import { MIGRATION, freshDatabase, migrationOrder } from "../src/local.ts";
+import { MIGRATION, SUPABASE_STAND_IN, freshDatabase, migrationOrder } from "../src/local.ts";
 
 const script = (file: string) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
 const KEY = "k".repeat(24);
@@ -1693,5 +1693,116 @@ test("the match writer cannot be called by the public, and gives up waiting on a
   await db.exec("set role anon");
   assert.equal((await saveEvent(db, next, 2)).status, "saved");
   await assertMatchesMatch(db, next);
+  await db.close();
+});
+
+// ---------------------------------------------------------------------------
+// Upgrading a database that already has events, as staging and the live
+// project do: every script up to 0007 has run, with data in it, then all of
+// them run again with 0007.
+// ---------------------------------------------------------------------------
+
+/** Every row of every table in public and venue, as JSON, sorted. */
+async function everyRow(db: PGlite) {
+  const tables = (
+    await db.query<{ name: string }>(
+      `select format('%I.%I', table_schema, table_name) as name from information_schema.tables
+        where table_schema in ('public', 'venue') and table_type = 'BASE TABLE' order by 1`,
+    )
+  ).rows.map((r) => r.name);
+  const out: Record<string, string[]> = {};
+  for (const table of tables) {
+    out[table] = (await db.query<{ r: string }>(`select to_jsonb(t)::text as r from ${table} t order by 1`)).rows.map((r) => r.r);
+  }
+  return out;
+}
+
+/** What the scripts define in public and venue: functions with their settings and grants, views, tables, constraints, indexes, triggers and policies. */
+async function catalog(db: PGlite) {
+  const { rows } = await db.query<{ line: string }>(`
+    select 'function ' || p.oid::regprocedure::text || ' ' || md5(pg_get_functiondef(p.oid)) || ' '
+           || coalesce(array_to_string(p.proconfig, ','), '') || ' ' || coalesce(p.proacl::text, '') as line
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'venue')
+    union all
+    select 'relation ' || c.oid::regclass::text || ' ' || c.relkind::text || ' ' || coalesce(c.relacl::text, '') || ' rls=' || c.relrowsecurity
+           || coalesce(' view=' || md5(pg_get_viewdef(c.oid)), '')
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname in ('public', 'venue') and c.relkind in ('r', 'v', 'm', 'p', 'i', 'S')
+    union all
+    select 'column ' || a.attrelid::regclass::text || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+           || ' notnull=' || a.attnotnull || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), '') || ' ' || coalesce(a.attacl::text, '')
+      from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+      left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+     where n.nspname in ('public', 'venue') and c.relkind in ('r', 'v') and a.attnum > 0 and not a.attisdropped
+    union all
+    select 'constraint ' || conrelid::regclass::text || ' ' || conname || ' ' || pg_get_constraintdef(oid)
+      from pg_constraint where connamespace in ('public'::regnamespace, 'venue'::regnamespace)
+    union all
+    select 'index ' || pg_get_indexdef(indexrelid) from pg_index i join pg_class c on c.oid = i.indexrelid
+     where c.relnamespace in ('public'::regnamespace, 'venue'::regnamespace)
+    union all
+    select 'trigger ' || pg_get_triggerdef(t.oid) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+     where not t.tgisinternal and c.relnamespace in ('public'::regnamespace, 'venue'::regnamespace)
+    union all
+    select 'policy ' || schemaname || '.' || tablename || ' ' || policyname || ' ' || cmd || ' ' || roles::text || ' '
+           || coalesce(qual, '') || ' ' || coalesce(with_check, '')
+      from pg_policies where schemaname in ('public', 'venue')
+    order by 1`);
+  return rows.map((r) => r.line);
+}
+
+test("upgrading a database with events in it to 0007 changes no row, and running every script again changes nothing", async () => {
+  // Supabase's setup, then every script before 0007, one at a time, as staging has them.
+  const files = migrationOrder(readdirSync(new URL("../supabase/migrations/", import.meta.url)));
+  const upgrade = files.indexOf("0007_save_matches.sql");
+  assert.ok(upgrade > 0, "0007_save_matches.sql is in the migrations folder");
+  const db = new PGlite();
+  await db.exec(SUPABASE_STAND_IN);
+  for (const file of files.slice(0, upgrade)) await db.exec(script(file));
+
+  // Data as the app makes it before 0007: a night saved part way (player rows from
+  // 0003), a finished one, an event with sign-ups, and match and game rows
+  // already in 0004's tables, written by hand.
+  await db.exec("set role anon");
+  const rng = seeded(201);
+  let night = start(typedIn(rng), rng);
+  assert.equal((await saveEvent(db, typedIn(seeded(201)), 0)).status, "saved");
+  assert.equal((await saveEvent(db, night, 1)).status, "saved");
+  const first = matchesOnTables(night)[0];
+  night = reportWinner(night, first.id, first.a, rng);
+  assert.equal((await saveEvent(db, night, 2)).status, "saved");
+  let done = start(typedIn(seeded(203)), seeded(204));
+  for (let guard = 0; guard < 100 && matchesOnTables(done).length; guard++) {
+    const m = matchesOnTables(done)[0];
+    done = reportWinner(done, m.id, m.b, seeded(205 + guard));
+  }
+  assert.equal((await saveEvent(db, done, 0)).status, "saved");
+  const signups = typedIn(seeded(207));
+  await saveEvent(db, signups, 0);
+  await db.query("select public.set_signup($1, $2, true, 3)", [signups.id, KEY]);
+  for (const [i, name] of ["Ann", "Ben", "Cy", "Di"].entries()) await join(db, signups.id, name, `416-555-010${i}`);
+  const [a, b] = (await eventRows(db, done.id)).map((r) => r.player_id);
+  await db.exec("reset role");
+  const hand = await addMatch(db, done.id, "hand1", a, b, { race: 5, table: 3, winner: a });
+  await addGame(db, hand, 1, { winner: a, breaker: a, breakAndRun: true });
+
+  const before = await everyRow(db);
+  assert.ok(before["public.registrations"].length > 10 && before["public.matches"].length === 1, "the database has data in it");
+
+  // The upgrade: every script again, in order, now with 0007.
+  await db.exec(MIGRATION);
+  assert.deepEqual(await everyRow(db), before, "running the scripts with 0007 changed a row");
+  const upgraded = await catalog(db);
+
+  // A second run changes nothing, in the rows or in what the scripts define.
+  await db.exec(MIGRATION);
+  assert.deepEqual(await everyRow(db), before, "running the scripts again changed a row");
+  assert.deepEqual(await catalog(db), upgraded, "running the scripts again changed the catalog");
+
+  // The next save of the night writes its match rows.
+  await db.exec("set role anon");
+  assert.equal((await saveEvent(db, night, 3)).status, "saved");
+  await assertMatchesMatch(db, night);
+  assert.deepEqual(await rowsState(db, night.id), { rows_rev: 4, rows_error: null });
   await db.close();
 });
