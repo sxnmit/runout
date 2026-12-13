@@ -37,13 +37,14 @@ async function openSignups(page: Page, spots?: number) {
   }
 }
 
-async function signUp(page: Page, id: string, name: string, contact: string, rating?: string) {
+async function signUp(page: Page, id: string, name: string, phone: string, extra: { email?: string; rating?: string } = {}) {
   await page.goto(`/join/${id}`);
   await page.getByLabel("Name", { exact: true }).fill(name);
-  await page.getByLabel("Phone or email").fill(contact);
-  if (rating) {
-    await page.getByRole("button", { name: "Add your rating (optional)" }).click();
-    await page.getByLabel("Fargo rating").fill(rating);
+  await page.getByLabel("Phone", { exact: true }).fill(phone);
+  if (extra.email || extra.rating) {
+    await page.getByRole("button", { name: "Add email or rating (optional)" }).click();
+    if (extra.email) await page.getByLabel("Email", { exact: true }).fill(extra.email);
+    if (extra.rating) await page.getByLabel("Fargo rating").fill(extra.rating);
   }
   // When the spots are full the same button says it is the waiting list.
   await page.getByRole("button", { name: /^(Sign up|Join the waiting list)$/ }).click();
@@ -55,16 +56,17 @@ test("a player signs up from the link and the director brings them into the game
   await openSignups(director);
 
   const player = await playerDevice(browser, db);
-  await signUp(player, id, "Ann Lee", "ann@example.com", "640");
+  await signUp(player, id, "Ann Lee", "(416) 555-0199", { email: "ann@example.com", rating: "640" });
   await expect(player.getByRole("status")).toContainText("You're in");
-  await expect(player.getByRole("status")).toContainText("Registration is $30");
-  // The page shows the name, never the contact.
+  await expect(player.getByRole("status")).toContainText("Entry is $30");
+  // The page shows the name, never the phone or email.
   await expect(player.locator(".list-row", { hasText: "Ann Lee" })).toBeVisible();
-  await expect(player.locator("body")).not.toContainText("ann@example.com");
+  await expect(player.locator(".live-grid")).not.toContainText("555-0199");
 
-  // The director sees the contact and the rating, and can add them to the player list.
+  // The director sees the phone, email and rating, and can add them to the player list.
   const row = director.locator(".person", { hasText: "Ann Lee" });
   await expect(row).toBeVisible({ timeout: 12_000 });
+  await expect(row).toContainText("(416) 555-0199");
   await expect(row).toContainText("ann@example.com");
   await expect(row).toContainText("Fargo 640");
   await row.getByRole("button", { name: "Add to players" }).click();
@@ -75,6 +77,18 @@ test("a player signs up from the link and the director brings them into the game
   const added = director.locator(".person", { hasText: "Ann Lee" });
   await expect(added).toContainText("640");
   await expect(added.getByRole("button", { name: "Not paid" })).toBeVisible();
+
+  // Neither the published copy, the sign-up page nor the live view holds the phone or email.
+  const published = () => JSON.stringify(db.get(id)?.state ?? {});
+  await expect.poll(published).toContain("Ann Lee");
+  for (const secret of ["0199", "ann@example.com"]) expect(published()).not.toContain(secret);
+  const stranger = await playerDevice(browser, db);
+  for (const path of [`/join/${id}`, `/live/${id}`]) {
+    await stranger.goto(path);
+    await expect(stranger.getByText("Ann Lee").first()).toBeVisible();
+    const html = await stranger.content();
+    for (const secret of ["555-0199", "5550199", "ann@example.com"]) expect(html, `${path} shows ${secret}`).not.toContain(secret);
+  }
 });
 
 test("when the spots are full, the next player waits, and moves up when a spot opens", async ({ browser }) => {
@@ -83,7 +97,7 @@ test("when the spots are full, the next player waits, and moves up when a spot o
   await openSignups(director, 1);
 
   const ann = await playerDevice(browser, db);
-  await signUp(ann, id, "Ann", "ann@example.com");
+  await signUp(ann, id, "Ann", "416-555-0101");
   await expect(ann.getByRole("status")).toContainText("You're in");
 
   const ben = await playerDevice(browser, db);
@@ -97,8 +111,8 @@ test("when the spots are full, the next player waits, and moves up when a spot o
   await expect(director.getByText("Waiting list")).toHaveCount(0);
   await expect(director.getByText("1 removed")).toBeVisible();
 
-  // Signing up again with the same number is recognised, not counted twice.
-  await signUp(ben, id, "Ben", "(416) 555 0102");
+  // Signing up again with the same number, typed another way, is recognised, not counted twice.
+  await signUp(ben, id, "Ben", "+1 (416) 555 0102");
   await expect(ben.getByRole("status")).toContainText("You're already signed up");
 });
 
@@ -115,14 +129,20 @@ test("the form says what is wrong and sends nothing until it is right", async ({
 
   await player.getByLabel("Name", { exact: true }).fill("Cat");
   await submit.click();
-  await expect(player.locator("form [role=alert]")).toContainText("phone number or email");
+  await expect(player.locator("form [role=alert]")).toHaveText("Enter your phone number so the host can reach you");
 
-  await player.getByLabel("Phone or email").fill("call me maybe");
+  // An email does not stand in for the phone.
+  await player.getByLabel("Phone", { exact: true }).fill("cat@example.com");
   await submit.click();
-  await expect(player.locator("form [role=alert]")).toContainText("does not look like");
+  await expect(player.locator("form [role=alert]")).toHaveText("That does not look like a phone number");
 
-  await player.getByLabel("Phone or email").fill("cat@example.com");
-  await player.getByRole("button", { name: "Add your rating (optional)" }).click();
+  await player.getByLabel("Phone", { exact: true }).fill("416-555-0103");
+  await player.getByRole("button", { name: "Add email or rating (optional)" }).click();
+  await player.getByLabel("Email", { exact: true }).fill("cat at example");
+  await submit.click();
+  await expect(player.locator("form [role=alert]")).toHaveText("That does not look like an email address");
+
+  await player.getByLabel("Email", { exact: true }).fill("");
   await player.getByLabel("League skill level (1 to 9)").fill("0");
   await submit.click();
   await expect(player.locator("form [role=alert]")).toContainText("1 to 9");
@@ -170,12 +190,14 @@ test("a phone remembers the player, so signing up again is quick", async ({ brow
   await openSignups(director);
 
   const player = await playerDevice(browser, db);
-  await signUp(player, id, "Ann Lee", "ann@example.com");
+  await signUp(player, id, "Ann Lee", "416-555-0101", { email: "ann@example.com" });
   await expect(player.getByRole("status")).toContainText("You're in");
 
   await player.reload();
   await expect(player.getByLabel("Name", { exact: true })).toHaveValue("Ann Lee");
-  await expect(player.getByLabel("Phone or email")).toHaveValue("ann@example.com");
+  await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("416-555-0101");
+  // A remembered email is shown, not sent unseen.
+  await expect(player.getByLabel("Email", { exact: true })).toHaveValue("ann@example.com");
 });
 
 test("sign-ups need the database script, and the director is told what to run", async ({ browser }) => {

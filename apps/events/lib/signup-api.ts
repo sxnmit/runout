@@ -51,7 +51,8 @@ export const register = (id: string, input: SignupInput) =>
   call<{ status: "confirmed" | "waitlisted"; already: boolean }>("register_player", {
     p_event_id: id,
     p_name: input.name,
-    p_contact: input.contact,
+    p_phone: input.phone,
+    p_email: input.email.trim() || null,
     p_fargo_rating: input.fargoRating,
     p_skill: input.skill,
     p_fargo_id: input.fargoId || null,

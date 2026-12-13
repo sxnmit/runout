@@ -1,4 +1,5 @@
 import type { BrowserContext } from "@playwright/test";
+import { phoneKey, type Registration } from "@runout/domain/signup";
 
 // The suite is built against a database address nothing listens on (see the
 // test:e2e script). Here the database is replaced by an in-memory stand-in that
@@ -6,24 +7,13 @@ import type { BrowserContext } from "@playwright/test";
 // real script): key check, a save based on an old revision is refused, private
 // data only with the key. Each browser context is a separate device.
 
-export type FakeRegistration = {
-  id: string;
-  playerId: string;
-  name: string;
-  contact: string;
-  fargoId: string | null;
-  fargoRating: number | null;
-  skill: number | null;
-  status: "confirmed" | "waitlisted" | "withdrawn";
-  at: number;
-};
 export type Row = {
   key: string;
   state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string };
   priv: unknown;
   rev: number;
   /** Set once the director has opened sign-ups, as the database does with signup_settings. */
-  signup?: { open: boolean; cap: number | null; registrations: FakeRegistration[] };
+  signup?: { open: boolean; cap: number | null; registrations: Registration[] };
 };
 export type Db = Map<string, Row>;
 export type Options = {
@@ -55,7 +45,8 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       const stale = row && (sendsRevision ? body.p_base_rev !== row.rev : p_state.updatedAt < row.state.updatedAt);
       if (stale) return json(200, opts.beforeRevisions ? null : { status: "stale", rev: row.rev });
       const rev = (row?.rev ?? 0) + 1;
-      db.set(p_id, { key: p_key, state: p_state, priv: p_private, rev });
+      // Sign-ups live in their own tables, so a save of the event keeps them.
+      db.set(p_id, { ...row, key: p_key, state: p_state, priv: p_private, rev });
       return json(200, opts.beforeRevisions ? null : { status: "saved", rev });
     }
     if (url.pathname.endsWith("/rpc/load_event")) {
@@ -130,16 +121,16 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (!row || !s) return json(400, { message: "sign-ups are not open for this event" });
       if (!s.open) return json(400, { message: "sign-ups are closed" });
       if (row.state.status !== "setup") return json(400, { message: "this tournament has already started" });
-      const key = (c: string) => (c.includes("@") ? c.trim().toLowerCase() : c.replace(/\D/g, ""));
-      const contact = String(body.p_contact).trim();
-      const existing = s.registrations.find((e) => key(e.contact) === key(contact));
+      const phone = String(body.p_phone).trim();
+      const existing = s.registrations.find((e) => phoneKey(e.phone) === phoneKey(phone));
       if (existing && existing.status !== "withdrawn") return json(200, { status: existing.status, already: true });
       const status = s.cap == null || s.registrations.filter((e) => e.status === "confirmed").length < s.cap ? "confirmed" : "waitlisted";
-      const registration: FakeRegistration = {
+      const registration: Registration = {
         id: crypto.randomUUID(),
         playerId: existing?.playerId ?? crypto.randomUUID(),
         name: body.p_name,
-        contact,
+        phone,
+        email: body.p_email,
         fargoId: body.p_fargo_id,
         fargoRating: body.p_fargo_rating,
         skill: body.p_skill,

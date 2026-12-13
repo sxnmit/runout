@@ -1,16 +1,18 @@
 // Player sign-up rules. Pure functions, no I/O. The database enforces the same
-// checks (packages/db/supabase/migrations/0002_signups.sql); these exist so the form can
-// say what is wrong before anything is sent.
+// checks (packages/db/supabase/migrations/0002_signups.sql); these exist so the
+// form can say what is wrong before anything is sent.
 
 import { addPlayer, livesForRating, type Tournament } from "./engine.ts";
 
 export type RegistrationStatus = "confirmed" | "waitlisted" | "withdrawn";
 
-/** What a player types on the register page. */
+/** What a player types on the sign-up page. */
 export type SignupInput = {
   name: string;
-  /** An email address or a phone number. Private: only the director sees it. */
-  contact: string;
+  /** Required. Private: only the director sees it. A returning player is found by it. */
+  phone: string;
+  /** Optional, "" when not given. Private like the phone. */
+  email: string;
   fargoRating: number | null;
   /** League skill level, 1 to 9. */
   skill: number | null;
@@ -23,7 +25,9 @@ export type Registration = {
   id: string;
   playerId: string;
   name: string;
-  contact: string;
+  /** The phone and email as typed for this event. */
+  phone: string;
+  email: string | null;
   fargoId: string | null;
   fargoRating: number | null;
   skill: number | null;
@@ -36,11 +40,25 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_CHARS = /^[\d\s()+.-]+$/;
 const digitsIn = (s: string) => s.replace(/\D/g, "");
 
-export const isEmail = (s: string) => EMAIL.test(s.trim());
+export const isEmail = (s: string) => {
+  const t = s.trim();
+  return EMAIL.test(t) && t.length <= 120;
+};
 export const isPhone = (s: string) => {
   const t = s.trim();
   const n = digitsIn(t).length;
-  return PHONE_CHARS.test(t) && n >= 10 && n <= 15;
+  return PHONE_CHARS.test(t) && t.length <= 30 && n >= 10 && n <= 15;
+};
+
+/**
+ * One form of a phone number however it is typed, so "(416) 555-0102" and
+ * "+1 416 555 0102" find the same player. A leading 1 on an 11-digit number is
+ * the North American country code and is dropped. The database's
+ * public.phone_key does the same.
+ */
+export const phoneKey = (phone: string): string => {
+  const d = digitsIn(phone);
+  return d.length === 11 && d.startsWith("1") ? d.slice(1) : d;
 };
 
 /** Returns a list of problems in plain language. Empty means the sign-up is valid. */
@@ -49,9 +67,11 @@ export function checkSignup(input: SignupInput): string[] {
   const name = input.name.trim();
   if (!name) problems.push("Enter your name");
   else if (name.length > 60) problems.push("That name is too long");
-  const contact = input.contact.trim();
-  if (!contact) problems.push("Enter a phone number or email so the host can reach you");
-  else if (!isEmail(contact) && !isPhone(contact)) problems.push("That does not look like a phone number or email");
+  const phone = input.phone.trim();
+  if (!phone) problems.push("Enter your phone number so the host can reach you");
+  else if (!isPhone(phone)) problems.push("That does not look like a phone number");
+  const email = input.email.trim();
+  if (email && !isEmail(email)) problems.push("That does not look like an email address");
   if (input.fargoRating != null && !(Number.isInteger(input.fargoRating) && input.fargoRating >= 100 && input.fargoRating <= 999)) {
     problems.push("A Fargo rating is a number from 100 to 999");
   }
@@ -69,18 +89,19 @@ export const spotsLeft = (cap: number | null, confirmed: number): number | null 
 /** The confirmed registrations that are not in the tournament's player list yet. */
 export const registrationsToAdd = (t: Pick<Tournament, "players">, registrations: Registration[]): Registration[] => {
   const added = new Set(t.players.flatMap((p) => (p.registrationId ? [p.registrationId] : [])));
-  return registrations.filter((e) => e.status === "confirmed" && !added.has(e.id));
+  return registrations.filter((r) => r.status === "confirmed" && !added.has(r.id));
 };
 
 /**
- * Adds the given registrations to the player list, skipping any that are already in
- * it. Players are added unpaid: the director marks them paid at the door.
+ * Adds the given registrations to the player list, skipping any that are already
+ * in it. Players are added unpaid: the director marks them paid at the door.
  * Someone with no Fargo rating starts on the default lives, for the director
- * to adjust after sizing them up.
+ * to adjust after sizing them up. The phone and email stay in the database and
+ * are never copied into the tournament.
  */
 export function addRegistrations(t0: Tournament, registrations: Registration[]): Tournament {
   return registrationsToAdd(t0, registrations).reduce(
-    (t, e) => addPlayer(t, { name: e.name, rating: e.fargoRating, lives: livesForRating(e.fargoRating), paid: false, registrationId: e.id }),
+    (t, r) => addPlayer(t, { name: r.name, rating: r.fargoRating, lives: livesForRating(r.fargoRating), paid: false, registrationId: r.id }),
     t0,
   );
 }

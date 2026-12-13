@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTournament, start, toPublic, type Tournament } from "../src/engine.ts";
-import { addRegistrations, checkSignup, registrationsToAdd, isEmail, isPhone, spotsLeft, type Registration, type SignupInput } from "../src/signup.ts";
+import { addRegistrations, checkSignup, isEmail, isPhone, phoneKey, registrationsToAdd, spotsLeft, type Registration, type SignupInput } from "../src/signup.ts";
 
 const input = (over: Partial<SignupInput> = {}): SignupInput => ({
   name: "Ann Lee",
-  contact: "ann@example.com",
+  phone: "416-555-0101",
+  email: "",
   fargoRating: null,
   skill: null,
   fargoId: "",
@@ -16,7 +17,8 @@ const registration = (over: Partial<Registration> = {}): Registration => ({
   id: "e1",
   playerId: "p1",
   name: "Ann Lee",
-  contact: "ann@example.com",
+  phone: "416-555-0101",
+  email: "ann@example.com",
   fargoId: null,
   fargoRating: null,
   skill: null,
@@ -25,23 +27,37 @@ const registration = (over: Partial<Registration> = {}): Registration => ({
   ...over,
 });
 
-test("a name and a way to reach the player are the only required fields", () => {
+test("a name and a phone number are the only required fields", () => {
   assert.deepEqual(checkSignup(input()), []);
-  assert.deepEqual(checkSignup(input({ contact: "(416) 555-0199" })), []);
+  assert.deepEqual(checkSignup(input({ phone: "(416) 555-0199", email: "ann@example.com" })), []);
   assert.match(checkSignup(input({ name: "  " }))[0], /name/);
   assert.match(checkSignup(input({ name: "x".repeat(61) }))[0], /too long/);
-  assert.match(checkSignup(input({ contact: "" }))[0], /phone number or email/);
-  assert.match(checkSignup(input({ contact: "call me" }))[0], /does not look like/);
+  assert.match(checkSignup(input({ phone: "" }))[0], /Enter your phone number/);
+  assert.match(checkSignup(input({ phone: "", email: "ann@example.com" }))[0], /Enter your phone number/, "an email does not replace the phone");
+  assert.match(checkSignup(input({ phone: "call me" }))[0], /does not look like a phone number/);
+  assert.match(checkSignup(input({ email: "ann at example" }))[0], /does not look like an email/);
 });
 
 test("emails and phone numbers are told apart", () => {
   assert.ok(isEmail("a@b.co"));
   assert.ok(!isEmail("a@b"));
   assert.ok(!isEmail("a b@c.com"));
+  assert.ok(!isEmail(`${"a".repeat(120)}@b.co`), "too long to store");
   assert.ok(isPhone("416-555-0199"));
   assert.ok(isPhone("+1 (416) 555 0199"));
   assert.ok(!isPhone("555-0199"), "too short to reach anyone");
   assert.ok(!isPhone("416-555-0199 ext abc"));
+  assert.ok(!isPhone("1".repeat(16)), "longer than any phone number");
+  assert.ok(!isPhone(`416${" ".repeat(30)}5550199`), "too long to store");
+});
+
+test("one phone number typed many ways is one player", () => {
+  // Same cases as the database's phone_key in packages/db/tests/db.test.ts.
+  for (const typed of ["(416) 555-0102", "+1 416 555 0102", "1-416-555-0102", "416.555.0102", "+1 (416) 555-0102 "]) {
+    assert.equal(phoneKey(typed), "4165550102", typed);
+  }
+  assert.equal(phoneKey("+44 20 7946 0958"), "442079460958");
+  assert.notEqual(phoneKey("416-555-0102"), phoneKey("416-555-0103"));
 });
 
 test("the optional rating, skill level and Fargo ID are checked only when given", () => {
@@ -90,7 +106,15 @@ test("the player list stays locked once the tournament has started", () => {
   assert.throws(() => addRegistrations(t, [registration({ id: "c", name: "Late" })]), /locked/);
 });
 
-test("the link back to the sign-up is never published", () => {
+test("the link back to the registration is never published", () => {
   const t = addRegistrations(createTournament({ name: "Night" }), [registration({ id: "secret-registration" })]);
   assert.ok(!JSON.stringify(toPublic(t)).includes("secret-registration"));
+});
+
+test("a player's phone, email and Fargo ID never enter the tournament, not even the director's copy", () => {
+  const t = addRegistrations(createTournament({ name: "Night" }), [
+    registration({ phone: "(416) 555-0199", email: "ann-private@example.com", fargoId: "4242" }),
+  ]);
+  const saved = JSON.stringify(t);
+  for (const secret of ["0199", "ann-private", "4242"]) assert.ok(!saved.includes(secret), `the tournament holds ${secret}`);
 });

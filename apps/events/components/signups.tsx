@@ -79,7 +79,7 @@ export function SignupsTab({
   };
 
   const line = (e: Registration) =>
-    [e.contact, e.fargoRating != null && `Fargo ${e.fargoRating}`, e.skill != null && `Skill ${e.skill}`, e.fargoId && `ID ${e.fargoId}`]
+    [e.phone, e.email, e.fargoRating != null && `Fargo ${e.fargoRating}`, e.skill != null && `Skill ${e.skill}`, e.fargoId && `ID ${e.fargoId}`]
       .filter(Boolean)
       .join(" · ");
 
@@ -142,7 +142,7 @@ export function SignupsTab({
         <button className="btn" onClick={() => share("register")}>
           Share the register link
         </button>
-        <p className="small muted">Players sign up with a name and a phone or email. Only you see their contact details.</p>
+        <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
 
       {toAdd.length > 0 && !locked && (

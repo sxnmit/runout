@@ -1,20 +1,25 @@
 -- Runout v2: player sign-up. Run 0001_tournaments.sql first, then this.
 --
 -- Three tables, none readable or writable directly by the app's public key:
---   players         one row per person, found again by their phone or email
---   registrations   one row per player per event, with a status
+--   players         one row per person, found again by their phone
+--   registrations   one row per player per event, with a status and the
+--                   phone and email as typed for that event
 --   signup_settings one row per event that takes sign-ups: open or closed, and a cap
 -- Everything goes through the functions below. The public can read a short
--- summary (names only) and sign up. Contact details come back only with the
--- director's key. Safe to run more than once.
+-- summary (names only) and sign up. Phone, email and Fargo ID come back only
+-- with the director's key. Nothing here stores money: the entry fee stays in
+-- the event and payment is marked on the director's player list.
+-- Safe to run more than once.
 
 create table if not exists public.players (
   id uuid primary key default gen_random_uuid(),
-  -- The name the person first signed up with. Each registration keeps the name it was given.
+  -- The name, phone and email the person first signed up with. Each
+  -- registration keeps what was typed for it.
   name text not null,
-  contact text not null,
-  -- The contact in one canonical form: lower-case email, or the phone's digits.
-  contact_key text not null unique,
+  phone text not null,
+  -- The phone in one canonical form (public.phone_key), so one person is one row.
+  phone_key text not null unique,
+  email text,
   fargo_id text,
   created_at timestamptz not null default now()
 );
@@ -30,6 +35,8 @@ create table if not exists public.registrations (
   event_id text not null references public.tournaments (id) on delete cascade,
   player_id uuid not null references public.players (id),
   name text not null,
+  phone text not null,
+  email text,
   fargo_rating integer,
   skill integer,
   status text not null check (status in ('confirmed', 'waitlisted', 'withdrawn')),
@@ -52,17 +59,17 @@ revoke all on public.registrations from anon, authenticated;
 -- ---------------------------------------------------------------------------
 
 -- The same person typing "(416) 555-0199" and "+1 416 555 0199" is one player.
-create or replace function public.contact_key(p_contact text)
+-- Matches phoneKey in packages/domain/src/signup.ts.
+create or replace function public.phone_key(p_phone text)
 returns text
 language sql
 immutable
 as $$
   select case
-    when position('@' in p_contact) > 0 then lower(btrim(p_contact))
     when length(d) = 11 and left(d, 1) = '1' then substr(d, 2)
     else d
   end
-  from (select regexp_replace(p_contact, '\D', '', 'g') as d) s
+  from (select regexp_replace(p_phone, '\D', '', 'g') as d) s
 $$;
 
 create or replace function public.require_director(p_id text, p_key text)
@@ -107,7 +114,7 @@ begin
 end;
 $$;
 
-revoke all on function public.contact_key(text) from public;
+revoke all on function public.phone_key(text) from public;
 revoke all on function public.require_director(text, text) from public;
 revoke all on function public.promote_waitlist(text) from public;
 
@@ -147,7 +154,8 @@ $$;
 create or replace function public.register_player(
   p_event_id text,
   p_name text,
-  p_contact text,
+  p_phone text,
+  p_email text default null,
   p_fargo_rating integer default null,
   p_skill integer default null,
   p_fargo_id text default null
@@ -159,9 +167,10 @@ set search_path = public
 as $$
 declare
   v_name text := btrim(coalesce(p_name, ''));
-  v_contact text := btrim(coalesce(p_contact, ''));
+  v_phone text := btrim(coalesce(p_phone, ''));
+  v_email text := nullif(btrim(coalesce(p_email, '')), '');
   v_fargo_id text := nullif(btrim(coalesce(p_fargo_id, '')), '');
-  v_digits integer := length(regexp_replace(v_contact, '\D', '', 'g'));
+  v_digits integer := length(regexp_replace(v_phone, '\D', '', 'g'));
   v_settings public.signup_settings%rowtype;
   v_state jsonb;
   v_player uuid;
@@ -176,11 +185,11 @@ begin
   if v_name = '' or length(v_name) > 60 then
     raise exception 'enter your name';
   end if;
-  if not (
-    (position('@' in v_contact) > 0 and v_contact ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' and length(v_contact) <= 120)
-    or (position('@' in v_contact) = 0 and v_contact ~ '^[0-9 ()+.-]+$' and v_digits between 10 and 15)
-  ) then
-    raise exception 'enter a phone number or email the host can reach you on';
+  if not (v_phone ~ '^[0-9 ()+.-]+$' and length(v_phone) <= 30 and v_digits between 10 and 15) then
+    raise exception 'enter a phone number the host can reach you on';
+  end if;
+  if v_email is not null and not (v_email ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' and length(v_email) <= 120) then
+    raise exception 'that does not look like an email address';
   end if;
   if p_fargo_rating is not null and p_fargo_rating not between 100 and 999 then
     raise exception 'a Fargo rating is a number from 100 to 999';
@@ -208,11 +217,13 @@ begin
     raise exception 'this event has reached its sign-up limit';
   end if;
 
-  -- A returning player is found by contact. Their saved details are never
-  -- overwritten by someone else typing the same contact; a Fargo ID is only filled in if missing.
-  insert into public.players (name, contact, contact_key, fargo_id)
-  values (v_name, v_contact, public.contact_key(v_contact), v_fargo_id)
-  on conflict (contact_key) do update set fargo_id = coalesce(public.players.fargo_id, excluded.fargo_id)
+  -- A returning player is found by phone. Anyone can type any phone, so the
+  -- player's saved name, phone and email are never changed by a later sign-up;
+  -- a Fargo ID is only filled in if missing. What was typed this time is kept
+  -- on the registration.
+  insert into public.players (name, phone, phone_key, email, fargo_id)
+  values (v_name, v_phone, public.phone_key(v_phone), v_email, v_fargo_id)
+  on conflict (phone_key) do update set fargo_id = coalesce(public.players.fargo_id, excluded.fargo_id)
   returning id into v_player;
 
   select * into v_registration from public.registrations where event_id = p_event_id and player_id = v_player for update;
@@ -227,11 +238,12 @@ begin
   if v_had_registration then
     -- Coming back after withdrawing puts them at the back of the line.
     update public.registrations
-       set status = v_status, name = v_name, fargo_rating = p_fargo_rating, skill = p_skill, created_at = now()
+       set status = v_status, name = v_name, phone = v_phone, email = v_email,
+           fargo_rating = p_fargo_rating, skill = p_skill, created_at = now()
      where id = v_registration.id;
   else
-    insert into public.registrations (event_id, player_id, name, fargo_rating, skill, status)
-    values (p_event_id, v_player, v_name, p_fargo_rating, p_skill, v_status);
+    insert into public.registrations (event_id, player_id, name, phone, email, fargo_rating, skill, status)
+    values (p_event_id, v_player, v_name, v_phone, v_email, p_fargo_rating, p_skill, v_status);
   end if;
   return jsonb_build_object('status', v_status, 'already', false);
 end;
@@ -281,7 +293,8 @@ begin
           'id', e.id,
           'playerId', e.player_id,
           'name', e.name,
-          'contact', p.contact,
+          'phone', e.phone,
+          'email', e.email,
           'fargoId', p.fargo_id,
           'fargoRating', e.fargo_rating,
           'skill', e.skill,
@@ -317,12 +330,12 @@ end;
 $$;
 
 revoke all on function public.signup_info(text) from public;
-revoke all on function public.register_player(text, text, text, integer, integer, text) from public;
+revoke all on function public.register_player(text, text, text, text, integer, integer, text) from public;
 revoke all on function public.set_signup(text, text, boolean, integer) from public;
 revoke all on function public.load_registrations(text, text) from public;
 revoke all on function public.set_registration_status(text, text, uuid, text) from public;
 grant execute on function public.signup_info(text) to anon, authenticated;
-grant execute on function public.register_player(text, text, text, integer, integer, text) to anon, authenticated;
+grant execute on function public.register_player(text, text, text, text, integer, integer, text) to anon, authenticated;
 grant execute on function public.set_signup(text, text, boolean, integer) to anon, authenticated;
 grant execute on function public.load_registrations(text, text) to anon, authenticated;
 grant execute on function public.set_registration_status(text, text, uuid, text) to anon, authenticated;

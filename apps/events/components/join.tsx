@@ -7,8 +7,8 @@ import { useHydrated } from "@/lib/hydrated";
 import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { fetchSignupInfo, register, type SignupInfo } from "@/lib/signup-api";
 
-type Form = { name: string; contact: string; fargoRating: string; skill: string; fargoId: string };
-const EMPTY: Form = { name: "", contact: "", fargoRating: "", skill: "", fargoId: "" };
+type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
+const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
 
 // This phone remembers who it belongs to, so signing up again is two taps.
 const ME = "runout:me";
@@ -30,7 +30,8 @@ function writeMe(form: Form) {
 
 const toInput = (f: Form): SignupInput => ({
   name: f.name,
-  contact: f.contact,
+  phone: f.phone,
+  email: f.email,
   fargoRating: f.fargoRating === "" ? null : Number(f.fargoRating),
   skill: f.skill === "" ? null : Number(f.skill),
   fargoId: f.fargoId,
@@ -95,6 +96,8 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
   const [edits, setEdits] = useState<Partial<Form>>({});
   const form: Form = { ...me, ...edits };
   const [more, setMore] = useState(false);
+  // Optional details this phone remembers are shown, not sent unseen.
+  const showMore = more || Boolean(me.email || me.fargoRating || me.skill || me.fargoId);
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [joined, setJoined] = useState<Joined | null>(null);
@@ -171,15 +174,29 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
                 <span>Name</span>
                 <input className="input" value={form.name} onChange={set("name")} autoComplete="name" autoCapitalize="words" />
               </label>
-              <label className="field">
-                <span>Phone or email</span>
-                <input className="input" value={form.contact} onChange={set("contact")} autoComplete="email" aria-describedby="contact-note" />
+              <div className="field">
+                <label htmlFor="signup-phone">Phone</label>
+                <input
+                  id="signup-phone"
+                  className="input"
+                  type="tel"
+                  inputMode="tel"
+                  value={form.phone}
+                  onChange={set("phone")}
+                  autoComplete="tel"
+                  aria-describedby="contact-note"
+                />
+                {/* Outside the label, so the field's name stays "Phone". */}
                 <span id="contact-note" className="small muted">
-                  Only the host sees this. Everyone else sees your name.
+                  Only the host sees your phone and email. Everyone else sees your name.
                 </span>
-              </label>
-              {more ? (
+              </div>
+              {showMore ? (
                 <>
+                  <label className="field">
+                    <span>Email</span>
+                    <input className="input" type="email" value={form.email} onChange={set("email")} autoComplete="email" />
+                  </label>
                   <label className="field">
                     <span>Fargo rating</span>
                     <input className="input" inputMode="numeric" value={form.fargoRating} onChange={digits("fargoRating", 3)} />
@@ -195,7 +212,7 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
                 </>
               ) : (
                 <button type="button" className="link-btn" onClick={() => setMore(true)}>
-                  Add your rating (optional)
+                  Add email or rating (optional)
                 </button>
               )}
               {problem && (
