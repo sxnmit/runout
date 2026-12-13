@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { connect, type Db } from "./fake-db";
+import { connect, type Db, type Options } from "./fake-db";
 
 // Team sign-up from two devices: the director's phone and a captain's phone,
 // both opening the link the director shares. The database is the in-memory
@@ -8,9 +8,9 @@ import { connect, type Db } from "./fake-db";
 
 type Roster = [string, number][];
 
-async function directorWithTeamEvent(browser: Browser, db: Db) {
+async function directorWithTeamEvent(browser: Browser, db: Db, opts: Options = {}) {
   const context = await browser.newContext();
-  await connect(context, db);
+  await connect(context, db, opts);
   const page = await context.newPage();
   await page.goto("/");
   await page.getByRole("button", { name: "Team event" }).click();
@@ -42,9 +42,16 @@ async function fillRegistration(page: Page, team: string, captain: string, phone
   await page.getByLabel("Captain's name").fill(captain);
   await page.getByLabel("Captain's phone").fill(phone);
   for (const [i, [player, sl]] of roster.entries()) {
-    await page.getByLabel(`Player ${i + 1}`).fill(player);
-    await page.locator(".player-row").nth(i).getByLabel("SL").fill(String(sl));
+    await page.getByLabel(`Player ${i + 1}`, { exact: true }).fill(player);
+    await page.getByLabel(`Player ${i + 1} skill level`).fill(String(sl));
   }
+}
+
+/** Opens the form on the shared page and sends a team. */
+async function register(page: Page, team: string, captain: string, phone: string, roster: Roster) {
+  await page.getByRole("button", { name: "Register your team" }).click();
+  await fillRegistration(page, team, captain, phone, roster);
+  await page.getByRole("button", { name: "Send registration" }).click();
 }
 
 const RAIL_BIRDS: Roster = [
@@ -167,7 +174,163 @@ test("a full field takes waiting-list requests, and a declined team leaves the p
   const request = director.getByRole("region", { name: "Rail Birds" });
   await expect(request).toContainText("Waiting list", { timeout: 12_000 });
   await request.getByRole("button", { name: "Decline" }).click();
-  await expect(director.getByText("1 declined")).toBeVisible();
+  await request.getByRole("button", { name: "Yes, decline" }).click();
+  await expect(director.getByText("Declined (1)")).toBeVisible();
   await captain.reload();
   await expect(captain.getByText("Waiting for the host")).toHaveCount(0);
+});
+
+const CUE_CREW: Roster = [
+  ["Ann Lee", 4],
+  ["Ben Ortiz", 5],
+  ["Cara Diaz", 6],
+];
+
+test("a decline asks first, can be restored, and a declined captain can ask again", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithTeamEvent(browser, db);
+  await openTeamSignups(director);
+  const captain = await captainDevice(browser, db);
+  await captain.goto(`/live/${id}`);
+  await register(captain, "Rail Birds", "Marcus T.", "416-555-0142", RAIL_BIRDS);
+  await expect(captain.getByRole("status")).toContainText("Registration sent");
+
+  const request = director.getByRole("region", { name: "Rail Birds" });
+  await expect(request).toBeVisible({ timeout: 12_000 });
+  // Decline asks first, and "Keep it" leaves the request as it was.
+  await request.getByRole("button", { name: "Decline" }).click();
+  await expect(request).toContainText("Decline Rail Birds? The captain can ask again");
+  await request.getByRole("button", { name: "Keep it" }).click();
+  await expect(request.getByRole("button", { name: "Add team" })).toBeEnabled();
+
+  await request.getByRole("button", { name: "Decline" }).click();
+  await request.getByRole("button", { name: "Yes, decline" }).click();
+  await expect(director.getByText("Asking to join (0)")).toBeVisible();
+  await director.getByText("Declined (1)").click();
+  const declined = director.getByRole("region", { name: "Rail Birds (declined)" });
+  await expect(declined).toContainText("Captain: Marcus T. · 416-555-0142");
+
+  // Restore puts it back in the list, and the director can add it.
+  await declined.getByRole("button", { name: "Restore" }).click();
+  await expect(director.getByText("Asking to join (1)")).toBeVisible();
+  await expect(director.getByText(/^Declined \(/)).toHaveCount(0);
+  await expect(request.getByRole("button", { name: "Add team" })).toBeVisible();
+
+  // Declined again, the captain fixes the roster and asks again with the same phone.
+  await request.getByRole("button", { name: "Decline" }).click();
+  await request.getByRole("button", { name: "Yes, decline" }).click();
+  await expect(director.getByText("Declined (1)")).toBeVisible();
+  await captain.reload();
+  await register(captain, "Rail Birds", "Marcus T.", "(416) 555-0142", [
+    ["Marcus T.", 3],
+    ["Priya S.", 5],
+    ["Dev K.", 6],
+  ]);
+  await expect(captain.getByRole("status")).toContainText("Registration sent");
+  await expect(request).toContainText("SL 14", { timeout: 12_000 });
+  await expect(director.getByText(/^Declined \(/)).toHaveCount(0);
+});
+
+test("a player already on a team is refused, with the field marked and focused", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithTeamEvent(browser, db);
+  await openTeamSignups(director);
+  const first = await captainDevice(browser, db);
+  await first.goto(`/live/${id}`);
+  await register(first, "Cue Crew", "Ann Lee", "416-555-0101", CUE_CREW);
+  await expect(first.getByRole("status")).toContainText("Registration sent");
+
+  // A second captain lists a player who is in Cue Crew's request. The page can't
+  // see that roster, so the server says it, and the form points at the player.
+  const second = await captainDevice(browser, db);
+  await second.goto(`/live/${id}`);
+  await register(second, "Rail Birds", "Marcus T.", "416-555-0142", [
+    ["Marcus T.", 3],
+    ["ann   lee", 4],
+    ["Dev K.", 7],
+  ]);
+  const form = second.getByRole("form", { name: "Team registration" });
+  // The server's answer starts as a sentence does, with a capital.
+  await expect(form.getByRole("alert")).toHaveText("Ann lee is already on Cue Crew.");
+  const player2 = second.getByLabel("Player 2", { exact: true });
+  await expect(player2).toHaveAttribute("aria-invalid", "true");
+  await expect(player2).toHaveAccessibleDescription("Ann lee is already on Cue Crew.");
+  await expect(player2).toBeFocused();
+  // Every skill level box is read out with its player's number.
+  await expect(second.getByRole("textbox", { name: "Player 3 skill level" })).toHaveValue("7");
+
+  // Once Cue Crew is on the board, the page knows its players and its name and refuses before sending.
+  await expect(director.getByRole("region", { name: "Cue Crew" })).toBeVisible({ timeout: 12_000 });
+  await director.getByRole("region", { name: "Cue Crew" }).getByRole("button", { name: "Add team" }).click();
+  await expect(director.getByText("1 added to your teams")).toBeVisible();
+  await expect(director.locator("header .live-dot")).toHaveText("Live");
+  await second.reload();
+  await expect(second.getByText("Waiting on a deposit (1)")).toBeVisible();
+  await second.getByRole("button", { name: "Register your team" }).click();
+  await fillRegistration(second, " cue  CREW ", "Marcus T.", "416-555-0142", [
+    ["Marcus T.", 3],
+    ["Cara Diaz", 4],
+    ["Dev K.", 7],
+  ]);
+  await second.getByRole("button", { name: "Send registration" }).click();
+  await expect(second.getByLabel("Team name")).toBeFocused();
+  await expect(second.getByLabel("Team name")).toHaveAccessibleDescription("Another team already has that name");
+  await expect(second.getByLabel("Player 2", { exact: true })).toHaveAccessibleDescription("Cara Diaz is already on Cue Crew");
+  await expect(second.locator("form [role=alert]")).toHaveText("Another team already has that name (and 1 more above)");
+  // Nothing reached the host.
+  await expect(director.getByText("Asking to join (0)")).toBeVisible();
+});
+
+test("sign-ups closing mid-form keep what the captain typed", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithTeamEvent(browser, db);
+  await openTeamSignups(director);
+  const captain = await captainDevice(browser, db);
+  await captain.goto(`/live/${id}`);
+  await captain.getByRole("button", { name: "Register your team" }).click();
+  await fillRegistration(captain, "Rail Birds", "Marcus T.", "416-555-0142", RAIL_BIRDS);
+
+  await director.getByRole("button", { name: "Sign-ups are open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  const closed = captain.getByRole("status").filter({ hasText: "Sign-ups have closed" });
+  await expect(closed).toBeVisible({ timeout: 12_000 });
+  await expect(captain.getByLabel("Team name")).toHaveValue("Rail Birds");
+  await expect(captain.getByLabel("Player 3 skill level")).toHaveValue("7");
+  await expect(captain.getByRole("button", { name: "Send registration" })).toBeDisabled();
+
+  // Opened again, the same typing goes through.
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(closed).toHaveCount(0, { timeout: 12_000 });
+  await captain.getByRole("button", { name: "Send registration" }).click();
+  await expect(captain.getByRole("status")).toContainText("Registration sent");
+});
+
+test("a request's buttons are off while its change is on its way", async ({ browser }) => {
+  const db: Db = new Map();
+  let release = () => {};
+  let holding = false;
+  const hold = (fn: string) =>
+    holding && fn === "set_team_request_status"
+      ? new Promise<void>((resolve) => {
+          release = resolve;
+        })
+      : undefined;
+  const { page: director, id } = await directorWithTeamEvent(browser, db, { hold });
+  await openTeamSignups(director);
+  const captain = await captainDevice(browser, db);
+  await captain.goto(`/live/${id}`);
+  await register(captain, "Rail Birds", "Marcus T.", "416-555-0142", RAIL_BIRDS);
+
+  const request = director.getByRole("region", { name: "Rail Birds" });
+  await expect(request).toBeVisible({ timeout: 12_000 });
+  holding = true;
+  await request.getByRole("button", { name: "Add team" }).click();
+  await expect(request.getByRole("button", { name: "Add team" })).toBeDisabled();
+  await expect(request.getByRole("button", { name: "Decline" })).toBeDisabled();
+  holding = false;
+  release();
+  await expect(director.getByText("1 added to your teams")).toBeVisible();
+  await expect(director.getByText("Another team already has that name")).toHaveCount(0);
+  await tab(director, /^Teams/).click();
+  await expect(director.getByRole("region", { name: "Rail Birds" })).toHaveCount(1);
 });

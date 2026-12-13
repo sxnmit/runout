@@ -141,8 +141,8 @@ async function fillTeamSignup(page: Page) {
   await page.getByLabel("Captain's phone").fill("416-555-0177");
   await page.getByLabel("Email (optional)").fill("gus@example.com");
   for (const [i, [name, sl]] of ([["Gus Hale", 4], ["Ivy Moss", 5], ["Kai Ford", 6]] as const).entries()) {
-    await page.getByLabel(`Player ${i + 1}`).fill(name);
-    await page.locator(".player-row").nth(i).getByLabel("SL").fill(String(sl));
+    await page.getByLabel(`Player ${i + 1}`, { exact: true }).fill(name);
+    await page.getByLabel(`Player ${i + 1} skill level`).fill(String(sl));
   }
 }
 
@@ -199,11 +199,11 @@ function devices(browser: Browser, device: Device) {
     return page;
   }
 
-  /** Team sign-ups set on a team event already in the database, with two teams asking. */
-  function setTeamSignups(id: string, open: boolean) {
+  /** Team sign-ups set on a team event already in the database, with two teams asking unless other requests are given. */
+  function setTeamSignups(id: string, open: boolean, requests: TeamRequest[] = TEAM_REQUESTS) {
     const row = db.get(id);
     if (!row) throw new Error("the event never reached the database");
-    row.teamSignup = { open, requests: structuredClone(TEAM_REQUESTS) };
+    row.teamSignup = { open, requests: structuredClone(requests) };
   }
 
   /** A captain's phone on the team event's shared page, once it has asked the database about sign-ups. */
@@ -403,6 +403,62 @@ const SCREENS: Screen[] = [
       d.setTeamSignups(e.id, true);
       await tabs(page).getByRole("button", { name: /^Sign-ups/ }).click();
       await expect(page.getByRole("region", { name: TEAM_REQUESTS[0].teamName })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "team-public-signup-errors",
+    title: "Team event page (public): the sign-up form with problems marked",
+    open: async (d) => {
+      const page = await d.teamPage(teamEvent(), true);
+      await fillTeamSignup(page);
+      // Nina P. already plays for Dead Stroke, and the levels go over the cap.
+      await page.getByLabel("Player 2", { exact: true }).fill("Nina P.");
+      await page.getByLabel("Player 3 skill level").fill("9");
+      await page.getByRole("button", { name: "Send registration" }).click();
+      await expect(page.getByLabel("Player 2", { exact: true })).toBeFocused();
+      await expect(page.locator("form [role=alert]")).toContainText("Nina P. is already on Dead Stroke");
+      return page;
+    },
+  },
+  {
+    name: "team-public-signup-closed-midform",
+    title: "Team event page (public): sign-ups closed while the form was being filled",
+    open: async (d) => {
+      const e = teamEvent();
+      const page = await d.teamPage(e, true);
+      await fillTeamSignup(page);
+      d.setTeamSignups(e.id, false);
+      await page.getByRole("button", { name: "Send registration" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Sign-ups have closed" })).toBeVisible();
+      await expect(page.getByLabel("Team name")).toHaveValue("Kitchen Table");
+      return page;
+    },
+  },
+  {
+    name: "team-director-decline-confirm",
+    title: "Team director: confirming a decline",
+    open: async (d) => {
+      const e = teamEvent();
+      const page = await d.teamDirector(e);
+      d.setTeamSignups(e.id, true);
+      await tabs(page).getByRole("button", { name: /^Sign-ups/ }).click();
+      const card = page.getByRole("region", { name: TEAM_REQUESTS[1].teamName });
+      await card.getByRole("button", { name: "Decline" }).click();
+      await expect(card.getByRole("button", { name: "Yes, decline" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "team-director-signups-declined",
+    title: "Team director: declined teams, ready to restore",
+    open: async (d) => {
+      const e = teamEvent();
+      const page = await d.teamDirector(e);
+      d.setTeamSignups(e.id, true, [TEAM_REQUESTS[0], { ...TEAM_REQUESTS[1], status: "declined" }]);
+      await tabs(page).getByRole("button", { name: /^Sign-ups/ }).click();
+      await page.getByText("Declined (1)").click();
+      await expect(page.getByRole("region", { name: `${TEAM_REQUESTS[1].teamName} (declined)` }).getByRole("button", { name: "Restore" })).toBeVisible();
       return page;
     },
   },

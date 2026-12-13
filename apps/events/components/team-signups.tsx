@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { isOnTeamList, requestToTeam, type TeamRequest } from "@runout/domain/team-signup";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isOnTeamList, requestToTeam, type TeamRequest, type TeamRequestStatus } from "@runout/domain/team-signup";
 import { addTeam, teamSl, type TeamEvent } from "@runout/domain/teams";
 import { fetchTeamRequests, saveTeamSignup, setTeamRequestStatus, type TeamSignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
@@ -39,7 +39,7 @@ export function useTeamRequests(id: string, directorKey: string | null) {
 
 export type TeamRequests = ReturnType<typeof useTeamRequests>;
 
-/** The director's side of team sign-up: open it, share the page, and add or decline the teams that ask. */
+/** The director's side of team sign-up: open it, share the page, add or decline the teams that ask, and restore a decline. */
 export function TeamSignupsTab({
   e,
   directorKey,
@@ -56,6 +56,10 @@ export function TeamSignupsTab({
   say: (msg: string) => void;
 }) {
   const { data, problem, refresh } = requests;
+  // The request whose change is on its way. Its buttons are off until the
+  // answer is back, so a second tap can't add a team twice.
+  const [busy, setBusy] = useState<string | null>(null);
+  const pending = useRef<string | null>(null);
 
   // The list is kept up to date in the background; opening the tab fetches it now.
   useEffect(() => {
@@ -92,10 +96,29 @@ export function TeamSignupsTab({
     await refresh();
   };
 
-  const mark = async (r: TeamRequest, status: "added" | "declined") => {
+  /** Runs one change to a request, unless another is still on its way. */
+  const once = async (r: TeamRequest, change: () => Promise<void>) => {
+    if (pending.current) return;
+    pending.current = r.id;
+    setBusy(r.id);
+    try {
+      await change();
+    } finally {
+      pending.current = null;
+      setBusy(null);
+    }
+  };
+
+  const mark = async (r: TeamRequest, status: TeamRequestStatus) => {
     const result = await setTeamRequestStatus(e.id, directorKey, r.id, status);
     if (!result.ok) {
-      say(status === "added" ? `${r.teamName} is on your team list, but the request could not be marked added: ${result.error}` : result.error);
+      say(
+        status === "added"
+          ? `${r.teamName} is on your team list, but the request could not be marked added: ${result.error}`
+          : status === "new"
+            ? `Could not restore ${r.teamName}: ${result.error}`
+            : result.error,
+      );
       return;
     }
     await refresh();
@@ -103,10 +126,11 @@ export function TeamSignupsTab({
 
   // A team already on the list (added earlier, then the request could not be
   // marked) is only marked, never added twice.
-  const add = (r: TeamRequest) => {
-    if (!isOnTeamList(e, r) && !apply((x) => addTeam(x, requestToTeam(r)))) return;
-    void mark(r, "added");
-  };
+  const add = (r: TeamRequest) =>
+    once(r, async () => {
+      if (!isOnTeamList(e, r) && !apply((x) => addTeam(x, requestToTeam(r)))) return;
+      await mark(r, "added");
+    });
 
   return (
     <div className="stack">
@@ -129,17 +153,39 @@ export function TeamSignupsTab({
       <span className="label muted">Asking to join ({fresh.length})</span>
       {fresh.length === 0 && <p className="empty">No team has asked yet.</p>}
       {fresh.map((r) => (
-        <RequestCard key={r.id} e={e} r={r} onAdd={() => add(r)} onDecline={() => mark(r, "declined")} />
+        <RequestCard key={r.id} e={e} r={r} busy={busy === r.id} onAdd={() => void add(r)} onDecline={() => void once(r, () => mark(r, "declined"))} />
       ))}
 
-      {(added.length > 0 || declined.length > 0) && (
-        <p className="small muted">{[added.length > 0 && `${added.length} added to your teams`, declined.length > 0 && `${declined.length} declined`].filter(Boolean).join(" · ")}</p>
+      {added.length > 0 && <p className="small muted">{added.length} added to your teams</p>}
+
+      {declined.length > 0 && (
+        <details className="card fold">
+          <summary>
+            <strong>Declined ({declined.length})</strong>
+          </summary>
+          <p className="small muted">The captain of a declined team can ask again from the sign-up page. Restore puts a team back in line where it was.</p>
+          {declined.map((r) => (
+            <section key={r.id} className="stack" style={{ gap: 6 }} aria-label={`${r.teamName} (declined)`}>
+              <div className="card-head">
+                <strong>{r.teamName}</strong>
+                <button className="btn small" disabled={busy === r.id} onClick={() => void once(r, () => mark(r, "new"))}>
+                  Restore
+                </button>
+              </div>
+              <span className="small muted">
+                {r.players.map((p) => `${p.name} (${p.sl})`).join(", ")} · SL {teamSl(r)}
+              </span>
+              <span className="small muted">{[`Captain: ${r.captainName}`, r.phone, r.email].filter(Boolean).join(" · ")}</span>
+            </section>
+          ))}
+        </details>
       )}
     </div>
   );
 }
 
-function RequestCard({ e, r, onAdd, onDecline }: { e: TeamEvent; r: TeamRequest; onAdd: () => void; onDecline: () => void }) {
+function RequestCard({ e, r, busy, onAdd, onDecline }: { e: TeamEvent; r: TeamRequest; busy: boolean; onAdd: () => void; onDecline: () => void }) {
+  const [confirming, setConfirming] = useState(false);
   const sl = teamSl(r);
   return (
     <section className="card" aria-label={r.teamName}>
@@ -159,14 +205,35 @@ function RequestCard({ e, r, onAdd, onDecline }: { e: TeamEvent; r: TeamRequest;
       </div>
       <p className="small muted">{[`Captain: ${r.captainName}`, r.phone, r.email].filter(Boolean).join(" · ")}</p>
       {sl > e.slCap && <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>Over your SL cap of {e.slCap}</p>}
-      <div className="person-actions">
-        <button className="btn small primary" onClick={onAdd}>
-          Add team
-        </button>
-        <button className="btn small danger" onClick={onDecline}>
-          Decline
-        </button>
-      </div>
+      {confirming ? (
+        <div className="stack" style={{ gap: 8 }}>
+          <p className="small">Decline {r.teamName}? The captain can ask again, and you can restore it from the declined list.</p>
+          <div className="person-actions">
+            <button
+              className="btn small danger"
+              disabled={busy}
+              onClick={() => {
+                setConfirming(false);
+                onDecline();
+              }}
+            >
+              Yes, decline
+            </button>
+            <button className="btn small" onClick={() => setConfirming(false)}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="person-actions">
+          <button className="btn small primary" disabled={busy} onClick={onAdd}>
+            Add team
+          </button>
+          <button className="btn small danger" disabled={busy} onClick={() => setConfirming(true)}>
+            Decline
+          </button>
+        </div>
+      )}
     </section>
   );
 }

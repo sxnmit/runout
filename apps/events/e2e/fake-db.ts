@@ -1,6 +1,6 @@
 import type { BrowserContext } from "@playwright/test";
 import { phoneKey, trimPhone, type Registration } from "@runout/domain/signup";
-import { checkTeamSignup, type TeamRequest } from "@runout/domain/team-signup";
+import { cleanName, teamSignupProblems, type TakenTeam, type TeamRequest, type TeamSignupInput } from "@runout/domain/team-signup";
 
 // The suite is built against a database address nothing listens on (see the
 // test:e2e script). Here the database is replaced by an in-memory stand-in that
@@ -22,18 +22,24 @@ export type Row = {
     maxTeams?: number;
     teamSize?: number;
     slCap?: number;
-    teams?: { name: string; secured?: boolean }[];
+    teams?: { name: string; secured?: boolean; players?: { name: string; sl: number }[] }[];
   };
   priv: unknown;
   rev: number;
+  /** When the event was last saved, on the stand-in's own clock (see `tick`). */
+  savedAt?: number;
   /** Set once the director has opened sign-ups, as the database does with signup_settings. */
   signup?: { open: boolean; cap: number | null; registrations: Registration[] };
   /** Set once the director of a team event has opened sign-ups, as the database does with team_signup_settings. */
-  teamSignup?: { open: boolean; requests: TeamRequest[] };
+  teamSignup?: { open: boolean; requests: FakeTeamRequest[] };
 };
+/** A team request as the stand-in keeps it: `statusAt` is when its status last changed, on the stand-in's clock. */
+export type FakeTeamRequest = TeamRequest & { statusAt?: number };
 export type Db = Map<string, Row>;
 export type Options = {
   down?: () => boolean;
+  /** Called before a database function answers; the answer waits for the promise it returns. */
+  hold?: (fn: string) => Promise<void> | undefined;
   /** Behave like a database where the script has not been re-run since revisions were added. */
   beforeRevisions?: boolean;
 };
@@ -41,6 +47,12 @@ export type Options = {
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
 const NO_SUCH_FUNCTION = { code: "PGRST202", message: "Could not find the function" };
 const NO_SUCH_COLUMN = { code: "42703", message: "column tournaments.rev does not exist" };
+const TEAM_RPCS = ["team_signup_info", "register_team", "set_team_signup", "load_team_requests", "set_team_request_status"];
+
+// A counter standing in for the database's clock, so "saved after" and "changed
+// after" never tie within one millisecond.
+let clock = 0;
+const tick = () => ++clock;
 
 export async function connect(context: BrowserContext, db: Db, opts: Options = {}) {
   await context.route("**/rest/v1/**", async (route) => {
@@ -48,6 +60,8 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
     if (opts.down?.()) return route.abort("connectionfailed");
     const url = new URL(request.url());
+    const fn = url.pathname.split("/rpc/")[1];
+    if (fn) await opts.hold?.(fn);
     const json = (status: number, body: unknown) =>
       route.fulfill({ status, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify(body) });
 
@@ -62,7 +76,7 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (stale) return json(200, opts.beforeRevisions ? null : { status: "stale", rev: row.rev });
       const rev = (row?.rev ?? 0) + 1;
       // Sign-ups live in their own tables, so a save of the event keeps them.
-      db.set(p_id, { ...row, key: p_key, state: p_state, priv: p_private, rev });
+      db.set(p_id, { ...row, key: p_key, state: p_state, priv: p_private, rev, savedAt: tick() });
       return json(200, opts.beforeRevisions ? null : { status: "saved", rev });
     }
     if (url.pathname.endsWith("/rpc/load_event")) {
@@ -158,56 +172,89 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       return json(200, { status });
     }
     // Team sign-up. Follows the same rules as packages/db/supabase/migrations/0009_team_signups.sql.
-    if (rpc && ["team_signup_info", "register_team", "set_team_signup", "load_team_requests", "set_team_request_status"].includes(rpc)) {
+    if (rpc && TEAM_RPCS.includes(rpc)) {
       const body = request.postDataJSON();
       const row = db.get(body.p_event_id ?? body.p_id);
       const directorOnly = rpc !== "team_signup_info" && rpc !== "register_team";
       if (directorOnly && !(row && row.key === body.p_key)) return json(400, { message: "wrong key" });
       const isTeamEvent = row?.state.kind === "team";
       const spotsLeft = (r: Row) => Math.max(0, (r.state.maxTeams ?? 0) - (r.state.teams ?? []).filter((t) => t.secured).length);
+      const byAge = (list: FakeTeamRequest[]) => [...list].sort((a, b) => a.at - b.at);
       const info = (r: Row) => {
         const s = r.teamSignup;
         if (!s || r.state.kind !== "team") return null;
-        const waiting = [...s.requests].filter((x) => x.status === "new").sort((a, b) => a.at - b.at);
+        const waiting = byAge(s.requests).filter((x) => x.status === "new");
         return { open: s.open, name: r.state.name ?? "", date: r.state.date ?? "", spotsLeft: spotsLeft(r), requested: waiting.map((x) => x.teamName) };
       };
+      // Teams on the board, requests waiting, and added requests the director has not saved since adding.
+      const holders = (r: Row, skip?: string): TakenTeam[] => [
+        ...(r.state.teams ?? []).map((t) => ({ name: t.name, players: t.players ?? [] })),
+        ...(r.teamSignup?.requests ?? [])
+          .filter((x) => x.id !== skip && (x.status === "new" || (x.status === "added" && (r.savedAt ?? 0) <= (x.statusAt ?? 0))))
+          .map((x) => ({ name: x.teamName, players: x.players })),
+      ];
+      const conflict = (r: Row, team: TeamSignupInput, skip?: string) => teamSignupProblems(team, null, holders(r, skip)).find((p) => p.message.includes(" already "))?.message;
+
       if (rpc === "team_signup_info") return json(200, row ? info(row) : null);
       if (rpc === "set_team_signup") {
         if (!row || !isTeamEvent) return json(400, { message: "team sign-ups are for team events" });
         row.teamSignup = { open: body.p_open, requests: row.teamSignup?.requests ?? [] };
         return json(200, info(row));
       }
-      if (rpc === "load_team_requests") return json(200, { open: row?.teamSignup?.open ?? false, requests: row?.teamSignup?.requests ?? [] });
+      if (rpc === "load_team_requests") {
+        const spots = row ? spotsLeft(row) : 0;
+        let place = 0;
+        const requests = byAge(row?.teamSignup?.requests ?? []).map((x): TeamRequest => {
+          if (x.status === "new") place++;
+          return { id: x.id, teamName: x.teamName, captainName: x.captainName, phone: x.phone, email: x.email, players: x.players, waitlist: x.status === "new" && place > spots, status: x.status, at: x.at };
+        });
+        return json(200, { open: row?.teamSignup?.open ?? false, requests });
+      }
       if (rpc === "set_team_request_status") {
         const found = row?.teamSignup?.requests.find((x) => x.id === body.p_request_id);
-        if (!found) return json(400, { message: "no such request" });
-        found.status = body.p_status;
+        const to = body.p_status;
+        if (!["new", "added", "declined"].includes(to)) return json(400, { message: "bad status" });
+        if (!row || !found) return json(400, { message: "no such request" });
+        if (found.status === to) return json(200, null);
+        if (found.status === "added") return json(400, { message: "this team is already on your team list. To take it off, withdraw it in the Teams tab" });
+        if (found.status === "declined" && to === "added") return json(400, { message: "restore this request before adding the team" });
+        if (to === "new") {
+          const taken = conflict(row, { teamName: found.teamName, captainName: found.captainName, captainPhone: found.phone, email: "", players: found.players }, found.id);
+          if (taken) return json(400, { message: taken });
+        }
+        found.status = to;
+        found.statusAt = tick();
         return json(200, null);
       }
       // register_team
       const s = row?.teamSignup;
       if (!row || !s) return json(400, { message: "sign-ups are not open for this event" });
       if (!s.open) return json(400, { message: "sign-ups are closed" });
-      const team = { teamName: body.p_team_name, captainName: body.p_captain_name, captainPhone: body.p_captain_phone, email: body.p_email ?? "", players: body.p_players };
-      const problems = checkTeamSignup(team, { teamSize: row.state.teamSize ?? 0, slCap: row.state.slCap ?? 0 });
-      if (problems.length) return json(400, { message: problems[0] });
+      const team: TeamSignupInput = { teamName: body.p_team_name, captainName: body.p_captain_name, captainPhone: body.p_captain_phone, email: body.p_email ?? "", players: body.p_players };
+      const problems = teamSignupProblems(team, { teamSize: row.state.teamSize ?? 0, slCap: row.state.slCap ?? 0 });
+      if (problems.length) return json(400, { message: problems[0].message });
       const phone = trimPhone(String(body.p_captain_phone));
-      if (s.requests.some((x) => phoneKey(x.phone) === phoneKey(phone))) return json(200, { status: "listed" });
-      const name = String(body.p_team_name).trim().toLowerCase();
-      const taken = (row.state.teams ?? []).some((t) => t.name.trim().toLowerCase() === name) || s.requests.some((x) => x.status !== "declined" && x.teamName.toLowerCase() === name);
-      if (taken) return json(400, { message: "another team already has that name" });
+      const existing = s.requests.find((x) => phoneKey(x.phone) === phoneKey(phone));
+      // Never the existing request's status: whoever typed the phone may not own it. A declined request is asked again.
+      if (existing && existing.status !== "declined") return json(200, { status: "listed" });
+      const open = s.requests.filter((x) => x.status !== "declined").length;
+      if (open >= 200 || (!existing && s.requests.length >= 1000)) return json(400, { message: "this event has reached its sign-up limit" });
+      const taken = conflict(row, team, existing?.id);
+      if (taken) return json(400, { message: taken });
       const waitlist = spotsLeft(row) === 0;
-      s.requests.push({
-        id: crypto.randomUUID(),
-        teamName: String(body.p_team_name).trim(),
-        captainName: body.p_captain_name,
+      const fields = {
+        teamName: cleanName(team.teamName),
+        captainName: cleanName(team.captainName),
         phone,
         email: body.p_email,
-        players: body.p_players,
+        players: team.players.map((p) => ({ name: cleanName(p.name), sl: p.sl })),
         waitlist,
-        status: "new",
+        status: "new" as const,
         at: Date.now(),
-      });
+        statusAt: tick(),
+      };
+      if (existing) Object.assign(existing, fields);
+      else s.requests.push({ id: crypto.randomUUID(), ...fields });
       return json(200, { status: waitlist ? "waitlisted" : "requested" });
     }
     return json(404, { message: "not mocked" });

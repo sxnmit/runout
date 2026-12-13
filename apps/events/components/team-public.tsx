@@ -6,7 +6,7 @@ import { Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { registerTeam, type TeamSignupInfo, type TeamSignupReply } from "@/lib/signup-api";
 import { loadLocal } from "@/lib/store";
-import { checkTeamSignup, type TeamSignupInput } from "@runout/domain/team-signup";
+import { problemField, teamSignupProblems, type TakenTeam, type TeamSignupField, type TeamSignupInput, type TeamSignupProblem } from "@runout/domain/team-signup";
 import { teamSl, type PublicTeamEvent } from "@runout/domain/teams";
 
 type Signup = { info: TeamSignupInfo | null | undefined; refresh: () => Promise<void> };
@@ -122,20 +122,25 @@ function TeamSignup({ e, full, signup }: { e: PublicTeamEvent; full: boolean; si
 
   if (sent) return <SentBanner e={e} sent={sent} />;
 
+  // Once opened, the form stays even if sign-ups close, so a captain halfway
+  // through keeps what they typed and is told why it can't be sent.
+  if (form) {
+    return (
+      <TeamSignupForm
+        e={e}
+        full={full}
+        closed={!info?.open}
+        onCancel={() => setForm(false)}
+        onClosed={() => void signup.refresh()}
+        onSent={(next) => {
+          setSent(next);
+          void signup.refresh();
+        }}
+      />
+    );
+  }
+
   if (info?.open) {
-    if (form) {
-      return (
-        <TeamSignupForm
-          e={e}
-          full={full}
-          onCancel={() => setForm(false)}
-          onSent={(next) => {
-            setSent(next);
-            void signup.refresh();
-          }}
-        />
-      );
-    }
     return (
       <div className="banner stack" style={{ gap: 8 }}>
         <span className="label">{full ? "Field is full" : "Register your team"}</span>
@@ -196,7 +201,26 @@ const toInput = (f: Form): TeamSignupInput => ({
   players: f.players.map((p) => ({ name: p.name, sl: p.sl === "" ? NaN : Number(p.sl) })),
 });
 
-function TeamSignupForm({ e, full, onCancel, onSent }: { e: PublicTeamEvent; full: boolean; onCancel: () => void; onSent: (sent: Sent) => void }) {
+const CLOSED = "Sign-ups have closed, so this can't be sent right now. What you typed stays here in case the host opens them again.";
+
+const inputId = (field: TeamSignupField) => `team-signup-${field}`;
+const errorId = (field: TeamSignupField) => `team-signup-${field}-error`;
+
+function TeamSignupForm({
+  e,
+  full,
+  closed,
+  onCancel,
+  onClosed,
+  onSent,
+}: {
+  e: PublicTeamEvent;
+  full: boolean;
+  closed: boolean;
+  onCancel: () => void;
+  onClosed: () => void;
+  onSent: (sent: Sent) => void;
+}) {
   const [f, setF] = useState<Form>({
     teamName: "",
     captainName: "",
@@ -204,98 +228,160 @@ function TeamSignupForm({ e, full, onCancel, onSent }: { e: PublicTeamEvent; ful
     email: "",
     players: Array.from({ length: e.teamSize }, () => ({ name: "", sl: "" })),
   });
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problems, setProblems] = useState<TeamSignupProblem[]>([]);
   const [sending, setSending] = useState(false);
   // A second tap while the first is still in flight must not send twice.
   const inFlight = useRef(false);
   const input = toInput(f);
   const total = teamSl(input);
+  // The teams on the board. Requests waiting for the host are left to the
+  // server, which first checks whether this phone has already asked.
+  const taken: TakenTeam[] = e.teams.map((t) => ({ name: t.name, players: t.players }));
 
   const set = (key: "teamName" | "captainName" | "captainPhone" | "email") => (ev: React.ChangeEvent<HTMLInputElement>) =>
     setF((x) => ({ ...x, [key]: ev.target.value }));
   const setPlayer = (i: number, patch: Partial<{ name: string; sl: string }>) =>
     setF((x) => ({ ...x, players: x.players.map((p, j) => (j === i ? { ...p, ...patch } : p)) }));
 
+  const problemFor = (field: TeamSignupField) => problems.find((p) => p.field === field)?.message;
+  /** An input's id, with its problem (and the skill level total's, for the SL inputs) and any note tied to it for screen readers. */
+  const describe = (field: TeamSignupField, { note, total }: { note?: string; total?: boolean } = {}) => {
+    const own = problemFor(field);
+    const sum = total ? problemFor("slTotal") : undefined;
+    const ids = [own && errorId(field), sum && errorId("slTotal"), note].filter(Boolean);
+    return { id: inputId(field), "aria-invalid": own || sum ? true : undefined, "aria-describedby": ids.join(" ") || undefined };
+  };
+  const errorText = (field: TeamSignupField) => {
+    const message = problemFor(field);
+    return message ? (
+      <span id={errorId(field)} className="field-error">
+        {message}
+      </span>
+    ) : null;
+  };
+
+  /** Shows the problems and moves focus to the first field that has one. */
+  const show = (next: TeamSignupProblem[]) => {
+    setProblems(next);
+    const first = next.find((p) => p.field)?.field;
+    if (first) document.getElementById(inputId(first === "slTotal" ? "player-1-sl" : first))?.focus();
+  };
+
   const submit = async (ev: React.FormEvent) => {
     ev.preventDefault();
-    if (inFlight.current) return;
-    const problems = checkTeamSignup(input, e);
-    if (problems.length > 0) return setProblem(problems[0]);
+    if (inFlight.current || closed) return;
+    const found = teamSignupProblems(input, e, taken);
+    if (found.length > 0) return show(found);
     inFlight.current = true;
     setSending(true);
-    setProblem(null);
+    setProblems([]);
     const result = await registerTeam(e.id, input);
     inFlight.current = false;
     setSending(false);
-    if (!result.ok) return setProblem(result.error);
+    if (!result.ok) {
+      if (/^Sign-ups are closed/.test(result.error)) {
+        onClosed();
+        return show([{ field: null, message: CLOSED }]);
+      }
+      return show([{ field: problemField(result.error, input), message: result.error }]);
+    }
     onSent({ reply: result.value, team: input.teamName.trim() });
   };
+
+  const first = problems[0];
+  // The closed notice already says this once the page knows sign-ups closed.
+  const summary = first && !(closed && first.message === CLOSED) ? (problems.length > 1 ? `${first.message} (and ${problems.length - 1} more above)` : first.message) : null;
 
   return (
     <form className="card" onSubmit={submit} noValidate aria-label="Team registration">
       <span className="label">{full ? "Join the waiting list" : "Register your team"}</span>
-      <label className="field">
-        <span>Team name</span>
-        <input className="input" value={f.teamName} onChange={set("teamName")} autoComplete="off" autoCapitalize="words" />
-      </label>
-      <label className="field">
-        <span>Captain&apos;s name</span>
-        <input className="input" value={f.captainName} onChange={set("captainName")} autoComplete="name" autoCapitalize="words" />
-      </label>
+      {closed && (
+        <p className="small" role="status" style={{ color: "var(--warn)", fontWeight: 600 }}>
+          {CLOSED}
+        </p>
+      )}
       <div className="field">
-        <label htmlFor="team-signup-phone">Captain&apos;s phone</label>
+        <label htmlFor={inputId("teamName")}>Team name</label>
+        <input className="input" value={f.teamName} onChange={set("teamName")} autoComplete="off" autoCapitalize="words" {...describe("teamName")} />
+        {errorText("teamName")}
+      </div>
+      <div className="field">
+        <label htmlFor={inputId("captainName")}>Captain&apos;s name</label>
+        <input className="input" value={f.captainName} onChange={set("captainName")} autoComplete="name" autoCapitalize="words" {...describe("captainName")} />
+        {errorText("captainName")}
+      </div>
+      <div className="field">
+        <label htmlFor={inputId("captainPhone")}>Captain&apos;s phone</label>
         <input
-          id="team-signup-phone"
           className="input"
           type="tel"
           inputMode="tel"
           value={f.captainPhone}
           onChange={set("captainPhone")}
           autoComplete="tel"
-          aria-describedby="team-contact-note"
+          {...describe("captainPhone", { note: "team-contact-note" })}
         />
-        {/* Outside the label, so the field's name stays "Captain's phone". */}
+        {errorText("captainPhone")}
         <span id="team-contact-note" className="small muted">
           Only the host sees the phone and email. Everyone else sees the team and player names.
         </span>
       </div>
-      <label className="field">
-        <span>Email (optional)</span>
-        <input className="input" type="email" value={f.email} onChange={set("email")} autoComplete="email" />
-      </label>
+      <div className="field">
+        <label htmlFor={inputId("email")}>Email (optional)</label>
+        <input className="input" type="email" value={f.email} onChange={set("email")} autoComplete="email" {...describe("email")} />
+        {errorText("email")}
+      </div>
       <span className="small muted">
         All {e.teamSize} players with their skill level (SL), the captain too if they play. Combined SL can be up to {e.slCap}.
       </span>
-      {f.players.map((p, i) => (
-        <div key={i} className="player-row">
-          <label className="field">
-            <span>Player {i + 1}</span>
-            <input className="input" value={p.name} onChange={(x) => setPlayer(i, { name: x.target.value })} autoComplete="off" autoCapitalize="words" />
-          </label>
-          <label className="field">
-            <span>SL</span>
-            <input
-              className="input"
-              inputMode="numeric"
-              value={p.sl}
-              onChange={(x) => setPlayer(i, { sl: x.target.value.replace(/[^0-9]/g, "").slice(0, 1) })}
-            />
-          </label>
-        </div>
-      ))}
+      {f.players.map((p, i) => {
+        const n = i + 1;
+        return (
+          <div key={i} className="stack" style={{ gap: 4 }}>
+            <div className="player-row">
+              <div className="field">
+                <label htmlFor={inputId(`player-${n}-name`)}>Player {n}</label>
+                <input
+                  className="input"
+                  value={p.name}
+                  onChange={(x) => setPlayer(i, { name: x.target.value })}
+                  autoComplete="off"
+                  autoCapitalize="words"
+                  {...describe(`player-${n}-name`)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={inputId(`player-${n}-sl`)}>SL</label>
+                {/* Read out as "Player 2 skill level", not just "SL". */}
+                <input
+                  className="input"
+                  inputMode="numeric"
+                  aria-label={`Player ${n} skill level`}
+                  value={p.sl}
+                  onChange={(x) => setPlayer(i, { sl: x.target.value.replace(/[^0-9]/g, "").slice(0, 1) })}
+                  {...describe(`player-${n}-sl`, { total: true })}
+                />
+              </div>
+            </div>
+            {errorText(`player-${n}-name`)}
+            {errorText(`player-${n}-sl`)}
+          </div>
+        );
+      })}
       <div className="money">
         <span>Combined skill level</span>
         <b style={{ color: total > e.slCap ? "var(--warn)" : undefined }}>
           {total} / {e.slCap}
         </b>
       </div>
-      {problem && (
+      {errorText("slTotal")}
+      {summary && (
         <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
-          {problem}
+          {summary}
         </p>
       )}
       <div className="confirm">
-        <button className="btn primary" type="submit" disabled={sending}>
+        <button className="btn primary" type="submit" disabled={sending || closed}>
           {sending ? "Sending" : full ? "Join the waiting list" : "Send registration"}
         </button>
         <button className="btn" type="button" onClick={onCancel}>
