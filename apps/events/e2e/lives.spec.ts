@@ -166,7 +166,7 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
   expect(errors).toEqual([]);
 });
 
-test("the player list locks at the start, and the wrong link is handled", async ({ page }) => {
+test("a late player can be added after the start, and the wrong link is handled", async ({ page }) => {
   const id = await createLivesTournament(page);
   for (const p of PLAYERS.slice(0, 4)) await addPlayer(page, p);
   await page.getByRole("button", { name: "Start with 4 players" }).click();
@@ -187,12 +187,19 @@ test("the player list locks at the start, and the wrong link is handled", async 
   // The director can look the draw up afterwards too.
   await expect(page.getByText("How each round was drawn")).toBeVisible();
 
-  // After the first draw there is no way to add or remove a player.
+  // After the first draw nobody can be removed, but someone who arrives late can be added.
   await page.getByRole("button", { name: /^Players/ }).click();
   await expect(page.locator(".person")).toHaveCount(4);
-  await expect(page.getByRole("button", { name: "Add player" })).toHaveCount(0);
-  await expect(page.getByLabel("Name")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Add a late player")).toBeVisible();
+  await expect(page.getByText("They sit out round 1 and are in the next draw.")).toBeVisible();
+  await addPlayer(page, PLAYERS[4]);
+  await expect(page.locator(".person")).toHaveCount(5);
+  // The round in play is untouched: still two matches, and the late player is in neither.
+  await page.getByRole("button", { name: /^Round/ }).click();
+  await expect(tables(page)).toHaveCount(2);
+  for (const table of await tables(page).all()) await expect(table).not.toContainText(PLAYERS[4].name);
+  await page.getByRole("button", { name: /^Players/ }).click();
 
   // A player in a live match cannot be knocked out by hand.
   await page.getByRole("button", { name: "Remove a life from Marcus T." }).click();

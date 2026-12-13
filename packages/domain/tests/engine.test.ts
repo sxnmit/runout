@@ -8,6 +8,7 @@ import {
   currentDraw,
   currentMatches,
   livesForRating,
+  matchesOnTables,
   payouts,
   removePlayer,
   reportWinner,
@@ -203,15 +204,100 @@ test("a new round is drawn only when every match of the round is played", () => 
   assert.equal(t.draws[1].order.length, 8, "everyone alive is reshuffled");
 });
 
-test("the player list locks at the start", () => {
+test("a late player sits out the round in play and is in the next draw", () => {
   const rng = rngFrom(9);
-  let t = createTournament({}, rng);
-  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name }, rng);
-  t = removePlayer(t, t.players[2].id);
-  assert.equal(t.players.length, 2);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C", "D", "E"]) t = addPlayer(t, { name, lives: 3 }, rng);
+  t = removePlayer(t, t.players[4].id);
+  assert.equal(t.players.length, 4);
   t = start(t, rng);
-  assert.throws(() => addPlayer(t, { name: "Late" }, rng), /locked/);
-  assert.throws(() => removePlayer(t, t.players[0].id), /locked/);
+  assert.throws(() => removePlayer(t, t.players[0].id), /cannot be removed/);
+
+  const roundOne = structuredClone(currentMatches(t));
+  t = addPlayer(t, { name: "Late", lives: 2, paid: true }, rng);
+  const late = t.players[4];
+  assert.equal(late.name, "Late");
+  assert.equal(late.lives, 2);
+  // Nothing about the round in play changes.
+  assert.equal(t.round, 1);
+  assert.equal(t.draws.length, 1);
+  assert.deepEqual(currentMatches(t), roundOne);
+  assert.ok(!t.draws[0].order.includes(late.id));
+
+  for (const m of roundOne) t = reportWinner(t, m.id, m.a, rng);
+  assert.equal(t.round, 2);
+  const drawn = [...t.draws[1].order, t.draws[1].bye];
+  assert.ok(drawn.includes(late.id), "the late player is in the round 2 draw");
+  assert.equal(drawn.length, 5);
+});
+
+test("a late player starts level on byes, so arriving late neither earns nor costs one", () => {
+  const rng = rngFrom(4);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, lives: 5 }, rng);
+  t = start(t, rng);
+  // Three players: one has had a bye, two have not.
+  assert.deepEqual(t.players.map((p) => p.byes).sort(), [0, 0, 1]);
+  t = addPlayer(t, { name: "Late" }, rng);
+  assert.equal(t.players[3].byes, 0);
+});
+
+/** Reports every match left in the round in play, player A winning each. */
+function playRound(t: Tournament, rng: () => number): Tournament {
+  const round = t.round;
+  while (t.round === round && t.status === "running") {
+    const [m] = matchesOnTables(t);
+    t = reportWinner(t, m.id, m.a, rng);
+  }
+  return t;
+}
+
+test("a late player who arrives once everyone has had a bye starts on one bye too", () => {
+  const rng = rngFrom(5);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, lives: 9 }, rng);
+  t = start(t, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  // Round 3 is drawn: each of the three has sat out once.
+  assert.equal(t.round, 3);
+  assert.deepEqual(t.players.map((p) => p.byes), [1, 1, 1]);
+  t = addPlayer(t, { name: "Late" }, rng);
+  assert.equal(t.players[3].byes, 1);
+});
+
+test("a player knocked out before their bye does not pull a late player's byes down", () => {
+  const rng = rngFrom(6);
+  let t = createTournament({ tables: 2 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, lives: 9 }, rng);
+  t = addPlayer(t, { name: "D", lives: 1 }, rng);
+  const [a, b, c, d] = t.players.map((p) => p.id);
+  t = start(t, rng);
+  // Four players, so no bye in round 1. D loses and is out on 0 byes.
+  const dMatch = currentMatches(t).find((m) => m.a === d || m.b === d);
+  assert.ok(dMatch);
+  t = reportWinner(t, dMatch.id, dMatch.a === d ? dMatch.b : dMatch.a, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  t = playRound(t, rng);
+  // Round 4 is drawn: the three still alive have each sat out once.
+  assert.equal(t.round, 4);
+  const byes = new Map(t.players.map((p) => [p.id, p.byes]));
+  assert.deepEqual([a, b, c, d].map((id) => byes.get(id)), [1, 1, 1, 0]);
+  assert.equal(t.players[3].lives, 0);
+  t = addPlayer(t, { name: "Late" }, rng);
+  assert.equal(t.players[4].byes, 1);
+});
+
+test("nobody can be added to a finished tournament", () => {
+  const rng = rngFrom(2);
+  let t = createTournament({}, rng);
+  for (const name of ["A", "B"]) t = addPlayer(t, { name, lives: 1 }, rng);
+  t = start(t, rng);
+  const [m] = currentMatches(t);
+  t = reportWinner(t, m.id, m.a, rng);
+  assert.equal(t.status, "done");
+  assert.throws(() => addPlayer(t, { name: "Late" }, rng), /finished/);
 });
 
 test("tournaments saved before draws were recorded get their history rebuilt", () => {
