@@ -546,14 +546,41 @@ test("the public role can read the public tables and views and touch nothing els
   await db.close();
 });
 
-test("a signed-in user can read events and save through the key, but not write the table", async () => {
+test("with the table read-only, the public and signed-in roles still run every app function end to end", async () => {
+  // Every function anon may run (the list in "the public role can run the app's functions and no others"),
+  // as each role, after 0008 has taken back everything on tournaments but select.
   const db = await freshDatabase();
-  await db.exec("set role authenticated");
-  const id = "event006";
-  assert.deepEqual(await save(db, id, KEY, { id, n: "signed in" }, { id, secret: 1 }, 0), { status: "saved", rev: 1 });
-  assert.equal((await publicRow(db, id)).state.n, "signed in");
-  await refuses(() => db.query("update public.tournaments set state = '{}'"), /permission denied/);
-  await refuses(() => db.query("insert into public.tournaments (id, state) values ('sneaky02', '{}')"), /permission denied/);
+  for (const [n, role] of ["anon", "authenticated"].entries()) {
+    await db.exec(`set role ${role}`);
+    const t = typedIn(seeded(300 + n));
+    assert.deepEqual(await saveEvent(db, t, 0), { status: "saved", rev: 1 }, role);
+    assert.equal((await publicRow(db, t.id)).rev, 1, role);
+    await db.query("select public.set_signup($1, $2, true, 2)", [t.id, KEY]);
+    assert.deepEqual(await join(db, t.id, "Sam R.", "416-555-0105"), { status: "confirmed" }, role);
+    assert.deepEqual(await join(db, t.id, "Ana B.", "416-555-0106"), { status: "confirmed" }, role);
+    assert.deepEqual(await join(db, t.id, "Lee C.", "416-555-0107"), { status: "waitlisted" }, role);
+    assert.deepEqual(await info(db, t.id).then((i) => [i?.open, i?.cap, i?.confirmed, i?.waitlisted]), [true, 2, ["Sam R.", "Ana B."], 1], role);
+    const [sam] = await registrations(db, t.id);
+    await setStatus(db, t.id, sam.id, "withdrawn");
+    assert.deepEqual(await info(db, t.id).then((i) => i?.confirmed), ["Ana B.", "Lee C."], role);
+    // The director adds the sign-ups and saves: the save's trigger still writes the rows.
+    const next = addRegistrations(t, await signupList(db, t.id));
+    assert.equal((await saveEvent(db, next, 1)).status, "saved", role);
+    assert.deepEqual(await rowsState(db, t.id), { rows_rev: 2, rows_error: null }, role);
+    await assertRowsMatch(db, next);
+    await db.exec(`set role ${role}`);
+    const loaded = (await db.query<{ e: { private: Tournament; rev: number } }>("select public.load_event($1, $2) as e", [t.id, KEY])).rows[0].e;
+    assert.deepEqual([loaded.rev, loaded.private.players.length], [2, next.players.length], role);
+    const priv = (await db.query<{ p: Tournament }>("select public.load_private($1, $2) as p", [t.id, KEY])).rows[0].p;
+    assert.equal(priv.players.length, next.players.length, role);
+    await db.query("select * from public.public_matches where event_id = $1", [t.id]);
+    await db.query("select * from public.public_games");
+    // The table itself: read, never written.
+    await refuses(() => db.query("update public.tournaments set state = '{}'"), /permission denied/);
+    await refuses(() => db.query("insert into public.tournaments (id, state) values ('sneaky02', '{}')"), /permission denied/);
+    await refuses(() => db.query("delete from public.tournaments"), /permission denied/);
+    await db.exec("reset role");
+  }
   await db.close();
 });
 
