@@ -40,6 +40,40 @@ export const ROLES = ["Reviewer", "UI QA", "Backend QA"];
 /** Only people with a stake in the repository can sign off; anyone else's comment is ignored. */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
+/**
+ * The one bot account whose sign-offs count: the Claude GitHub App, which the automated Reviewer,
+ * Backend QA and UI QA post as (.github/workflows/agent-review.yml and agent-ui-qa.yml, through
+ * anthropics/claude-code-action). Matched on the exact login and `user.type == "Bot"`; every other
+ * bot is ignored whatever its author_association. GitHub reserves the `[bot]` suffix for apps, so a
+ * person can't register this login. Decision 0002.
+ */
+export const SIGNOFF_BOT = "claude[bot]";
+
+/**
+ * Files that are the automated roles' own instructions or workflow. On a pull request that changes
+ * any of them, the bot's sign-offs don't count: the bot would be judging with the instructions the
+ * pull request gave it (agent-review.yml runs from the pull request's branch and loads CLAUDE.md,
+ * AGENTS.md and .claude/ from its checkout). A session agent signs those off instead.
+ */
+const BOT_INSTRUCTIONS = [
+  /^\.claude\//,
+  /(^|\/)CLAUDE\.md$/,
+  /(^|\/)AGENTS\.md$/,
+  /(^|\/)\.mcp\.json$/,
+  /^\.github\/workflows\/agent-/,
+];
+
+/**
+ * Who wrote a comment, for the gate: "person" (owner, member or collaborator), "bot" (exactly
+ * SIGNOFF_BOT) or null (anyone else, any other bot, a look-alike login). A bot is never read as a
+ * person, even when GitHub gives it a trusted association.
+ */
+export function signerOf(c) {
+  if (c.user?.type === "Bot") return c.user.login === SIGNOFF_BOT ? "bot" : null;
+  if (c.user?.login === SIGNOFF_BOT) return null;
+  return TRUSTED.has(c.author_association) ? "person" : null;
+}
+
 // Path rules. They fail closed: a file needs QA unless a rule below says it doesn't.
 // Order: test-only, then exempt, then "both", then the UI and backend lists; a file that
 // matches none of them is unclassified and needs both sign-offs until someone adds a rule.
@@ -203,8 +237,19 @@ export function parseSignoff(text) {
   if (!role) return { error: `unknown role "${first[1]}"; use one of ${ROLES.join(", ")}` };
   const head = (lines[start + 1] ?? "").match(/^head\s*:\s*`?([0-9a-f]{40})`?$/i);
   if (!head) return { error: `the second line must be "Head: <full 40-character commit sha>"` };
-  const body = lines.slice(start + 2).join("\n").trim();
-  if (!body) return { error: "a sign-off needs at least one line after Head saying what was checked" };
+  const rest = lines.slice(start + 2);
+  // `Role: <role>` (who posted it) and `Lesson (<role>): ...` (for the weekly retro) may sit at the
+  // end in either order. Neither says what was checked, and a Role line must name the signing role,
+  // so an Engineer can't sign its own pull request by typing another role's first line.
+  for (const l of rest) {
+    const signer = l.match(/^role\s*:\s*(.+?)\s*\.?$/i);
+    if (signer && signer[1].replace(/\s+/g, " ").toLowerCase() !== role.toLowerCase()) {
+      return { error: `"${l}" doesn't match "Sign-off: ${role}"; sign only as the role you hold (an Engineer never signs)` };
+    }
+  }
+  const checked = rest.filter((l) => !/^role\s*:/i.test(l) && !/^lesson\s*\(/i.test(l));
+  if (!checked.join("").trim()) return { error: "a sign-off needs at least one line after Head saying what was checked" };
+  const body = rest.join("\n").trim();
   return { role, verdict: first[2].toLowerCase(), head: head[1].toLowerCase(), body };
 }
 
@@ -214,18 +259,28 @@ export function parseSignoff(text) {
  * An edited sign-off never counts: editing an old approval to name a new head would skip the review.
  * It also blocks its role (verdict "edited") until a newer, unedited sign-off from that role:
  * skipping it would let an edited "changes requested" bring back the approval before it.
+ *
+ * Trusted means a person with a stake in the repository, or SIGNOFF_BOT. The bot's sign-offs follow
+ * the same rules as a person's (head, edits, latest wins), except that they are set aside, with a
+ * reason in `refused`, when `botBarred` says why the bot may not judge this pull request.
+ * Sign-offs from any other bot are listed in `refused` too, so the summary can say so.
  */
-export function currentSignoffs(comments, headSha) {
+export function currentSignoffs(comments, headSha, { botBarred = null } = {}) {
   const head = headSha.toLowerCase();
   const latest = {};
   const stale = [];
   const malformed = [];
   const edited = [];
+  const refused = [];
   const ordered = [...comments].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id);
   for (const c of ordered) {
     const s = parseSignoff(c.body);
     if (!s) continue;
-    if (!TRUSTED.has(c.author_association)) continue;
+    const signer = signerOf(c);
+    if (!signer || (signer === "bot" && botBarred)) {
+      if (c.user?.type === "Bot") refused.push({ login: c.user.login, url: c.html_url, why: signer ? botBarred : `only ${SIGNOFF_BOT} may sign off` });
+      continue;
+    }
     if (c.updated_at && c.created_at && c.updated_at !== c.created_at) {
       edited.push({ role: s.role, url: c.html_url });
       if (s.role) latest[s.role] = { verdict: "edited", url: c.html_url };
@@ -241,7 +296,18 @@ export function currentSignoffs(comments, headSha) {
     }
     latest[s.role] = { verdict: s.verdict, url: c.html_url };
   }
-  return { latest, stale, malformed, edited };
+  return { latest, stale, malformed, edited, refused };
+}
+
+/**
+ * Why the bot may not sign off on this pull request, or null when it may: the pull request is
+ * the bot's own (it never grades its own writing), or it changes the bot's instructions.
+ */
+export function botBarredFrom({ files, author }) {
+  if (author === SIGNOFF_BOT) return `${SIGNOFF_BOT} opened this pull request, and nobody signs off their own work`;
+  const own = files.filter((f) => matches(BOT_INSTRUCTIONS, f));
+  if (own.length) return `this pull request changes the automated roles' own instructions (${own.slice(0, 3).map(safeName).join(", ")}${own.length > 3 ? ", ..." : ""}), so a session agent signs it off`;
+  return null;
 }
 
 /**
@@ -259,7 +325,7 @@ export function issueFromResponse({ status, data }) {
  * The whole gate. `issues` maps each issue number the Ticket section names to
  * { exists, pullRequest, unreadable? } as read from GitHub (see issueFromResponse).
  */
-export function evaluate({ body, files, comments, headSha, repo, issues = {} }) {
+export function evaluate({ body, files, comments, headSha, repo, issues = {}, author = null }) {
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok, detail });
   const sections = parseSections(body);
@@ -287,7 +353,8 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
     else add("Ticket links an issue", false, `name the issue as #N or https://github.com/${repo}/issues/N`);
   }
 
-  const { latest, stale, malformed, edited } = currentSignoffs(comments, headSha);
+  const botBarred = botBarredFrom({ files, author });
+  const { latest, stale, malformed, edited, refused } = currentSignoffs(comments, headSha, { botBarred });
   const needed = ["Reviewer", ...(kinds.ui ? ["UI QA"] : []), ...(kinds.backend ? ["Backend QA"] : [])];
   const why = { Reviewer: "every pull request", "UI QA": "user-facing or shared files changed", "Backend QA": "data, API, MCP, rules or shared files changed" };
   for (const role of needed) {
@@ -303,6 +370,7 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {} }) 
   const notes = [];
   for (const m of malformed) notes.push(`A comment that looks like a sign-off was ignored: ${m.error} (${m.url})`);
   for (const e of edited) notes.push(`An edited sign-off was ignored; post a new sign-off instead of editing one (${e.url})`);
+  for (const r of refused) notes.push(`A sign-off from the bot ${safeName(r.login)} was ignored: ${r.why} (${r.url})`);
   if (kinds.unclassified.length) {
     notes.push(`No path rule covers ${kinds.unclassified.map(safeName).join(", ")}, so it needs both UI QA and Backend QA. If that's wrong, add a rule in .github/scripts/process-gate.mjs.`);
   }
@@ -410,7 +478,7 @@ async function check() {
     );
     issues[n] = issueFromResponse(answer);
   }
-  const result = evaluate({ body: pr.body, files: files.map((f) => f.filename), comments, headSha, repo, issues });
+  const result = evaluate({ body: pr.body, files: files.map((f) => f.filename), comments, headSha, repo, issues, author: pr.user?.login ?? null });
 
   const have = new Set(pr.labels.map((l) => l.name));
   const toAdd = result.labels.add.filter((l) => !have.has(l));

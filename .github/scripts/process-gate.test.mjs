@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   REQUIRED_SECTIONS,
+  SIGNOFF_BOT,
   annotation,
+  botBarredFrom,
   classify,
   classifyFile,
   currentSignoffs,
@@ -17,6 +19,7 @@ import {
   parseSignoff,
   pickRun,
   safeName,
+  signerOf,
   summary,
 } from "./process-gate.mjs";
 
@@ -231,6 +234,97 @@ test("current sign-offs: latest per role for this head, older heads and stranger
   assert.equal(latest["Backend QA"].verdict, "approved");
   assert.equal(latest["UI QA"], undefined);
   assert.deepEqual(stale.map((s) => s.role), ["Reviewer"]);
+});
+
+test("sign-off format: Lesson and Role lines may close it in either order, but don't count as what was checked", () => {
+  const lessonThenRole = parseSignoff(`Sign-off: Reviewer: approved\nHead: ${HEAD}\nRead the diff.\nLesson (Reviewer): read the issue first, #41.\nRole: Reviewer`);
+  assert.equal(lessonThenRole.role, "Reviewer");
+  assert.equal(lessonThenRole.error, undefined);
+  const roleThenLesson = parseSignoff(`Sign-off: UI QA: changes requested\nHead: ${HEAD}\nWalked it at 390.\nRole: UI QA\nLesson (UI QA): open the link in a private window.`);
+  assert.equal(roleThenLesson.verdict, "changes requested");
+  assert.equal(roleThenLesson.error, undefined);
+  // Only a Role line and a Lesson line: nothing says what was checked.
+  assert.match(parseSignoff(`Sign-off: Reviewer: approved\nHead: ${HEAD}\nLesson (Reviewer): x\nRole: Reviewer`).error, /at least one line/);
+  // The Role line must be the signing role: an Engineer can't sign as Reviewer.
+  assert.match(parseSignoff(`Sign-off: Reviewer: approved\nHead: ${HEAD}\nLooks right.\nRole: Engineer`).error, /Engineer never signs/);
+  assert.match(parseSignoff(`Sign-off: Backend QA: approved\nHead: ${HEAD}\nRan it.\nrole: ui qa`).error, /doesn't match "Sign-off: Backend QA"/);
+  assert.equal(parseSignoff(`Sign-off: Backend QA: approved\nHead: ${HEAD}\nRan it.\nrole: backend  qa`).error, undefined);
+});
+
+const bot = (login = SIGNOFF_BOT, type = "Bot", association = "NONE") => ({ user: { login, type }, author_association: association });
+const botSignoff = (role, verdict = "approved", who = bot()) =>
+  comment(`Sign-off: ${role}: ${verdict}\nHead: ${HEAD}\nRead the diff.\nAutomated ${role} (claude[bot]), run: https://github.com/${REPO}/actions/runs/1`, who);
+
+test("signers: people with a stake, and exactly the one bot", () => {
+  assert.equal(SIGNOFF_BOT, "claude[bot]");
+  assert.equal(signerOf(bot()), "bot");
+  assert.equal(signerOf({ user: { login: "sxnmit", type: "User" }, author_association: "OWNER" }), "person");
+  assert.equal(signerOf({ user: { login: "someone", type: "User" }, author_association: "NONE" }), null);
+  // Look-alikes: a near-miss login, the right login on a person's account, an app with a trusted association.
+  for (const who of [
+    bot("claude-bot"),
+    bot("claude[bot] "),
+    bot("Claude[bot]"),
+    bot("c1aude[bot]"),
+    bot("claude[bot]", "User", "NONE"),
+    bot("claude[bot]", "User", "COLLABORATOR"),
+    bot("claude-code[bot]"),
+    bot("github-actions[bot]", "Bot", "MEMBER"),
+    bot("vercel[bot]", "Bot", "OWNER"),
+  ]) {
+    assert.equal(signerOf(who), null, JSON.stringify(who));
+  }
+});
+
+test("gate: the bot's sign-off counts like a person's, on the head it names", () => {
+  const files = ["apps/events/app/join/[id]/page.tsx", "packages/db/supabase/migrations/0010_unregister.sql"];
+  const base = { body: filled(), files, headSha: HEAD, repo: REPO, issues: issue41, author: "sxnmit" };
+  assert.equal(evaluate({ ...base, comments: [botSignoff("Reviewer"), botSignoff("UI QA"), botSignoff("Backend QA")] }).ok, true);
+  // Mixed with a session agent's, latest wins either way.
+  assert.equal(evaluate({ ...base, comments: [botSignoff("Reviewer"), signoff("Reviewer", "changes requested"), signoff("UI QA"), signoff("Backend QA")] }).ok, false);
+  assert.equal(evaluate({ ...base, comments: [signoff("Reviewer", "changes requested"), botSignoff("Reviewer"), signoff("UI QA"), signoff("Backend QA")] }).ok, true);
+  // An older head and an edit are treated the same as a person's.
+  const old = comment(`Sign-off: Reviewer: approved\nHead: ${OLD}\nRead it.`, bot());
+  const edited = botSignoff("Reviewer");
+  edited.updated_at = "2026-12-13T11:59:00Z";
+  const r = evaluate({ ...base, files: ["docs/x.md"], comments: [old, edited] });
+  assert.equal(r.ok, false);
+  assert.match(r.checks.find((c) => c.name.startsWith("Sign-off: Reviewer")).detail, /edited/);
+  assert.equal(evaluate({ ...base, files: ["docs/x.md"], comments: [old] }).checks.find((c) => c.name.startsWith("Sign-off: Reviewer")).ok, false);
+});
+
+test("gate: a look-alike login or a different bot never signs off, and the summary says so", () => {
+  const base = { body: filled(), files: ["docs/x.md"], headSha: HEAD, repo: REPO, issues: issue41, author: "sxnmit" };
+  for (const who of [bot("claude-bot", "User"), bot("claude[bot]", "User", "NONE"), bot("c1aude[bot]")]) {
+    assert.equal(evaluate({ ...base, comments: [botSignoff("Reviewer", "approved", who)] }).ok, false, JSON.stringify(who));
+  }
+  const other = evaluate({ ...base, comments: [botSignoff("Reviewer", "approved", bot("github-actions[bot]", "Bot", "MEMBER"))] });
+  assert.equal(other.ok, false);
+  assert.match(other.notes.join("\n"), /bot `github-actions\[bot\]` was ignored: only claude\[bot\] may sign off/);
+});
+
+test("gate: the bot can't sign off as Engineer, on its own pull request, or on one that changes its instructions", () => {
+  const base = { body: filled(), files: ["docs/x.md"], headSha: HEAD, repo: REPO, issues: issue41, author: "sxnmit" };
+  // Engineer isn't a sign-off role, and a Role: Engineer line is refused, from anyone.
+  const asEngineer = evaluate({ ...base, comments: [comment(`Sign-off: Engineer: approved\nHead: ${HEAD}\nBuilt it.`, bot())] });
+  assert.equal(asEngineer.ok, false);
+  assert.match(asEngineer.notes.join("\n"), /unknown role "Engineer"/);
+  const roleLine = evaluate({ ...base, comments: [comment(`Sign-off: Reviewer: approved\nHead: ${HEAD}\nBuilt it.\nRole: Engineer`, bot())] });
+  assert.equal(roleLine.ok, false);
+  assert.match(roleLine.notes.join("\n"), /Engineer never signs/);
+  // Its own pull request (the weekly retro).
+  const own = evaluate({ ...base, author: SIGNOFF_BOT, comments: [botSignoff("Reviewer")] });
+  assert.equal(own.ok, false);
+  assert.match(own.notes.join("\n"), /opened this pull request/);
+  assert.equal(evaluate({ ...base, author: SIGNOFF_BOT, comments: [botSignoff("Reviewer"), signoff("Reviewer")] }).ok, true);
+  // A pull request that changes what the bot is told.
+  for (const f of [".claude/agents/reviewer.md", ".claude/agent-memory/reviewer/MEMORY.md", "AGENTS.md", "CLAUDE.md", "apps/events/AGENTS.md", ".github/workflows/agent-review.yml", ".github/workflows/agent-ui-qa.yml", ".mcp.json"]) {
+    assert.match(botBarredFrom({ files: ["docs/x.md", f], author: "sxnmit" }) ?? "", /own instructions/, f);
+    const reviewer = (comments) => evaluate({ ...base, files: ["docs/x.md", f], comments }).checks.find((c) => c.name.startsWith("Sign-off: Reviewer")).ok;
+    assert.equal(reviewer([botSignoff("Reviewer")]), false, f);
+    assert.equal(reviewer([botSignoff("Reviewer"), signoff("Reviewer")]), true, f);
+  }
+  assert.equal(botBarredFrom({ files: ["docs/process/workflow.md", ".github/workflows/ci.yml", "apps/events/app/page.tsx"], author: "sxnmit" }), null);
 });
 
 test("gate: a docs-only Process pull request needs the filled template and the Reviewer only", () => {

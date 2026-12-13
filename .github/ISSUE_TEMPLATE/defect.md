@@ -35,3 +35,15 @@ labels: [defect]
 ## Found by and in
 
 <!-- Role (Reviewer, UI QA, Backend QA, Sunny) and the issue or pull request it was found in. Which stage should have caught it? -->
+
+## Missed by
+
+<!-- Only when this was found after its pull request merged. Add one label for the role that should have caught it,
+     and say why in a line (docs/process/workflow.md#defects-and-process-misses):
+       missed-by:reviewer     the diff or issue review should have seen it
+       missed-by:ui-qa        the browser walk-through or E2E should have hit it
+       missed-by:backend-qa   the contract, race, load or migration tests should have hit it
+       missed-by:pm           the journey or test plan left it out
+       missed-by:engineer     built wrong and no test covered it
+       missed-by:coordinator  a stage was skipped or it merged on a red gate
+     Found before merge: leave this empty. -->

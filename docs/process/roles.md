@@ -2,7 +2,17 @@
 
 Each role runs as a separate agent session, so nobody grades their own work. One agent may hold different roles on different tickets, but never two roles on the same ticket (an Engineer never reviews or QAs their own pull request; a PM never reviews their own issue).
 
-All agents post through the same GitHub account. So every comment an agent leaves on an issue or pull request starts with its role, for example `Reviewer:` or `UI QA:`, and sign-offs use the strict format in [workflow.md](workflow.md#sign-offs). That is how the trail shows who said what.
+## Asking Sunny to approve something (every role)
+
+Sunny's words (Dec 13): "When you are asking me for my approval to do something in Supabase, you have to tell me what you're doing and why you need me to approve. I don't want to scroll through everything we have to find out what Supabase change you're making."
+
+Before any step that needs Sunny's approval (a Supabase change above all), say in the same message, in plain words: which project (staging `runout_local` or live `runout`); what the change does (the migration's name and the tables, policies or functions it touches); why it's needed now (the pull request or issue); whether it can be undone, and how; and what happens if he declines. Never send him back to an earlier comment for any of it.
+
+## Who posts as whom
+
+Each role has a definition in `.claude/agents/` and lessons in `.claude/agent-memory/<role>/MEMORY.md` (these arrive with PR #142); read both before working in a role. Don't edit lessons during a ticket: end your sign-off or comment with `Lesson (<role>): ...` and the weekly retro picks it up.
+
+Session agents post through the same GitHub account. The automated Reviewer, Backend QA and UI QA (`.github/workflows/agent-review.yml` and `agent-ui-qa.yml`, PR #142) post as the Claude GitHub App's bot account, `claude[bot]`. So every comment an agent leaves on an issue or pull request starts with its role, for example `Reviewer:` or `UI QA:`, and sign-offs use the strict format in [workflow.md](workflow.md#sign-offs). That is how the trail shows who said what.
 
 | Role | Owns | Signs | Never |
 |---|---|---|---|
@@ -73,6 +83,12 @@ Runs the UI half of [qa-strategy.md](qa-strategy.md): Playwright E2E for the jou
 Sign-off: <Reviewer | UI QA | Backend QA>: <approved | changes requested>
 Head: <full 40-character sha of the commit checked>
 <what was checked, evidence, defects filed>
+Lesson (<role>): <optional: one sentence the next ticket in this role should know, with the evidence>
+Role: <the same role as the first line>
 ```
 
+The `Lesson` line, if any, goes before `Role:`, and `Role:` is the last line. The gate tolerates the two in either order and doesn't count either as "what was checked", so a sign-off still needs at least one line of its own. A `Role:` line naming any other role than the first line (an Engineer typing `Role: Engineer` under `Sign-off: Reviewer`) makes the sign-off malformed. The automated roles end with their run link instead of a `Role:` line. Engineer, PM and Coordinator never sign off.
+
 Only the commit named in `Head` is covered. A sign-off edited after it was posted doesn't count, and it blocks that role (earlier sign-offs don't come back) until a newer sign-off from the role; post a new one instead of editing. See [workflow.md](workflow.md#sign-offs) and [decision 0002](../decisions/0002-sign-offs-are-comments.md).
+
+Sign-offs count from Sunny's account and collaborators, and from `claude[bot]`, the automated roles' bot. No other bot's sign-off counts, whatever its access. The bot's sign-offs follow the same rules (the head they name, edits, latest wins), except that they don't count on a pull request the bot opened or one that changes the automated roles' instructions; a session agent signs those. See [workflow.md](workflow.md#automated-sign-offs-claudebot).

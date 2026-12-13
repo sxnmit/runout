@@ -90,11 +90,38 @@ Head: 3f2c9a1e0b7d4c6a8e5f1b2d3c4a5e6f7a8b9c0d
 Read the diff against AGENTS.md and the journey in #41. Cancel and delete both covered by engine.test.ts.
 ```
 
-- First line: `Sign-off: <role>: approved` or `Sign-off: <role>: changes requested`. Roles: `Reviewer`, `UI QA`, `Backend QA`.
+- First line: `Sign-off: <role>: approved` or `Sign-off: <role>: changes requested`. Roles: `Reviewer`, `UI QA`, `Backend QA`. Engineer, PM and Coordinator never sign off.
 - Second line: `Head:` and the **full** 40-character SHA of the commit that was checked.
 - Then at least one line saying what was checked and where the evidence is.
+- Then, optionally, one `Lesson (<role>): ...` line: something the next ticket in this role should know, with the evidence. The weekly retro collects these; nobody edits `.claude/agent-memory/` during a ticket.
+- Last, for session agents, `Role: <role>`, the same role as the first line. The automated roles end with their run link instead.
+
+So a session sign-off with a lesson ends:
+
+```
+Lesson (Reviewer): check that toPublic lists every new field; #41 nearly leaked phones.
+Role: Reviewer
+```
+
+The gate also accepts `Role:` before `Lesson`, so a slip doesn't block, but write it in the order above. Neither line counts as "what was checked". A `Role:` line naming a different role from the first line makes the sign-off malformed, so an Engineer can't sign its own pull request by typing another role's first line.
 
 A sign-off counts only for the commit it names. A new push needs fresh sign-offs, and an edited sign-off doesn't count (post a new one). The latest sign-off from a role for the current head wins, so `changes requested` after `approved` takes the approval back. See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
+
+### Automated sign-offs (claude[bot])
+
+PR #142 adds automated Reviewer, Backend QA and UI QA roles that run in GitHub Actions (`.github/workflows/agent-review.yml`, `agent-ui-qa.yml`) through `anthropics/claude-code-action` and post as the Claude GitHub App's bot account, **`claude[bot]`** (the action's `CLAUDE_BOT_LOGIN`; its comments come from the App's installation token). The gate counts sign-offs from:
+
+- people with a stake in the repository (owner, members, collaborators: Sunny's account, which the session agents post through), and
+- exactly one bot: the comment's `user.login` is `claude[bot]` **and** its `user.type` is `Bot`.
+
+Nothing else. Any other bot (`github-actions[bot]`, `vercel[bot]`, a new app) is ignored whatever access GitHub says it has, and so is a look-alike login (`claude-bot`, `c1aude[bot]`, a person's account). GitHub reserves the `[bot]` suffix for apps, so nobody can register `claude[bot]` as a person. The summary names each bot sign-off it ignored and why.
+
+A bot sign-off counts exactly like a person's: it names the head it covers, an edited one doesn't count and blocks its role, the latest per role wins. Two more rules apply to the bot only:
+
+- **Not on its own pull request.** If `claude[bot]` opened the pull request (the weekly retro), its sign-offs don't count; a session agent signs off.
+- **Not on a pull request that changes its instructions.** `agent-review.yml` runs on `pull_request`, so it uses the pull request's own copy of the workflow, and the bot loads `CLAUDE.md`, `AGENTS.md` and `.claude/` from the checked-out head. A pull request that changes any of those (or `.mcp.json`, or `.github/workflows/agent-*`) could change what the bot is told, so its sign-offs don't count there; a session agent signs off.
+
+This is a medium decision; see [decision 0002](../decisions/0002-sign-offs-are-comments.md) for the risk (a crafted pull request trying to talk the bot into approving) and what limits it.
 
 ## The process gate
 
@@ -134,13 +161,14 @@ gh api -X POST repos/sxnmit/runout/actions/runs/<run id>/rerun
 
 **It is required by agreement, not by GitHub.** `sxnmit/runout` is a private repository on the free plan, which has no branch protection. Agents merge only on a green gate; the Coordinator checks this every round and logs a `process-miss` record when it was skipped. If the repo moves to a plan with rulesets, make `Process gate / gate` a required check on `dev`.
 
-**What the gate proves.** All agents post as one GitHub account, so the gate proves a sign-off's format and the commit it covers, not which agent wrote it. Role separation is enforced by the Coordinator starting a separate agent per role and by the trail, until each role has its own GitHub identity.
+**What the gate proves.** Session agents all post as one GitHub account, so for them the gate proves a sign-off's format and the commit it covers, not which agent wrote it. Role separation is enforced by the Coordinator starting a separate agent per role and by the trail. A sign-off from `claude[bot]` proves more: it came from one of the automated role workflows, since only they hold that App's token.
 
 **Not checked yet:** the issue review (stage 2). The gate only checks that the Ticket names an existing issue, not that it has `Issue review: approved` or `agent-ready`. Follow-up: #109.
 
 ## Defects and process misses
 
 - Any defect found at any stage (issue review, code review, QA, after merge, or by Sunny) is filed as an issue with the defect template, labelled `defect` and `severity:high|medium|low`, and, when it is a hole in the journey rather than a bug, `gap:slipped`.
+- **Label the role that missed it.** When a defect is found after its pull request merged (on `dev`, on `main`, by Sunny or by a later ticket), add one `missed-by:<role>` label for the role that should have caught it: `missed-by:reviewer`, `missed-by:ui-qa`, `missed-by:backend-qa`, `missed-by:pm` (the journey or test plan left it out), `missed-by:engineer` (built wrong and untested), `missed-by:coordinator` (a stage was skipped or a ticket merged on a red gate). If two roles should have caught it, add both. The defect template asks for it, and the weekly retro counts the labels per role, so this is how the trail shows which part of the team is failing. Defects caught before merge get no `missed-by` label.
 - When something reached Sunny that the process should have caught, the Coordinator writes a `process-miss` decision record: what slipped, which stage should have caught it, and what changes so it doesn't again ([decision 0004](../decisions/0004-process-miss-team-signup.md) is the first).
 
 ## The trail

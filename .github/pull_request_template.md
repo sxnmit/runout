@@ -33,6 +33,8 @@
        Sign-off: Reviewer: approved          (or: changes requested)
        Head: <full 40-character sha of the commit reviewed>
        <what was checked>
+       Lesson (Reviewer): <optional>
+       Role: Reviewer
      A new push needs fresh sign-offs. -->
 Required: Reviewer on every pull request; UI QA when the `needs-ui-qa` label is on; Backend QA when `needs-backend-qa` is on. The `Process gate` check shows which are still missing.
 

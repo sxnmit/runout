@@ -2,6 +2,20 @@
 
 Runout runs real pool tournaments with real money on the table. A bug on the night is public and expensive, so the bar is: small, tested, and boring to read.
 
+## Asking Sunny to approve something
+
+This applies to every role. Sunny's words (Dec 13): "When you are asking me for my approval to do something in Supabase, you have to tell me what you're doing and why you need me to approve. I don't want to scroll through everything we have to find out what Supabase change you're making."
+
+So before any step that needs Sunny's approval (a Supabase change above all), say in the same message, in plain words:
+
+- **Which project:** staging (`runout_local`) or live (`runout`).
+- **What the change does:** the migration's name, and the tables, policies or functions it touches.
+- **Why it's needed now:** the pull request or issue it is for.
+- **Whether it can be undone,** and how.
+- **What happens if he declines:** what waits, and what keeps going.
+
+Never point him to an earlier comment or thread for any of these; the ask has to stand on its own.
+
 ## How work flows
 
 1. **Tickets are GitHub issues** in this repo. Phases are milestones (`Phase 0 · Foundations`, `Phase 1 · Players and registration`). Labels: `agent-ready` means an agent can pick it up, `needs-sunny` means a human step is in it, `phase-N` says which phase. Take an `agent-ready` issue, and say in it that you have started. Work that has no issue gets one first.
@@ -11,6 +25,7 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 5. **Screenshots for UI changes.** Sunny asked on Dec 13 to see what you are building while you build it. Any pull request that changes what someone sees (a bug fix on a page, a new page, new wording, a new state such as an error or empty list) puts screenshots of the changed screens in its description, before and after where there was a before. Take them from the app running on test data (the Playwright fake database or the `runout-dev` preview against staging), never with real players' names or phone numbers. For the mobile app, a screenshot of the Expo web build is fine until a simulator is set up. This is so Sunny can follow along; it does not mean the pull request waits for him.
 6. **A second agent reviews** the diff against this file, and QA signs off where the change calls for it (see "How the agent team works"). Merge into `dev` only when CI and the `Process gate` check are green on the latest commit and nothing the review or QA raised is still open. If the pull request touches anything under "Sunny reviews before `main`", label it `sunny-review` and merge it into `dev` anyway; Sunny goes through those before `dev` goes to `main`. A pull request that touches anything under "Where to stop and ask Sunny", or has the `needs-sunny` label, never merges until Sunny says so in it.
 7. **Only Sunny merges `dev` into `main`.** `main` is production. Never push to `main`, open a pull request into `main`, or change what production runs.
+8. **Read your role first.** Each role has a definition in `.claude/agents/` and lessons in `.claude/agent-memory/<role>/MEMORY.md`; read both before working in a role. Don't edit lessons during a ticket; end a sign-off with `Lesson (<role>): ...` and the weekly retro picks it up. (These files arrive with PR #142; until it is on `dev`, read [roles.md](docs/process/roles.md).)
 
 ## How the agent team works
 
@@ -25,8 +40,12 @@ The full process is in [`docs/process/`](docs/process/workflow.md). In short:
   Sign-off: Reviewer: approved          (or: changes requested; roles: Reviewer, UI QA, Backend QA)
   Head: <full 40-character sha>
   <what was checked>
+  Lesson (Reviewer): <optional, one sentence with the evidence>
+  Role: Reviewer
   ```
+  They count from Sunny's account and collaborators, and from the automated roles' bot account `claude[bot]` (PR #142) and no other bot. The bot's sign-offs follow the same rules, and don't count on a pull request the bot opened or one that changes its instructions (`.claude/`, `AGENTS.md`, `CLAUDE.md`, `.github/workflows/agent-*`).
 - **The `Process gate` check** (`.github/workflows/process-gate.yml`, run from `dev` on `pull_request_target` so a pull request can't change the gate that judges it) fails unless the template is filled in, the ticket links an issue, and the Reviewer, plus UI QA and Backend QA as the path rules ask, approved the head commit. The path rules fail closed: any file not exempt (docs, `.github`, `*.md`, lint and type settings, tests) needs QA, and dependency manifests, the lockfile, `next.config`, middleware, `apps/*/lib` and server actions (`app/**/actions.ts`) need both. An edited sign-off doesn't count and blocks its role until a newer one. QA follows [qa-strategy.md](docs/process/qa-strategy.md): browser walk-through on the Vercel preview at phone and desktop width for UI, load and race tests and a Sentry check for backend. Done means [definition-of-done.md](docs/process/definition-of-done.md).
+- **Defects that escape get the role that missed them.** A defect found after merge carries one `missed-by:<role>` label (`reviewer`, `ui-qa`, `backend-qa`, `pm`, `engineer`, `coordinator`) for the role that should have caught it ([workflow](docs/process/workflow.md#defects-and-process-misses)).
 - **Decisions leave a record** in [`docs/decisions/`](docs/decisions/README.md): every non-obvious decision, assumption, question, verdict and process miss, each with a size. Nothing is decided only inside a session; GitHub issues and PR comments are the channel.
 - **Small, medium, major.** Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer." So: small, decide and document; medium, assume, document (`size: medium`) and keep building, and the Coordinator sends Sunny the batch each round; major, stop that piece only, record it (`size: major`), label `needs-sunny` and tell the Coordinator at once. Sunny corrected this the same day, in his words: "the questions like what pool formats does it support is actually a very big question that is a breaking change and you should stop to ask me. But even more important than this is your ability to be blocked from one front, but recognize other areas (UI audits, bug fixes, other big features and roadmap items that dont' conflict with the current issue) and still be autonomous." A question that shapes the data model or would be a breaking change (for example which pool formats to support) is **major**, even when it sounds like business logic: stop that piece and ask. Other business-logic questions are assume-and-document. Being blocked on one piece never stops the team: park only that piece and keep the rest of the board moving (UI audits, bug fixes, audit gaps, other roadmap features and infra that don't conflict with the open question). Nobody sits idle waiting on an answer. ([details](docs/process/workflow.md#decisions-small-medium-major)).
 - **Sunny's rules:** agents merge into `dev` only on a green gate; only Sunny merges `dev` into `main`; Stripe stays in test mode; nothing texts, emails or charges a person; pull requests that change what someone sees carry screenshots.
