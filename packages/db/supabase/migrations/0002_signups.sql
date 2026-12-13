@@ -62,6 +62,14 @@ create table if not exists public.registrations (
 -- For databases that ran this script before the Fargo ID moved onto the registration.
 alter table public.registrations add column if not exists fargo_id text;
 
+-- Where a registration came from. Every row this script writes is a sign-up
+-- ('signup'); 0003_save_rows.sql adds players the director typed in
+-- ('director'). Those are not sign-ups, so every function below counts, lists
+-- and changes sign-ups only. The filter lives here, in this script's own
+-- functions, so running this script again on its own can never widen them.
+-- Rows that were there before this column were all sign-ups.
+alter table public.registrations add column if not exists source text not null default 'signup';
+
 create index if not exists registrations_by_event on public.registrations (event_id, created_at);
 
 alter table public.players enable row level security;
@@ -118,7 +126,7 @@ as $$
 declare
   spots bigint;
 begin
-  select coalesce(s.cap, 1000000) - (select count(*) from public.registrations e where e.event_id = p_id and e.status = 'confirmed')
+  select coalesce(s.cap, 1000000) - (select count(*) from public.registrations e where e.event_id = p_id and e.source = 'signup' and e.status = 'confirmed')
     into spots
     from public.signup_settings s where s.event_id = p_id;
   if spots is null or spots <= 0 then
@@ -127,7 +135,7 @@ begin
   update public.registrations set status = 'confirmed'
    where id in (
      select id from public.registrations
-      where event_id = p_id and status = 'waitlisted'
+      where event_id = p_id and source = 'signup' and status = 'waitlisted'
       order by created_at, id
       limit spots
    );
@@ -158,9 +166,9 @@ as $$
     'started', (t.state ->> 'status') is distinct from 'setup',
     'confirmed', coalesce((
       select jsonb_agg(e.name order by e.created_at, e.id)
-        from public.registrations e where e.event_id = t.id and e.status = 'confirmed'
+        from public.registrations e where e.event_id = t.id and e.source = 'signup' and e.status = 'confirmed'
     ), '[]'::jsonb),
-    'waitlisted', (select count(*) from public.registrations e where e.event_id = t.id and e.status = 'waitlisted')
+    'waitlisted', (select count(*) from public.registrations e where e.event_id = t.id and e.source = 'signup' and e.status = 'waitlisted')
   )
   from public.tournaments t
   join public.signup_settings s on s.event_id = t.id
@@ -233,7 +241,7 @@ begin
   if (v_state ->> 'status') is distinct from 'setup' then
     raise exception 'this tournament has already started';
   end if;
-  if (select count(*) from public.registrations where event_id = p_event_id) >= 400 then
+  if (select count(*) from public.registrations where event_id = p_event_id and source = 'signup') >= 400 then
     raise exception 'this event has reached its sign-up limit';
   end if;
 
@@ -248,7 +256,8 @@ begin
     select id into v_player from public.players where phone_key = public.phone_key(v_phone);
   end if;
 
-  select * into v_registration from public.registrations where event_id = p_event_id and player_id = v_player for update;
+  select * into v_registration from public.registrations
+   where event_id = p_event_id and player_id = v_player and source = 'signup' for update;
   v_had_registration := found;
   if v_had_registration and v_registration.status <> 'withdrawn' then
     -- Whoever typed this phone may not be its owner, so the answer says only
@@ -258,7 +267,7 @@ begin
     return jsonb_build_object('status', 'listed');
   end if;
 
-  select count(*) into v_confirmed from public.registrations where event_id = p_event_id and status = 'confirmed';
+  select count(*) into v_confirmed from public.registrations where event_id = p_event_id and source = 'signup' and status = 'confirmed';
   v_status := case when v_settings.cap is null or v_confirmed < v_settings.cap then 'confirmed' else 'waitlisted' end;
 
   if v_had_registration then
@@ -328,7 +337,7 @@ begin
           'at', (extract(epoch from e.created_at) * 1000)::bigint
         ) order by e.created_at, e.id)
         from public.registrations e
-       where e.event_id = p_id
+       where e.event_id = p_id and e.source = 'signup'
     ), '[]'::jsonb)
   );
 end;
@@ -346,7 +355,7 @@ begin
     raise exception 'bad status';
   end if;
   perform 1 from public.signup_settings where event_id = p_id for update;
-  update public.registrations set status = p_status where id = p_registration_id and event_id = p_id;
+  update public.registrations set status = p_status where id = p_registration_id and event_id = p_id and source = 'signup';
   if not found then
     raise exception 'no such registration';
   end if;
