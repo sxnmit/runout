@@ -9,7 +9,7 @@ import { dark, light, type Theme } from "./lib/theme";
 const POLL_MS = 5000;
 const config = configFromEnv();
 
-type Load = "loading" | "missing" | "error" | "ready";
+type Load = "loading" | "missing" | "deleted" | "error" | "ready";
 
 export default function App() {
   const theme = useColorScheme() === "dark" ? dark : light;
@@ -79,6 +79,12 @@ function Standings({ id, theme }: { id: string; theme: Theme }) {
         setHealth({ lastGood: now, failures: 0, checkedAt: now });
         return;
       }
+      // The host deleted it: the standings shown so far are gone too.
+      if (result.status === "deleted") {
+        setView(null);
+        setLoad("deleted");
+        return;
+      }
       // Keep showing the last good copy through a dropped request.
       setLoad((current) => (current === "ready" ? current : result.status === "error" ? "error" : "missing"));
       setHealth((h) => ({ ...h, failures: h.failures + 1, checkedAt: now }));
@@ -102,7 +108,9 @@ function Standings({ id, theme }: { id: string; theme: Theme }) {
         ? "Loading"
         : load === "error"
           ? "Couldn't reach Runout. Trying again."
-          : "This tournament hasn't been published yet. Check back in a moment.";
+          : load === "deleted"
+            ? "This event no longer exists. The host deleted it."
+            : "This tournament hasn't been published yet. Check back in a moment.";
     return <Text style={[styles.empty, { color: theme.muted }]}>{message}</Text>;
   }
 

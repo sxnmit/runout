@@ -173,23 +173,35 @@ export async function isDeleted(id: string): Promise<boolean | null> {
   }
 }
 
-/**
- * Deletes the event from the database for good, with everything hanging off it.
- * "missing" means the database never had it, so only this device does.
- */
-export async function deleteCloud(id: string, key: string): Promise<"deleted" | "missing" | "wrong-key" | "not-set-up" | "error"> {
+// Postgres gave up rather than wait: two changes waited on each other
+// (deadlock), or the delete ran past the time limit. Nothing was deleted, and
+// the same delete usually goes through a moment later.
+const GAVE_UP = new Set(["40P01", "57014", "55P03"]);
+
+/** How a delete ended. "missing": the database never had the event, so only this device does. */
+export type DeleteOutcome = "deleted" | "missing" | "wrong-key" | "not-set-up" | "unreachable" | "busy" | "refused";
+
+/** Deletes the event from the database for good, with everything hanging off it. */
+export async function deleteCloud(id: string, key: string): Promise<DeleteOutcome> {
   const c = cloud();
-  if (!c) return "error";
-  try {
-    const { error } = await c.rpc("delete_event", { p_id: id, p_key: key });
-    if (!error) return "deleted";
-    if (error.code === NO_SUCH_FUNCTION) return "not-set-up";
-    if (error.message === "wrong key") return "wrong-key";
-    if (error.message === "no such event") return "missing";
-    return "error";
-  } catch {
-    return "error";
-  }
+  if (!c) return "unreachable";
+  const once = async (): Promise<DeleteOutcome> => {
+    try {
+      const { error } = await c.rpc("delete_event", { p_id: id, p_key: key });
+      if (!error) return "deleted";
+      if (error.message === "wrong key") return "wrong-key";
+      if (error.message === "no such event") return "missing";
+      // supabase-js reports a request that never got an answer as an error with no code.
+      if (!error.code) return "unreachable";
+      if (error.code === NO_SUCH_FUNCTION) return "not-set-up";
+      return GAVE_UP.has(error.code) ? "busy" : "refused";
+    } catch {
+      return "unreachable";
+    }
+  };
+  const first = await once();
+  // Worth one more try straight away: the other change has finished by now.
+  return first === "busy" ? once() : first;
 }
 
 /**

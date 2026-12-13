@@ -130,6 +130,67 @@ test("a delete removes the event and everything hanging off it, in one go, and n
   await db.close();
 });
 
+test("a delete goes through when players typed in by the director won or broke a recorded rack", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 12);
+  await join(db, t.id, "Signed Up", "416-555-0111");
+
+  // Racks between the two typed-in players, and one against a sign-up, as P2-2's save will write them.
+  await asOwner(db, async () => {
+    const typed = (await db.query<{ id: string }>("select id from public.players where only_in_event = $1 order by name", [t.id])).rows;
+    const signup = (await db.query<{ player_id: string }>("select player_id from public.registrations where event_id = $1 and source = 'signup'", [t.id])).rows[0];
+    const match = async (jsonId: string, a: string, b: string) =>
+      (
+        await db.query<{ id: string }>("insert into public.matches (event_id, json_id, round, player_a, player_b) values ($1, $2, 1, $3, $4) returning id", [
+          t.id,
+          jsonId,
+          a,
+          b,
+        ])
+      ).rows[0].id;
+    const m1 = await match("m1", typed[0].id, typed[1].id);
+    await db.query("insert into public.games (match_id, number, winner, breaker) values ($1, 1, $2, $3)", [m1, typed[0].id, typed[1].id]);
+    await db.query("insert into public.games (match_id, number, breaker) values ($1, 2, $2)", [m1, typed[0].id]);
+    const m2 = await match("m2", typed[1].id, signup.player_id);
+    await db.query("insert into public.games (match_id, number, winner, breaker) values ($1, 1, $2, $3)", [m2, signup.player_id, typed[1].id]);
+  });
+  assert.deepEqual(await rowsFor(db, t.id), { tournaments: 1, keys: 1, settings: 1, registrations: 3, typedIn: 2, matches: 2, games: 3 });
+
+  assert.deepEqual(await remove(db, t.id), { status: "deleted" });
+  assert.deepEqual(await rowsFor(db, t.id), NONE);
+  const left = await asOwner(db, async () => (await db.query<{ n: number }>("select count(*)::int as n from public.players")).rows[0].n);
+  assert.equal(left, 0);
+  await db.close();
+});
+
+test("a sign-up whose person was removed by a delete a moment before adds them again instead of failing", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 13);
+  const other = await liveEvent(db, 14);
+  // What register_player inserts when the person it found by phone was deleted in between: a
+  // player id that no longer exists. Written as the owner, since one connection cannot interleave
+  // two calls; the real race is in postgres.test.ts.
+  const people = await asOwner(db, async () => {
+    const add = (id: string) =>
+      db.query(
+        "insert into public.registrations (event_id, player_id, name, phone, email, status) values ($1, gen_random_uuid(), 'Late Larry', '416-555-0121', 'larry@example.com', 'confirmed')",
+        [id],
+      );
+    await add(t.id);
+    // The same phone again, for another event: found again, not added twice.
+    await add(other.id);
+    return (
+      await db.query<{ name: string; phone: string; email: string; events: number }>(
+        "select p.name, p.phone, p.email, count(*)::int as events from public.registrations r join public.players p on p.id = r.player_id where r.source = 'signup' group by p.id",
+      )
+    ).rows;
+  });
+  assert.deepEqual(people, [{ name: "Late Larry", phone: "416-555-0121", email: "larry@example.com", events: 2 }]);
+  await db.close();
+});
+
 test("a team event deletes the same way, contacts and payments with it", async () => {
   const db = await freshDatabase();
   await db.exec("set role anon");
@@ -231,7 +292,11 @@ test("players the director types in are still saved while the event is cancelled
   await db.close();
 });
 
-test("sign-ups racing a delete either land before it and go with it, or are refused after it", async () => {
+// PGlite has one connection, so these calls run one after another: this checks
+// the outcomes a sign-up can have around a delete, not real concurrency. The
+// race itself (and the lock order that keeps it free of deadlocks) is tested
+// on a real Postgres server in postgres.test.ts.
+test("sign-ups before a delete go with it, and sign-ups after it are refused", async () => {
   const db = await freshDatabase();
   await db.exec("set role anon");
   const t = await liveEvent(db, 9, 16);

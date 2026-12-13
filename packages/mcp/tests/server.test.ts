@@ -149,7 +149,8 @@ test("a director cancels, reopens, ends early and deletes through the tools", as
 
   assert.deepEqual(await value(call(client, "delete_event", ref)), { deleted: true });
   await refused(call(client, "read_public_event", { id: event.id }), "deleted");
-  await refused(call(client, "load_event", ref), "not-allowed");
+  await refused(call(client, "load_event", ref), "deleted");
+  await refused(call(client, "cancel_event", ref), "deleted");
   await pg.close();
 });
 
@@ -178,8 +179,8 @@ test("lists one tool per action, and every tool that changes or reads private da
     assert.equal(required.includes("key"), !open.includes(tool.name), tool.name);
   }
   assert.equal(tools.length, 16);
-  // Only the delete is marked as destroying data, so an assistant asks before it.
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name), ["delete_event"]);
+  // Only steps that cannot be taken back from here are marked destructive, so an assistant asks before them.
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name), ["end_event_early", "delete_event"]);
   await pg.close();
 });
 

@@ -336,6 +336,27 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "director-delete-failed",
+    title: "Director: a delete the server turned down",
+    open: async (d) => {
+      const page = await eventActions(d);
+      await page.context().route("**/rest/v1/rpc/delete_event", (route) =>
+        route.request().method() === "POST"
+          ? route.fulfill({
+              status: 409,
+              headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+              body: JSON.stringify({ code: "23503", message: "refused" }),
+            })
+          : route.fallback(),
+      );
+      await page.getByRole("region", { name: "This event" }).getByRole("button", { name: "Delete the event" }).click();
+      await page.getByLabel(/^Type the event name to confirm/).fill("Thursday 9-Ball Lives");
+      await page.getByRole("button", { name: "Delete forever" }).click();
+      await expect(page.locator(".toast")).toContainText("The server couldn't delete the event");
+      return page;
+    },
+  },
+  {
     name: "director-cancelled",
     title: "Director: a cancelled event",
     open: async (d) => {
@@ -436,6 +457,16 @@ const SCREENS: Screen[] = [
     devices: ["tv"],
     open: async (d) => {
       const page = await publicPage(d, cancelledEvent(), "/live/:id/board");
+      await expect(page.getByText("This event was cancelled")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "board-team-cancelled",
+    title: "Big-screen board of a cancelled team event",
+    devices: ["tv"],
+    open: async (d) => {
+      const page = await publicPage(d, cancelledTeamEvent(), "/live/:id/board");
       await expect(page.getByText("This event was cancelled")).toBeVisible();
       return page;
     },

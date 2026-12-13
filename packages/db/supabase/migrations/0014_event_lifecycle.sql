@@ -15,8 +15,11 @@
 --                           event no longer exists" rather than "not published yet".
 --   delete_event(id, key)   the director deletes an event. Needs the key.
 --   event_deleted(id)       true when an event was deleted. Anyone may ask.
---   two triggers            no event comes back under a deleted id; no sign-up
---                           is taken for a cancelled event.
+--   three triggers          no event comes back under a deleted id; no sign-up
+--                           is taken for a cancelled event; a sign-up keeps
+--                           its person when another event is deleted under it.
+--   two indexes             on games (winner) and games (breaker), so a delete
+--                           doesn't read every rack of every event.
 --
 -- What a delete removes, in one transaction: the event row and, through the
 -- foreign keys that cascade from it, its key and private copy
@@ -29,6 +32,17 @@
 -- to that event as much as this one.
 -- There is no undo: the point of a delete is that the phone numbers are gone.
 -- Cancelling is the step a director can take back.
+--
+-- Locks, so a delete and a sign-up never wait on each other in a circle: every
+-- function here takes an event's signup_settings row before its tournaments
+-- row, the order register_player (0002) takes them in.
+--
+-- One race is handled on the sign-up side: a person a delete removes (they had
+-- signed up for that event only) may at that moment be signing up for another
+-- event, already found by phone but not yet on its list. The sign-up then adds
+-- them again from what they typed (relink_signup_player below) instead of
+-- failing. The old row held only what they typed for the deleted event, which
+-- is meant to go with it.
 
 -- ---------------------------------------------------------------------------
 -- Tables
@@ -88,14 +102,19 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_state jsonb;
 begin
   if new.source = 'signup' and new.status <> 'withdrawn'
-     and (tg_op = 'INSERT' or old.status = 'withdrawn')
-     and exists (
-       select 1 from public.tournaments
-        where id = new.event_id and jsonb_typeof(state -> 'cancelled') = 'object'
-     ) then
-    raise exception 'this event was cancelled';
+     and (tg_op = 'INSERT' or old.status = 'withdrawn') then
+    -- For share: a cancel being saved right now holds the row, so this waits
+    -- for it and then reads the cancelled copy, rather than the one before.
+    -- The row is locked first and checked after, because a lock only waits
+    -- for rows its condition picks out in the copy it started from.
+    select state into v_state from public.tournaments where id = new.event_id for share;
+    if jsonb_typeof(v_state -> 'cancelled') = 'object' then
+      raise exception 'this event was cancelled';
+    end if;
   end if;
   return new;
 end;
@@ -107,6 +126,63 @@ create trigger refuse_signup_when_cancelled
   for each row execute function public.refuse_signup_when_cancelled();
 
 revoke all on function public.refuse_signup_when_cancelled() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- A sign-up arriving while another event is deleted
+-- ---------------------------------------------------------------------------
+
+-- register_player (0002) finds a returning person by phone, then adds their
+-- sign-up. If delete_event removed that person in between (their only other
+-- sign-up was for the event being deleted), the sign-up would fail on its
+-- foreign key. This holds the person's row until the sign-up commits, so a
+-- delete that comes after keeps them, and adds them again from what they just
+-- typed if a delete got there first.
+create or replace function public.relink_signup_player()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_player uuid;
+begin
+  if new.source <> 'signup' then
+    return new;
+  end if;
+  perform 1 from public.players where id = new.player_id for key share;
+  if found then
+    return new;
+  end if;
+  insert into public.players (name, phone, phone_key, email)
+  values (new.name, new.phone, public.phone_key(new.phone), new.email)
+  on conflict (phone_key) do nothing
+  returning id into v_player;
+  if v_player is null then
+    select id into v_player from public.players where phone_key = public.phone_key(new.phone);
+  end if;
+  new.player_id := v_player;
+  return new;
+end;
+$$;
+
+drop trigger if exists relink_signup_player on public.registrations;
+create trigger relink_signup_player
+  before insert on public.registrations
+  for each row execute function public.relink_signup_player();
+
+revoke all on function public.relink_signup_player() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Indexes a delete needs
+-- ---------------------------------------------------------------------------
+
+-- Removing a player makes Postgres check that no rack names them as winner or
+-- breaker. Without these, that check reads every game of every event, twice
+-- per player, and a big event's delete runs past the database's time limit.
+-- The columns are 0004's; the indexes live here because the delete is what
+-- needs them.
+create index if not exists games_by_winner on public.games (winner);
+create index if not exists games_by_breaker on public.games (breaker);
 
 -- ---------------------------------------------------------------------------
 -- Deleting
@@ -139,15 +215,21 @@ begin
     raise exception 'wrong key';
   end if;
 
+  -- Sign-ups take turns on this row (0002), so none can land half way through.
+  -- It comes first because register_player takes it first: the other order
+  -- deadlocks with a sign-up arriving at the same moment.
+  perform 1 from public.signup_settings where event_id = p_id for update;
   -- Wait for a save in progress to finish, and hold off the next one.
   perform 1 from public.tournaments where id = p_id for update;
-  -- Sign-ups take turns on this row (0002), so none can land half way through.
-  perform 1 from public.signup_settings where event_id = p_id for update;
 
   select coalesce(array_agg(distinct player_id), '{}') into v_players
     from public.registrations where event_id = p_id and source = 'signup';
 
   insert into public.deleted_events (id) values (p_id) on conflict (id) do nothing;
+  -- Matches (and so their games) go first. A rack can name a typed-in player
+  -- as winner or breaker, and the tournament's cascade would otherwise check
+  -- that before the rack is gone and refuse the whole delete.
+  delete from public.matches where event_id = p_id;
   delete from public.tournaments where id = p_id;
 
   -- People found by phone who are on no other event's list.

@@ -65,6 +65,12 @@ function whole(e: DirectorEvent): DirectorEvent {
   return e;
 }
 
+/** Whether the event was deleted. False when the database can't say (unreachable, or without 0014). */
+async function wasDeleted(db: Db, id: string): Promise<boolean> {
+  const gone = await call(db, "event_deleted", { p_id: id });
+  return gone.ok && gone.value === true;
+}
+
 /** The public copy of an event, as the live view and board show it. No key needed. */
 export async function readPublicEvent(db: Db, input: { id: string }): Promise<Result<AtRev<PublicEvent>>> {
   if (!isId(input?.id)) return fail("not-found", "There is no event with that id.");
@@ -79,8 +85,7 @@ export async function readPublicEvent(db: Db, input: { id: string }): Promise<Re
   if (!row) {
     // A deleted event is told apart from one not published yet. A database
     // without 0014 cannot say, and the answer stays "not found".
-    const gone = await call(db, "event_deleted", { p_id: input.id });
-    if (gone.ok && gone.value === true) return fail("deleted", DELETED);
+    if (await wasDeleted(db, input.id)) return fail("deleted", DELETED);
     return fail("not-found", "There is no event with that id, or it has not been published yet.");
   }
   const shown = readSafely(() => publicView(row.state), fail("refused", UNREADABLE));
@@ -92,7 +97,11 @@ export async function loadEvent(db: Db, input: EventRef): Promise<Result<AtRev<D
   const bad = checkRef(input);
   if (bad) return bad;
   const result = await call(db, "load_event", { p_id: input.id, p_key: input.key });
-  if (!result.ok) return result;
+  if (!result.ok) {
+    // A deleted event has no key left to match, so the database says "wrong key". Say what happened instead.
+    if (result.reason === "not-allowed" && (await wasDeleted(db, input.id))) return fail("deleted", DELETED);
+    return result;
+  }
   const { private: priv, rev } = result.value as { private: DirectorEvent | null; rev: number };
   // Events saved before private copies existed have only the public copy.
   if (!priv) return fail("refused", "This event was saved by an older version of Runout. Open it once on the director's phone, then try again.");

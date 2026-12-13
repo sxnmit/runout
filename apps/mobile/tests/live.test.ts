@@ -128,3 +128,21 @@ test("a tournament stopped early shows who split, and a cancelled one says so", 
   const plain = liveView(toPublic(field(["Ann", "Bo"], 2)));
   assert.equal(plain?.kind === "lives" && plain.notice, null);
 });
+
+test("an event the host deleted is told apart from one not published yet", async () => {
+  const config = { url: "https://staging.example", key: "pk" };
+  const calls: { url: string; body?: string }[] = [];
+  const answers = (deleted: unknown, ok = true) =>
+    (async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: init?.body as string | undefined });
+      const body = url.includes("/rpc/") ? deleted : [];
+      return { ok: url.includes("/rpc/") ? ok : true, json: async () => body } as Response;
+    }) as typeof fetch;
+
+  assert.deepEqual(await fetchPublicEvent("abc123", config, { request: answers(true) }), { status: "deleted" });
+  assert.equal(calls[1].url, "https://staging.example/rest/v1/rpc/event_deleted");
+  assert.deepEqual(JSON.parse(calls[1].body ?? ""), { p_id: "abc123" });
+  assert.deepEqual(await fetchPublicEvent("abc123", config, { request: answers(false) }), { status: "missing" });
+  // A database without the delete script answers "no such function": still just not published.
+  assert.deepEqual(await fetchPublicEvent("abc123", config, { request: answers({ code: "PGRST202" }, false) }), { status: "missing" });
+});

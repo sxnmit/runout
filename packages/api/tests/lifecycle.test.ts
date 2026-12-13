@@ -106,7 +106,10 @@ test("delete removes the event, the public read says it was deleted, and nothing
   assert.deepEqual(value(await deleteEvent(db, ref)), { deleted: true }, "a retry answers the same");
   refused(await readPublicEvent(db, ref), "deleted", /This event was deleted/);
   assert.equal(value(await signupInfo(db, ref)), null);
-  refused(await loadEvent(db, ref), "not-allowed", /director key/);
+  refused(await loadEvent(db, ref), "deleted", /This event was deleted/);
+  refused(await cancelEvent(db, ref), "deleted", /This event was deleted/);
+  refused(await reopenEvent(db, ref), "deleted", /This event was deleted/);
+  refused(await endEarly(db, ref), "deleted", /This event was deleted/);
   // A device that still holds the event cannot publish it again.
   refused(await saveEvent(db, { ...ref, event: before.event, baseRev: before.rev }), "deleted", /This event was deleted/);
   refused(await saveEvent(db, { ...ref, event: before.event, baseRev: 0 }), "deleted", /This event was deleted/);
@@ -120,6 +123,8 @@ test("delete needs the right key and a real event, and checks input before sendi
   refused(await deleteEvent(db, { id: "nosuch01", key: ref.key }), "not-found", /no event with that id/);
   refused(await deleteEvent(db, { id: "BAD ID", key: ref.key }), "not-found", /no event with that id/);
   value(await loadEvent(db, ref));
+  // A wrong key on an event that is still there is still a wrong key.
+  refused(await loadEvent(db, { ...ref, key: "x".repeat(36) }), "not-allowed", /director key/);
   refused(await cancelEvent(db, { ...ref, reason: "x".repeat(200) }), "invalid", /at most 140/);
   refused(await cancelEvent(db, { ...ref, reason: 5 as unknown as string }), "invalid", /at most 140/);
   refused(await readPublicEvent(db, { id: "nosuch01" }), "not-found", /no event with that id/);

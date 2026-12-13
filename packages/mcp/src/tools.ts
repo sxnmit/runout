@@ -203,9 +203,9 @@ export const TOOLS: RunoutTool[] = [
   {
     name: "end_event_early",
     description:
-      "Stops a running lives tournament now. Unfinished matches are not played; everyone still alive shares first place and the prize is split evenly between them. Needs the key.",
+      "Stops a running lives tournament now. Unfinished matches are not played; everyone still alive shares first place and the prize is split evenly between them, which changes who gets paid. It can't be taken back from here: only Undo on the director's phone reverses it. Confirm with the director first. Needs the key.",
     inputSchema: object({ ...ref, reason }, ["id", "key"]),
-    annotations: writes,
+    annotations: { ...writes, destructiveHint: true },
     run: (db, args) => endEarly(db, args as Parameters<typeof endEarly>[1]),
   },
   {

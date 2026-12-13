@@ -124,6 +124,7 @@ test("a director stops a lives tournament early, the players still in split the 
   await tabs(director).getByRole("button", { name: "Payouts" }).click();
   await director.getByRole("region", { name: "This event" }).getByRole("button", { name: "End early" }).click();
   const confirm = director.getByRole("region", { name: "End the tournament early" });
+  await expect(confirm.getByText(`End ${NAME} now?`)).toBeFocused();
   await expect(confirm).toContainText("The 4 players still in share first place: Marcus T., Priya S., Dev K. and Jo L.");
   await expect(confirm.locator(".money", { hasText: "Each gets" })).toContainText("$25");
   await confirm.getByLabel("Reason, shown to players (optional)").fill("Bar is closing");
@@ -179,6 +180,8 @@ test("deleting asks for the name, takes every page down, and a device that misse
   await tabs(phone).getByRole("button", { name: "Payouts" }).click();
   await phone.getByRole("region", { name: "This event" }).getByRole("button", { name: "Delete the event" }).click();
   const confirm = phone.getByRole("region", { name: "Delete the event" });
+  // The button that opened it is gone, so the keyboard lands on the question.
+  await expect(confirm.getByText(`Delete ${NAME} for everyone?`)).toBeFocused();
   await expect(confirm).toContainText("It can't be undone.");
   await expect(confirm).toContainText("If you might run it later, cancel it instead.");
   const forever = confirm.getByRole("button", { name: "Delete forever" });
@@ -231,6 +234,7 @@ test("removing an event from this phone keeps it online, and the director link b
   await tabs(phone).getByRole("button", { name: "Payouts" }).click();
   await phone.getByRole("region", { name: "This event" }).getByRole("button", { name: "Remove from this phone" }).click();
   const confirm = phone.getByRole("region", { name: "Remove from this phone" });
+  await expect(confirm.getByText(`Remove ${NAME} from this phone?`)).toBeFocused();
   await expect(confirm).toContainText("It stays online");
   await confirm.getByRole("button", { name: "Remove from this phone" }).click();
 
@@ -287,6 +291,85 @@ test("an event only on this phone warns before it goes, and deleting needs a con
   await expect(page.getByRole("link", { name: NAME })).toBeVisible();
 });
 
+/** Answers the next POSTs to one database function with `replies`, in turn, then lets the stand-in answer. */
+async function answerNext(page: Page, rpc: string, replies: { status: number; body: unknown }[]) {
+  await page.context().route(`**/rest/v1/rpc/${rpc}`, async (route) => {
+    const reply = route.request().method() === "POST" ? replies.shift() : undefined;
+    if (!reply) return route.fallback();
+    await route.fulfill({
+      status: reply.status,
+      headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+      body: JSON.stringify(reply.body),
+    });
+  });
+}
+
+test("a delete the server turns down says what happened, and a busy server is tried once more", async ({ browser }) => {
+  const db: Db = new Map();
+  const phone = await device(browser, db);
+  const id = await newLivesEvent(phone);
+  await addPlayer(phone, "Marcus T.");
+  await expect(syncStatus(phone)).toHaveText("Live");
+
+  await tabs(phone).getByRole("button", { name: "Payouts" }).click();
+  await phone.getByRole("region", { name: "This event" }).getByRole("button", { name: "Delete the event" }).click();
+  const confirm = phone.getByRole("region", { name: "Delete the event" });
+  await confirm.getByLabel(/^Type the event name to confirm/).fill(NAME);
+  const forever = confirm.getByRole("button", { name: "Delete forever" });
+  const deadlock = { status: 400, body: { code: "40P01", message: "deadlock detected" } };
+
+  // Busy on the first try and on the automatic second one.
+  const replies = [deadlock, deadlock];
+  await answerNext(phone, "delete_event", replies);
+  await forever.click();
+  await expect(phone.locator(".toast")).toHaveText("The server was busy with another change to this event, so nothing was deleted. Try again in a minute.");
+  expect(replies).toHaveLength(0);
+  expect(db.has(id)).toBe(true);
+
+  // Refused for a reason a retry won't fix.
+  replies.push({ status: 409, body: { code: "23503", message: "update or delete on table \"players\" violates foreign key constraint" } });
+  await forever.click();
+  await expect(phone.locator(".toast")).toHaveText(
+    "The server couldn't delete the event, so nothing was deleted. Try again, and if it keeps failing, cancel the event instead.",
+  );
+  expect(db.has(id)).toBe(true);
+
+  // Busy once: the second try goes through and the director never sees the first.
+  replies.push(deadlock);
+  await forever.click();
+  await phone.waitForURL(/\/$/);
+  await expect(phone.getByRole("status")).toHaveText(`${NAME} was deleted.`);
+  expect(db.has(id)).toBe(false);
+
+  await phone.context().close();
+});
+
+test("a device whose save was answered as saved just as the event was deleted still finds out it was deleted", async ({ browser }) => {
+  const db: Db = new Map();
+  const phone = await device(browser, db);
+  const id = await newLivesEvent(phone);
+  await addPlayer(phone, "Marcus T.");
+  await expect(syncStatus(phone)).toHaveText("Live");
+
+  // The next save waits on a delete from another device and comes back "saved" with no revision,
+  // as a database without 0001's check answers.
+  await phone.context().route("**/rest/v1/rpc/save_tournament", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    db.delete(id);
+    deletedIds(db).add(id);
+    await route.fulfill({
+      status: 200,
+      headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+      body: JSON.stringify({ status: "saved", rev: null }),
+    });
+  });
+  await addPlayer(phone, "Late Larry");
+  await expect(phone.getByRole("heading", { name: "This event was deleted" })).toBeVisible({ timeout: 15_000 });
+  expect(await phone.evaluate((k) => localStorage.getItem(k), `runout:t:${id}`)).toBeNull();
+
+  await phone.context().close();
+});
+
 test("a team event can be cancelled and reopened, and its sign-up page says so", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Team event" }).click();
@@ -299,6 +382,7 @@ test("a team event can be cancelled and reopened, and its sign-up page says so",
   const section = page.getByRole("region", { name: "This event" });
   await expect(section.getByRole("button", { name: "End early" })).toHaveCount(0);
   await section.getByRole("button", { name: "Cancel the event" }).click();
+  await expect(page.getByRole("region", { name: "Cancel the event" }).getByText("Cancel Christmas Cup?")).toBeFocused();
   await page.getByRole("region", { name: "Cancel the event" }).getByRole("button", { name: "Yes, cancel it" }).click();
   await expect(page.getByRole("heading", { name: "Cancelled" })).toBeVisible();
   await tabs(page).getByRole("button", { name: /^Teams/ }).click();

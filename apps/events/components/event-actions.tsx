@@ -5,7 +5,7 @@
 // for everyone. Shared by the lives and team director screens.
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { REASON_MAX, confirmsDelete, type Cancelled } from "@runout/domain/lifecycle";
 import { cloudEnabled } from "@/lib/store";
 import type { ShareLink } from "@/lib/use-event";
@@ -30,7 +30,7 @@ export function CancelledBanner({ cancelled, onReopen }: { cancelled: Cancelled;
       <span className="label">Cancelled</span>
       <span>
         Players see that it&apos;s cancelled{cancelled.reason ? `: “${cancelled.reason}”` : ""}. Sign-ups are closed and
-        nothing can be changed until you reopen it.
+        play is paused until you reopen it.
       </span>
       <button className="btn" onClick={onReopen}>
         Reopen the event
@@ -94,8 +94,7 @@ export function EventActions({
 
   if (mode === "cancel") {
     return (
-      <section className="card" aria-label="Cancel the event">
-        <span className="label">Cancel {name}?</span>
+      <ConfirmCard label="Cancel the event" heading={`Cancel ${name}?`}>
         <p className="small">
           Players see that it&apos;s cancelled on the live page, the board and the sign-up page, and sign-ups close.
           Nothing is deleted, and you can reopen it.
@@ -114,15 +113,14 @@ export function EventActions({
             Keep it
           </button>
         </div>
-      </section>
+      </ConfirmCard>
     );
   }
 
   if (mode === "end" && endPreview) {
     const { names, prize, each, leftover } = endPreview;
     return (
-      <section className="card" aria-label="End the tournament early">
-        <span className="label">End {name} now?</span>
+      <ConfirmCard label="End the tournament early" heading={`End ${name} now?`}>
         <p className="small">
           The {names.length} players still in share first place: {namesList(names)}. Matches still on a table or waiting
           aren&apos;t played.
@@ -150,14 +148,13 @@ export function EventActions({
           </button>
         </div>
         <p className="small muted">Undo takes it back if you tap this by mistake.</p>
-      </section>
+      </ConfirmCard>
     );
   }
 
   if (mode === "remove") {
     return (
-      <section className="card" aria-label="Remove from this phone">
-        <span className="label">Remove {name} from this phone?</span>
+      <ConfirmCard label="Remove from this phone" heading={`Remove ${name} from this phone?`}>
         {onlyHere ? (
           <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>
             This event is only on this phone. Removing it here loses it for good.
@@ -192,15 +189,14 @@ export function EventActions({
             Keep it
           </button>
         </div>
-      </section>
+      </ConfirmCard>
     );
   }
 
   if (mode === "delete") {
     const ready = confirmsDelete(name, typed);
     return (
-      <section className="card" aria-label="Delete the event">
-        <span className="label">Delete {name} for everyone?</span>
+      <ConfirmCard label="Delete the event" heading={`Delete ${name} for everyone?`}>
         <p className="small">
           This takes down the live page, the board and the sign-up link, and deletes every sign-up with the names, phone
           numbers and emails players gave. It can&apos;t be undone.
@@ -240,7 +236,7 @@ export function EventActions({
             Keep it
           </button>
         </div>
-      </section>
+      </ConfirmCard>
     );
   }
 
@@ -271,6 +267,24 @@ export function EventActions({
       <button className="btn danger" onClick={() => open("delete")}>
         Delete the event
       </button>
+    </section>
+  );
+}
+
+/**
+ * A question before a step that matters. Its heading takes the keyboard focus
+ * when it opens: the button that opened it is gone, and focus would otherwise
+ * drop to the top of the page.
+ */
+function ConfirmCard({ label, heading, children }: { label: string; heading: string; children: ReactNode }) {
+  const title = useRef<HTMLSpanElement>(null);
+  useEffect(() => title.current?.focus(), []);
+  return (
+    <section className="card" aria-label={label}>
+      <span className="label" ref={title} tabIndex={-1}>
+        {heading}
+      </span>
+      {children}
     </section>
   );
 }

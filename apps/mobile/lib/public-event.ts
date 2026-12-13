@@ -4,7 +4,7 @@
 
 export type Config = { url: string; key: string };
 
-export type Fetched = { status: "found"; state: unknown } | { status: "missing" } | { status: "error" };
+export type Fetched = { status: "found"; state: unknown } | { status: "missing" } | { status: "deleted" } | { status: "error" };
 
 const REQUEST_TIMEOUT_MS = 8000;
 
@@ -39,7 +39,16 @@ export async function fetchPublicEvent(
     if (!res.ok) return { status: "error" };
     const rows = (await res.json()) as { state?: unknown }[];
     const state = rows[0]?.state;
-    return state ? { status: "found", state } : { status: "missing" };
+    if (state) return { status: "found", state };
+    // Not there: deleted by the host, or not published yet. A database without
+    // 0014_event_lifecycle.sql can't say, and the answer stays "missing".
+    const asked = await request(`${config.url}/rest/v1/rpc/event_deleted`, {
+      method: "POST",
+      headers: { apikey: config.key, Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ p_id: id }),
+      signal: abort.signal,
+    });
+    return asked.ok && (await asked.json()) === true ? { status: "deleted" } : { status: "missing" };
   } catch {
     return { status: "error" };
   } finally {

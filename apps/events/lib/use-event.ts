@@ -54,6 +54,8 @@ const kindOf = (t: Stored) => (t.kind === "team" ? "team" : "lives");
 
 const CONFLICT = "Another device changed this event first. Your last change was not applied. Check and redo it.";
 const DELETE_UNREACHABLE = "Couldn't reach the server, so nothing was deleted. Check the connection and try again.";
+const DELETE_BUSY_SERVER = "The server was busy with another change to this event, so nothing was deleted. Try again in a minute.";
+const DELETE_REFUSED = "The server couldn't delete the event, so nothing was deleted. Try again, and if it keeps failing, cancel the event instead.";
 const DELETE_BUSY = "Still saving your last change. Try the delete again in a moment.";
 const FOLLOWED = "Updated from another device";
 
@@ -184,7 +186,9 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
           if (rev === "error") reached = false;
           else if (typeof rev === "number" && rev > (before.rev ?? 0)) {
             reached = await takeCloudCopy(before.key, FOLLOWED, before);
-          } else if (rev === "none" && (before.rev ?? 0) > 0 && (await isDeleted(id))) {
+          } else if (rev === "none" && (await isDeleted(id))) {
+            // Whatever revision this device holds: a save that waited on the delete can come back "saved"
+            // with no revision from a database without 0001's check, which leaves 0 here.
             deletedElsewhere();
           }
         }
@@ -339,8 +343,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
           say("Deleting isn't set up on the database yet. Nothing was deleted.");
           return false;
         }
-        if (outcome === "error") {
-          say(DELETE_UNREACHABLE);
+        if (outcome === "unreachable" || outcome === "busy" || outcome === "refused") {
+          say({ unreachable: DELETE_UNREACHABLE, busy: DELETE_BUSY_SERVER, refused: DELETE_REFUSED }[outcome]);
           return false;
         }
         // "missing": the database never had it, so this device holds the only copy.

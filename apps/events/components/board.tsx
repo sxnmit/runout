@@ -32,7 +32,7 @@ export default function BoardScreen() {
       <header className="board-top">
         <div className="board-heading">
           <span className="board-event">{event?.name ?? "Runout"}</span>
-          <h1 className="board-title">{board?.title ?? (deleted ? "No longer exists" : "Board")}</h1>
+          <h1 className="board-title">{board?.title ?? (deleted ? "No longer exists" : event?.cancelled ? "Cancelled" : "Board")}</h1>
         </div>
         {board && (
           <div className="board-status">
@@ -45,6 +45,9 @@ export default function BoardScreen() {
         <DrawReveal key={drawing.key} view={drawing} onDone={drawn} screen />
       ) : board ? (
         <BoardBody board={board} />
+      ) : event?.cancelled ? (
+        // A team event has no board of its own yet, but a cancellation shows all the same.
+        <CalledOff reason={event.cancelled.reason} />
       ) : (
         <p className="board-note">
           {deleted
@@ -64,6 +67,18 @@ export default function BoardScreen() {
   );
 }
 
+function CalledOff({ reason }: { reason?: string | null }) {
+  return (
+    <div className="board-centre">
+      <div className="banner called-off board-winner" role="status">
+        <span className="label">Cancelled</span>
+        <span className="board-winner-name">This event was cancelled</span>
+        {reason && <span>{reason}</span>}
+      </div>
+    </div>
+  );
+}
+
 function BoardBody({ board }: { board: Board }) {
   if (board.stage === "setup") {
     return (
@@ -79,17 +94,7 @@ function BoardBody({ board }: { board: Board }) {
       </div>
     );
   }
-  if (board.stage === "cancelled") {
-    return (
-      <div className="board-centre">
-        <div className="banner called-off board-winner" role="status">
-          <span className="label">Cancelled</span>
-          <span className="board-winner-name">This event was cancelled</span>
-          {board.reason && <span>{board.reason}</span>}
-        </div>
-      </div>
-    );
-  }
+  if (board.stage === "cancelled") return <CalledOff reason={board.reason} />;
   if (board.stage === "done" && board.split.length > 0) {
     return (
       <div className="board-centre">
