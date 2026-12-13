@@ -56,6 +56,22 @@ Scan the QR code with Expo Go on a phone, then type an event id or paste its liv
 
 The header shows "Live" when changes are reaching the database, and "Saved offline" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament. Changes made offline are published when the connection returns.
 
+## Error monitoring (Sentry)
+
+Sentry is wired into `apps/events` for errors, tracing (10% of requests) and logs. It stays off until a DSN is set: with no Sentry variables at all, nothing is sent and local runs, tests and builds behave as before. Player names, phone numbers and the director key are kept out of what is sent (see `apps/events/sentry.shared.ts`).
+
+| Variable | Where it is used | Needed for |
+|---|---|---|
+| `NEXT_PUBLIC_SENTRY_DSN` | Browser, and server and edge unless `SENTRY_DSN` is set | Turning Sentry on |
+| `SENTRY_DSN` | Server and edge only | Optional, a separate DSN for the server |
+| `SENTRY_ORG` | Build only | Source map upload |
+| `SENTRY_PROJECT` | Build only | Source map upload |
+| `SENTRY_AUTH_TOKEN` | Build only, secret | Source map upload |
+
+Source maps upload only when `SENTRY_ORG`, `SENTRY_PROJECT` and `SENTRY_AUTH_TOKEN` are all set.
+
+To turn it on for the previews, open the `runout-dev` project on vercel.com, go to Settings, then Environment Variables, and add `NEXT_PUBLIC_SENTRY_DSN` (from the Sentry project's Client Keys page) for the Preview and Development environments. Add the three build variables there too if you want readable stack traces; mark `SENTRY_AUTH_TOKEN` as sensitive. Then redeploy, because `NEXT_PUBLIC_` values are baked in at build time. The environment Sentry shows comes from Vercel's `VERCEL_ENV` (`preview`, `production`), or `NODE_ENV` locally. Never commit any of these values; locally they go in `apps/events/.env.local`.
+
 ## How it is put together
 
 The repo is an npm workspaces monorepo run with Turborepo.

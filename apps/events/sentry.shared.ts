@@ -1,9 +1,8 @@
-import type { Breadcrumb, ErrorEvent } from "@sentry/nextjs";
+import type { Breadcrumb, ErrorEvent, Log } from "@sentry/nextjs";
 
 // Shared Sentry settings for the browser, server and edge runtimes.
-// Sentry stays off until NEXT_PUBLIC_SENTRY_DSN is set, so local runs, tests
-// and any deploy without the variable send nothing anywhere.
-export const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN || undefined;
+// Each runtime calls Sentry.init only when it has a DSN, so local runs, tests
+// and any deploy without one send nothing anywhere.
 
 // The director link carries its key after "#k=". Cut the fragment off every URL
 // before it leaves the device, so the key never reaches Sentry.
@@ -22,7 +21,7 @@ function scrubEvent(event: ErrorEvent): ErrorEvent {
   if (event.request?.url) event.request.url = stripFragment(event.request.url);
   // When an error has no script URL, Sentry uses the page address as the file name.
   for (const exception of event.exception?.values ?? []) {
-    exception.value = exception.value?.replace(/#k=[^\s"'&]*/g, "#k=[cut]");
+    if (exception.value) exception.value = cutKey(exception.value);
     for (const frame of exception.stacktrace?.frames ?? []) {
       frame.filename = stripFragment(frame.filename);
       frame.abs_path = stripFragment(frame.abs_path);
@@ -32,22 +31,35 @@ function scrubEvent(event: ErrorEvent): ErrorEvent {
   return event;
 }
 
-export const sentryBase = {
-  dsn: sentryDsn,
-  enabled: Boolean(sentryDsn),
-  environment: process.env.NEXT_PUBLIC_VERCEL_ENV || process.env.NODE_ENV,
-  // Player names and phone numbers stay out of Sentry: no user info, cookies,
-  // headers, bodies, query strings or local variables.
-  dataCollection: {
-    userInfo: false,
-    cookies: false,
-    httpHeaders: false,
-    httpBodies: [],
-    urlQueryParams: false,
-    stackFrameVariables: false,
-    databaseQueryData: false,
-  },
-  beforeBreadcrumb: scrubBreadcrumb,
-  beforeSend: scrubEvent,
-  tracesSampleRate: 0.1,
-} satisfies Parameters<typeof import("@sentry/nextjs").init>[0];
+const cutKey = (text: string) => text.replace(/#k=[^\s"'&]*/g, "#k=[cut]");
+
+function scrubLog(log: Log): Log {
+  return { ...log, message: cutKey(log.message) };
+}
+
+// vercelEnv is VERCEL_ENV on the server and NEXT_PUBLIC_VERCEL_ENV in the
+// browser, which only sees NEXT_PUBLIC_ variables.
+export function sentryOptions(dsn: string, vercelEnv: string | undefined) {
+  return {
+    dsn,
+    environment: vercelEnv || process.env.NODE_ENV,
+    // Player names and phone numbers stay out of Sentry: no user info, cookies,
+    // headers, bodies, query strings or local variables. This is what
+    // sendDefaultPii: false meant before SDK v11 replaced it with dataCollection.
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
+      stackFrameVariables: false,
+      databaseQueryData: false,
+    },
+    beforeBreadcrumb: scrubBreadcrumb,
+    beforeSend: scrubEvent,
+    // Since SDK v11, Sentry.logger.* sends logs whenever Sentry is on; there is
+    // no enableLogs switch any more.
+    beforeSendLog: scrubLog,
+    tracesSampleRate: 0.1,
+  } satisfies Parameters<typeof import("@sentry/nextjs").init>[0];
+}
