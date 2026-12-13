@@ -135,15 +135,33 @@ const touch = (t: Tournament): Tournament => {
 /** A player as the public sees them. No rating, no paid flag. */
 type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
 
+/** A match as the public sees it. Its times are public because the public_matches view shows them too. */
+type PublicMatch = Pick<Match, "id" | "round" | "a" | "b" | "table" | "winner" | "startedAt" | "finishedAt">;
+
 /**
  * What anyone with the live link may see. Like `toPublic` for teams, this is
  * a list of what is public, not of what to hide: a new field stays private
  * until it is added here. The cut, the split, who has paid and the seed are
  * never in it.
  */
-export type PublicTournament = Pick<Tournament, "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "round" | "matches" | "draws" | "updatedAt"> & {
+export type PublicTournament = Pick<Tournament, "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "round" | "draws" | "updatedAt"> & {
   players: PublicPlayer[];
+  matches: PublicMatch[];
 };
+
+function publicMatch(m: Match): PublicMatch {
+  return {
+    id: m.id,
+    round: m.round,
+    a: m.a,
+    b: m.b,
+    table: m.table,
+    winner: m.winner,
+    // Matches from before these were kept have neither, so the copy leaves them out too.
+    ...(m.startedAt === undefined ? {} : { startedAt: m.startedAt }),
+    ...(m.finishedAt === undefined ? {} : { finishedAt: m.finishedAt }),
+  };
+}
 
 export function toPublic(t: Tournament): PublicTournament {
   return {
@@ -156,7 +174,7 @@ export function toPublic(t: Tournament): PublicTournament {
     status: t.status,
     round: t.round,
     players: t.players.map((p) => ({ id: p.id, name: p.name, lives: p.lives, out: p.out })),
-    matches: t.matches,
+    matches: t.matches.map(publicMatch),
     draws: t.draws,
     updatedAt: t.updatedAt,
   };

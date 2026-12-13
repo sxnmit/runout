@@ -75,7 +75,7 @@ returns table (
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   with listed as (
     select distinct on (m ->> 'id') m
@@ -100,6 +100,15 @@ as $$
       case when jsonb_typeof(m -> 'finishedAt') = 'number' and (m ->> 'finishedAt') ~ '^[0-9]{1,15}$'
            then to_timestamp((m ->> 'finishedAt')::numeric / 1000) end as finished_at
     from listed
+  ),
+  -- The event's registrations, read once into one lookup by entry id.
+  -- "materialized" keeps it to once: otherwise, like a join or a lookup per
+  -- player, it can be planned as a scan of the event's registrations for every
+  -- match while the table has no statistics yet.
+  registered as materialized (
+    select coalesce(jsonb_object_agg(r.entry_id, r.player_id), '{}'::jsonb) as by_entry
+      from public.registrations r
+     where r.event_id = p_event_id and r.entry_id is not null
   )
   select
     p.json_id,
@@ -107,27 +116,36 @@ as $$
     p.table_number,
     p.a_entry,
     p.b_entry,
-    (select r.player_id from public.registrations r where r.event_id = p_event_id and r.entry_id = p.a_entry),
-    (select r.player_id from public.registrations r where r.event_id = p_event_id and r.entry_id = p.b_entry),
+    (reg.by_entry ->> p.a_entry)::uuid,
+    (reg.by_entry ->> p.b_entry)::uuid,
     p.winner_entry,
     -- A start after the finish can only come from a hand-edited copy. Keep the finish.
     case when p.finished_at is null or p.started_at <= p.finished_at then p.started_at end,
     p.finished_at
   from parsed p
+  cross join registered reg
 $$;
 
 -- Brings one event's matches and games rows in line with its JSON. Run after
 -- write_event_rows, whose registrations it reads. Safe to call any number of
 -- times for the same JSON.
+--
+-- The JSON is read once, into v_matches, and every statement below works from
+-- that. Reading it again for each statement made a 400-player save several
+-- times slower. Speed matters for more than the wait: a save that runs past the
+-- anon role's statement timeout is cancelled, and a cancel is not an error the
+-- trigger's "when others" catches, so the whole save would fail.
 create or replace function public.write_event_matches(p_event_id text, p_doc jsonb)
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 set lock_timeout = '300ms'
 as $$
 declare
-  v_bad text;
+  v_matches jsonb;
+  v_unregistered text;
+  v_bad_winner text;
 begin
   if p_doc is null or p_doc ->> 'id' is distinct from p_event_id
      or p_doc ->> 'kind' = 'team' or jsonb_typeof(p_doc -> 'players') is distinct from 'array'
@@ -141,21 +159,18 @@ begin
   -- Every player in a match has a registration once write_event_rows has run.
   -- If one does not, the rows are out of step with the JSON: say which, and
   -- write none of this save's matches rather than some of them.
-  select format('match %s names %s, who has no registration in this event', j.json_id,
-                case when j.player_a is null then j.a_entry else j.b_entry end)
-    into v_bad
-    from public.event_matches_in_json(p_event_id, p_doc) j
-   where j.player_a is null or j.player_b is null
-   limit 1;
-  if v_bad is null then
-    select format('match %s has a winner, %s, who is not one of its players', j.json_id, j.winner_entry)
-      into v_bad
-      from public.event_matches_in_json(p_event_id, p_doc) j
-     where j.winner_entry is not null and j.winner_entry not in (j.a_entry, j.b_entry)
-     limit 1;
-  end if;
-  if v_bad is not null then
-    raise exception '%', v_bad;
+  select coalesce(jsonb_agg(to_jsonb(j)), '[]'::jsonb),
+         (array_agg(format('match %s names %s, who has no registration in this event', j.json_id,
+                           case when j.player_a is null then j.a_entry else j.b_entry end)
+                    order by j.json_id)
+            filter (where j.player_a is null or j.player_b is null))[1],
+         (array_agg(format('match %s has a winner, %s, who is not one of its players', j.json_id, j.winner_entry)
+                    order by j.json_id)
+            filter (where j.winner_entry is not null and j.winner_entry not in (j.a_entry, j.b_entry)))[1]
+    into v_matches, v_unregistered, v_bad_winner
+    from public.event_matches_in_json(p_event_id, p_doc) j;
+  if coalesce(v_unregistered, v_bad_winner) is not null then
+    raise exception '%', coalesce(v_unregistered, v_bad_winner);
   end if;
 
   -- Matches no longer in the JSON go, with their games. So does a match whose
@@ -164,7 +179,7 @@ begin
   delete from public.matches m
    where m.event_id = p_event_id
      and not exists (
-       select 1 from public.event_matches_in_json(p_event_id, p_doc) j
+       select 1 from jsonb_to_recordset(v_matches) as j (json_id text, player_a uuid, player_b uuid)
         where j.json_id = m.json_id and j.player_a = m.player_a and j.player_b = m.player_b
      );
 
@@ -172,7 +187,10 @@ begin
   select p_event_id, j.json_id, j.round, null, j.table_number, j.player_a, j.player_b,
          case when j.winner_entry = j.a_entry then j.player_a when j.winner_entry = j.b_entry then j.player_b end,
          j.started_at, j.finished_at
-    from public.event_matches_in_json(p_event_id, p_doc) j
+    from jsonb_to_recordset(v_matches) as j (
+      json_id text, round integer, table_number integer, a_entry text, b_entry text,
+      player_a uuid, player_b uuid, winner_entry text, started_at timestamptz, finished_at timestamptz
+    )
   on conflict (event_id, json_id) do update
      set round = excluded.round, race = excluded.race, table_number = excluded.table_number,
          winner = excluded.winner, started_at = excluded.started_at, finished_at = excluded.finished_at
@@ -203,7 +221,7 @@ create or replace function public.write_event_rows_on_save()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_rev integer := (select rev from public.tournaments where id = new.id);
@@ -250,6 +268,14 @@ revoke all on function public.write_event_rows_on_save() from public, anon, auth
 -- live link already sees and which follows the director's renames. A sign-up's
 -- registration keeps the name the player typed, which the sign-up list shows,
 -- so it is only used when the public copy does not list the player.
+--
+-- Names are looked up once per event: each subquery below reads an event's
+-- public player list one time, keeping the first entry with a name for each
+-- id, and is joined on the event and the entry. A query for one event's
+-- matches reads only that event's list (the event_id filter reaches inside the
+-- subquery). Scanning the list again for every match took seconds on a large
+-- event. The subquery is written out twice rather than as a "with" query,
+-- since a view's "with" query is read in full before any filter applies.
 create or replace view public.public_matches as
   select
     m.id,
@@ -264,21 +290,24 @@ create or replace view public.public_matches as
     m.started_at,
     m.finished_at
   from public.matches m
-  join public.tournaments t on t.id = m.event_id
   join public.registrations ra on ra.event_id = m.event_id and ra.player_id = m.player_a
   join public.registrations rb on rb.event_id = m.event_id and rb.player_id = m.player_b
-  left join lateral (
-    select p ->> 'name' as name
-      from jsonb_array_elements(case when jsonb_typeof(t.state -> 'players') = 'array' then t.state -> 'players' else '[]'::jsonb end) p
-     where p ->> 'id' = ra.entry_id and jsonb_typeof(p -> 'name') = 'string'
-     limit 1
-  ) na on true
-  left join lateral (
-    select p ->> 'name' as name
-      from jsonb_array_elements(case when jsonb_typeof(t.state -> 'players') = 'array' then t.state -> 'players' else '[]'::jsonb end) p
-     where p ->> 'id' = rb.entry_id and jsonb_typeof(p -> 'name') = 'string'
-     limit 1
-  ) nb on true;
+  left join (
+    select distinct on (t.id, p ->> 'id') t.id as event_id, p ->> 'id' as entry_id, p ->> 'name' as name
+      from public.tournaments t
+     cross join jsonb_array_elements(case when jsonb_typeof(t.state -> 'players') = 'array' then t.state -> 'players' else '[]'::jsonb end)
+           with ordinality as e (p, n)
+     where jsonb_typeof(p -> 'name') = 'string'
+     order by t.id, p ->> 'id', n
+  ) na on na.event_id = m.event_id and na.entry_id = ra.entry_id
+  left join (
+    select distinct on (t.id, p ->> 'id') t.id as event_id, p ->> 'id' as entry_id, p ->> 'name' as name
+      from public.tournaments t
+     cross join jsonb_array_elements(case when jsonb_typeof(t.state -> 'players') = 'array' then t.state -> 'players' else '[]'::jsonb end)
+           with ordinality as e (p, n)
+     where jsonb_typeof(p -> 'name') = 'string'
+     order by t.id, p ->> 'id', n
+  ) nb on nb.event_id = m.event_id and nb.entry_id = rb.entry_id;
 
 -- "create or replace" keeps the view's grants, but take them back and hand out
 -- reading only again, in case anything widened them in between.

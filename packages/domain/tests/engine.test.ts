@@ -439,15 +439,25 @@ test("the public copy holds only what the public may see", () => {
   t = addPlayer(t, { name: "B", rating: 431, paid: false }, rng);
   t = addPlayer(t, { name: "C", paid: true }, rng);
   t = start(t, rng);
-  const pub = toPublic(t);
+  const first = currentMatches(t).find((m) => m.table != null);
+  assert.ok(first);
+  t = reportWinner(t, first.id, first.a, rng);
+  // A field a match picks up later stays out of the public copy until it is listed.
+  const judged = { ...t, matches: t.matches.map((m) => ({ ...m, refereeNote: "private-note" })) };
+  const pub = toPublic(judged);
 
   // The exact lists are the point: a field added to a tournament or a player
   // fails here until someone decides it is public.
   assert.deepEqual(Object.keys(pub).sort(), ["date", "draws", "entryFee", "id", "matches", "name", "players", "round", "status", "tables", "updatedAt", "v"]);
   for (const p of pub.players) assert.deepEqual(Object.keys(p).sort(), ["id", "lives", "name", "out"]);
+  const finished = pub.matches.find((m) => m.id === first.id);
+  assert.deepEqual(Object.keys(finished ?? {}).sort(), ["a", "b", "finishedAt", "id", "round", "startedAt", "table", "winner"]);
+  // A match from before times were kept has neither, rather than empty ones.
+  const old = toPublic({ ...t, matches: t.matches.map((m) => ({ id: m.id, round: m.round, a: m.a, b: m.b, table: m.table, winner: m.winner })) });
+  for (const m of old.matches) assert.deepEqual(Object.keys(m).sort(), ["a", "b", "id", "round", "table", "winner"]);
 
   const text = JSON.stringify(pub);
-  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating", "deposit"]) {
+  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating", "deposit", "refereeNote", "private-note"]) {
     assert.ok(!text.includes(secret), `public copy leaks ${secret}`);
   }
   // Ratings are numbers, so look for them as whole values anywhere in the copy.

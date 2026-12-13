@@ -1607,10 +1607,66 @@ test("matches saved by older app versions, team events and oversized lists", asy
   await db.close();
 });
 
+test("a 400-player night saves quickly, reading its matches from the JSON once per save", async () => {
+  // A save that runs past the anon role's 3-second statement timeout is
+  // cancelled whole, and the trigger cannot catch a cancel, so the match rows
+  // must stay far below that on the biggest event a save writes rows for.
+  const rng = seeded(149);
+  let t = createTournament({ name: "Big night", tables: 40 }, rng);
+  for (let i = 0; i < 400; i++) t = addPlayer(t, { name: `Player ${i}`, rating: 350 + Math.floor(rng() * 300) }, rng);
+  t = start(t, rng);
+  while (t.status === "running") {
+    const [m] = matchesOnTables(t);
+    t = reportWinner(t, m.id, rng() < 0.5 ? m.a : m.b, rng);
+  }
+  assert.ok(t.matches.length > 1000, `${t.matches.length} matches`);
+
+  const db = await freshDatabase();
+  await db.exec("set track_functions = 'all'");
+  await db.exec("set role anon");
+  assert.equal((await saveEvent(db, t, 0)).status, "saved");
+  await assertMatchesMatch(db, t);
+
+  // The parsing function runs once per save, not once per statement or per match.
+  // The counts are the session's calls not yet sent to the statistics, so
+  // compare them before and after, inside one transaction so none are sent
+  // in between.
+  const calls = async () =>
+    (
+      await db.query<{ calls: number }>(
+        "select coalesce(pg_stat_get_xact_function_calls('public.event_matches_in_json(text, jsonb)'::regprocedure), 0)::int as calls",
+      )
+    ).rows[0].calls;
+  await db.exec("reset role");
+  await db.exec("begin");
+  const before = await calls();
+  await db.exec("set local role anon");
+  const started = performance.now();
+  assert.equal((await saveEvent(db, { ...t, updatedAt: t.updatedAt + 1 }, 1)).status, "saved");
+  const ms = performance.now() - started;
+  await db.exec("reset role");
+  const after = await calls();
+  await db.exec("commit");
+  await db.exec("set role anon");
+  assert.equal(after - before, 1);
+  // About 0.1 s here; the bound only guards the timeout, with room for a slow machine.
+  assert.ok(ms < 2000, `a save of ${t.matches.length} matches took ${Math.round(ms)} ms`);
+  assert.deepEqual(await rowsState(db, t.id), { rows_rev: 2, rows_error: null });
+  await db.close();
+});
+
 test("the match writer cannot be called by the public, and gives up waiting on a lock without failing the save", async () => {
   const db = await freshDatabase();
   const { rows } = await db.query<{ config: string[] | null }>("select proconfig as config from pg_proc where proname = 'write_event_matches'");
-  assert.deepEqual(rows[0].config, ["search_path=public", "lock_timeout=300ms"]);
+  assert.deepEqual(rows[0].config, ['search_path=""', "lock_timeout=300ms"]);
+  // Like 0005, the new functions name every table by its schema and search nothing else.
+  const others = await db.query<{ name: string; config: string[] | null }>(
+    "select proname as name, proconfig as config from pg_proc where proname in ('event_matches_in_json', 'write_event_rows_on_save') order by proname",
+  );
+  assert.deepEqual(others.rows, [
+    { name: "event_matches_in_json", config: ['search_path=""'] },
+    { name: "write_event_rows_on_save", config: ['search_path=""'] },
+  ]);
   await db.exec("set role anon");
   const t = start(typedIn(seeded(137)), seeded(138));
   await saveEvent(db, t, 0);
