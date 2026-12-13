@@ -79,7 +79,7 @@ begin
   -- Lock the row so two saves arriving together are judged one after the other.
   select rev into current_rev from public.tournaments where id = p_id for update;
   -- The key was there a moment ago, so the event was deleted while this save
-  -- waited for the lock (0014). Say so, rather than "saved" with nothing saved.
+  -- waited for the lock (0010). Say so, rather than "saved" with nothing saved.
   if not found then
     raise exception 'this event was deleted';
   end if;

@@ -22,7 +22,7 @@ export type Options = {
   beforeRevisions?: boolean;
 };
 
-// Ids of deleted events, as packages/db/supabase/migrations/0014_event_lifecycle.sql keeps them.
+// Ids of deleted events, as packages/db/supabase/migrations/0010_event_lifecycle.sql keeps them.
 const tombstones = new WeakMap<Db, Set<string>>();
 /** The deleted events of one stand-in database. */
 export const deletedIds = (db: Db): Set<string> => {
@@ -82,7 +82,7 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       return json(200, found ? [found] : []);
     }
     const rpc = url.pathname.split("/rpc/")[1];
-    // Deleting. Follows packages/db/supabase/migrations/0014_event_lifecycle.sql.
+    // Deleting. Follows packages/db/supabase/migrations/0010_event_lifecycle.sql.
     if (rpc === "event_deleted") return json(200, deletedIds(db).has(request.postDataJSON().p_id));
     if (rpc === "delete_event") {
       const { p_id, p_key } = request.postDataJSON();

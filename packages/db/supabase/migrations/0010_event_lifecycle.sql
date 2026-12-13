@@ -1,5 +1,5 @@
--- Runout v14: deleting an event, and refusing sign-ups for a cancelled one.
--- Run 0001 to 0013 first, then this. Whenever any of them changes, run all of
+-- Runout v10: deleting an event, and refusing sign-ups for a cancelled one.
+-- Run 0001 to 0009 first, then this. Whenever any of them changes, run all of
 -- them again in number order. Safe to run more than once.
 --
 -- Cancelling is not stored here: it is a field in the event JSON
@@ -35,7 +35,9 @@
 --
 -- Locks, so a delete and a sign-up never wait on each other in a circle: every
 -- function here takes an event's signup_settings row before its tournaments
--- row, the order register_player (0002) takes them in.
+-- row, the order register_player (0002) takes them in. delete_event also takes
+-- the event's team_signup_settings row (0009), when that table exists, before
+-- tournaments, the order register_team takes them in.
 --
 -- One race is handled on the sign-up side: a person a delete removes (they had
 -- signed up for that event only) may at that moment be signing up for another
@@ -219,6 +221,14 @@ begin
   -- It comes first because register_player takes it first: the other order
   -- deadlocks with a sign-up arriving at the same moment.
   perform 1 from public.signup_settings where event_id = p_id for update;
+  -- Team sign-ups take turns on their own settings row (team_signup_settings,
+  -- 0009) and then touch the event row, so that row comes before tournaments
+  -- too. Without it, the cascade below waits on a team sign-up that is itself
+  -- waiting on this delete's tournaments lock. Looked up by name because this
+  -- script may run on a database where 0009 hasn't made the table yet.
+  if to_regclass('public.team_signup_settings') is not null then
+    execute 'select 1 from public.team_signup_settings where event_id = $1 for update' using p_id;
+  end if;
   -- Wait for a save in progress to finish, and hold off the next one.
   perform 1 from public.tournaments where id = p_id for update;
 

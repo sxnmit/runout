@@ -1,4 +1,4 @@
-// Races around deleting and cancelling an event (0014_event_lifecycle.sql), on
+// Races around deleting and cancelling an event (0010_event_lifecycle.sql), on
 // a real Postgres server. PGlite has one connection, so it runs every call one
 // after another and cannot show a deadlock or a call waiting on another's lock.
 //
@@ -176,6 +176,94 @@ describe("races on a real Postgres server", { skip: !SERVER && "set RUNOUT_TEST_
     assert.equal(c.err, "", c.err);
     assert.match(s.err, /this event was cancelled/);
     assert.equal(await value(`select count(*) from public.registrations where event_id = '${t.id}' and source = 'signup'`), "0");
+  });
+
+  // Team sign-ups (register_team, #80) live in migration 0009, which is not on
+  // dev yet. These stand in for it with its settings table as 0009 makes it and
+  // a function that locks the way register_team does: its settings row for
+  // update, then a read of the event, then a request row that hangs off the
+  // event (a foreign key, so Postgres takes a key-share lock on the event row).
+  describe("team sign-ups racing a delete (stand-in for 0009)", () => {
+    let madeSettings = false;
+    before(async () => {
+      madeSettings = (await value(`select to_regclass('public.team_signup_settings') is null`)) === "t";
+      await value(`
+        create table if not exists public.team_signup_settings (
+          event_id text primary key references public.tournaments (id) on delete cascade,
+          open boolean not null default false
+        );
+        create table public.team_requests_standin (
+          id bigint generated always as identity primary key,
+          event_id text not null references public.tournaments (id) on delete cascade,
+          team_name text not null
+        );
+        create function public.register_team_standin(p_event_id text, p_team text, p_pause float8 default 0)
+        returns text language plpgsql security definer set search_path = public as $$
+        declare
+          v_open boolean;
+          v_state jsonb;
+        begin
+          select open into v_open from public.team_signup_settings where event_id = p_event_id for update;
+          if not found then
+            raise exception 'sign-ups are not open for this event';
+          end if;
+          select state into v_state from public.tournaments where id = p_event_id;
+          perform pg_sleep(p_pause);
+          insert into public.team_requests_standin (event_id, team_name) values (p_event_id, p_team);
+          return 'requested';
+        end;
+        $$;
+        grant execute on function public.register_team_standin(text, text, float8) to anon;`);
+    });
+
+    after(async () => {
+      if (!SERVER) return;
+      await psql(`drop function if exists public.register_team_standin(text, text, float8);
+        drop table if exists public.team_requests_standin;
+        ${madeSettings ? "drop table if exists public.team_signup_settings;" : ""}`);
+    });
+
+    /** An event taking team sign-ups. */
+    async function teamEvent(): Promise<Tournament> {
+      const t = await liveEvent();
+      await value(`insert into public.team_signup_settings (event_id, open) values ('${t.id}', true);`);
+      return t;
+    }
+
+    const teamLeft = (id: string) =>
+      value(`select (select count(*) from public.team_signup_settings where event_id = '${id}')
+         + (select count(*) from public.team_requests_standin where event_id = '${id}')`);
+
+    test("a delete arriving while a team sign-up holds its settings row waits for it, with no deadlock", async () => {
+      const t = await teamEvent();
+      const signup = anonAfter(0, `select public.register_team_standin('${t.id}', 'Breakers', 0.6);`);
+      const deleting = anonAfter(200, remove(t.id));
+      const [s, d] = await Promise.all([signup, deleting]);
+      assert.equal(s.err, "", s.err);
+      assert.equal(d.err, "", d.err);
+      assert.equal(s.out, "requested");
+      assert.equal(d.out, "deleted");
+      assert.equal(await leftFor(t.id), "0");
+      assert.equal(await teamLeft(t.id), "0", "the team's request went with the event");
+    });
+
+    test("many team sign-ups racing a delete: every delete goes through, no deadlocks, nothing left behind", async () => {
+      const errors: string[] = [];
+      for (let round = 0; round < 6; round++) {
+        const t = await teamEvent();
+        const signups = Array.from({ length: 20 }, (_, i) => anonAfter(0, `select public.register_team_standin('${t.id}', 'Team ${i}', 0.01);`));
+        const deleting = anonAfter(30, remove(t.id));
+        const results = await Promise.all([...signups, deleting]);
+        const d = results[20];
+        if (d.out !== "deleted") errors.push(`round ${round}: delete answered ${d.out || d.err}`);
+        for (const s of results.slice(0, 20)) {
+          if (s.out !== "requested" && !/sign-ups are not open for this event/.test(s.err)) errors.push(`round ${round}: team sign-up got ${s.out || s.err}`);
+        }
+        const left = (await leftFor(t.id)) + "/" + (await teamLeft(t.id));
+        if (left !== "0/0") errors.push(`round ${round}: rows left ${left}`);
+      }
+      assert.deepEqual(errors, []);
+    });
   });
 
   test("a person a delete would remove, signing up for another event at that moment, is kept or added again", async () => {

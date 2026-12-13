@@ -41,7 +41,7 @@ export async function fetchPublicEvent(
     const state = rows[0]?.state;
     if (state) return { status: "found", state };
     // Not there: deleted by the host, or not published yet. A database without
-    // 0014_event_lifecycle.sql can't say, and the answer stays "missing".
+    // 0010_event_lifecycle.sql can't say, and the answer stays "missing".
     const asked = await request(`${config.url}/rest/v1/rpc/event_deleted`, {
       method: "POST",
       headers: { apikey: config.key, Accept: "application/json", "Content-Type": "application/json" },

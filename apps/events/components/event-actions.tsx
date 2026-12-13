@@ -84,6 +84,15 @@ export function EventActions({
   const [typed, setTyped] = useState("");
   const [deleting, setDeleting] = useState(false);
   const onlyHere = !cloudEnabled || !published;
+  // The menu button that opened each question, so "Keep it" can hand the
+  // keyboard focus back to it instead of dropping it at the top of the page.
+  const openers = useRef<Partial<Record<Mode, HTMLButtonElement | null>>>({});
+  const refocus = useRef<Mode | null>(null);
+  useEffect(() => {
+    if (mode !== "menu" || !refocus.current) return;
+    openers.current[refocus.current]?.focus();
+    refocus.current = null;
+  }, [mode]);
 
   const open = (m: Mode) => {
     setReason("");
@@ -91,6 +100,11 @@ export function EventActions({
     setMode(m);
   };
   const back = () => setMode("menu");
+  /** Back to the menu without doing anything, focus on the button that asked. */
+  const keep = () => {
+    refocus.current = mode;
+    setMode("menu");
+  };
 
   if (mode === "cancel") {
     return (
@@ -109,7 +123,7 @@ export function EventActions({
           >
             Yes, cancel it
           </button>
-          <button className="btn" onClick={back}>
+          <button className="btn" onClick={keep}>
             Keep it
           </button>
         </div>
@@ -143,7 +157,7 @@ export function EventActions({
           >
             End it now
           </button>
-          <button className="btn" onClick={back}>
+          <button className="btn" onClick={keep}>
             Keep playing
           </button>
         </div>
@@ -185,7 +199,7 @@ export function EventActions({
           >
             Remove from this phone
           </button>
-          <button className="btn" onClick={back}>
+          <button className="btn" onClick={keep}>
             Keep it
           </button>
         </div>
@@ -232,7 +246,7 @@ export function EventActions({
           >
             {deleting ? "Deleting" : "Delete forever"}
           </button>
-          <button className="btn" onClick={back} disabled={deleting}>
+          <button className="btn" onClick={keep} disabled={deleting}>
             Keep it
           </button>
         </div>
@@ -250,21 +264,21 @@ export function EventActions({
       ) : (
         <>
           {endPreview && (
-            <button className="btn" onClick={() => open("end")}>
+            <button className="btn" ref={(b) => void (openers.current.end = b)} onClick={() => open("end")}>
               End early
             </button>
           )}
           {canCancel && (
-            <button className="btn" onClick={() => open("cancel")}>
+            <button className="btn" ref={(b) => void (openers.current.cancel = b)} onClick={() => open("cancel")}>
               Cancel the event
             </button>
           )}
         </>
       )}
-      <button className="btn" onClick={() => open("remove")}>
+      <button className="btn" ref={(b) => void (openers.current.remove = b)} onClick={() => open("remove")}>
         Remove from this phone
       </button>
-      <button className="btn danger" onClick={() => open("delete")}>
+      <button className="btn danger" ref={(b) => void (openers.current.delete = b)} onClick={() => open("delete")}>
         Delete the event
       </button>
     </section>

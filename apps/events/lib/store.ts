@@ -112,7 +112,7 @@ export function removeLocal(id: string): void {
 
 type PushOutcome = { status: "saved"; rev: number } | { status: "stale" } | { status: "deleted" } | { status: "error" } | { status: "off" };
 
-// What the database says to a save, or a sign-up, for an event that was deleted (0014_event_lifecycle.sql).
+// What the database says to a save, or a sign-up, for an event that was deleted (0010_event_lifecycle.sql).
 const WAS_DELETED = "this event was deleted";
 
 // PostgREST's code for "no function with these arguments": the database
@@ -160,7 +160,7 @@ async function fetchCloud<T extends Stored = Tournament>(id: string): Promise<T 
 
 /**
  * Whether the event was deleted. Null when the database could not say: out of
- * reach, or 0014_event_lifecycle.sql has not been run on it.
+ * reach, or 0010_event_lifecycle.sql has not been run on it.
  */
 export async function isDeleted(id: string): Promise<boolean | null> {
   const c = cloud();

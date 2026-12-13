@@ -79,7 +79,7 @@ export function refusal(error: { message: string; code?: string }): Failure {
   if (!error.code) return fail("unreachable", UNREACHABLE);
   if (NO_SUCH_FUNCTION.has(error.code)) return fail("not-set-up", "The database is missing a script this needs. Run the migrations in packages/db.");
   if (error.message === "wrong key") return fail("not-allowed", WRONG_KEY);
-  // 0014_event_lifecycle.sql: a save, or a sign-up, for an event that was deleted.
+  // 0010_event_lifecycle.sql: a save, or a sign-up, for an event that was deleted.
   if (error.message === "this event was deleted") return fail("deleted", DELETED);
   return fail("refused", sentence(error.message));
 }

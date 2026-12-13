@@ -65,7 +65,7 @@ function whole(e: DirectorEvent): DirectorEvent {
   return e;
 }
 
-/** Whether the event was deleted. False when the database can't say (unreachable, or without 0014). */
+/** Whether the event was deleted. False when the database can't say (unreachable, or without 0010). */
 async function wasDeleted(db: Db, id: string): Promise<boolean> {
   const gone = await call(db, "event_deleted", { p_id: id });
   return gone.ok && gone.value === true;
@@ -84,7 +84,7 @@ export async function readPublicEvent(db: Db, input: { id: string }): Promise<Re
   const row = reply.data as { state: PublicEvent; rev: number } | null;
   if (!row) {
     // A deleted event is told apart from one not published yet. A database
-    // without 0014 cannot say, and the answer stays "not found".
+    // without 0010 cannot say, and the answer stays "not found".
     if (await wasDeleted(db, input.id)) return fail("deleted", DELETED);
     return fail("not-found", "There is no event with that id, or it has not been published yet.");
   }

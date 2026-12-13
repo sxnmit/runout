@@ -1,4 +1,4 @@
-// Deleting an event and cancelling one (0014_event_lifecycle.sql), on a real
+// Deleting an event and cancelling one (0010_event_lifecycle.sql), on a real
 // Postgres engine (PGlite), as the app's public role unless a step says
 // otherwise: what a delete takes with it, who may delete, that a deleted event
 // never comes back, and that a cancelled event takes no sign-ups.
@@ -200,6 +200,57 @@ test("a team event deletes the same way, contacts and payments with it", async (
   assert.deepEqual(await remove(db, e.id), { status: "deleted" });
   const left = await asOwner(db, async () => (await db.query("select private from public.tournament_keys where id = $1", [e.id])).rows);
   assert.deepEqual(left, []);
+  await db.close();
+});
+
+test("once team sign-ups exist (0009), a delete takes the event's team sign-up settings with it", async () => {
+  // 0009 is not on dev yet. Its settings table, as 0009 makes it, stands in, so
+  // the branch of delete_event that locks that table (see postgres.test.ts for
+  // the race it prevents) runs here too.
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 13);
+  const teamRows = () => asOwner(db, async () => (await db.query<{ n: number }>("select count(*)::int as n from public.team_signup_settings where event_id = $1", [t.id])).rows[0].n);
+  await asOwner(db, async () => {
+    await db.exec(`create table public.team_signup_settings (
+      event_id text primary key references public.tournaments (id) on delete cascade,
+      open boolean not null default false
+    )`);
+    await db.query("insert into public.team_signup_settings (event_id, open) values ($1, true)", [t.id]);
+  });
+  assert.equal(await teamRows(), 1);
+  assert.deepEqual(await remove(db, t.id), { status: "deleted" });
+  assert.equal(await teamRows(), 0);
+  assert.deepEqual(await rowsFor(db, t.id), NONE);
+  await db.close();
+});
+
+test("a save whose event row is gone while its key is still there is told the event was deleted (0001)", async () => {
+  // That is what a save sees when it waited on a delete's lock: the key row was
+  // there when it checked the key, the event row is gone once the lock is free.
+  // postgres.test.ts races the real thing; PGlite has one connection, so this
+  // makes the moment by hand. session_replication_role = replica turns off the
+  // foreign keys for one statement, so the event row goes and its key stays.
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = await liveEvent(db, 14);
+  await asOwner(db, async () => {
+    await db.exec("set session_replication_role = replica");
+    try {
+      await db.query("delete from public.tournaments where id = $1", [t.id]);
+    } finally {
+      await db.exec("set session_replication_role = origin");
+    }
+  });
+  const left = await rowsFor(db, t.id);
+  assert.equal(left.tournaments, 0);
+  assert.equal(left.keys, 1, "the key row stays, as it does while the save waits");
+  assert.equal(await deleted(db, t.id), false, "so the refusal comes from save_tournament, not the deleted-events trigger");
+
+  await refuses(() => save(db, { ...t, name: "Late edit" }, 1), /this event was deleted/);
+  await refuses(() => save(db, { ...t, name: "Late edit" }, null), /this event was deleted/);
+  await refuses(() => save(db, t, 1, OTHER_KEY), /wrong key/);
+  assert.equal((await rowsFor(db, t.id)).tournaments, 0, "nothing was saved");
   await db.close();
 });
 

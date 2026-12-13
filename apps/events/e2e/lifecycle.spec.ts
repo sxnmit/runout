@@ -125,6 +125,12 @@ test("a director stops a lives tournament early, the players still in split the 
   await director.getByRole("region", { name: "This event" }).getByRole("button", { name: "End early" }).click();
   const confirm = director.getByRole("region", { name: "End the tournament early" });
   await expect(confirm.getByText(`End ${NAME} now?`)).toBeFocused();
+  // "Keep playing" changes nothing and hands the keyboard back to the button that asked.
+  await confirm.getByRole("button", { name: "Keep playing" }).click();
+  const endEarly = director.getByRole("region", { name: "This event" }).getByRole("button", { name: "End early" });
+  await expect(endEarly).toBeFocused();
+  await endEarly.click();
+  await expect(confirm.getByText(`End ${NAME} now?`)).toBeFocused();
   await expect(confirm).toContainText("The 4 players still in share first place: Marcus T., Priya S., Dev K. and Jo L.");
   await expect(confirm.locator(".money", { hasText: "Each gets" })).toContainText("$25");
   await confirm.getByLabel("Reason, shown to players (optional)").fill("Bar is closing");
@@ -260,6 +266,7 @@ test("removing an event from this phone keeps it online, and the director link b
   await expect(row).toContainText("It stays online");
   await row.getByRole("button", { name: "Keep it" }).click();
   await expect(phone.getByRole("link", { name: NAME })).toBeVisible();
+  await expect(phone.getByRole("button", { name: `Remove ${NAME} from this phone` })).toBeFocused();
   await phone.getByRole("button", { name: `Remove ${NAME} from this phone` }).click();
   await row.getByRole("button", { name: "Remove from this phone" }).click();
   await expect(phone.getByRole("link", { name: NAME })).toHaveCount(0);
@@ -279,7 +286,12 @@ test("an event only on this phone warns before it goes, and deleting needs a con
     "This event is only on this phone. Removing it here loses it for good.",
   );
   await page.getByRole("button", { name: "Keep it" }).click();
+  // Back to the menu with the keyboard on the button that asked.
+  await expect(section.getByRole("button", { name: "Remove from this phone" })).toBeFocused();
 
+  await section.getByRole("button", { name: "Delete the event" }).click();
+  await page.getByRole("region", { name: "Delete the event" }).getByRole("button", { name: "Keep it" }).click();
+  await expect(section.getByRole("button", { name: "Delete the event" })).toBeFocused();
   await section.getByRole("button", { name: "Delete the event" }).click();
   const confirm = page.getByRole("region", { name: "Delete the event" });
   await confirm.getByLabel(/^Type the event name to confirm/).fill(NAME);
@@ -383,6 +395,9 @@ test("a team event can be cancelled and reopened, and its sign-up page says so",
   await expect(section.getByRole("button", { name: "End early" })).toHaveCount(0);
   await section.getByRole("button", { name: "Cancel the event" }).click();
   await expect(page.getByRole("region", { name: "Cancel the event" }).getByText("Cancel Christmas Cup?")).toBeFocused();
+  await page.getByRole("region", { name: "Cancel the event" }).getByRole("button", { name: "Keep it" }).click();
+  await expect(section.getByRole("button", { name: "Cancel the event" })).toBeFocused();
+  await section.getByRole("button", { name: "Cancel the event" }).click();
   await page.getByRole("region", { name: "Cancel the event" }).getByRole("button", { name: "Yes, cancel it" }).click();
   await expect(page.getByRole("heading", { name: "Cancelled" })).toBeVisible();
   await tabs(page).getByRole("button", { name: /^Teams/ }).click();

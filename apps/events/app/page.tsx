@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { formatDate } from "@/components/ui";
 import { FLASH } from "@/components/event-actions";
@@ -31,6 +31,9 @@ export default function Home() {
     if (flash) clearFlash();
   }, [flash]);
   const [removing, setRemoving] = useState<string | null>(null);
+  // The row whose "Keep it" was just pressed: its Remove button takes the
+  // keyboard focus back when it reappears.
+  const kept = useRef<string | null>(null);
   const [dateDraft, setDateDraft] = useState<string | null>(null);
   const date = dateDraft ?? (hydrated ? today() : "");
   const [entryFee, setEntryFee] = useState("30");
@@ -140,7 +143,10 @@ export default function Home() {
                       setRemoved((r) => [...r, s.id]);
                       setRemoving(null);
                     }}
-                    onKeep={() => setRemoving(null)}
+                    onKeep={() => {
+                      kept.current = s.id;
+                      setRemoving(null);
+                    }}
                   />
                 ) : (
                   <div key={s.id} className="list-row">
@@ -151,7 +157,17 @@ export default function Home() {
                       <strong>{s.name}</strong>
                       <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
                     </Link>
-                    <button className="btn small" onClick={() => setRemoving(s.id)} aria-label={`Remove ${s.name} from this phone`}>
+                    <button
+                      className="btn small"
+                      ref={(b) => {
+                        if (b && kept.current === s.id) {
+                          kept.current = null;
+                          b.focus();
+                        }
+                      }}
+                      onClick={() => setRemoving(s.id)}
+                      aria-label={`Remove ${s.name} from this phone`}
+                    >
                       Remove
                     </button>
                   </div>
