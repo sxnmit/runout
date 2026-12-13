@@ -360,3 +360,78 @@ test("a sign-up that cannot reach the server says so in plain words, and works o
   await player.getByRole("button", { name: "Sign up" }).click();
   await expect(player.getByRole("status")).toContainText("You're in");
 });
+
+// #161: the most common way to set up sign-ups is to type the spots and tap open.
+test("spots typed and open tapped straight away keep the limit, and the next player waits", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignupsTab(director);
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("2");
+  // The tap on open is what takes the focus out of the field.
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup && { open: db.get(id)?.signup?.open, cap: db.get(id)?.signup?.cap }).toEqual({ open: true, cap: 2 });
+  await expect(spots).toHaveValue("2");
+
+  await director.reload();
+  await openSignupsTab(director);
+  await expect(director.getByLabel("Spots (0 for no limit)")).toHaveValue("2");
+
+  for (const [name, phone, answer] of [
+    ["Ann", "416-555-0111", "You're in"],
+    ["Ben", "416-555-0112", "You're in"],
+    ["Cy", "416-555-0113", "You're on the waiting list"],
+  ]) {
+    const player = await playerDevice(browser, db);
+    await signUp(player, id, name, phone);
+    await expect(player.getByRole("status")).toContainText(answer);
+  }
+});
+
+test("a tap that lands before the spots field is left still sends the typed spots", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 5);
+  await expect.poll(() => db.get(id)?.signup?.cap).toBe(5);
+
+  // Some phones do not take the focus off a field when a button is tapped.
+  // A click sent straight to the button stands in for that: the field never loses focus.
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("3");
+  await director.getByRole("button", { name: "Sign-ups are open" }).dispatchEvent("click");
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup && { open: db.get(id)?.signup?.open, cap: db.get(id)?.signup?.cap }).toEqual({ open: false, cap: 3 });
+
+  // And typed again, then opened the same way.
+  await spots.fill("0");
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).dispatchEvent("click");
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup && { open: db.get(id)?.signup?.open, cap: db.get(id)?.signup?.cap }).toEqual({ open: true, cap: null });
+  await spots.blur();
+  await expect(spots).toHaveValue("0");
+});
+
+test("spots with a typo are refused, and sign-ups do not open without them", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  const sent: unknown[] = [];
+  director.on("request", (r) => {
+    if (r.url().endsWith("/rpc/set_signup")) sent.push(r.postDataJSON());
+  });
+  await openSignupsTab(director);
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("2O");
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.locator(".card [role=alert]")).toHaveText("Enter a whole number, like 2");
+  await expect(director.locator(".toast")).toHaveText("Spots: Enter a whole number, like 2");
+  await expect(spots).toHaveValue("2O");
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  expect(sent).toEqual([]);
+  expect(db.get(id)?.signup).toBeUndefined();
+
+  await spots.fill("12");
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup?.cap).toBe(12);
+});

@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { NumberField } from "@/components/fields";
 import type { Tournament } from "@runout/domain/engine";
+import type { Typed } from "@runout/domain/money";
 import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
+import { capFromSpots, settingsSender, type SignupSettings } from "@/lib/signup-settings";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
 
@@ -27,16 +29,21 @@ export function SignupsTab({
   const id = t.id;
   const [data, setData] = useState<SignupAdmin | null>(null);
   const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
+  // Builds each change to the settings on the newest ones and saves them in order.
+  const [sender] = useState(settingsSender);
+  // Spots typed but not saved yet, so tapping open straight after typing keeps them.
+  const [typedSpots, setTypedSpots] = useState<Typed | null>(null);
 
   const refresh = useCallback(async () => {
     const result = await fetchRegistrations(id, directorKey);
     if (result.ok) {
+      sender.loaded({ open: result.value.open, cap: result.value.cap });
       setData(result.value);
       setProblem(null);
     } else {
       setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
     }
-  }, [id, directorKey]);
+  }, [id, directorKey, sender]);
 
   useEffect(() => {
     if (!cloudEnabled) return;
@@ -81,10 +88,14 @@ export function SignupsTab({
   const locked = t.status !== "setup";
   const toAdd = registrationsToAdd(t, registrations);
 
-  const configure = async (nextOpen: boolean, nextCap: number | null) => {
-    const result = await saveSignup(id, directorKey, nextOpen, nextCap);
-    if (!result.ok) return say(result.error);
-    await refresh();
+  const configure = async (fn: (s: SignupSettings) => SignupSettings) => {
+    const result = await sender.change(fn, { save: (s) => saveSignup(id, directorKey, s.open, s.cap), reload: refresh });
+    if (!result.ok) say(result.error);
+  };
+
+  const toggle = () => {
+    if (typedSpots && !typedSpots.ok) return say(`Spots: ${typedSpots.error}`);
+    void configure((s) => ({ open: !s.open, cap: typedSpots ? capFromSpots(typedSpots.value) : s.cap }));
   };
 
   const move = async (registration: Registration, status: RegistrationStatus) => {
@@ -136,11 +147,17 @@ export function SignupsTab({
           className={`btn${open ? " primary" : ""}`}
           aria-pressed={open}
           disabled={locked}
-          onClick={() => configure(!open, cap)}
+          onClick={toggle}
         >
           {locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
         </button>
-        <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
+        <NumberField
+          label="Spots (0 for no limit)"
+          value={cap ?? 0}
+          max={999}
+          onDraft={setTypedSpots}
+          onCommit={(n) => void configure((s) => ({ ...s, cap: capFromSpots(n) }))}
+        />
         <button className="btn" onClick={() => share("register")}>
           Share the register link
         </button>

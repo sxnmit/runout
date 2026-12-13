@@ -214,7 +214,8 @@ export function updateEvent(e0: TeamEvent, patch: Partial<Omit<TeamEvent, "v" | 
   e.maxTeams = int(e.maxTeams, 2, e0.maxTeams);
   e.slCap = int(e.slCap, 1, e0.slCap);
   e.otherCosts = int(e.otherCosts, 0, e0.otherCosts);
-  e.prizes = e.prizes.map((p) => int(p, 0, 0));
+  // A prize that is not a number keeps what it was, like every other amount here, rather than becoming $0.
+  e.prizes = e.prizes.map((p, i) => int(p, 0, e0.prizes[i] ?? 0));
   // A lower cap or deposit must not quietly leave more teams in than there are spots.
   const secured = securedTeams(e).length;
   if (secured > e.maxTeams) {

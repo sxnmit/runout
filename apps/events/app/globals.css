@@ -309,6 +309,21 @@
   font-size: 16px;
 }
 
+.input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+.input:disabled {
+  opacity: 0.6;
+}
+
+/* What is wrong with what was typed in the field above, shown until it is fixed. */
+.field-error {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
 /* iPhone Safari gives date fields their own width and centred text, which
    pushed the box past the edge of its card. Make it behave like a text field. */
 .input[type="date"] {
