@@ -32,7 +32,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. With no database connected it still works. Everything is saved on the device, and the live view only works in the same browser.
+Run both from the repo root. Open http://localhost:3000. To connect a database, put the variables from `apps/events/.env.example` in `apps/events/.env.local`. With no database connected it still works. Everything is saved on the device, and the live view only works in the same browser.
 
 ## Put it on your phone (about 15 minutes)
 

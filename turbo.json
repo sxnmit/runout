@@ -2,14 +2,16 @@
   "$schema": "https://turborepo.com/schema.json",
   "envMode": "loose",
   "tasks": {
+    "transit": { "dependsOn": ["^transit"] },
     "build": {
       "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "!.next/cache/**"]
     },
     "dev": { "cache": false, "persistent": true },
-    "lint": {},
-    "typecheck": {},
-    "test": {},
+    "lint": { "dependsOn": ["transit"] },
+    "typecheck": { "dependsOn": ["transit"] },
+    "test": { "dependsOn": ["transit"] },
     "test:e2e": {
       "cache": false,
       "outputs": ["test-results/**"]
