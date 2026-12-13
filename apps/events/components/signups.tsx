@@ -1,0 +1,167 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { NumberField } from "@/components/fields";
+import type { Tournament } from "@runout/domain/engine";
+import { addEntries, entriesToAdd, type Entry, type EntryStatus } from "@runout/domain/signup";
+import { fetchEntries, saveSignup, setEntryStatus, type SignupAdmin } from "@/lib/signup-api";
+import { cloudEnabled } from "@/lib/store";
+import type { Apply, ShareLink } from "@/lib/use-event";
+
+const POLL_MS = 6000;
+
+/** The director's side of player sign-up: open it, share the link, and bring people into the player list. */
+export function SignupsTab({
+  t,
+  directorKey,
+  apply,
+  share,
+  say,
+}: {
+  t: Tournament;
+  directorKey: string;
+  apply: Apply<Tournament>;
+  share: (which: ShareLink) => void;
+  say: (msg: string) => void;
+}) {
+  const id = t.id;
+  const [data, setData] = useState<SignupAdmin | null>(null);
+  const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
+
+  const refresh = useCallback(async () => {
+    const result = await fetchEntries(id, directorKey);
+    if (result.ok) {
+      setData(result.value);
+      setProblem(null);
+    } else {
+      setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
+    }
+  }, [id, directorKey]);
+
+  useEffect(() => {
+    if (!cloudEnabled) return;
+    const tick = () => {
+      if (!document.hidden) void refresh();
+    };
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [refresh]);
+
+  if (!cloudEnabled) {
+    return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
+  }
+
+  const open = data?.open ?? false;
+  const cap = data?.cap ?? null;
+  const entries = data?.entries ?? [];
+  const confirmed = entries.filter((e) => e.status === "confirmed");
+  const waiting = entries.filter((e) => e.status === "waitlisted");
+  const removed = entries.filter((e) => e.status === "withdrawn");
+  const locked = t.status !== "setup";
+  const toAdd = entriesToAdd(t, entries);
+
+  const configure = async (nextOpen: boolean, nextCap: number | null) => {
+    const result = await saveSignup(id, directorKey, nextOpen, nextCap);
+    if (!result.ok) return say(result.error);
+    await refresh();
+  };
+
+  const move = async (entry: Entry, status: EntryStatus) => {
+    const result = await setEntryStatus(id, directorKey, entry.id, status);
+    if (!result.ok) return say(result.error);
+    await refresh();
+  };
+
+  const line = (e: Entry) =>
+    [e.contact, e.fargoRating != null && `Fargo ${e.fargoRating}`, e.skill != null && `Skill ${e.skill}`, e.fargoId && `ID ${e.fargoId}`]
+      .filter(Boolean)
+      .join(" · ");
+
+  const row = (e: Entry) => {
+    const added = t.players.some((p) => p.entryId === e.id);
+    return (
+      <div key={e.id} className="person">
+        <div className="person-top">
+          <strong>{e.name}</strong>
+          {added && <span className="small muted">In the player list</span>}
+        </div>
+        <span className="small muted">{line(e)}</span>
+        <div className="person-actions">
+          {e.status === "confirmed" && !added && !locked && (
+            <button className="btn small" onClick={() => apply((x) => addEntries(x, [e]))}>
+              Add to players
+            </button>
+          )}
+          {e.status === "waitlisted" && (
+            <button className="btn small" onClick={() => move(e, "confirmed")}>
+              Confirm
+            </button>
+          )}
+          {!added && (
+            <button className="btn small danger" onClick={() => move(e, "withdrawn")}>
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  if (problem && !data) {
+    return (
+      <div className="stack">
+        <p className="empty">{problem.message}</p>
+        {problem.scriptMissing && (
+          <p className="small muted">
+            In the Supabase SQL editor, paste and run <code>packages/db/supabase/migrations/0002_signups.sql</code>, then reopen this tab.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack">
+      <div className="card">
+        <span className="label">Player sign-up</span>
+        <button
+          className={`btn${open ? " primary" : ""}`}
+          aria-pressed={open}
+          disabled={locked}
+          onClick={() => configure(!open, cap)}
+        >
+          {locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
+        </button>
+        <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
+        <button className="btn" onClick={() => share("register")}>
+          Share the register link
+        </button>
+        <p className="small muted">Players sign up with a name and a phone or email. Only you see their contact details.</p>
+      </div>
+
+      {toAdd.length > 0 && !locked && (
+        <button className="btn primary" onClick={() => apply((x) => addEntries(x, toAdd))}>
+          Add {toAdd.length} to the player list
+        </button>
+      )}
+
+      <span className="label muted">Confirmed ({confirmed.length})</span>
+      {confirmed.length === 0 ? <p className="empty">Nobody has signed up yet.</p> : <div className="list">{confirmed.map(row)}</div>}
+
+      {waiting.length > 0 && (
+        <>
+          <span className="label muted">Waiting list ({waiting.length})</span>
+          <div className="list">{waiting.map(row)}</div>
+        </>
+      )}
+
+      {removed.length > 0 && <p className="small muted">{removed.length} removed</p>}
+    </div>
+  );
+}

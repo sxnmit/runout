@@ -8,7 +8,8 @@
     "./engine": "./src/engine.ts",
     "./teams": "./src/teams.ts",
     "./board": "./src/board.ts",
-    "./random": "./src/random.ts"
+    "./random": "./src/random.ts",
+    "./signup": "./src/signup.ts"
   },
   "scripts": {
     "lint": "eslint",
