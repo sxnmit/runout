@@ -53,6 +53,28 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 50
           persist-credentials: false
+      - name: Pick the model
+        id: model
+        if: env.HAS_TOKEN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # Sunny's rule (Dec 13): Sonnet by default to keep usage down. Opus only for large or
+          # risky pull requests: over 500 changed lines, or touching migrations or SQL, auth,
+          # RLS or policies, payments, or these agent workflows. Never Fable.
+          set -euo pipefail
+          lines=$(gh api "repos/$REPO/pulls/$PR" --jq '.additions + .deletions')
+          risky=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' \
+            | grep -Ei '(^|/)migrations/|\.sql$|(^|[/_.-])(auth[nz]?|rls|sign-?in|log-?in)([/_.-]|$)|polic(y|ies)|payment|stripe|billing|checkout|deposit|^\.github/workflows/agent-' || true)
+          if [ "$lines" -gt 500 ] || [ -n "$risky" ]; then
+            echo "model=opus" >> "$GITHUB_OUTPUT"
+            echo "::notice::Opus: $lines changed lines; risky paths: $(echo ${risky:-none} | tr '\n' ' ')"
+          else
+            echo "model=sonnet" >> "$GITHUB_OUTPUT"
+            echo "::notice::Sonnet: $lines changed lines, no risky paths"
+          fi
       - uses: anthropics/claude-code-action@v1
         if: env.HAS_TOKEN == 'true'
         with:
@@ -79,6 +101,7 @@ jobs:
             second line "Head: <HEAD SHA>", then what you checked, then a line
             "Automated Reviewer (claude[bot]), run: <RUN>". Never edit a comment you posted.
           claude_args: >-
+            --model ${{ steps.model.outputs.model }}
             --max-turns 40
             --allowedTools "Read,Glob,Grep,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*),mcp__github_inline_comment__create_inline_comment"
 
@@ -121,6 +144,28 @@ jobs:
       - name: Install
         if: env.HAS_TOKEN == 'true'
         run: npm ci
+      - name: Pick the model
+        id: model
+        if: env.HAS_TOKEN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # Sunny's rule (Dec 13): Sonnet by default to keep usage down. Opus only for large or
+          # risky pull requests: over 500 changed lines, or touching migrations or SQL, auth,
+          # RLS or policies, payments, or these agent workflows. Never Fable.
+          set -euo pipefail
+          lines=$(gh api "repos/$REPO/pulls/$PR" --jq '.additions + .deletions')
+          risky=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' \
+            | grep -Ei '(^|/)migrations/|\.sql$|(^|[/_.-])(auth[nz]?|rls|sign-?in|log-?in)([/_.-]|$)|polic(y|ies)|payment|stripe|billing|checkout|deposit|^\.github/workflows/agent-' || true)
+          if [ "$lines" -gt 500 ] || [ -n "$risky" ]; then
+            echo "model=opus" >> "$GITHUB_OUTPUT"
+            echo "::notice::Opus: $lines changed lines; risky paths: $(echo ${risky:-none} | tr '\n' ' ')"
+          else
+            echo "model=sonnet" >> "$GITHUB_OUTPUT"
+            echo "::notice::Sonnet: $lines changed lines, no risky paths"
+          fi
       - uses: anthropics/claude-code-action@v1
         if: env.HAS_TOKEN == 'true'
         with:
@@ -147,5 +192,6 @@ jobs:
             second line "Head: <HEAD SHA>", then what you ran with numbers and what you didn't
             check, then "Automated Backend QA (github-actions[bot]), run: <RUN>". Never edit a comment.
           claude_args: >-
+            --model ${{ steps.model.outputs.model }}
             --max-turns 60
             --allowedTools "Read,Glob,Grep,Write(//tmp/qa/**),Edit(//tmp/qa/**),Bash(npx turbo run:*),Bash(npm run:*),Bash(npm test:*),Bash(node --test:*),Bash(node /tmp/qa/:*),Bash(npx tsx /tmp/qa/:*),Bash(mkdir -p /tmp/qa:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*)"

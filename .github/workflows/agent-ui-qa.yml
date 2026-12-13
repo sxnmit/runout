@@ -123,6 +123,28 @@ jobs:
               command: "npx", args: ["-y", "@playwright/mcp@0.0.87", "--config", dir + "/playwright.json"] } } }));
           ' "$RUNNER_TEMP/ui-qa"
 
+      - name: Pick the model
+        id: model
+        if: steps.pr.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          # Sunny's rule (Dec 13): Sonnet by default to keep usage down. Opus only for large or
+          # risky pull requests: over 500 changed lines, or touching migrations or SQL, auth,
+          # RLS or policies, payments, or these agent workflows. Never Fable.
+          set -euo pipefail
+          lines=$(gh api "repos/$REPO/pulls/$PR" --jq '.additions + .deletions')
+          risky=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' \
+            | grep -Ei '(^|/)migrations/|\.sql$|(^|[/_.-])(auth[nz]?|rls|sign-?in|log-?in)([/_.-]|$)|polic(y|ies)|payment|stripe|billing|checkout|deposit|^\.github/workflows/agent-' || true)
+          if [ "$lines" -gt 500 ] || [ -n "$risky" ]; then
+            echo "model=opus" >> "$GITHUB_OUTPUT"
+            echo "::notice::Opus: $lines changed lines; risky paths: $(echo ${risky:-none} | tr '\n' ' ')"
+          else
+            echo "model=sonnet" >> "$GITHUB_OUTPUT"
+            echo "::notice::Sonnet: $lines changed lines, no risky paths"
+          fi
       - uses: anthropics/claude-code-action@v1
         if: steps.pr.outputs.number != ''
         with:
@@ -153,6 +175,7 @@ jobs:
             "Screenshots: <RUN> (artifact ui-qa-screenshots)", then
             "Automated UI QA (claude[bot]), run: <RUN>". Never edit a comment.
           claude_args: >-
+            --model ${{ steps.model.outputs.model }}
             --max-turns 80
             --mcp-config ${{ runner.temp }}/ui-qa/mcp.json
             --allowedTools "Read,Glob,Grep,mcp__playwright,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*)"
