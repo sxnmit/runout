@@ -312,6 +312,7 @@ test("sign-ups need the database script, and the director is told what to run", 
   const db: Db = new Map();
   const { page: director } = await directorWithEvent(browser, db);
   // A database where 0002_signups.sql has not been run has none of these functions.
+  // The director is told to run every migration in order, not only that one.
   await director.context().route("**/rest/v1/rpc/load_registrations", (route) =>
     route.fulfill({
       status: 404,
@@ -321,7 +322,8 @@ test("sign-ups need the database script, and the director is told what to run", 
   );
   await openSignupsTab(director);
   await expect(director.getByText("Sign-ups are not set up on the database yet.")).toBeVisible();
-  await expect(director.getByText("0002_signups.sql")).toBeVisible();
+  await expect(director.getByText("packages/db/supabase/migrations", { exact: true })).toBeVisible();
+  await expect(director.getByText(/run every file in .* in number order/)).toBeVisible();
 });
 
 test("the register page says when it cannot reach the server, or sign-up is not set up", async ({ browser }) => {
