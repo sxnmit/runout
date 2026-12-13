@@ -15,6 +15,7 @@ import {
   standings,
   start,
   toPublic,
+  updateSettings,
   upgrade,
   type Tournament,
 } from "../src/engine.ts";
@@ -370,9 +371,39 @@ test("a round's draw cannot be re-rolled: undoing and re-entering a result gives
 
 const games = (t: Tournament) => t.matches.filter((m) => m.winner).length + 1;
 
+test("the deposit-to-hold flag is off until the director turns it on, and is only stored", () => {
+  const t0 = createTournament({}, rngFrom(53));
+  // A new tournament does not carry the field at all, so it reads as off.
+  assert.ok(!("depositToHold" in t0));
+  // Saves from before the flag existed, at either older version, upgrade to off.
+  const { seed, draws, ...rest } = t0;
+  assert.ok(seed && draws);
+  const v1 = { ...rest, v: 1 as const, byes: [] };
+  const v2 = { ...rest, draws, v: 2 as const };
+  for (const old of [v1, v2]) {
+    const t = upgrade(old);
+    assert.equal(t.v, 3);
+    assert.equal(t.depositToHold === true, false, `v${old.v} save reads as off`);
+  }
+
+  const on = updateSettings(t0, { depositToHold: true });
+  assert.equal(on.depositToHold, true);
+  assert.equal(t0.depositToHold, undefined, "the original is not changed");
+  // Changing another setting keeps it.
+  assert.equal(updateSettings(on, { tables: 4 }).depositToHold, true);
+  // Turning it on touches nothing about money: the entry fee and payouts are the same.
+  assert.equal(on.entryFee, t0.entryFee);
+  assert.deepEqual(payouts(on), payouts(t0));
+
+  assert.equal(updateSettings(on, { depositToHold: false }).depositToHold, false);
+  // Anything but a plain true, as from a hand-edited save, counts as off.
+  assert.equal(updateSettings(on, { depositToHold: "yes" as unknown as boolean }).depositToHold, false);
+});
+
 test("the public copy holds only what the public may see", () => {
   const rng = rngFrom(51);
   let t = createTournament({ houseFee: 7, firstPct: 65 }, rng);
+  t = updateSettings(t, { depositToHold: true });
   t = addPlayer(t, { name: "A", rating: 512, paid: true }, rng);
   t = addPlayer(t, { name: "B", rating: 431, paid: false }, rng);
   t = addPlayer(t, { name: "C", paid: true }, rng);
@@ -385,7 +416,7 @@ test("the public copy holds only what the public may see", () => {
   for (const p of pub.players) assert.deepEqual(Object.keys(p).sort(), ["id", "lives", "name", "out"]);
 
   const text = JSON.stringify(pub);
-  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating"]) {
+  for (const secret of [t.seed, "seed", "paid", "houseFee", "firstPct", "rating", "deposit"]) {
     assert.ok(!text.includes(secret), `public copy leaks ${secret}`);
   }
   // Ratings are numbers, so look for them as whole values anywhere in the copy.
