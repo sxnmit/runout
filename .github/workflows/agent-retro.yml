@@ -49,6 +49,7 @@ jobs:
         run: |
           if [ -f .github/scripts/retro-stats.mjs ] && [ -f .github/scripts/process-gate.mjs ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::dev doesn't have the retro script and the process gate yet, so the retro skips this week."
           fi
@@ -101,16 +102,21 @@ jobs:
                struggling and why, the lessons pull request's number, and "Run: RUN".
           claude_args: >-
             --max-turns 60
-            --allowedTools "Read,Glob,Grep,Edit(.claude/agent-memory/**),Write(.claude/agent-memory/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh api repos/${{ github.repository }}/issues/:*),Bash(git checkout -b agent/retro-:*),Bash(git add .claude/agent-memory:*),Bash(git commit:*),Bash(git push:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
+            --allowedTools "Read,Glob,Grep,Edit(.claude/agent-memory/**),Write(.claude/agent-memory/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh api repos/${{ github.repository }}/issues/:*),Bash(git checkout -b agent/retro-:*),Bash(git add .claude/agent-memory:*),Bash(git commit:*),Bash(git push origin agent/retro-:*),Bash(git push -u origin agent/retro-:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
       - name: Only lessons files changed
         if: steps.ready.outputs.ok == 'true'
+        env:
+          BASE: ${{ steps.ready.outputs.base }}
         run: |
-          # The retro may only touch lessons files. Anything else on its branch is a failure
-          # the Coordinator sees before the pull request is approved.
-          if git rev-parse --verify -q "agent/retro-${{ steps.week.outputs.date }}" >/dev/null; then
-            bad=$(git diff --name-only "origin/dev...agent/retro-${{ steps.week.outputs.date }}" 2>/dev/null | grep -v '^\.claude/agent-memory/' || true)
+          # The retro may only touch lessons files. It can push only agent/retro-* branches, and
+          # every one it made here is checked against the dev commit it started from. A failed
+          # diff fails the step, so the check can't pass without running.
+          set -euo pipefail
+          for b in $(git for-each-ref --format='%(refname:short)' 'refs/heads/agent/retro-*'); do
+            files=$(git diff --name-only "$BASE" "$b")
+            bad=$(printf '%s\n' "$files" | grep -v -e '^\.claude/agent-memory/' -e '^$' || true)
             if [ -n "$bad" ]; then
-              echo "::error::The retro changed files outside .claude/agent-memory/: $bad"
+              echo "::error::The retro changed files outside .claude/agent-memory/ on $b: $bad"
               exit 1
             fi
-          fi
+          done
