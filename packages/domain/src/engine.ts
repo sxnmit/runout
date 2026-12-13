@@ -57,6 +57,12 @@ export type Tournament = {
   houseFee: number;
   firstPct: number;
   tables: number;
+  /**
+   * The director's choice of whether a player must pay a deposit to hold a
+   * spot. Stored only: nothing takes, refunds or checks a deposit yet. Missing
+   * on tournaments saved before it existed, which means off. Private.
+   */
+  depositToHold?: boolean;
   status: "setup" | "running" | "done";
   round: number;
   players: Player[];
@@ -396,9 +402,10 @@ export function payouts(t: Tournament): Payouts {
 
 export function updateSettings(
   t0: Tournament,
-  patch: Partial<Pick<Tournament, "name" | "date" | "entryFee" | "houseFee" | "firstPct" | "tables">>,
+  patch: Partial<Pick<Tournament, "name" | "date" | "entryFee" | "houseFee" | "firstPct" | "tables" | "depositToHold">>,
 ): Tournament {
   const t = { ...clone(t0), ...patch };
+  if ("depositToHold" in patch) t.depositToHold = patch.depositToHold === true;
   t.entryFee = Math.max(0, Math.round(t.entryFee) || 0);
   t.houseFee = Math.max(0, Math.round(t.houseFee) || 0);
   t.firstPct = Math.min(100, Math.max(50, Math.round(t.firstPct) || 70));
