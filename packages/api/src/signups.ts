@@ -1,0 +1,100 @@
+// Player sign-up. The rules are in packages/domain/src/signup.ts and in
+// packages/db/supabase/migrations/0002_signups.sql, which checks everything
+// again; these actions check first so a mistake comes back in plain words.
+
+import { checkSignup, trimPhone, type Registration, type RegistrationStatus, type SignupInput } from "@runout/domain/signup";
+import { call, fail, ok, type Db, type Result } from "./db.ts";
+import { checkRef, isId, isWholeOrNone, type EventRef } from "./check.ts";
+
+/** What anyone with the register link may see. Names only. */
+export type SignupInfo = {
+  open: boolean;
+  cap: number | null;
+  name: string;
+  date: string;
+  entryFee: number;
+  started: boolean;
+  confirmed: string[];
+  waitlisted: number;
+};
+
+/** The director's view of sign-ups for one event. */
+export type SignupAdmin = { open: boolean; cap: number | null; registrations: Registration[] };
+
+/**
+ * The answer to a sign-up. "listed" means the phone was already on the list for
+ * this event; it never says whether that person has a spot, because whoever
+ * typed the phone may not be its owner.
+ */
+export type SignupReply = { status: "confirmed" | "waitlisted" | "listed" };
+
+const STATUSES: RegistrationStatus[] = ["confirmed", "waitlisted", "withdrawn"];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The public summary of sign-ups. Null when the event does not take sign-ups. No key needed. */
+export async function signupInfo(db: Db, input: { id: string }): Promise<Result<SignupInfo | null>> {
+  // An id that cannot exist has no sign-ups, the same answer the database gives.
+  if (!isId(input?.id)) return ok(null);
+  return (await call(db, "signup_info", { p_event_id: input.id })) as Result<SignupInfo | null>;
+}
+
+/** Signs a player up. Open to anyone with the link, so it never needs the key. */
+export async function registerPlayer(db: Db, input: { id: string; player: SignupInput }): Promise<Result<SignupReply>> {
+  if (!isId(input?.id)) return fail("not-found", "There is no event with that id.");
+  const p = input.player;
+  const shaped =
+    p &&
+    typeof p.name === "string" &&
+    typeof p.phone === "string" &&
+    typeof p.email === "string" &&
+    typeof p.fargoId === "string" &&
+    (p.fargoRating === null || typeof p.fargoRating === "number") &&
+    (p.skill === null || typeof p.skill === "number");
+  if (!shaped) return fail("invalid", "A sign-up needs a name, phone, email, Fargo ID, Fargo rating and skill level (blank or null when not given).");
+  const problems = checkSignup(p);
+  if (problems.length) return fail("invalid", `${problems.join(". ")}.`);
+  return (await call(db, "register_player", {
+    p_event_id: input.id,
+    p_name: p.name,
+    p_phone: trimPhone(p.phone),
+    p_email: p.email.trim() || null,
+    p_fargo_rating: p.fargoRating,
+    p_skill: p.skill,
+    p_fargo_id: p.fargoId.trim() || null,
+  })) as Result<SignupReply>;
+}
+
+/** Opens or closes sign-ups and sets the number of spots (null for no limit). */
+export async function setSignup(db: Db, input: EventRef & { open: boolean; cap: number | null }): Promise<Result<SignupInfo>> {
+  const bad = checkRef(input);
+  if (bad) return bad;
+  if (typeof input.open !== "boolean") return fail("invalid", "Say whether sign-ups are open.");
+  if (!isWholeOrNone(input.cap, 1, 200)) return fail("invalid", "Spots must be between 1 and 200, or no limit.");
+  return (await call(db, "set_signup", { p_id: input.id, p_key: input.key, p_open: input.open, p_cap: input.cap ?? null })) as Result<SignupInfo>;
+}
+
+/** Every sign-up for the event, with phone, email and Fargo ID. Needs the key. */
+export async function loadRegistrations(db: Db, input: EventRef): Promise<Result<SignupAdmin>> {
+  const bad = checkRef(input);
+  if (bad) return bad;
+  return (await call(db, "load_registrations", { p_id: input.id, p_key: input.key })) as Result<SignupAdmin>;
+}
+
+/** Confirms, waitlists or withdraws one sign-up. Withdrawing brings in the next person waiting. */
+export async function setRegistrationStatus(
+  db: Db,
+  input: EventRef & { registrationId: string; status: RegistrationStatus },
+): Promise<Result<null>> {
+  const bad = checkRef(input);
+  if (bad) return bad;
+  if (!STATUSES.includes(input.status)) return fail("invalid", "A sign-up is confirmed, waitlisted or withdrawn.");
+  if (typeof input.registrationId !== "string" || !UUID.test(input.registrationId)) return fail("not-found", "There is no such sign-up for this event.");
+  const result = await call(db, "set_registration_status", {
+    p_id: input.id,
+    p_key: input.key,
+    p_registration_id: input.registrationId,
+    p_status: input.status,
+  });
+  if (!result.ok && result.error === "No such registration.") return fail("not-found", "There is no such sign-up for this event.");
+  return result.ok ? ok(null) : result;
+}

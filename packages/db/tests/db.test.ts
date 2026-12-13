@@ -9,36 +9,11 @@ import { PGlite } from "@electric-sql/pglite";
 import { addPlayer, createTournament, currentMatches, removePlayer, reportWinner, start, toPublic, type Tournament } from "@runout/domain/engine";
 import { addRegistrations, type Registration as SignupRegistration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, toPublic as toPublicTeams } from "@runout/domain/teams";
+import { MIGRATION, freshDatabase, migrationOrder } from "../src/local.ts";
 
 const script = (file: string) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
-// Every script, in the order they are run.
-const MIGRATION = ["0001_tournaments.sql", "0002_signups.sql", "0003_save_rows.sql"].map(script).join("\n");
 const KEY = "k".repeat(24);
 const OTHER_KEY = "x".repeat(24);
-
-/**
- * A database set up the way Supabase sets one up: the roles, the realtime
- * publication, and its default grants, which give anon and authenticated every
- * new table and function in public unless a script takes them back by name.
- */
-async function freshDatabase(before = ""): Promise<PGlite> {
-  const db = new PGlite();
-  await db.exec(`
-    create role anon nologin;
-    create role authenticated nologin;
-    create publication supabase_realtime;
-    alter default privileges in schema public grant all on tables to anon, authenticated;
-    alter default privileges in schema public grant all on functions to anon, authenticated;
-  `);
-  try {
-    if (before) await db.exec(before);
-    await db.exec(MIGRATION);
-  } catch (e) {
-    await db.close();
-    throw e;
-  }
-  return db;
-}
 
 type SaveResult = { status: "saved" | "stale"; rev: number };
 
@@ -568,6 +543,14 @@ test("a registrations table made before the Fargo ID moved onto it gains the col
     [["Ann", null]],
   );
   await db.close();
+});
+
+test("migrations run in number order, and a repeated, skipped or misnamed file stops the run by name", () => {
+  assert.deepEqual(migrationOrder(["0002_signups.sql", ".DS_Store", "0001_tournaments.sql"]), ["0001_tournaments.sql", "0002_signups.sql"]);
+  assert.throws(() => migrationOrder(["0001_tournaments.sql", "0002_signups.sql", "0002_rows.sql"]), /0002 is used twice: 0002_rows\.sql, 0002_signups\.sql/);
+  assert.throws(() => migrationOrder(["0001_tournaments.sql", "0003_rows.sql"]), /0002 is missing: after 0001_tournaments\.sql comes 0003_rows\.sql/);
+  assert.throws(() => migrationOrder(["0002_signups.sql"]), /0001 is missing: after the start comes 0002_signups\.sql/);
+  assert.throws(() => migrationOrder(["0001_tournaments.sql", "0002-Signups.sql", "notes.md"]), /must be named like.*: 0002-Signups\.sql, notes\.md/);
 });
 
 // ---------------------------------------------------------------------------
