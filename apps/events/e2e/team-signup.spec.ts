@@ -83,7 +83,7 @@ test("a captain registers a team from the shared page and the director adds it",
     ["Dev K.", 7],
   ]);
   await captain.getByRole("button", { name: "Send registration" }).click();
-  await expect(captain.getByRole("alert")).toHaveText("Combined skill level is 19. The cap is 16");
+  await expect(captain.locator("form [role=alert]")).toHaveText("Combined skill level is 19. The cap is 16");
 
   await fillRegistration(captain, "Rail Birds", "Marcus T.", "(416) 555-0142", RAIL_BIRDS);
   await captain.getByLabel("Email (optional)").fill("marcus@example.com");
