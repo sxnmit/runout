@@ -101,6 +101,7 @@ jobs:
                the grades, the defect attributions, a one-paragraph read of which role is
                struggling and why, the lessons pull request's number, and "Run: RUN".
           claude_args: >-
+            --model sonnet # Sunny's rule (Dec 13): Sonnet for routine work, never Fable
             --max-turns 60
             --allowedTools "Read,Glob,Grep,Edit(.claude/agent-memory/**),Write(.claude/agent-memory/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh api repos/${{ github.repository }}/issues/:*),Bash(git checkout -b agent/retro-:*),Bash(git add .claude/agent-memory:*),Bash(git commit:*),Bash(git push origin agent/retro-:*),Bash(git push -u origin agent/retro-:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
       - name: Only lessons files changed
