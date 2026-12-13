@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, createTournament, reportWinner, start, type Tournament } from "@runout/domain/engine";
+import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import type { Registration } from "@runout/domain/signup";
 import { connect, type Db } from "./fake-db";
 
@@ -141,6 +141,16 @@ type Screen = {
 
 const tabs = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 
+/** The Payouts tab of an event before the start, with the deposit note set as given. */
+async function payouts(d: Devices, deposit: boolean) {
+  const t = madeEarlier(() => updateSettings(setupEvent(), { depositToHold: deposit }));
+  const page = await d.director(t);
+  await tabs(page).getByRole("button", { name: "Payouts" }).click();
+  const toggle = page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true });
+  await expect(toggle).toHaveAttribute("aria-pressed", String(deposit));
+  return page;
+}
+
 const SCREENS: Screen[] = [
   {
     name: "home",
@@ -183,6 +193,34 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "director-signups-not-set-up",
+    title: "Director: Sign-ups tab before the migrations are run",
+    open: async (d) => {
+      const page = await d.director(setupEvent());
+      // A database where the sign-up script has not been run has none of its functions.
+      await page.context().route("**/rest/v1/rpc/load_registrations", (route) =>
+        route.fulfill({
+          status: 404,
+          headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+          body: JSON.stringify({ code: "PGRST202", message: "Could not find the function" }),
+        }),
+      );
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await expect(page.getByText("Sign-ups are not set up on the database yet.")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-payouts-deposit-off",
+    title: "Director: Payouts tab, deposit note off",
+    open: (d) => payouts(d, false),
+  },
+  {
+    name: "director-payouts-deposit-on",
+    title: "Director: Payouts tab, deposit note on",
+    open: (d) => payouts(d, true),
+  },
+  {
     name: "join",
     title: "Player sign-up page",
     open: async (d) => {
@@ -192,6 +230,17 @@ const SCREENS: Screen[] = [
       const page = await d.open();
       await page.goto(`/join/${t.id}`);
       await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-unreachable",
+    title: "Player sign-up page when the server can't be reached",
+    open: async (d) => {
+      const page = await d.open();
+      await page.context().route("**/rest/v1/rpc/signup_info", (route) => route.abort("internetdisconnected"));
+      await page.goto(`/join/${setupEvent().id}`);
+      await expect(page.getByText("Could not reach the server. Check your connection and try again.")).toBeVisible();
       return page;
     },
   },
