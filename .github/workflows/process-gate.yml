@@ -1,0 +1,51 @@
+name: Process gate
+
+# A pull request into dev merges only when its description follows the template and the
+# right roles signed off on its head commit (docs/process/workflow.md). Also labels the
+# pull request needs-ui-qa / needs-backend-qa from the files it changes.
+# A sign-off comment re-runs this through process-gate-comment.yml.
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled, ready_for_review]
+
+concurrency:
+  group: process-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  gate:
+    # A fork's pull request gets a read-only token and could not label itself; none are expected.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # the gate script
+      pull-requests: write # read the description, files and comments; set the two QA labels
+    steps:
+      # The gate that runs is the base branch's, so a pull request can't loosen the gate it is judged by.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      # Only while the gate is not on the base branch yet (the pull request that adds it).
+      - uses: actions/checkout@v4
+        if: hashFiles('base/.github/scripts/process-gate.mjs') == ''
+        with:
+          path: base
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the description and sign-offs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: node base/.github/scripts/process-gate.mjs check

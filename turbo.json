@@ -11,7 +11,8 @@
     "dev": { "cache": false, "persistent": true },
     "lint": { "dependsOn": ["transit"] },
     "typecheck": { "dependsOn": ["transit"] },
-    "test": { "dependsOn": ["transit"] },
+    "test": { "dependsOn": ["transit", "//#test:gate"] },
+    "//#test:gate": { "inputs": [".github/scripts/**", ".github/pull_request_template.md"] },
     "test:e2e": {
       "cache": false,
       "outputs": ["test-results/**"]

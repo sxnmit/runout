@@ -9,8 +9,25 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 3. **Open the pull request into `dev`**, with the issue number in the title and `Closes #N` in the description.
 4. **CI must be green.** It runs lint, type-check, unit tests, the PGlite database tests and Playwright on every pull request. Each pull request also gets a Vercel preview on the `runout-dev` project, which talks to the staging Supabase project, never the live one. The `Vercel – runout-dev` status is the preview check and must pass. Since Dec 13 the live `runout` project builds only `main`, so its status on a branch shows as skipped or, on older commits, failed; ignore it, and never change that project's settings.
 5. **Screenshots for UI changes.** Sunny asked on Dec 13 to see what you are building while you build it. Any pull request that changes what someone sees (a bug fix on a page, a new page, new wording, a new state such as an error or empty list) puts screenshots of the changed screens in its description, before and after where there was a before. Take them from the app running on test data (the Playwright fake database or the `runout-dev` preview against staging), never with real players' names or phone numbers. For the mobile app, a screenshot of the Expo web build is fine until a simulator is set up. This is so Sunny can follow along; it does not mean the pull request waits for him.
-6. **A second agent reviews** the diff against this file. Merge into `dev` yourself only when CI is green on the latest commit and nothing the review raised is still open. If the pull request touches anything under "Sunny reviews before `main`", label it `sunny-review` and merge it into `dev` anyway; Sunny goes through those before `dev` goes to `main`. A pull request that touches anything under "Where to stop and ask Sunny", or has the `needs-sunny` label, never merges until Sunny says so in it.
+6. **A second agent reviews** the diff against this file, and QA signs off where the change calls for it (see "How the agent team works"). Merge into `dev` only when CI and the `Process gate` check are green on the latest commit and nothing the review or QA raised is still open. If the pull request touches anything under "Sunny reviews before `main`", label it `sunny-review` and merge it into `dev` anyway; Sunny goes through those before `dev` goes to `main`. A pull request that touches anything under "Where to stop and ask Sunny", or has the `needs-sunny` label, never merges until Sunny says so in it.
 7. **Only Sunny merges `dev` into `main`.** `main` is production. Never push to `main`, open a pull request into `main`, or change what production runs.
+
+## How the agent team works
+
+The full process is in [`docs/process/`](docs/process/workflow.md). In short:
+
+- **Separate roles, separate agents:** PM, Engineer, Reviewer, Backend QA, UI QA, Coordinator ([roles](docs/process/roles.md)). Nobody reviews or tests their own work.
+- **Issues carry the whole journey.** The PM writes each issue with every actor's create, edit, cancel, undo and delete, permissions, error and empty states and related data ([template](docs/process/journey-template.md)), and a Reviewer approves the issue before anyone builds.
+- **Pull requests use the template** (`.github/pull_request_template.md`): Ticket, Before, After, How, Decisions and assumptions, Test evidence, Sign-offs, and the screenshot markers.
+- **Sign-offs are PR comments** in this form, and count only for the commit they name:
+  ```
+  Sign-off: Reviewer: approved          (or: changes requested; roles: Reviewer, UI QA, Backend QA)
+  Head: <full 40-character sha>
+  <what was checked>
+  ```
+- **The `Process gate` check** (`.github/workflows/process-gate.yml`) fails unless the template is filled in, the ticket links an issue, and the Reviewer, plus UI QA for user-facing files and Backend QA for data, API, MCP or rules files, approved the head commit. QA follows [qa-strategy.md](docs/process/qa-strategy.md): browser walk-through on the Vercel preview at phone and desktop width for UI, load and race tests and a Sentry check for backend. Done means [definition-of-done.md](docs/process/definition-of-done.md).
+- **Decisions leave a record** in [`docs/decisions/`](docs/decisions/README.md): every non-obvious decision, assumption, question, verdict and process miss. Nothing is decided only inside a session; GitHub issues and PR comments are the channel.
+- **Sunny's rules:** agents merge into `dev` only on a green gate; only Sunny merges `dev` into `main`; Stripe stays in test mode; nothing texts, emails or charges a person; pull requests that change what someone sees carry screenshots.
 
 ## Phases keep going on `dev`
 

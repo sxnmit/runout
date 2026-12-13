@@ -1,0 +1,43 @@
+name: Process gate (sign-off comment)
+
+# Sign-offs are pull request comments (docs/process/roles.md). When one is posted, edited or
+# deleted, this re-runs the latest Process gate run for the pull request's head commit, so the
+# gate's check on that commit reflects it. GitHub runs issue_comment workflows from the default
+# branch (main), so this starts working once dev reaches main; until then, re-run the gate by
+# hand after a sign-off (docs/process/workflow.md).
+
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+
+concurrency:
+  group: process-gate-comment-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  rerun:
+    if: >-
+      github.event.issue.pull_request &&
+      (contains(github.event.comment.body, 'Sign-off:') || contains(github.event.changes.body.from, 'Sign-off:'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: write # re-run the gate's workflow run
+      contents: read # the script
+      pull-requests: read # the pull request's head commit
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Re-run the gate for the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+        run: node .github/scripts/process-gate.mjs rerun
