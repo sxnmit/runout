@@ -53,9 +53,11 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SHOTS: ${{ github.workspace }}/apps/events/screenshots
-      BRANCH: ${{ runner.temp }}/screenshots-branch
-      BLOCK: ${{ runner.temp }}/screenshots-block.md
     steps:
+      - name: Name the working files
+        run: |
+          echo "BRANCH=$RUNNER_TEMP/screenshots-branch" >> "$GITHUB_ENV"
+          echo "BLOCK=$RUNNER_TEMP/screenshots-block.md" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
