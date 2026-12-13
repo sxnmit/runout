@@ -1,4 +1,6 @@
-// Puts the pictures from apps/events/e2e/screens.spec.ts into a pull request.
+// Puts the pictures from the screens specs (apps/events/e2e/screens.spec.ts and
+// apps/venue/e2e/screens.spec.ts) into a pull request. Each spec writes its titles
+// to its own screens*.json in the same folder.
 // Run by .github/workflows/screenshots.yml; no packages, only Node.
 //
 //   node screenshots.mjs prepare   copies this run's pictures into the screenshots
@@ -31,7 +33,8 @@ function prepare() {
   const branch = env("BRANCH");
   const sha7 = env("SHA").slice(0, 7);
   const dir = `pr-${env("PR")}/${sha7}`;
-  const titles = JSON.parse(readFileSync(path.join(shots, "screens.json"), "utf8"));
+  const titleFiles = readdirSync(shots).filter((f) => /^screens.*\.json$/.test(f)).sort();
+  const titles = Object.assign({}, ...titleFiles.map((f) => JSON.parse(readFileSync(path.join(shots, f), "utf8"))));
   const baseline = path.join(branch, "dev");
   const hasBaseline = existsSync(path.join(baseline, "screens.json"));
   const url = (file) => `${env("SERVER")}/${env("REPO")}/blob/screenshots/${file}`;
@@ -69,7 +72,7 @@ function prepare() {
     START,
     "### Screenshots",
     "",
-    `Made by CI on test data at commit ${sha7} ([run](${env("RUN_URL")})), from \`apps/events/e2e/screens.spec.ts\`. ${summary}`,
+    `Made by CI on test data at commit ${sha7} ([run](${env("RUN_URL")})), from \`apps/events/e2e/screens.spec.ts\` and \`apps/venue/e2e/screens.spec.ts\`. ${summary}`,
     "",
   ];
   const shown = [...rows.changed, ...rows.added];

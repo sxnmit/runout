@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { Logo, ThemeToggle, formatDate } from "@/components/ui";
+import { Logo, ThemeToggle } from "@runout/ui";
+import { formatDate } from "@/components/ui";
 import { createTournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";

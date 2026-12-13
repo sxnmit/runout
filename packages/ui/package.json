@@ -3,8 +3,29 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Shared React components for the web apps.",
+  "description": "Runout's look for the web apps: the paper theme, its fonts, and shared components.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./theme": "./src/theme.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/space-grotesk": "^5.3.0"
+  },
+  "peerDependencies": {
+    "next": "16.4.6",
+    "react": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "typescript": "^5"
   }
 }
