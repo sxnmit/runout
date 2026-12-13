@@ -84,6 +84,13 @@ These merge into `dev` like any other work, with the `sunny-review` label, and S
 - **Never read from or write to the live Supabase project** (`runout`) by any route: SQL, the Supabase MCP, the CLI or a key in an env file. It holds real tournaments. If you cannot tell which project a URL or key points to, stop and ask.
 - **Build your own local database** from `packages/db/supabase/migrations`. The PGlite tests in `packages/db/tests` do this for you; use the same approach for anything new.
 - **Staging** (`runout_local` on Supabase) is shared and backs the `runout-dev` previews. Put only made-up data there. It is on the free plan and pauses after a quiet week, so a preview that cannot reach it may only need it woken.
+- **A migration pull request is not finished when it merges.** Staging fell behind `dev` on Dec 13 because no step applied merged migrations to it (#149). So for any pull request that adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the coordinator:
+  1. Posts the approval note that "Asking Sunny to approve something" requires, then applies each new migration to staging (`runout_local`) only, never live.
+  2. Checks that the SQL staging recorded for each one matches the file (compare the md5 of the two).
+  3. Runs the Supabase advisors (security and performance) on staging.
+  4. Comments on the merged pull request with the list of migrations now on staging and any advisor findings.
+- **Until staging matches `dev`, a `runout-dev` preview that needs the new schema can't be used for a UI QA or Backend QA sign-off.** QA says so in the sign-off (naming the missing migration) and waits for staging, or covers the criterion on the PGlite database where that is enough.
+- A CI check that fails when staging's applied migrations are behind `dev` is planned in [#150](https://github.com/sxnmit/runout/issues/150). It needs a read-only staging credential from Sunny; until it runs, the merge checklist in the pull request template is the reminder.
 
 ## Error monitoring
 

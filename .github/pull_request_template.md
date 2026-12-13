@@ -38,5 +38,9 @@
      A new push needs fresh sign-offs. -->
 Required: Reviewer on every pull request; UI QA when the `needs-ui-qa` label is on; Backend QA when `needs-backend-qa` is on. The `Process gate` check shows which are still missing.
 
+### Merge checklist
+
+- [ ] Migration applied to staging after merge (coordinator), or no migration
+
 <!-- screenshots:start -->
 <!-- screenshots:end -->

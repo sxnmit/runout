@@ -38,5 +38,5 @@ A ticket is done when every box applies or has a written reason why not. "It wor
 ## After merge to dev
 
 - [ ] The issue is closed by the pull request.
-- [ ] Staging has any new migration applied (noted in the pull request if a human step is needed).
+- [ ] Staging has any new migration applied by the Coordinator right after merge, md5 checked and advisors run, with a comment on the pull request ([workflow](workflow.md#6-merge-to-dev)).
 - [ ] The Coordinator mirrored new decision records to Notion.

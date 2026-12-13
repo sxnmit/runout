@@ -54,6 +54,15 @@ Merge into `dev` only when all of these are true on the latest commit:
 
 Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits for Sunny before `main`; `needs-sunny` never merges until Sunny says so.
 
+**A migration isn't done at merge.** Staging fell behind `dev` on Dec 13 because nothing applied merged migrations to it (#149). When a pull request adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the Coordinator:
+
+1. Posts the approval note from [AGENTS.md](../../AGENTS.md#asking-sunny-to-approve-something) (which project, what the migration touches, why now, whether it can be undone, what waits if he declines), then applies each new migration to staging (`runout_local`) only. Never the live `runout` project.
+2. Checks that the SQL staging recorded for each migration matches the file in the repo (md5 of both).
+3. Runs the Supabase advisors on staging.
+4. Comments on the merged pull request with the migrations now on staging and any advisor findings.
+
+Until staging matches `dev`, a `runout-dev` preview that needs the new schema can't be used for a UI QA or Backend QA sign-off. QA says so in the sign-off, naming the missing migration, and either waits for staging or covers the criterion on the PGlite database. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). A CI check that fails when staging's applied migrations are behind `dev` is planned in #150; it needs a read-only staging credential that Sunny creates.
+
 ### 7. dev to main
 
 Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it.
