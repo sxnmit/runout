@@ -4,9 +4,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   REQUIRED_SECTIONS,
-  SIGNOFF_BOT,
+  MAX_LISTED_FILES,
   annotation,
-  botBarredFrom,
   classify,
   classifyFile,
   currentSignoffs,
@@ -251,80 +250,90 @@ test("sign-off format: Lesson and Role lines may close it in either order, but d
   assert.equal(parseSignoff(`Sign-off: Backend QA: approved\nHead: ${HEAD}\nRan it.\nrole: backend  qa`).error, undefined);
 });
 
-const bot = (login = SIGNOFF_BOT, type = "Bot", association = "NONE") => ({ user: { login, type }, author_association: association });
+const bot = (login = "claude[bot]", type = "Bot", association = "NONE") => ({ user: { login, type }, author_association: association });
 const botSignoff = (role, verdict = "approved", who = bot()) =>
-  comment(`Sign-off: ${role}: ${verdict}\nHead: ${HEAD}\nRead the diff.\nAutomated ${role} (claude[bot]), run: https://github.com/${REPO}/actions/runs/1`, who);
+  comment(`Sign-off: ${role}: ${verdict}\nHead: ${HEAD}\nRead the diff.\nAutomated ${role} (${who.user.login}), run: https://github.com/${REPO}/actions/runs/1`, who);
 
-test("signers: people with a stake, and exactly the one bot", () => {
-  assert.equal(SIGNOFF_BOT, "claude[bot]");
-  assert.equal(signerOf(bot()), "bot");
+test("signers: only people with a stake; bots never count", () => {
   assert.equal(signerOf({ user: { login: "sxnmit", type: "User" }, author_association: "OWNER" }), "person");
   assert.equal(signerOf({ user: { login: "someone", type: "User" }, author_association: "NONE" }), null);
-  // Look-alikes: a near-miss login, the right login on a person's account, an app with a trusted association.
+  // The automated roles' bots, any other bot, and look-alikes: none signs, whatever association GitHub gives it.
   for (const who of [
-    bot("claude-bot"),
+    bot("claude[bot]"),
+    bot("claude[bot]", "Bot", "MEMBER"),
+    bot("github-actions[bot]"),
+    bot("github-actions[bot]", "Bot", "MEMBER"),
+    bot("vercel[bot]", "Bot", "OWNER"),
+    bot("claude-bot", "Bot", "COLLABORATOR"),
     bot("claude[bot] "),
     bot("Claude[bot]"),
     bot("c1aude[bot]"),
     bot("claude[bot]", "User", "NONE"),
     bot("claude[bot]", "User", "COLLABORATOR"),
     bot("claude-code[bot]"),
-    bot("github-actions[bot]", "Bot", "MEMBER"),
-    bot("vercel[bot]", "Bot", "OWNER"),
   ]) {
     assert.equal(signerOf(who), null, JSON.stringify(who));
   }
 });
 
-test("gate: the bot's sign-off counts like a person's, on the head it names", () => {
+test("gate: claude[bot] and github-actions[bot] sign-offs are ignored, and the summary says so", () => {
   const files = ["apps/events/app/join/[id]/page.tsx", "packages/db/supabase/migrations/0010_unregister.sql"];
-  const base = { body: filled(), files, headSha: HEAD, repo: REPO, issues: issue41, author: "sxnmit" };
-  assert.equal(evaluate({ ...base, comments: [botSignoff("Reviewer"), botSignoff("UI QA"), botSignoff("Backend QA")] }).ok, true);
-  // Mixed with a session agent's, latest wins either way.
-  assert.equal(evaluate({ ...base, comments: [botSignoff("Reviewer"), signoff("Reviewer", "changes requested"), signoff("UI QA"), signoff("Backend QA")] }).ok, false);
-  assert.equal(evaluate({ ...base, comments: [signoff("Reviewer", "changes requested"), botSignoff("Reviewer"), signoff("UI QA"), signoff("Backend QA")] }).ok, true);
-  // An older head and an edit are treated the same as a person's.
-  const old = comment(`Sign-off: Reviewer: approved\nHead: ${OLD}\nRead it.`, bot());
-  const edited = botSignoff("Reviewer");
-  edited.updated_at = "2026-12-13T11:59:00Z";
-  const r = evaluate({ ...base, files: ["docs/x.md"], comments: [old, edited] });
-  assert.equal(r.ok, false);
-  assert.match(r.checks.find((c) => c.name.startsWith("Sign-off: Reviewer")).detail, /edited/);
-  assert.equal(evaluate({ ...base, files: ["docs/x.md"], comments: [old] }).checks.find((c) => c.name.startsWith("Sign-off: Reviewer")).ok, false);
+  const base = { body: filled(), files, headSha: HEAD, repo: REPO, issues: issue41 };
+  const claude = bot("claude[bot]", "Bot", "MEMBER");
+  const actions = bot("github-actions[bot]", "Bot", "MEMBER");
+  // The shape #142's workflows post: claude[bot] for Reviewer and UI QA, github-actions[bot] for Backend QA.
+  const automated = evaluate({ ...base, comments: [botSignoff("Reviewer", "approved", claude), botSignoff("UI QA", "approved", claude), botSignoff("Backend QA", "approved", actions)] });
+  assert.equal(automated.ok, false);
+  assert.deepEqual(automated.checks.filter((c) => !c.ok).map((c) => c.name.split(" (")[0]), ["Sign-off: Reviewer", "Sign-off: UI QA", "Sign-off: Backend QA"]);
+  assert.match(automated.notes.join("\n"), /bot `claude\[bot\]` was ignored: automated sign-offs are advisory/);
+  assert.match(automated.notes.join("\n"), /bot `github-actions\[bot\]` was ignored: automated sign-offs are advisory/);
+  // One bot can't stand in for every role either (the cross-role case the Reviewer found).
+  assert.equal(evaluate({ ...base, comments: ["Reviewer", "UI QA", "Backend QA"].map((r) => botSignoff(r, "approved", claude)) }).ok, false);
+  // Session sign-offs pass with or without bot comments around them.
+  const people = [signoff("Reviewer"), signoff("UI QA"), signoff("Backend QA")];
+  assert.equal(evaluate({ ...base, comments: people }).ok, true);
+  assert.equal(evaluate({ ...base, comments: [...people, botSignoff("Reviewer", "approved", claude)] }).ok, true);
+  // A bot's "changes requested" doesn't take a person's approval back: it is advisory, read by people.
+  assert.equal(evaluate({ ...base, comments: [...people, botSignoff("Reviewer", "changes requested", claude)] }).ok, true);
+  // currentSignoffs keeps them apart.
+  const { latest, refused } = currentSignoffs([botSignoff("Reviewer", "approved", claude), botSignoff("Backend QA", "approved", actions)], HEAD);
+  assert.deepEqual(latest, {});
+  assert.deepEqual(refused.map((r) => r.login), ["claude[bot]", "github-actions[bot]"]);
 });
 
-test("gate: a look-alike login or a different bot never signs off, and the summary says so", () => {
-  const base = { body: filled(), files: ["docs/x.md"], headSha: HEAD, repo: REPO, issues: issue41, author: "sxnmit" };
-  for (const who of [bot("claude-bot", "User"), bot("claude[bot]", "User", "NONE"), bot("c1aude[bot]")]) {
+test("gate: a look-alike login or any other bot never signs off, and the summary says so", () => {
+  const base = { body: filled(), files: ["docs/x.md"], headSha: HEAD, repo: REPO, issues: issue41 };
+  for (const who of [bot("claude-bot", "User"), bot("claude[bot]", "User", "NONE"), bot("claude[bot]", "User", "COLLABORATOR"), bot("c1aude[bot]"), bot("vercel[bot]", "Bot", "OWNER")]) {
     assert.equal(evaluate({ ...base, comments: [botSignoff("Reviewer", "approved", who)] }).ok, false, JSON.stringify(who));
   }
-  const other = evaluate({ ...base, comments: [botSignoff("Reviewer", "approved", bot("github-actions[bot]", "Bot", "MEMBER"))] });
-  assert.equal(other.ok, false);
-  assert.match(other.notes.join("\n"), /bot `github-actions\[bot\]` was ignored: only claude\[bot\] may sign off/);
+  // A human-looking login carrying [bot] is refused and named, even with a trusted association.
+  const lookalike = evaluate({ ...base, comments: [botSignoff("Reviewer", "approved", bot("claude[bot]", "User", "COLLABORATOR"))] });
+  assert.match(lookalike.notes.join("\n"), /bot `claude\[bot\]` was ignored/);
 });
 
-test("gate: the bot can't sign off as Engineer, on its own pull request, or on one that changes its instructions", () => {
-  const base = { body: filled(), files: ["docs/x.md"], headSha: HEAD, repo: REPO, issues: issue41, author: "sxnmit" };
-  // Engineer isn't a sign-off role, and a Role: Engineer line is refused, from anyone.
-  const asEngineer = evaluate({ ...base, comments: [comment(`Sign-off: Engineer: approved\nHead: ${HEAD}\nBuilt it.`, bot())] });
+test("gate: nobody signs off as Engineer, and a Role line must match", () => {
+  const base = { body: filled(), files: ["docs/x.md"], headSha: HEAD, repo: REPO, issues: issue41 };
+  const asEngineer = evaluate({ ...base, comments: [comment(`Sign-off: Engineer: approved\nHead: ${HEAD}\nBuilt it.`)] });
   assert.equal(asEngineer.ok, false);
   assert.match(asEngineer.notes.join("\n"), /unknown role "Engineer"/);
-  const roleLine = evaluate({ ...base, comments: [comment(`Sign-off: Reviewer: approved\nHead: ${HEAD}\nBuilt it.\nRole: Engineer`, bot())] });
+  const roleLine = evaluate({ ...base, comments: [comment(`Sign-off: Reviewer: approved\nHead: ${HEAD}\nBuilt it.\nRole: Engineer`)] });
   assert.equal(roleLine.ok, false);
   assert.match(roleLine.notes.join("\n"), /Engineer never signs/);
-  // Its own pull request (the weekly retro).
-  const own = evaluate({ ...base, author: SIGNOFF_BOT, comments: [botSignoff("Reviewer")] });
-  assert.equal(own.ok, false);
-  assert.match(own.notes.join("\n"), /opened this pull request/);
-  assert.equal(evaluate({ ...base, author: SIGNOFF_BOT, comments: [botSignoff("Reviewer"), signoff("Reviewer")] }).ok, true);
-  // A pull request that changes what the bot is told.
-  for (const f of [".claude/agents/reviewer.md", ".claude/agent-memory/reviewer/MEMORY.md", "AGENTS.md", "CLAUDE.md", "apps/events/AGENTS.md", ".github/workflows/agent-review.yml", ".github/workflows/agent-ui-qa.yml", ".mcp.json"]) {
-    assert.match(botBarredFrom({ files: ["docs/x.md", f], author: "sxnmit" }) ?? "", /own instructions/, f);
-    const reviewer = (comments) => evaluate({ ...base, files: ["docs/x.md", f], comments }).checks.find((c) => c.name.startsWith("Sign-off: Reviewer")).ok;
-    assert.equal(reviewer([botSignoff("Reviewer")]), false, f);
-    assert.equal(reviewer([botSignoff("Reviewer"), signoff("Reviewer")]), true, f);
-  }
-  assert.equal(botBarredFrom({ files: ["docs/process/workflow.md", ".github/workflows/ci.yml", "apps/events/app/page.tsx"], author: "sxnmit" }), null);
+});
+
+test("gate: fails when GitHub lists fewer files than the pull request changes", () => {
+  assert.equal(MAX_LISTED_FILES, 3000);
+  const base = { body: filled(), headSha: HEAD, repo: REPO, issues: issue41, comments: [signoff("Reviewer")] };
+  const listed = Array.from({ length: MAX_LISTED_FILES }, (_, i) => `docs/f${i}.md`);
+  // Every listed file is docs, but file 3001 could be a migration: refuse rather than guess.
+  const cut = evaluate({ ...base, files: listed, changedFiles: MAX_LISTED_FILES + 1 });
+  assert.equal(cut.ok, false);
+  const check = cut.checks.find((c) => c.name === "Changed files listed");
+  assert.equal(check.ok, false);
+  assert.match(check.detail, /changes 3001 files but GitHub listed only 3000 .*split the pull request/);
+  // A full list, or no count given (tests, old callers), adds no check.
+  assert.equal(evaluate({ ...base, files: listed, changedFiles: MAX_LISTED_FILES }).ok, true);
+  assert.equal(evaluate({ ...base, files: ["docs/x.md"] }).checks.some((c) => c.name === "Changed files listed"), false);
 });
 
 test("gate: a docs-only Process pull request needs the filled template and the Reviewer only", () => {

@@ -116,21 +116,23 @@ The gate also accepts `Role:` before `Lesson`, so a slip doesn't block, but writ
 
 A sign-off counts only for the commit it names. A new push needs fresh sign-offs, and an edited sign-off doesn't count (post a new one). The latest sign-off from a role for the current head wins, so `changes requested` after `approved` takes the approval back. See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 
-### Automated sign-offs (claude[bot])
+### Automated sign-offs (advisory for now)
 
-PR #142 adds automated Reviewer, Backend QA and UI QA roles that run in GitHub Actions (`.github/workflows/agent-review.yml`, `agent-ui-qa.yml`) through `anthropics/claude-code-action` and post as the Claude GitHub App's bot account, **`claude[bot]`** (the action's `CLAUDE_BOT_LOGIN`; its comments come from the App's installation token). The gate counts sign-offs from:
+PR #142 adds automated roles that run in GitHub Actions through `anthropics/claude-code-action`. The Reviewer (`.github/workflows/agent-review.yml`) and UI QA (`agent-ui-qa.yml`) post as the Claude GitHub App's bot, `claude[bot]`. Backend QA (a job in `agent-review.yml` that runs the pull request's code, so it gets no App token) posts with the job's own token, as `github-actions[bot]`.
 
-- people with a stake in the repository (owner, members, collaborators: Sunny's account, which the session agents post through), and
-- exactly one bot: the comment's `user.login` is `claude[bot]` **and** its `user.type` is `Bot`.
+**None of their sign-offs count yet.** The gate counts sign-offs only from human accounts that are the owner, a member or a collaborator (Sunny's account, which the session agents post through). Any comment from a bot (`user.type` is `Bot`, or the login has the `[bot]` suffix GitHub reserves for apps) is ignored whatever access GitHub says it has, and the summary names each one it set aside. An automated sign-off is advice: a session agent of the same role reads it and posts the sign-off that counts.
 
-Nothing else. Any other bot (`github-actions[bot]`, `vercel[bot]`, a new app) is ignored whatever access GitHub says it has, and so is a look-alike login (`claude-bot`, `c1aude[bot]`, a person's account). GitHub reserves the `[bot]` suffix for apps, so nobody can register `claude[bot]` as a person. The summary names each bot sign-off it ignored and why.
+Why not yet: a bot sign-off today isn't tied to the role or the pull request it claims. One `claude[bot]` run could post Reviewer, UI QA and Backend QA sign-offs, and a run started for one pull request (with instructions that pull request changed) can comment on another. Any workflow, including one a pull request edits, can post as `github-actions[bot]`, so that bot is never trusted.
 
-A bot sign-off counts exactly like a person's: it names the head it covers, an edited one doesn't count and blocks its role, the latest per role wins. Two more rules apply to the bot only:
+**When bot trust comes back** it lands with PR #142 (not before), and only together with a gate check that, for each bot sign-off:
 
-- **Not on its own pull request.** If `claude[bot]` opened the pull request (the weekly retro), its sign-offs don't count; a session agent signs off.
-- **Not on a pull request that changes its instructions.** `agent-review.yml` runs on `pull_request`, so it uses the pull request's own copy of the workflow, and the bot loads `CLAUDE.md`, `AGENTS.md` and `.claude/` from the checked-out head. A pull request that changes any of those (or `.mcp.json`, or `.github/workflows/agent-*`) could change what the bot is told, so its sign-offs don't count there; a session agent signs off.
+- its `run:` link names a run of the workflow for its role (`agent-review.yml` for Reviewer, `agent-ui-qa.yml` for UI QA; no bot Backend QA while that job posts as `github-actions[bot]`),
+- that run's commit is the pull request's head, and it ran for that pull request,
+- and any API error refuses the sign-off.
 
-This is a medium decision; see [decision 0002](../decisions/0002-sign-offs-are-comments.md) for the risk (a crafted pull request trying to talk the bot into approving) and what limits it.
+Even then a bot's sign-off won't count on a pull request the bot opened, or on one that changes what it loads or runs from: `.claude/`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json`, `.github/workflows/`, `.github/actions/`. That trust also leans on an outside control: Anthropic's token exchange only gives a workflow a `claude[bot]` token when the workflow file matches the default branch ("workflow validation" in claude-code-action's `src/github/token.ts`), which is also why #142's bots skip until their workflows are on `main`.
+
+See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 
 ## The process gate
 
@@ -152,7 +154,7 @@ This is a medium decision; see [decision 0002](../decisions/0002-sign-offs-are-c
 | Backend | `packages/db`, `packages/api`, `packages/mcp`, `packages/domain`, any `migrations/` folder, route handlers (`route.ts`, `app/api/`), `instrumentation*`, `sentry.*` | Backend QA |
 | Anything else | a file no rule names, for example a new `packages/<name>/` | UI QA and Backend QA, and the summary names the file so someone adds a rule |
 
-A test classifies every tracked file in the repo and fails if any falls through to "anything else", so a new folder gets a rule in the same pull request that adds it. The job summary lists each check with what is missing. The gate script is `.github/scripts/process-gate.mjs`; its tests run in CI's `check` job and locally with `node --test .github/scripts/*.test.mjs` (they are not part of `npx turbo run test`).
+A test classifies every tracked file in the repo and fails if any falls through to "anything else", so a new folder gets a rule in the same pull request that adds it. The job summary lists each check with what is missing. GitHub lists at most 3000 files for a pull request; when the pull request changes more than it listed, the gate fails ("Changed files listed") rather than classify a partial list, so split it. The gate script is `.github/scripts/process-gate.mjs`; its tests run in CI's `check` job and locally with `node --test .github/scripts/*.test.mjs` (they are not part of `npx turbo run test`).
 
 **The gate can't be changed by the pull request it judges.** The workflow runs on `pull_request_target`, so GitHub takes the workflow file and the checked-out script from `dev`, not from the pull request. A pull request that edits the gate is judged by the old gate; its change takes effect only once it is on `dev`. The job never checks out or runs the pull request's code (it reads the description, files and comments through the API), which is what makes `pull_request_target` safe here; never add a checkout of the pull request's head to it. The summary calls out a pull request that changes the gate, and the Reviewer checks that change on its own merits.
 
@@ -170,7 +172,7 @@ gh api -X POST repos/sxnmit/runout/actions/runs/<run id>/rerun
 
 **It is required by agreement, not by GitHub.** `sxnmit/runout` is a private repository on the free plan, which has no branch protection. Agents merge only on a green gate; the Coordinator checks this every round and logs a `process-miss` record when it was skipped. If the repo moves to a plan with rulesets, make `Process gate / gate` a required check on `dev`.
 
-**What the gate proves.** Session agents all post as one GitHub account, so for them the gate proves a sign-off's format and the commit it covers, not which agent wrote it. Role separation is enforced by the Coordinator starting a separate agent per role and by the trail. A sign-off from `claude[bot]` proves more: it came from one of the automated role workflows, since only they hold that App's token.
+**What the gate proves.** Session agents all post as one GitHub account, so for them the gate proves a sign-off's format and the commit it covers, not which agent wrote it. Role separation is enforced by the Coordinator starting a separate agent per role and by the trail. Bot sign-offs don't count (see [Automated sign-offs](#automated-sign-offs-advisory-for-now)). The gate reads comments as they are now: GitHub's API doesn't show deleted comments, so deleting a newer `changes requested` brings back the approval before it on the same head. Edits are caught; deletes can't be. That adds no new hole, since anyone who can post through the shared account can already type an approval.
 
 **Not checked yet:** the issue review (stage 2). The gate only checks that the Ticket names an existing issue, not that it has `Issue review: approved` or `agent-ready`. Follow-up: #109.
 

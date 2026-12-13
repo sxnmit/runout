@@ -40,39 +40,23 @@ export const ROLES = ["Reviewer", "UI QA", "Backend QA"];
 /** Only people with a stake in the repository can sign off; anyone else's comment is ignored. */
 const TRUSTED = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
-/**
- * The one bot account whose sign-offs count: the Claude GitHub App, which the automated Reviewer,
- * Backend QA and UI QA post as (.github/workflows/agent-review.yml and agent-ui-qa.yml, through
- * anthropics/claude-code-action). Matched on the exact login and `user.type == "Bot"`; every other
- * bot is ignored whatever its author_association. GitHub reserves the `[bot]` suffix for apps, so a
- * person can't register this login. Decision 0002.
- */
-export const SIGNOFF_BOT = "claude[bot]";
+/** A bot or app account: GitHub marks them `type: "Bot"` and reserves the `[bot]` login suffix for them. */
+const isBot = (c) => c.user?.type === "Bot" || /\[bot\]/i.test(c.user?.login ?? "");
 
 /**
- * Files that are the automated roles' own instructions or workflow. On a pull request that changes
- * any of them, the bot's sign-offs don't count: the bot would be judging with the instructions the
- * pull request gave it (agent-review.yml runs from the pull request's branch and loads CLAUDE.md,
- * AGENTS.md and .claude/ from its checkout). A session agent signs those off instead.
- */
-const BOT_INSTRUCTIONS = [
-  /^\.claude\//,
-  /(^|\/)CLAUDE\.md$/,
-  /(^|\/)AGENTS\.md$/,
-  /(^|\/)\.mcp\.json$/,
-  /^\.github\/workflows\/agent-/,
-];
-
-/**
- * Who wrote a comment, for the gate: "person" (owner, member or collaborator), "bot" (exactly
- * SIGNOFF_BOT) or null (anyone else, any other bot, a look-alike login). A bot is never read as a
- * person, even when GitHub gives it a trusted association.
+ * Who wrote a comment, for the gate: "person" (a human account that is the owner, a member or a
+ * collaborator) or null. Bots never count, whatever their login or author_association: automated
+ * sign-offs (claude[bot] from PR #142's Reviewer and UI QA, github-actions[bot] from its Backend QA)
+ * are advisory for now. Bot trust is to land with #142 together with a check that each bot sign-off's
+ * run belongs to the workflow for its role, ran for this pull request and on its head. Decision 0002.
  */
 export function signerOf(c) {
-  if (c.user?.type === "Bot") return c.user.login === SIGNOFF_BOT ? "bot" : null;
-  if (c.user?.login === SIGNOFF_BOT) return null;
+  if (isBot(c)) return null;
   return TRUSTED.has(c.author_association) ? "person" : null;
 }
+
+/** GitHub's `/pulls/{n}/files` lists at most this many files, however many the pull request changes. */
+export const MAX_LISTED_FILES = 3000;
 
 // Path rules. They fail closed: a file needs QA unless a rule below says it doesn't.
 // Order: test-only, then exempt, then "both", then the UI and backend lists; a file that
@@ -260,12 +244,10 @@ export function parseSignoff(text) {
  * It also blocks its role (verdict "edited") until a newer, unedited sign-off from that role:
  * skipping it would let an edited "changes requested" bring back the approval before it.
  *
- * Trusted means a person with a stake in the repository, or SIGNOFF_BOT. The bot's sign-offs follow
- * the same rules as a person's (head, edits, latest wins), except that they are set aside, with a
- * reason in `refused`, when `botBarred` says why the bot may not judge this pull request.
- * Sign-offs from any other bot are listed in `refused` too, so the summary can say so.
+ * Trusted means a person with a stake in the repository (see signerOf). Sign-offs from bots are
+ * listed in `refused`, so the summary can say they were read and set aside.
  */
-export function currentSignoffs(comments, headSha, { botBarred = null } = {}) {
+export function currentSignoffs(comments, headSha) {
   const head = headSha.toLowerCase();
   const latest = {};
   const stale = [];
@@ -276,9 +258,8 @@ export function currentSignoffs(comments, headSha, { botBarred = null } = {}) {
   for (const c of ordered) {
     const s = parseSignoff(c.body);
     if (!s) continue;
-    const signer = signerOf(c);
-    if (!signer || (signer === "bot" && botBarred)) {
-      if (c.user?.type === "Bot") refused.push({ login: c.user.login, url: c.html_url, why: signer ? botBarred : `only ${SIGNOFF_BOT} may sign off` });
+    if (!signerOf(c)) {
+      if (isBot(c)) refused.push({ login: c.user?.login ?? "", url: c.html_url, why: "automated sign-offs are advisory and don't count yet (decision 0002)" });
       continue;
     }
     if (c.updated_at && c.created_at && c.updated_at !== c.created_at) {
@@ -300,17 +281,6 @@ export function currentSignoffs(comments, headSha, { botBarred = null } = {}) {
 }
 
 /**
- * Why the bot may not sign off on this pull request, or null when it may: the pull request is
- * the bot's own (it never grades its own writing), or it changes the bot's instructions.
- */
-export function botBarredFrom({ files, author }) {
-  if (author === SIGNOFF_BOT) return `${SIGNOFF_BOT} opened this pull request, and nobody signs off their own work`;
-  const own = files.filter((f) => matches(BOT_INSTRUCTIONS, f));
-  if (own.length) return `this pull request changes the automated roles' own instructions (${own.slice(0, 3).map(safeName).join(", ")}${own.length > 3 ? ", ..." : ""}), so a session agent signs it off`;
-  return null;
-}
-
-/**
  * What one `GET /issues/{n}` answer means for the gate: { exists, pullRequest }, or
  * { exists: false, unreadable } when GitHub wouldn't say (403, a server error, no answer).
  * A 404 is "no such issue": the gate's token has `issues: read`, so it isn't a permissions problem.
@@ -324,8 +294,10 @@ export function issueFromResponse({ status, data }) {
 /**
  * The whole gate. `issues` maps each issue number the Ticket section names to
  * { exists, pullRequest, unreadable? } as read from GitHub (see issueFromResponse).
+ * `changedFiles` is the pull request's own count (`changed_files`); when GitHub listed fewer files
+ * than that, the gate fails rather than classify a partial list (a file past the cut could need QA).
  */
-export function evaluate({ body, files, comments, headSha, repo, issues = {}, author = null }) {
+export function evaluate({ body, files, comments, headSha, repo, issues = {}, changedFiles = files.length }) {
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok, detail });
   const sections = parseSections(body);
@@ -353,8 +325,11 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {}, au
     else add("Ticket links an issue", false, `name the issue as #N or https://github.com/${repo}/issues/N`);
   }
 
-  const botBarred = botBarredFrom({ files, author });
-  const { latest, stale, malformed, edited, refused } = currentSignoffs(comments, headSha, { botBarred });
+  if (changedFiles > files.length) {
+    add("Changed files listed", false, `this pull request changes ${changedFiles} files but GitHub listed only ${files.length} (it lists at most ${MAX_LISTED_FILES}), so the gate can't see which sign-offs the rest need; split the pull request`);
+  }
+
+  const { latest, stale, malformed, edited, refused } = currentSignoffs(comments, headSha);
   const needed = ["Reviewer", ...(kinds.ui ? ["UI QA"] : []), ...(kinds.backend ? ["Backend QA"] : [])];
   const why = { Reviewer: "every pull request", "UI QA": "user-facing or shared files changed", "Backend QA": "data, API, MCP, rules or shared files changed" };
   for (const role of needed) {
@@ -370,7 +345,7 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {}, au
   const notes = [];
   for (const m of malformed) notes.push(`A comment that looks like a sign-off was ignored: ${m.error} (${m.url})`);
   for (const e of edited) notes.push(`An edited sign-off was ignored; post a new sign-off instead of editing one (${e.url})`);
-  for (const r of refused) notes.push(`A sign-off from the bot ${safeName(r.login)} was ignored: ${r.why} (${r.url})`);
+  for (const r of refused) notes.push(`A sign-off from the bot ${safeName(r.login)} was ignored: ${r.why}; a session agent signs off (${r.url})`);
   if (kinds.unclassified.length) {
     notes.push(`No path rule covers ${kinds.unclassified.map(safeName).join(", ")}, so it needs both UI QA and Backend QA. If that's wrong, add a rule in .github/scripts/process-gate.mjs.`);
   }
@@ -478,7 +453,7 @@ async function check() {
     );
     issues[n] = issueFromResponse(answer);
   }
-  const result = evaluate({ body: pr.body, files: files.map((f) => f.filename), comments, headSha, repo, issues, author: pr.user?.login ?? null });
+  const result = evaluate({ body: pr.body, files: files.map((f) => f.filename), comments, headSha, repo, issues, changedFiles: pr.changed_files ?? files.length });
 
   const have = new Set(pr.labels.map((l) => l.name));
   const toAdd = result.labels.add.filter((l) => !have.has(l));

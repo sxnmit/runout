@@ -12,7 +12,7 @@ Before any step that needs Sunny's approval (a Supabase change above all), say i
 
 Each role has a definition in `.claude/agents/` and lessons in `.claude/agent-memory/<role>/MEMORY.md` (these arrive with PR #142); read both before working in a role. Don't edit lessons during a ticket: end your sign-off or comment with `Lesson (<role>): ...` and the weekly retro picks it up.
 
-Session agents post through the same GitHub account. The automated Reviewer, Backend QA and UI QA (`.github/workflows/agent-review.yml` and `agent-ui-qa.yml`, PR #142) post as the Claude GitHub App's bot account, `claude[bot]`. So every comment an agent leaves on an issue or pull request starts with its role, for example `Reviewer:` or `UI QA:`, and sign-offs use the strict format in [workflow.md](workflow.md#sign-offs). That is how the trail shows who said what.
+Session agents post through the same GitHub account. The automated roles in PR #142 post as bots: the Reviewer (`.github/workflows/agent-review.yml`) and UI QA (`agent-ui-qa.yml`) as the Claude GitHub App's `claude[bot]`, and Backend QA (a job in `agent-review.yml` that runs the pull request's code, so it gets no App token) as `github-actions[bot]`. Their sign-offs are advisory for now (see below). So every comment an agent leaves on an issue or pull request starts with its role, for example `Reviewer:` or `UI QA:`, and sign-offs use the strict format in [workflow.md](workflow.md#sign-offs). That is how the trail shows who said what.
 
 | Role | Owns | Signs | Never |
 |---|---|---|---|
@@ -92,4 +92,4 @@ The `Lesson` line, if any, goes before `Role:`, and `Role:` is the last line. Th
 
 Only the commit named in `Head` is covered. A sign-off edited after it was posted doesn't count, and it blocks that role (earlier sign-offs don't come back) until a newer sign-off from the role; post a new one instead of editing. See [workflow.md](workflow.md#sign-offs) and [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 
-Sign-offs count from Sunny's account and collaborators, and from `claude[bot]`, the automated roles' bot. No other bot's sign-off counts, whatever its access. The bot's sign-offs follow the same rules (the head they name, edits, latest wins), except that they don't count on a pull request the bot opened or one that changes the automated roles' instructions; a session agent signs those. See [workflow.md](workflow.md#automated-sign-offs-claudebot).
+Sign-offs count only from human accounts that are Sunny's or a collaborator's. No bot's sign-off counts yet, whatever its access: `claude[bot]` and `github-actions[bot]` sign-offs from the automated roles are advisory, and a session agent of the same role reads them and signs off. See [workflow.md](workflow.md#automated-sign-offs-advisory-for-now).
