@@ -31,5 +31,6 @@ export default withSentryConfig(nextConfig, {
   authToken: process.env.SENTRY_AUTH_TOKEN,
   telemetry: false,
   silent: !process.env.CI,
-  sourcemaps: { disable: !uploadSourceMaps },
+  sourcemaps: { injectDebugIds: uploadSourceMaps, upload: uploadSourceMaps },
+  release: { create: uploadSourceMaps },
 });
