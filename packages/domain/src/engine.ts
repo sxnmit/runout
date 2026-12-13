@@ -174,10 +174,14 @@ export function addPlayer(
 ): Tournament {
   const name = input.name.trim();
   if (!name) throw new Error("Player needs a name");
-  if (t0.status !== "setup") throw new Error("The player list is locked once the tournament starts");
+  if (t0.status === "done") throw new Error("This tournament is finished");
   const t = clone(t0);
   const rating = input.rating ?? null;
   const lives = Math.max(1, input.lives ?? livesForRating(rating));
+  // A late player sits out the round in play and is in the next draw. They start
+  // level with whoever has had the fewest byes, so arriving late neither earns
+  // nor costs them one.
+  const byes = t.status === "running" ? Math.min(...alive(t).map((p) => p.byes)) : 0;
   t.players.push({
     id: uid(6, rng),
     name,
@@ -185,14 +189,14 @@ export function addPlayer(
     lives,
     startLives: lives,
     paid: input.paid ?? false,
-    byes: 0,
+    byes,
     out: null,
   });
   return touch(t);
 }
 
 export function removePlayer(t0: Tournament, id: string): Tournament {
-  if (t0.status !== "setup") throw new Error("The player list is locked once the tournament starts");
+  if (t0.status !== "setup") throw new Error("Players cannot be removed once the tournament starts");
   const t = clone(t0);
   t.players = t.players.filter((p) => p.id !== id);
   return touch(t);
