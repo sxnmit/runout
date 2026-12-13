@@ -9,7 +9,8 @@
     "./teams": "./src/teams.ts",
     "./board": "./src/board.ts",
     "./random": "./src/random.ts",
-    "./signup": "./src/signup.ts"
+    "./signup": "./src/signup.ts",
+    "./sync": "./src/sync.ts"
   },
   "scripts": {
     "lint": "eslint",

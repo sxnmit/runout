@@ -4,7 +4,7 @@
 // anyone with the link can open, so they all follow the event the same way.
 
 import { useEffect, useRef, useState } from "react";
-import { toPublic as toPublicTournament, upgrade, type PublicTournament, type Tournament } from "@runout/domain/engine";
+import { publicCopy, type PublicTournament, type Tournament } from "@runout/domain/engine";
 import { watch, type Stored } from "./store";
 import { toPublic, type PublicTeamEvent, type TeamEvent } from "@runout/domain/teams";
 
@@ -17,8 +17,7 @@ export const isTeam = (x: Stored): x is PublicTeamEvent | TeamEvent => x.kind ==
 // versions are brought up to date first.
 function publicView(x: Stored): PublicEvent {
   if (isTeam(x)) return "public" in x ? x : toPublic(x);
-  const t = x as Tournament | PublicTournament;
-  return t.v === 3 && !("seed" in t) ? t : toPublicTournament(upgrade(t as Tournament));
+  return publicCopy(x as Tournament | PublicTournament);
 }
 
 /**

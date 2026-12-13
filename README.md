@@ -34,6 +34,18 @@ npm run dev
 
 Run both from the repo root. Open http://localhost:3000. To connect a database, put the variables from `apps/events/.env.example` in `apps/events/.env.local`. With no database connected it still works. Everything is saved on the device, and the live view only works in the same browser.
 
+## The native app (early)
+
+`apps/mobile` is an Expo app that shows an event's live standings. It reads only the public copy of an event, and it shares its rules with the web app through `packages/domain`.
+
+```bash
+cd apps/mobile
+cp .env.example .env   # the staging project's URL and publishable key, never the live one
+npx expo start
+```
+
+Scan the QR code with Expo Go on a phone, then type an event id or paste its live link.
+
 ## Put it on your phone (about 15 minutes)
 
 1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run every file in `packages/db/supabase/migrations`, in number order: `0001_tournaments.sql`, `0002_signups.sql` (player sign-up), `0003_save_rows.sql` (player rows on each save), and any newer ones. Whenever any of them changes, run all of them again, in the same order, not only the one that changed: each is safe to re-run, and the app keeps working in the meantime without the newer protections. Until 0002 has been run, the Sign-ups tab tells the director what is missing.
@@ -58,6 +70,7 @@ The repo is an npm workspaces monorepo run with Turborepo.
 | `apps/events/components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
 | `apps/events/e2e/` | Browser tests for every flow. |
 | `apps/events/public/sw.js` | Service worker for offline reloads. |
+| `apps/mobile` | The native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
 | `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up form checks, phone matching, turning registrations into players), with their unit tests. |
 | `packages/db` | The one Supabase migrations folder, `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and `tests/db.test.ts`, which checks its rules there. |
 | `packages/ui` | Shared components for the web apps (empty for now). |

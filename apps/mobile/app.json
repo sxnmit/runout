@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Runout",
+    "slug": "runout",
+    "scheme": "runout",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "android"]
+  }
+}
