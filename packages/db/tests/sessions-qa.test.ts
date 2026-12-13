@@ -483,6 +483,12 @@ test("load: 3000 start/end cycles stay correct and don't slow down", async () =>
     if (i % 50 === 0) await endSession(db, await startTab(db, a, `Tab ${i}`));
     if ((i + 1) % BATCH === 0) {
       timings.push(performance.now() - t);
+      // PGlite never runs autovacuum, so without this the plans cached for the
+      // triggers stay the ones made on an empty table and every batch gets
+      // slower (#135). On Supabase, autoanalyze does this. Not timed.
+      await asOwner(db);
+      await db.query("analyze venue.sessions");
+      await as(db, CAL);
       t = performance.now();
     }
   }
@@ -490,10 +496,12 @@ test("load: 3000 start/end cycles stay correct and don't slow down", async () =>
   assert.equal(await one(db, "select count(*)::int as r from venue.sessions where table_id is not null"), CYCLES);
   assert.equal(await one(db, "select count(*)::int as r from venue.sessions where ended_at is null"), 0);
   assert.equal(await one(db, "select count(*)::int as r from venue.sessions where ended_at < started_at or closed_by is distinct from $1", [CAL]), 0);
-  const first = timings[0];
+  // Against the median batch, not the first, so one slow batch (warm-up, or a
+  // busy CI machine) doesn't decide it.
+  const median = [...timings].sort((x, y) => x - y)[Math.floor(timings.length / 2)];
   const last = timings[timings.length - 1];
   console.log(`load: ms per ${BATCH} cycles: ${timings.map((x) => x.toFixed(0)).join(", ")}`);
-  assert.ok(last < first * 2.5, `the last batch (${last.toFixed(0)} ms) is not much slower than the first (${first.toFixed(0)} ms)`);
+  assert.ok(last < median * 2.5, `the last batch (${last.toFixed(0)} ms) is not much slower than the median (${median.toFixed(0)} ms)`);
 
   // Query plans need realistic history: a year of sessions across 30 venues,
   // written as the database owner with the start trigger out of the way.
@@ -506,6 +514,11 @@ test("load: 3000 start/end cycles stay correct and don't slow down", async () =>
         from venue.venues v, generate_series(now() - interval '365 days', now() - interval '2 hours', interval '3 hours') t;
   `);
   await db.exec("alter table venue.sessions enable trigger open_session");
+  // A floor in use: some tables playing. With nothing open anywhere, the two
+  // partial indexes on open rows tie and the planner can pick either one.
+  await as(db, CAL);
+  for (const table of tables.slice(1, 11)) await startSession(db, table, aRate);
+  await asOwner(db);
   await db.query("analyze venue.sessions");
   const total = await one<number>(db, "select count(*)::int as r from venue.sessions");
   console.log(`plans run over ${total} sessions`);

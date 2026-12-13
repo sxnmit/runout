@@ -277,3 +277,116 @@ test("race: taking a table out of service while a start on it is in flight", { s
   assert.equal(await watcher.run(`select status from venue.tables where id = '${TABLE2}'`), "available");
   close();
 });
+
+const TAB_CLOSED_ON_MOVE = 'The tab "Sam" is closed, so there is no table time to move. Start the table on a new tab instead.';
+
+test("race: moving players and closing their tab at once never deadlocks (#132)", { skip }, async () => {
+  const { connections: [mover, closer], watcher, blocked, close } = await hall(CAL, DEE);
+  const running = () => watcher.run("select count(*) from venue.sessions where table_id is not null and ended_at is null");
+  const start = async () => {
+    const id = await mover.run(`select venue.start_session('${TABLE1}', '${RATE}', 'Sam')`);
+    return { id, tab: await watcher.run(`select tab_id from venue.sessions where id = '${id}'`) };
+  };
+
+  // The close goes first: the move waits on the tab, then says the tab is closed.
+  let s = await start();
+  await closer.run("begin");
+  await closer.run(`select venue.end_session('${s.tab}')`);
+  const late = mover.send(`select venue.move_session('${s.id}', '${TABLE2}')`);
+  await blocked(mover);
+  await closer.run("commit");
+  assert.deepEqual(await late, { ok: false, out: "", error: TAB_CLOSED_ON_MOVE });
+  assert.equal(await running(), "0");
+
+  // The move goes first: the close waits, then ends the new table time with the tab.
+  s = await start();
+  await mover.run("begin");
+  const moved = await mover.run(`select venue.move_session('${s.id}', '${TABLE2}')`);
+  const closing = closer.send(`select venue.end_session('${s.tab}')`);
+  await blocked(closer);
+  await mover.run("commit");
+  assert.equal((await closing).ok, true);
+  assert.equal(await watcher.run(`select ended_at is not null from venue.sessions where id = '${moved}'`), "t", "no clock left running on a closed tab");
+  assert.equal(await running(), "0");
+
+  // Backend QA's repro: the closer already holds the tab's row when the move
+  // arrives, then closes it. The move waits on the tab, not on the table time,
+  // so the close goes through and the move is refused in words.
+  s = await start();
+  await closer.run("begin");
+  await closer.run(`update venue.sessions set label = 'Sam' where id = '${s.tab}'`);
+  const waiting = mover.send(`select venue.move_session('${s.id}', '${TABLE2}')`);
+  await blocked(mover);
+  assert.equal((await closer.send(`select venue.end_session('${s.tab}')`)).ok, true);
+  await closer.run("commit");
+  assert.deepEqual(await waiting, { ok: false, out: "", error: TAB_CLOSED_ON_MOVE });
+  assert.equal(await running(), "0");
+
+  // And fired together, over and over: each side either goes through or gets a
+  // plain refusal, never "deadlock detected", and no clock runs on a closed tab.
+  const rounds = 150;
+  const refusals = new Set<string>();
+  for (let i = 0; i < rounds; i++) {
+    s = await start();
+    const [m, c] = await Promise.all([mover.send(`select venue.move_session('${s.id}', '${TABLE2}')`), closer.send(`select venue.end_session('${s.tab}')`)]);
+    assert.equal(c.ok, true, `round ${i}: the close went through (${c.error})`);
+    if (!m.ok) refusals.add(m.error);
+    assert.doesNotMatch(`${m.error} ${c.error}`, /deadlock/, `round ${i}`);
+    assert.equal(await running(), "0", `round ${i}: no clock left running on a closed tab`);
+  }
+  assert.ok([...refusals].every((e) => e === TAB_CLOSED_ON_MOVE || e === "This session has already ended. Start a table on its tab instead."), [...refusals].join(" | "));
+  close();
+});
+
+test("race: deleting a rate while a start or a move on it is in flight gives a plain error (#133)", { skip }, async () => {
+  const { connections: [staff, manager], watcher, blocked, close } = await hall(CAL, DEE);
+  const addBox = () => watcher.run(`insert into venue.rates (venue_id, label, hourly_cents) values ('${VENUE}', 'Bar box', 900) returning id`);
+  const notFound = { ok: false, out: "", error: "That rate was not found. Pick one of this venue's rates." };
+
+  // The delete goes first: the start waits on the rate, then sees it gone.
+  let box = await addBox();
+  await manager.run("begin");
+  await manager.run(`delete from venue.rates where id = '${box}'`);
+  const start = staff.send(`select venue.start_session('${TABLE1}', '${box}', 'Sam')`);
+  await blocked(staff);
+  await manager.run("commit");
+  assert.deepEqual(await start, notFound);
+  assert.equal(await watcher.run("select count(*) from venue.sessions"), "0", "no stray tab");
+
+  // The same for a move: refused in words, and the old clock runs on.
+  box = await addBox();
+  const sam = await staff.run(`select venue.start_session('${TABLE1}', '${RATE}', 'Sam')`);
+  await manager.run("begin");
+  await manager.run(`delete from venue.rates where id = '${box}'`);
+  const move = staff.send(`select venue.move_session('${sam}', '${TABLE2}', '${box}')`);
+  await blocked(staff);
+  await manager.run("commit");
+  assert.deepEqual(await move, notFound);
+  assert.equal(await watcher.run(`select ended_at is null from venue.sessions where id = '${sam}'`), "t");
+
+  // A move off a rate that is being deleted: the move waits for the delete
+  // (rate before table time), then finds the rate gone. No deadlock.
+  box = await addBox();
+  const kim = await staff.run(`select venue.start_session('${TABLE2}', '${box}', 'Kim')`);
+  await manager.run("begin");
+  await manager.run(`delete from venue.rates where id = '${box}'`);
+  const moveOff = staff.send(`select venue.move_session('${kim}', '${TABLE1}')`);
+  const r = await Promise.race([moveOff, new Promise<Result>((resolve) => setTimeout(() => resolve({ ok: true, out: "pending", error: "" }), 300))]);
+  assert.equal(r.out, "pending", "the move waits for the delete");
+  await manager.run("commit");
+  assert.deepEqual(await moveOff, { ok: false, out: "", error: "Table 1 already has a session running. End it before starting a new one." });
+  await staff.run(`select venue.end_session('${sam}')`);
+  assert.deepEqual(await staff.send(`select venue.move_session('${kim}', '${TABLE1}')`), { ok: false, out: "", error: "Pick a rate for table 1." });
+  assert.equal(await watcher.run(`select hourly_cents || ' ' || (rate_id is null) from venue.sessions where id = '${kim}'`), "900 true", "the price stays when the rate goes");
+
+  // The start goes first: the delete waits for it, then clears the rate and keeps the price.
+  box = await addBox();
+  await staff.run("begin");
+  const pat = await staff.run(`select venue.start_session('${TABLE1}', '${box}', 'Pat')`);
+  const del = manager.send(`delete from venue.rates where id = '${box}'`);
+  await blocked(manager);
+  await staff.run("commit");
+  assert.equal((await del).ok, true);
+  assert.equal(await watcher.run(`select hourly_cents || ' ' || (rate_id is null) from venue.sessions where id = '${pat}'`), "900 true");
+  close();
+});

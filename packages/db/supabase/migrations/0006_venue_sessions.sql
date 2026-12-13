@@ -37,16 +37,34 @@
 --     set inactive but not deleted or moved to another venue, and a table with
 --     table time running stays available until it ends.
 --
--- The app calls start_session, start_tab, end_session and move_session. They
--- run as the caller (security invoker), so the policies below decide who can.
--- The rules themselves live in the triggers, so an insert or update made any
--- other way follows them too. The insert trigger runs as its owner only
--- because a staff member has no right to lock a table's row or to open the
--- tab that new table time goes on; it checks their role at the table's venue
--- before doing either.
+-- The app calls start_session, start_tab, end_session and move_session.
+-- The first three run as the caller (security invoker), so the policies below
+-- decide who can. The rules themselves live in the triggers, so an insert or
+-- update made any other way follows them too. The insert trigger runs as its
+-- owner only because a staff member has no right to lock a table's row or to
+-- open the tab that new table time goes on; it checks their role at the
+-- table's venue before doing either. move_session runs as its owner for the
+-- same reason (it locks the new table first) and so it can carry a match's
+-- tournament link to the new table; it checks the caller's role first.
 --
 -- Who can do what: any staff of the venue (owner, manager or staff) can see
 -- its sessions and tabs, start, rename, move and end them.
+--
+-- Lock order. Every function and trigger here takes row locks in this order,
+-- and anything added later (checkout in P3-9/#56, voids, the floor screen's
+-- actions in #55) must too, or two staff acting at once can deadlock:
+--   1. the venue          (for key share: a start or a new tab)
+--   2. the table          (for update: a start or a move onto it)
+--   3. the rate           (for key share: a start or a move on it)
+--   4. the tab            (for share to add table time to it; for no key
+--                          update to close or rename it)
+--   5. the table time     (to end it: end_session, a move, or a tab closing)
+-- Skip what you don't need, but never take an earlier one after a later one.
+-- So: never lock a tab while holding its table time, and lock a tab before
+-- ending its table time. Deleting a rate locks the rate, then the table time
+-- that names it (on delete set null), which is why the rate comes before
+-- the table time. Deleting a user or an event clears its links on sessions
+-- in no set order; both are rare admin steps.
 
 -- So a session can point at its table and venue together (below), and a
 -- table can never sit at one venue while its sessions sit at another.
@@ -211,7 +229,12 @@ begin
   if new.rate_id is null then
     raise exception 'Pick a rate for table %.', v_table.number;
   end if;
-  select * into v_rate from venue.rates r where r.id = new.rate_id and r.venue_id = v_table.venue_id;
+  -- Locked so a delete in flight finishes first and this sees the rate gone,
+  -- and a delete that comes second waits for this start (it then clears the
+  -- rate on this row and keeps the price). Turning a rate off or repricing it
+  -- doesn't wait on this lock.
+  select * into v_rate from venue.rates r where r.id = new.rate_id and r.venue_id = v_table.venue_id
+     for key share;
   if not found then
     raise exception 'That rate was not found. Pick one of this venue''s rates.';
   end if;
@@ -503,34 +526,86 @@ begin
 end;
 $$;
 
--- Moves players to another table on the same tab: ends this table time and
--- starts it on the new table, with the same name, at this rate or else the
--- rate it was on, priced as that rate is now. All or nothing: if the new
--- table can't start, the old one keeps running. Returns the new table time's id.
+-- Moves players to another table at the same venue, on the same tab: ends
+-- this table time and starts it on the new table, with the same name and
+-- tournament match, at this rate or else the rate it was on, priced as that
+-- rate is now. All or nothing: if the new table can't start, the old one
+-- keeps running. A tab named after its table ("Table 1", as start_session
+-- names a tab when no name is given) is renamed after the new table.
+-- Returns the new table time's id.
+--
+-- It runs as its owner so it can take its locks in the order the header
+-- gives (venue, table, rate, tab, then the table time) and copy the match
+-- link, which the caller can't write. The caller's role is checked on a plain
+-- read before anything is locked.
 create or replace function venue.move_session(session_id uuid, table_id uuid, rate_id uuid default null)
 returns uuid
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
   v_old venue.sessions;
+  v_tab venue.sessions;
+  v_from venue.tables;
+  v_to venue.tables;
+  v_rate uuid;
+  v_id uuid;
 begin
-  select * into v_old from venue.sessions s where s.id = move_session.session_id for update;
-  if not found then
+  select * into v_old from venue.sessions s where s.id = move_session.session_id;
+  if not found or not venue.has_role(v_old.venue_id, array['owner', 'manager', 'staff']) then
     raise exception 'That session was not found.';
   end if;
   if v_old.table_id is null then
     raise exception 'A tab has no table to move. Start a table on the tab instead.';
   end if;
+  if move_session.table_id is null then
+    raise exception 'Pick a table.';
+  end if;
+  if move_session.table_id = v_old.table_id then
+    raise exception 'Pick a different table to move to.';
+  end if;
+  select * into v_to from venue.tables t where t.id = move_session.table_id;
+  if not found or not venue.has_role(v_to.venue_id, array['owner', 'manager', 'staff']) then
+    raise exception 'That table was not found.';
+  end if;
+  if v_to.venue_id <> v_old.venue_id then
+    raise exception 'Players can only move to a table at this venue.';
+  end if;
+  v_rate := coalesce(move_session.rate_id, v_old.rate_id);
+
+  -- 1 to 4: the venue, the new table, the rate, the tab. The insert below
+  -- takes the same ones again in the same order, so it waits on nothing new.
+  perform 1 from venue.venues v where v.id = v_old.venue_id for key share;
+  select * into v_to from venue.tables t where t.id = move_session.table_id for update;
+  if v_to.venue_id <> v_old.venue_id then
+    raise exception 'Players can only move to a table at this venue.';
+  end if;
+  perform 1 from venue.rates r where r.id = v_rate for key share;
+  select * into v_tab from venue.sessions t where t.id = v_old.tab_id for no key update;
+  if v_tab.ended_at is not null then
+    raise exception 'The tab "%" is closed, so there is no table time to move. Start the table on a new tab instead.', v_tab.label;
+  end if;
+  -- 5: the table time, last.
+  select * into v_old from venue.sessions s where s.id = move_session.session_id for no key update;
   if v_old.ended_at is not null then
     raise exception 'This session has already ended. Start a table on its tab instead.';
   end if;
-  if move_session.table_id is not distinct from v_old.table_id then
-    raise exception 'Pick a different table to move to.';
+
+  select * into v_from from venue.tables t where t.id = v_old.table_id;
+  if v_tab.label = 'Table ' || v_from.number then
+    update venue.sessions t set label = 'Table ' || v_to.number where t.id = v_tab.id;
   end if;
-  update venue.sessions s set ended_at = now() where s.id = move_session.session_id;
-  return venue.start_session(move_session.table_id, coalesce(move_session.rate_id, v_old.rate_id), v_old.label, v_old.tab_id);
+  update venue.sessions s set ended_at = now() where s.id = v_old.id;
+  -- Through the start trigger, which checks the caller, the table, the rate
+  -- and the tab as for any start, and prices it.
+  insert into venue.sessions (table_id, rate_id, label, tab_id, source, event_id, match_id)
+  values (move_session.table_id, v_rate, v_old.label, v_old.tab_id, v_old.source, v_old.event_id, v_old.match_id)
+  returning id into v_id;
+  return v_id;
+exception
+  when unique_violation then
+    raise exception 'That table already has a session running. End it before starting a new one.';
 end;
 $$;
 

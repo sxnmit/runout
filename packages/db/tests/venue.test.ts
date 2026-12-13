@@ -467,6 +467,8 @@ type Session = {
   started_at: Date;
   ended_at: Date | null;
   source: string;
+  event_id: string | null;
+  match_id: string | null;
   timezone: string | null;
   peak_days: number[] | null;
   peak_start_hour: number | null;
@@ -902,6 +904,74 @@ test("moving players to another table keeps them on the same tab, all or nothing
   await asOwner(db);
   assert.equal(await one(db, "select count(*)::int as r from venue.sessions where tab_id = $1", [tab]), 3, "three stretches of play on one bill");
   assert.equal(await one(db, "select count(*)::int as r from venue.sessions where venue_id = $1 and table_id is null", [venueId]), 2, "Sam's tab and Pat's");
+  await db.close();
+});
+
+test("a move stays at the venue, says so when the tab is closed, and keeps the tab's table name and match link", async () => {
+  const db = await venueDatabase();
+  const { venueId, tableId, rateId } = await hallWithIds(db);
+  await as(db, DEE);
+  const table2 = await one<string>(db, "insert into venue.tables (venue_id, number) values ($1, 2) returning id as r", [venueId]);
+  const table3 = await one<string>(db, "insert into venue.tables (venue_id, number) values ($1, 3) returning id as r", [venueId]);
+  // Ann owns Bob's Billiards too, so she can see its table; Cal can't.
+  await as(db, BOB);
+  const b = await createVenue(db, "Bob's Billiards");
+  const bTable = await one<string>(db, "insert into venue.tables (venue_id, number) values ($1, 1) returning id as r", [b]);
+  const bRate = await one<string>(db, "insert into venue.rates (venue_id, label, hourly_cents) values ($1, 'Standard', 1200) returning id as r", [b]);
+  const invite = await createInvite(db, b, "owner");
+  await as(db, ANN);
+  await acceptInvite(db, invite);
+
+  // A table at another venue: refused in words about the table, and the clock runs on.
+  await as(db, CAL);
+  const auto = await startSession(db, tableId, rateId);
+  const autoTab = (await session(db, auto)).tab_id as string;
+  await as(db, ANN);
+  await refuses(() => moveSession(db, auto, bTable, bRate), /^Players can only move to a table at this venue\.$/);
+  await as(db, CAL);
+  await refuses(() => moveSession(db, auto, bTable, bRate), /^That table was not found\.$/);
+  await refuses(() => moveSession(db, auto, MISSING), /^That table was not found\.$/);
+  assert.equal((await session(db, auto)).ended_at, null);
+
+  // A tab named after its table follows its players to the new table.
+  assert.equal((await session(db, autoTab)).label, "Table 1");
+  const onTwo = await moveSession(db, auto, table2);
+  assert.equal((await session(db, autoTab)).label, "Table 2");
+  assert.equal((await session(db, onTwo)).label, null);
+  // A tab with a player's name keeps it.
+  const sam = await startSession(db, tableId, rateId, "Sam");
+  const samTab = (await session(db, sam)).tab_id as string;
+  await moveSession(db, sam, table3);
+  assert.equal((await session(db, samTab)).label, "Sam");
+
+  // Once the tab is closed there's nothing to move, and the error doesn't send
+  // them back to that tab.
+  await endSession(db, autoTab);
+  await refuses(
+    () => moveSession(db, onTwo, tableId),
+    /^The tab "Table 2" is closed, so there is no table time to move\. Start the table on a new tab instead\.$/,
+  );
+  assert.equal(await one(db, "select count(*)::int as r from venue.sessions where table_id = $1 and ended_at is null", [tableId]), 0);
+  // And that advice works.
+  await startSession(db, tableId, rateId);
+
+  // A stretch a tournament match put on the table keeps its match on the new table.
+  await asOwner(db);
+  await db.query("insert into public.tournaments (id, state) values ('ev1', '{}')");
+  await db.exec("alter table venue.sessions disable trigger change_session");
+  const match = await one<string>(db, "select id as r from venue.sessions where table_id = $1 and ended_at is null", [tableId]);
+  await db.query("update venue.sessions set source = 'match', event_id = 'ev1', match_id = 'm7' where id = $1", [match]);
+  await db.exec("alter table venue.sessions enable trigger change_session");
+  await as(db, CAL);
+  const movedMatch = await session(db, await moveSession(db, match, table2));
+  assert.deepEqual(
+    [movedMatch.source, movedMatch.event_id, movedMatch.match_id, movedMatch.opened_by],
+    ["match", "ev1", "m7", CAL],
+  );
+  // A walk-in stays a walk-in.
+  const samOnThree = await one<string>(db, "select id as r from venue.sessions where table_id = $1 and ended_at is null", [table3]);
+  const samMoved = await session(db, await moveSession(db, samOnThree, tableId));
+  assert.deepEqual([samMoved.source, samMoved.event_id, samMoved.match_id], ["walk_in", null, null]);
   await db.close();
 });
 
