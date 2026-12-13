@@ -21,7 +21,7 @@ import {
   type TeamEvent,
   type TeamInput,
   type TeamStatus,
-} from "@/lib/teams";
+} from "@runout/domain/teams";
 import { cloudEnabled } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 

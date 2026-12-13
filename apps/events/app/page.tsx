@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Logo, ThemeToggle, formatDate } from "@/components/ui";
-import { createTournament } from "@/lib/engine";
-import { createTeamEvent } from "@/lib/teams";
+import { createTournament } from "@runout/domain/engine";
+import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
-import { secureRandom } from "@/lib/random";
+import { secureRandom } from "@runout/domain/random";
 import { listLocal, newKey, saveLocal } from "@/lib/store";
 
 const today = () => {

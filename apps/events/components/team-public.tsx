@@ -1,7 +1,7 @@
 "use client";
 
 import { Sights, formatDate } from "@/components/ui";
-import { teamSl, type PublicTeamEvent } from "@/lib/teams";
+import { teamSl, type PublicTeamEvent } from "@runout/domain/teams";
 
 /** The public sign-up board for a team event. Shows nothing private. */
 export default function TeamPublic({ e }: { e: PublicTeamEvent }) {

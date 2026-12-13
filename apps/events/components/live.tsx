@@ -6,7 +6,7 @@ import { useCallback, useState } from "react";
 import { DrawHistory, DrawReveal, latestDraw, livesDrawView, useEventWithDraws, type DrawView } from "@/components/draw";
 import { Logo, RoundBoard, RoundHead, Sights, StandingsList, StatusDot, ThemeToggle, WinnerBanner } from "@/components/ui";
 import TeamPublic from "@/components/team-public";
-import type { PublicTournament } from "@/lib/engine";
+import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
 
 export default function Live() {

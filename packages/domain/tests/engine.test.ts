@@ -16,7 +16,7 @@ import {
   toPublic,
   upgrade,
   type Tournament,
-} from "../lib/engine.ts";
+} from "../src/engine.ts";
 
 function rngFrom(seed: number) {
   let s = seed >>> 0;

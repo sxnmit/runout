@@ -1,0 +1,10 @@
+{
+  "name": "@runout/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared React components for the web apps.",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -19,7 +19,7 @@ import {
   updateSettings,
   upgrade,
   type Tournament,
-} from "@/lib/engine";
+} from "@runout/domain/engine";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 

@@ -9,8 +9,8 @@
 // has already made and recorded.
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { deckGrid, slotGrid } from "@/lib/board";
-import { playerById, type Draw, type PublicTournament } from "@/lib/engine";
+import { deckGrid, slotGrid } from "@runout/domain/board";
+import { playerById, type Draw, type PublicTournament } from "@runout/domain/engine";
 import { isTeam, usePublicEvent, type PublicEvent } from "@/lib/use-public-event";
 
 type DealSlot = { label: string; names: string[] };

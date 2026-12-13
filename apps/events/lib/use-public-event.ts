@@ -4,9 +4,9 @@
 // anyone with the link can open, so they all follow the event the same way.
 
 import { useEffect, useRef, useState } from "react";
-import { toPublic as toPublicTournament, upgrade, type PublicTournament, type Tournament } from "./engine";
+import { toPublic as toPublicTournament, upgrade, type PublicTournament, type Tournament } from "@runout/domain/engine";
 import { watch, type Stored } from "./store";
-import { toPublic, type PublicTeamEvent, type TeamEvent } from "./teams";
+import { toPublic, type PublicTeamEvent, type TeamEvent } from "@runout/domain/teams";
 
 export type PublicEvent = PublicTournament | PublicTeamEvent;
 

@@ -14,7 +14,7 @@ import {
   updateTeam,
   validateTeam,
   type TeamEvent,
-} from "../lib/teams.ts";
+} from "../src/teams.ts";
 
 const trio = (prefix: string, sls = [3, 5, 7]) => sls.map((sl, i) => ({ name: `${prefix}${i + 1}`, sl }));
 const base = () => createTeamEvent({ name: "Triple Threat", teamFee: 180, deposit: 100, maxTeams: 24, slCap: 16, otherCosts: 600 });

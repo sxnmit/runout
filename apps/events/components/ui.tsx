@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { stageTitle, type Stage } from "@/lib/board";
+import { stageTitle, type Stage } from "@runout/domain/board";
 import {
   alive,
   currentDraw,
@@ -13,7 +13,7 @@ import {
   standings,
   type Match,
   type PublicTournament,
-} from "@/lib/engine";
+} from "@runout/domain/engine";
 
 export function Logo() {
   return (
