@@ -108,6 +108,9 @@ export const registrationsToAdd = (t: Pick<Tournament, "players">, registrations
  * are never copied into the tournament.
  */
 export function addRegistrations(t0: Tournament, registrations: Registration[]): Tournament {
+  // Sign-ups close at the start, as the director's Sign-ups tab shows. A player who
+  // turns up after that is added by name as a late player (addPlayer), not from here.
+  if (t0.status !== "setup") throw new Error("The player list is locked once the tournament starts");
   return registrationsToAdd(t0, registrations).reduce(
     (t, r) => addPlayer(t, { name: r.name, rating: r.fargoRating, lives: livesForRating(r.fargoRating), paid: false, registrationId: r.id }),
     t0,
