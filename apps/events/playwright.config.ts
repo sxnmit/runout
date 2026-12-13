@@ -18,6 +18,17 @@ export default defineConfig({
     launchOptions: { args: process.env.PW_CHROME_ARGS?.split(" ") ?? [] },
     trace: "retain-on-failure",
   },
+  projects: [
+    // The browser tests `npm run check` runs.
+    { name: "e2e", testIgnore: "**/screens.spec.ts" },
+    // Pictures of the main screens for pull requests (`npm run screens`, CI's screenshots job).
+    // Light theme, Toronto time and English (Canada) on every run, so a picture changes only when the screen does.
+    {
+      name: "screens",
+      testMatch: "**/screens.spec.ts",
+      use: { colorScheme: "light", timezoneId: "America/Toronto", locale: "en-CA", reducedMotion: "reduce" },
+    },
+  ],
   webServer: {
     command: `npm run start -- -p ${PORT}`,
     url: `http://localhost:${PORT}`,

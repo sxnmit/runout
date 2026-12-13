@@ -1,0 +1,136 @@
+name: Screenshots
+
+# Pictures of the main screens on test data (apps/events/e2e/screens.spec.ts).
+# On a pull request into dev they go in its description, next to dev's pictures
+# where a screen changed. On dev they become the pictures the next pull request
+# is compared with. They live on the orphan branch `screenshots`, never on dev or
+# main. Runs beside CI's check job, only when something that draws a screen changed.
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - "apps/events/**"
+      - "packages/domain/**"
+      - "packages/ui/**"
+      - "package-lock.json"
+      - ".github/workflows/screenshots.yml"
+      - ".github/scripts/screenshots.mjs"
+  push:
+    branches: [dev]
+    paths:
+      - "apps/events/**"
+      - "packages/domain/**"
+      - "packages/ui/**"
+      - "package-lock.json"
+      - ".github/workflows/screenshots.yml"
+      - ".github/scripts/screenshots.mjs"
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  screens:
+    # A pull request from a fork gets a read-only token, and its code should not get a writable one.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the screenshots branch
+      pull-requests: write # the pull request's description
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SERVER: ${{ github.server_url }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SHOTS: ${{ github.workspace }}/apps/events/screenshots
+    steps:
+      - name: Name the working files
+        run: |
+          echo "BRANCH=$RUNNER_TEMP/screenshots-branch" >> "$GITHUB_ENV"
+          echo "BLOCK=$RUNNER_TEMP/screenshots-block.md" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/events
+      # Builds against a stand-in database address; the spec answers every request itself.
+      - run: npm run screens
+        working-directory: apps/events
+
+      - name: Check out the screenshots branch
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git ls-remote --exit-code --heads "$url" screenshots >/dev/null; then
+            # Only dev's pictures and this pull request's folder are downloaded.
+            git clone --quiet --filter=blob:none --no-checkout --branch screenshots --single-branch "$url" "$BRANCH"
+            git -C "$BRANCH" sparse-checkout set dev "pr-${PR:-none}"
+            git -C "$BRANCH" checkout --quiet screenshots
+          else
+            git init --quiet -b screenshots "$BRANCH"
+            git -C "$BRANCH" remote add origin "$url"
+            printf '%s\n' "# Screenshots" "" "Pictures made by .github/workflows/screenshots.yml on test data. dev/ is the latest dev; pr-N/<commit>/ belongs to pull request N. Nothing here is built or deployed." > "$BRANCH/README.md"
+            # Keep Vercel from building this branch, wherever the project's root directory is.
+            mkdir -p "$BRANCH/apps/events"
+            echo '{ "git": { "deploymentEnabled": false } }' | tee "$BRANCH/vercel.json" > "$BRANCH/apps/events/vercel.json"
+          fi
+          git -C "$BRANCH" config user.name "github-actions[bot]"
+          git -C "$BRANCH" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Add this run's pictures
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            rm -rf "$BRANCH/dev"
+            mkdir -p "$BRANCH/dev"
+            cp "$SHOTS"/*.png "$SHOTS/screens.json" "$BRANCH/dev/"
+            message="dev at ${SHA::7}"
+          else
+            node .github/scripts/screenshots.mjs prepare
+            message="pull request #${PR} at ${SHA::7}"
+          fi
+          cd "$BRANCH"
+          git add -A
+          if git diff --cached --quiet; then exit 0; fi
+          git commit --quiet -m "$message"
+          # Other pull requests push here too; their folders never overlap with this one.
+          for attempt in 1 2 3 4 5; do
+            if git push --quiet origin HEAD:screenshots; then exit 0; fi
+            sleep $((attempt * 3))
+            git fetch --quiet origin screenshots
+            git rebase --quiet origin/screenshots
+          done
+          echo "Could not push to the screenshots branch" >&2
+          exit 1
+
+      - name: Put the pictures in the pull request
+        if: github.event_name == 'pull_request'
+        run: node .github/scripts/screenshots.mjs body
+
+      - name: Say in the pull request that the pictures failed
+        if: failure() && github.event_name == 'pull_request'
+        run: |
+          node .github/scripts/screenshots.mjs failed
+          node .github/scripts/screenshots.mjs body
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screenshots-traces
+          path: apps/events/test-results
+          retention-days: 7
