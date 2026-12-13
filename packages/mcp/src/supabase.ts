@@ -8,19 +8,23 @@ import type { Db } from "@runout/api";
 
 export type Config = { url: string; key: string };
 
-// The live project holds real tournaments. Until Sunny decides the server may
-// run against it, it refuses to (AGENTS.md, Databases).
+// The only projects the server may talk to: staging and a local Supabase. The
+// live project holds real tournaments, and until Sunny decides the server may
+// run against it, it refuses to (AGENTS.md, Databases). An allowlist, so a
+// mistyped or unknown project is refused too, not only the live one.
+const STAGING_HOST = "wqctskqgnrhqljthjxus.supabase.co";
+const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
 const LIVE_PROJECT = "bjoxyyokiughtvhoiijn";
 
 const REQUEST_TIMEOUT_MS = 8000;
 
-/** The role a legacy JWT key carries, or null when `key` is not one. */
-function jwtRole(key: string): string | null {
-  const payload = key.split(".")[1];
-  if (!payload) return null;
+/** The claims of a legacy JWT key, or null when `key` is not one. */
+function jwtClaims(key: string): Record<string, unknown> | null {
+  const parts = key.split(".");
+  if (parts.length !== 3) return null;
   try {
-    const role: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")).role;
-    return typeof role === "string" ? role : null;
+    const claims: unknown = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return claims !== null && typeof claims === "object" && !Array.isArray(claims) ? (claims as Record<string, unknown>) : null;
   } catch {
     return null;
   }
@@ -31,15 +35,23 @@ export function configFromEnv(env: Record<string, string | undefined>): Config |
   const url = env.RUNOUT_SUPABASE_URL?.trim();
   const key = env.RUNOUT_SUPABASE_ANON_KEY?.trim();
   if (!url || !key) return { error: "Set RUNOUT_SUPABASE_URL and RUNOUT_SUPABASE_ANON_KEY to a Supabase project's URL and publishable key." };
-  let host: string;
+  let parsed: URL;
   try {
-    host = new URL(url).hostname;
+    parsed = new URL(url);
   } catch {
     return { error: "RUNOUT_SUPABASE_URL is not a URL." };
   }
-  if (host.split(".").includes(LIVE_PROJECT)) return { error: "This server does not run against the live Runout project yet. Use the staging project." };
-  // A secret key skips the database's row security, which the app never does.
-  if (key.startsWith("sb_secret_") || jwtRole(key) === "service_role") return { error: "Use the project's publishable (anon) key, never a secret key." };
+  const staging = parsed.protocol === "https:" && parsed.hostname === STAGING_HOST;
+  const local = (parsed.protocol === "http:" || parsed.protocol === "https:") && LOCAL_HOSTS.includes(parsed.hostname);
+  if (!staging && !local) return { error: `This server runs only against the staging project (https://${STAGING_HOST}) or a local Supabase.` };
+  // Only a key with the web app's access: a secret key skips the database's
+  // row security, which the app never does.
+  if (!key.startsWith("sb_publishable_")) {
+    const claims = jwtClaims(key);
+    if (!claims) return { error: "Use the project's publishable key (sb_publishable_...) or its legacy anon key." };
+    if (claims.ref === LIVE_PROJECT) return { error: "That key is for the live Runout project, which this server does not run against yet. Use the staging project's key." };
+    if (claims.role !== "anon") return { error: "Use the project's publishable (anon) key, never a secret or service key." };
+  }
   return { url: url.replace(/\/+$/, ""), key };
 }
 

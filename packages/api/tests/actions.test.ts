@@ -22,7 +22,7 @@ import {
   type Db,
   type Result,
 } from "../src/index.ts";
-import { localDb } from "./local-db.ts";
+import { localDb } from "../src/testing.ts";
 
 function value<T>(result: Result<T>): T {
   if (!result.ok) assert.fail(`expected success, got ${result.reason}: ${result.error}`);

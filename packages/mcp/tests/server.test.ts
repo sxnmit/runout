@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Tournament } from "@runout/domain/engine";
-import type { PublicEvent } from "@runout/api";
+import type { PublicEvent, SignupAdmin } from "@runout/api";
 // The api package's PGlite Db, so both packages test against the same thing.
-import { localDb } from "../../api/tests/local-db.ts";
+import { localDb } from "@runout/api/testing";
 import { createServer } from "../src/server.ts";
 import { configFromEnv } from "../src/supabase.ts";
 
@@ -76,9 +76,20 @@ test("an assistant runs a whole night through the tools", async () => {
 
 test("without the key, a caller can only read public data", async () => {
   const { client, pg } = await connect();
-  const { event, key } = await value<Live & { key: string }>(call(client, "create_event", { name: "Friday 8-Ball" }));
-  await value(call(client, "set_signup", { id: event.id, key, open: true, cap: null }));
+  const { event, key } = await value<Live & { key: string }>(call(client, "create_event", { name: "Friday 8-Ball", tables: 1 }));
+  const ref = { id: event.id, key };
+  await value(call(client, "set_signup", { ...ref, open: true, cap: null }));
   await value(call(client, "register_player", { id: event.id, name: "Ann", phone: "416-555-0101", email: "ann@example.com" }));
+  await value(call(client, "register_player", { id: event.id, name: "Ben", phone: "416-555-0102" }));
+  await value(call(client, "add_registrations", ref));
+  const started = await value<Live>(call(client, "start_event", ref));
+
+  // Real ids, so a refusal can only come from the key check, not from a bad id.
+  const match = started.event.matches.find((m) => !m.winner && m.table != null && m.a && m.b);
+  assert.ok(match, "a match is on a table");
+  const { registrations } = await value<SignupAdmin>(call(client, "load_registrations", ref));
+  const ann = registrations.find((r) => r.name === "Ann");
+  assert.ok(ann, "Ann's sign-up is listed");
 
   // Public reads need no key and show no phone or email.
   const info = await value(call(client, "signup_info", { id: event.id }));
@@ -92,14 +103,29 @@ test("without the key, a caller can only read public data", async () => {
     ["add_player", { name: "Eve", lives: 2 }],
     ["add_registrations", {}],
     ["start_event", {}],
-    ["set_signup", { open: false, cap: null }],
+    ["set_signup", { open: false, cap: 8 }],
+    ["report_result", { matchId: match.id, winnerId: match.a }],
+    ["set_registration_status", { registrationId: ann.id, status: "withdrawn" }],
   ] as const) {
     await refused(call(client, name, { id: event.id, ...extra }), "not-allowed");
     await refused(call(client, name, { id: event.id, key: wrong, ...extra }), "not-allowed");
   }
-  const after = await value<Live>(call(client, "load_event", { id: event.id, key }));
-  assert.equal(after.event.status, "setup", "nothing a refused call asked for happened");
-  assert.equal(after.event.players.length, 0);
+
+  // Nothing a refused call asked for happened.
+  const after = await value<Live>(call(client, "load_event", ref));
+  assert.equal(after.rev, started.rev);
+  assert.equal(after.event.players.length, started.event.players.length);
+  assert.equal(after.event.matches.find((m) => m.id === match.id)?.winner ?? null, null, "the match still has no winner");
+  const signups = await value<SignupAdmin>(call(client, "load_registrations", ref));
+  assert.equal(signups.registrations.find((r) => r.id === ann.id)?.status, ann.status, "the sign-up's status is unchanged");
+  assert.deepEqual([signups.open, signups.cap], [true, null], "sign-ups are still open with no limit");
+
+  // The same calls with the key go through, so the refusals above were the key check.
+  const reported = await value<Live>(call(client, "report_result", { ...ref, matchId: match.id, winnerId: match.a }));
+  assert.equal(reported.event.matches.find((m) => m.id === match.id)?.winner, match.a);
+  await value(call(client, "set_registration_status", { ...ref, registrationId: ann.id, status: "withdrawn" }));
+  const withdrawn = await value<SignupAdmin>(call(client, "load_registrations", ref));
+  assert.equal(withdrawn.registrations.find((r) => r.id === ann.id)?.status, "withdrawn");
   await pg.close();
 });
 
@@ -131,22 +157,52 @@ test("lists one tool per action, and every tool that changes or reads private da
   await pg.close();
 });
 
-test("the stdio server refuses the live project and secret keys", () => {
-  const fail = (env: Record<string, string>) => {
-    const config = configFromEnv(env);
-    assert.ok("error" in config, JSON.stringify(env));
-    return config.error;
-  };
-  assert.match(fail({}), /RUNOUT_SUPABASE_URL/);
-  assert.match(fail({ RUNOUT_SUPABASE_URL: "not a url", RUNOUT_SUPABASE_ANON_KEY: "k" }), /not a URL/);
-  assert.match(fail({ RUNOUT_SUPABASE_URL: "https://bjoxyyokiughtvhoiijn.supabase.co", RUNOUT_SUPABASE_ANON_KEY: "sb_publishable_x" }), /live/);
-  assert.match(fail({ RUNOUT_SUPABASE_URL: "https://staging.supabase.co", RUNOUT_SUPABASE_ANON_KEY: "sb_secret_x" }), /never a secret key/);
-  const serviceJwt = ["e30", Buffer.from(JSON.stringify({ role: "service_role" })).toString("base64url"), "sig"].join(".");
-  assert.match(fail({ RUNOUT_SUPABASE_URL: "https://staging.supabase.co", RUNOUT_SUPABASE_ANON_KEY: serviceJwt }), /never a secret key/);
+const jwt = (claims: Record<string, unknown>) => ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
+const STAGING = "https://wqctskqgnrhqljthjxus.supabase.co";
 
-  const anonJwt = ["e30", Buffer.from(JSON.stringify({ role: "anon" })).toString("base64url"), "sig"].join(".");
-  assert.deepEqual(configFromEnv({ RUNOUT_SUPABASE_URL: "http://127.0.0.1:54321/", RUNOUT_SUPABASE_ANON_KEY: anonJwt }), {
+function configError(env: Record<string, string>): string {
+  const config = configFromEnv(env);
+  assert.ok("error" in config, JSON.stringify(env));
+  return config.error;
+}
+
+test("the stdio server runs only against staging or a local Supabase", () => {
+  assert.match(configError({}), /RUNOUT_SUPABASE_URL/);
+  assert.match(configError({ RUNOUT_SUPABASE_URL: "not a url", RUNOUT_SUPABASE_ANON_KEY: "sb_publishable_x" }), /not a URL/);
+  for (const url of [
+    "https://bjoxyyokiughtvhoiijn.supabase.co",
+    "https://someotherproject.supabase.co",
+    "https://wqctskqgnrhqljthjxus.supabase.co.example.com",
+    "https://evil.example.com/wqctskqgnrhqljthjxus.supabase.co",
+    "http://wqctskqgnrhqljthjxus.supabase.co",
+    "ftp://localhost",
+  ]) {
+    assert.match(configError({ RUNOUT_SUPABASE_URL: url, RUNOUT_SUPABASE_ANON_KEY: "sb_publishable_x" }), /only against the staging project/, url);
+  }
+  for (const url of [STAGING, `${STAGING}/`, "http://localhost:54321", "http://127.0.0.1:54321/"]) {
+    assert.deepEqual(configFromEnv({ RUNOUT_SUPABASE_URL: url, RUNOUT_SUPABASE_ANON_KEY: "sb_publishable_x" }), {
+      url: url.replace(/\/+$/, ""),
+      key: "sb_publishable_x",
+    });
+  }
+});
+
+test("the stdio server takes only a publishable or anon key, and never the live project's", () => {
+  const withKey = (key: string) => ({ RUNOUT_SUPABASE_URL: STAGING, RUNOUT_SUPABASE_ANON_KEY: key });
+  for (const key of ["sb_secret_x", "some-random-key", "a.b", "e30.bm90IGpzb24.sig"]) {
+    assert.match(configError(withKey(key)), /publishable key/, key);
+  }
+  for (const claims of [{ role: "service_role" }, { role: "authenticated" }, {}, { role: "ANON" }]) {
+    assert.match(configError(withKey(jwt(claims))), /never a secret or service key/, JSON.stringify(claims));
+  }
+  // The live project's anon key is refused even against an allowed URL.
+  assert.match(configError(withKey(jwt({ ref: "bjoxyyokiughtvhoiijn", role: "anon" }))), /live Runout project/);
+  assert.match(configError(withKey(jwt({ ref: "bjoxyyokiughtvhoiijn", role: "service_role" }))), /live Runout project/);
+
+  const anon = jwt({ ref: "wqctskqgnrhqljthjxus", role: "anon" });
+  assert.deepEqual(configFromEnv(withKey(anon)), { url: STAGING, key: anon });
+  assert.deepEqual(configFromEnv({ RUNOUT_SUPABASE_URL: "http://127.0.0.1:54321/", RUNOUT_SUPABASE_ANON_KEY: jwt({ role: "anon" }) }), {
     url: "http://127.0.0.1:54321",
-    key: anonJwt,
+    key: jwt({ role: "anon" }),
   });
 });
