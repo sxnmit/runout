@@ -77,7 +77,11 @@ export async function loadTeamRequests(db: Db, input: EventRef): Promise<Result<
   return (await call(db, "load_team_requests", { p_id: input.id, p_key: input.key })) as Result<TeamSignupAdmin>;
 }
 
-/** Marks one request added (once its team is on the director's list) or declined. */
+/**
+ * Marks a new request added (once its team is on the director's list) or
+ * declined, or restores a declined one to new. Any other change is refused in
+ * plain words; asking for the status a request already has changes nothing.
+ */
 export async function setTeamRequestStatus(db: Db, input: EventRef & { requestId: string; status: TeamRequestStatus }): Promise<Result<null>> {
   const bad = checkRef(input);
   if (bad) return bad;

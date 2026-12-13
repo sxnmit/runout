@@ -80,6 +80,26 @@ test("the server refuses what the form would, in plain words", async () => {
   await pg.close();
 });
 
+test("the director declines and restores a request, and a taken player is refused in plain words", async () => {
+  const { db, pg } = await localDb();
+  const e = addTeam(createTeamEvent({ teamSize: 3, slCap: 16 }), { name: "Dead Stroke", players: team("Dead", "").players });
+  value(await saveEvent(db, { id: e.id, key: KEY, event: e, baseRev: 0 }));
+  const ref = { id: e.id, key: KEY };
+  value(await setTeamSignup(db, { ...ref, open: true }));
+
+  refused(await registerTeam(db, { id: e.id, team: team("Rail Birds", "416-555-0101", { players: [{ name: "dead 2", sl: 3 }, { name: "B", sl: 3 }, { name: "C", sl: 3 }] }) }), "refused", /^Dead 2 is already on Dead Stroke\.$/);
+  value(await registerTeam(db, { id: e.id, team: team("Rail Birds", "416-555-0101") }));
+  const [request] = value(await loadTeamRequests(db, ref)).requests;
+
+  value(await setTeamRequestStatus(db, { ...ref, requestId: request.id, status: "declined" }));
+  refused(await setTeamRequestStatus(db, { ...ref, requestId: request.id, status: "added" }), "refused", /^Restore this request before adding the team\.$/);
+  value(await setTeamRequestStatus(db, { ...ref, requestId: request.id, status: "new" }));
+  assert.deepEqual(value(await teamSignupInfo(db, ref))?.requested, ["Rail Birds"]);
+  value(await setTeamRequestStatus(db, { ...ref, requestId: request.id, status: "added" }));
+  refused(await setTeamRequestStatus(db, { ...ref, requestId: request.id, status: "new" }), "refused", /^This team is already on your team list\./);
+  await pg.close();
+});
+
 test("bad team sign-up input is caught before anything is sent", async () => {
   const untouched: Db = {
     rpc: () => assert.fail("nothing should reach the database"),

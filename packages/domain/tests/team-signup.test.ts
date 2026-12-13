@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { addTeam, createTeamEvent, setWithdrawn, teamStatus, toPublic } from "../src/teams.ts";
-import { checkTeamSignup, isOnTeamList, requestToTeam, type TeamRequest, type TeamSignupInput } from "../src/team-signup.ts";
+import {
+  checkTeamSignup,
+  cleanName,
+  hasHiddenCharacters,
+  isOnTeamList,
+  problemField,
+  requestToTeam,
+  teamSignupProblems,
+  type TeamRequest,
+  type TeamSignupInput,
+} from "../src/team-signup.ts";
 
 const rules = { teamSize: 3, slCap: 16 };
 
@@ -94,4 +104,79 @@ test("a request already on the team list is recognised, and a withdrawn team is 
   // Same name, different players: a different team.
   assert.equal(isOnTeamList(added, request({ players: [{ name: "X", sl: 3 }, { name: "Y", sl: 3 }, { name: "Z", sl: 3 }] })), false);
   assert.equal(isOnTeamList(setWithdrawn(added, added.teams[0].id, true), request()), false);
+});
+
+test("names are stored with inner spaces collapsed, and hidden or control characters are refused", () => {
+  assert.equal(cleanName("  Rail \t Birds\u00a0 "), "Rail Birds");
+  assert.equal(cleanName("Rail\n\nBirds"), "Rail Birds");
+  for (const hidden of ["\u202e", "\u2066", "\u200f", "\u0007", "\u200b", "\ufeff", "\u0085"]) {
+    assert.equal(hasHiddenCharacters(`Rail${hidden}Birds`), true, `U+${hidden.charCodeAt(0).toString(16)} is let through`);
+  }
+  // Accents, emoji and other scripts are ordinary names.
+  for (const fine of ["Les Bérets", "8 Ball 🎱", "Équipe Ñ", "斯诺克"]) assert.equal(hasHiddenCharacters(fine), false, fine);
+
+  assert.deepEqual(checkTeamSignup(input({ teamName: "Rail\u202eBirds" }), rules), ["The team name has a character that can't be shown"]);
+  assert.deepEqual(checkTeamSignup(input({ captainName: "Marcus\u0000" }), rules), ["The captain's name has a character that can't be shown"]);
+  assert.deepEqual(checkTeamSignup(input({ players: [{ name: "Ann\u2067", sl: 3 }, ...input().players.slice(1)] }), rules), [
+    "Player 1's name has a character that can't be shown",
+  ]);
+  // A name that is only spaces once collapsed is no name.
+  assert.deepEqual(checkTeamSignup(input({ teamName: "\u3000 \t" }), rules), ["Enter your team's name"]);
+});
+
+test("a team name or player already taken is refused, ignoring case and extra spaces", () => {
+  const board = [{ name: "Dead Stroke", players: [{ name: "Nina P." }, { name: "Chris D." }, { name: "Omar H." }] }];
+  // Teams asking are known on the public page by name only.
+  const asking = [{ name: "Cue Crew", players: [] }];
+  assert.deepEqual(checkTeamSignup(input(), rules, [...board, ...asking]), []);
+  assert.deepEqual(checkTeamSignup(input({ teamName: " dead   STROKE " }), rules, board), ["Another team already has that name"]);
+  assert.deepEqual(checkTeamSignup(input({ teamName: "cue crew" }), rules, asking), ["Another team already has that name"]);
+  const withNina = input({ players: [{ name: "Marcus T.", sl: 3 }, { name: "  nina   p. ", sl: 5 }, { name: "Dev K.", sl: 7 }] });
+  assert.deepEqual(checkTeamSignup(withNina, rules, board), ["nina p. is already on Dead Stroke"]);
+});
+
+test("each problem is tied to the field it belongs to", () => {
+  const bad = input({
+    teamName: "",
+    captainPhone: "nope",
+    players: [
+      { name: "Ann", sl: 3 },
+      { name: "", sl: 12 },
+      { name: "ann", sl: 9 },
+    ],
+  });
+  assert.deepEqual(
+    teamSignupProblems(bad, rules).map((p) => p.field),
+    ["teamName", "captainPhone", "player-2-name", "player-2-sl", "player-3-name", "slTotal"],
+  );
+  assert.equal(teamSignupProblems(input({ players: input().players.slice(0, 2) }), rules)[0].field, null);
+});
+
+test("a refusal from the database points at the field it is about", () => {
+  const sent = input({ players: [{ name: "Ann Lee", sl: 3 }, { name: "Ben", sl: 3 }, { name: "ann lee", sl: 3 }] });
+  const cases: [string, string | null][] = [
+    ["Another team already has that name.", "teamName"],
+    ["Enter your team's name.", "teamName"],
+    ["The team name has a character that can't be shown.", "teamName"],
+    ["Enter the captain's name.", "captainName"],
+    ["Enter a phone number the host can reach the captain on.", "captainPhone"],
+    ["That does not look like an email address.", "email"],
+    ["Player 2 needs a name.", "player-2-name"],
+    ["Player 3's name is too long.", "player-3-name"],
+    ["Player 1 needs a skill level from 1 to 9.", "player-1-sl"],
+    ["Combined skill level is 19. The cap is 16.", "slTotal"],
+    ["Ann lee is already on Dead Stroke.", "player-1-name"],
+    ["Ann lee is listed twice.", "player-3-name"],
+    ["Sign-ups are closed.", null],
+    ["This event has reached its sign-up limit.", null],
+  ];
+  for (const [message, field] of cases) assert.equal(problemField(message, sent), field, message);
+  // A player whose name looks like another field's word is still the player.
+  const phoney = input({ players: [{ name: "Phone Booth", sl: 3 }, ...input().players.slice(1)] });
+  assert.equal(problemField("Phone Booth is already on Dead Stroke.", phoney), "player-1-name");
+});
+
+test("a team on the list is recognised whatever spacing the director typed", () => {
+  const e = addTeam(createTeamEvent({ teamSize: 3, slCap: 16 }), { name: "Rail  Birds", players: input().players });
+  assert.equal(isOnTeamList(e, request()), true);
 });
