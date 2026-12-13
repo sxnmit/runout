@@ -7,8 +7,10 @@ name: Agent retro
 # with the write-up. The Coordinator approves the lessons pull request, mirrors the issue into
 # Notion and sends Sunny a short list of what changed (see .claude/README.md).
 #
-# GitHub runs schedule and workflow_dispatch only from the default branch (main), so this
-# starts once Sunny merges dev into main. Needs CLAUDE_CODE_OAUTH_TOKEN; passes quietly without.
+# GitHub runs schedule and workflow_dispatch only from the default branch (main), so this file
+# goes to main on its own, ahead of dev. It reads everything else from dev, and passes quietly
+# until dev has the retro script and the process gate's parser (#142 and #100), or without
+# CLAUDE_CODE_OAUTH_TOKEN.
 
 on:
   schedule:
@@ -41,22 +43,31 @@ jobs:
         with:
           ref: dev
           fetch-depth: 1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - name: Check dev has the retro script
+        id: ready
         if: env.HAS_TOKEN == 'true'
+        run: |
+          if [ -f .github/scripts/retro-stats.mjs ] && [ -f .github/scripts/process-gate.mjs ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::dev doesn't have the retro script and the process gate yet, so the retro skips this week."
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.ready.outputs.ok == 'true'
         with:
           node-version: 22
       - name: Count the week
-        if: env.HAS_TOKEN == 'true'
+        if: steps.ready.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: node .github/scripts/retro-stats.mjs /tmp/retro
       - name: Name the week
         id: week
-        if: env.HAS_TOKEN == 'true'
+        if: steps.ready.outputs.ok == 'true'
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
-        if: env.HAS_TOKEN == 'true'
+        if: steps.ready.outputs.ok == 'true'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
@@ -92,7 +103,7 @@ jobs:
             --max-turns 60
             --allowedTools "Read,Glob,Grep,Edit(.claude/agent-memory/**),Write(.claude/agent-memory/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh api repos/${{ github.repository }}/issues/:*),Bash(git checkout -b agent/retro-:*),Bash(git add .claude/agent-memory:*),Bash(git commit:*),Bash(git push:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
       - name: Only lessons files changed
-        if: env.HAS_TOKEN == 'true'
+        if: steps.ready.outputs.ok == 'true'
         run: |
           # The retro may only touch lessons files. Anything else on its branch is a failure
           # the Coordinator sees before the pull request is approved.
