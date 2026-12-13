@@ -284,3 +284,20 @@ test("the register page says when it cannot reach the server, or sign-up is not 
   await other.goto("/join/event001");
   await expect(other.getByText("Sign-up is not available yet.")).toBeVisible();
 });
+
+test("a sign-up that cannot reach the server says so in plain words, and works once it can", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director);
+
+  const player = await playerDevice(browser, db);
+  await player.context().route("**/rest/v1/rpc/register_player", (route) => route.abort("internetdisconnected"));
+  await signUp(player, id, "Ann Lee", "(416) 555-0199");
+  await expect(player.getByRole("alert")).toHaveText("Could not reach the server. Check your connection and try again.");
+  await expect(player.getByRole("status")).toHaveCount(0);
+  expect(db.get(id)?.signup?.registrations ?? []).toEqual([]);
+
+  await player.context().unroute("**/rest/v1/rpc/register_player");
+  await player.getByRole("button", { name: "Sign up" }).click();
+  await expect(player.getByRole("status")).toContainText("You're in");
+});

@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
-import { MIGRATION, freshDatabase } from "../src/local.ts";
+import { MIGRATION, freshDatabase, migrationOrder } from "../src/local.ts";
 
 const KEY = "k".repeat(24);
 const OTHER_KEY = "x".repeat(24);
@@ -544,4 +544,12 @@ test("a registrations table made before the Fargo ID moved onto it gains the col
     [["Ann", null]],
   );
   await db.close();
+});
+
+test("migrations run in number order, and a repeated, skipped or misnamed file stops the run by name", () => {
+  assert.deepEqual(migrationOrder(["0002_signups.sql", ".DS_Store", "0001_tournaments.sql"]), ["0001_tournaments.sql", "0002_signups.sql"]);
+  assert.throws(() => migrationOrder(["0001_tournaments.sql", "0002_signups.sql", "0002_rows.sql"]), /0002 is used twice: 0002_rows\.sql, 0002_signups\.sql/);
+  assert.throws(() => migrationOrder(["0001_tournaments.sql", "0003_rows.sql"]), /0002 is missing: after 0001_tournaments\.sql comes 0003_rows\.sql/);
+  assert.throws(() => migrationOrder(["0002_signups.sql"]), /0001 is missing: after the start comes 0002_signups\.sql/);
+  assert.throws(() => migrationOrder(["0001_tournaments.sql", "0002-Signups.sql", "notes.md"]), /must be named like.*: 0002-Signups\.sql, notes\.md/);
 });

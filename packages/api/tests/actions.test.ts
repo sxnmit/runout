@@ -50,6 +50,7 @@ test("a whole night: create, take sign-ups, start, report every match, and a win
   const { db, pg } = await localDb();
   const { event, key, rev } = value(await createEvent(db, { name: "Thursday 9-Ball", date: "2026-12-17", entryFee: 30, tables: 2 }));
   assert.equal(rev, 1);
+  assert.match(key, /^[a-z0-9]{36}$/);
   const ref = { id: event.id, key };
 
   assert.equal(value(await signupInfo(db, ref)), null, "no sign-ups until the director opens them");
@@ -131,16 +132,70 @@ test("a save based on an older revision is refused and changes nothing", async (
   // Another device adds a player while this one still holds revision 1.
   value(await addPlayer(db, { ...ref, name: "Ann" }));
   const late = await saveEvent(db, { ...ref, event: { ...event, name: "Renamed" }, baseRev: 1 });
-  assert.deepEqual(value(late), { status: "stale", rev: 2 });
+  refused(late, "stale", /^Another device changed this event first\. Nothing was changed\./);
   const now = value(await loadEvent(db, ref));
   assert.equal(now.event.name, "Night");
   assert.equal(now.rev, 2);
   // Based on the current revision, it goes through.
-  assert.deepEqual(value(await saveEvent(db, { ...ref, event: { ...now.event, name: "Renamed" }, baseRev: 2 })), { status: "saved", rev: 3 });
+  assert.deepEqual(value(await saveEvent(db, { ...ref, event: { ...now.event, name: "Renamed" }, baseRev: 2 })), { rev: 3 });
   // A public copy cannot be saved as the director's: it has no seed.
   const shown = value(await readPublicEvent(db, ref)).event;
   refused(await saveEvent(db, { ...ref, event: shown as never, baseRev: 3 }), "invalid", /full copy/);
   refused(await saveEvent(db, { ...ref, event: { ...now.event, id: "another1" }, baseRev: 3 }), "invalid", /match its id/);
+  await pg.close();
+});
+
+test("a team event's public copy cannot overwrite the director's copy", async () => {
+  const { db, pg } = await localDb();
+  const key = "k".repeat(24);
+  // The budget (other costs) is private: the public copy leaves it out.
+  const team = createTeamEvent({ name: "Teams", otherCosts: 120 });
+  value(await saveEvent(db, { id: team.id, key, event: team, baseRev: 0 }));
+  // Anyone with the link can read the public copy, then try to save it back with the key.
+  const shown = value(await readPublicEvent(db, { id: team.id }));
+  assert.ok("public" in shown.event);
+  refused(await saveEvent(db, { id: team.id, key, event: shown.event as never, baseRev: shown.rev }), "invalid", /^Only the director's full copy/);
+  const kept = value(await loadEvent(db, { id: team.id, key }));
+  assert.ok(!("public" in kept.event), "the director's copy is still the private one");
+  assert.deepEqual(kept.event, JSON.parse(JSON.stringify(team)));
+  assert.equal(kept.rev, 1);
+  await pg.close();
+});
+
+test("sign-ups are added once, and not at all after the start", async () => {
+  const { db, pg } = await localDb();
+  const { event, key } = value(await createEvent(db, {}));
+  const ref = { id: event.id, key };
+  value(await setSignup(db, { ...ref, open: true, cap: null }));
+  value(await registerPlayer(db, { id: ref.id, player: player("Ann", "416-555-0101") }));
+  value(await registerPlayer(db, { id: ref.id, player: player("Ben", "416-555-0102") }));
+  value(await addRegistrations(db, ref));
+  const twice = value(await addRegistrations(db, ref));
+  assert.deepEqual(twice.event.players.map((p) => p.name), ["Ann", "Ben"], "calling it again adds nobody twice");
+  const names = async () => {
+    const { event } = value(await loadEvent(db, ref));
+    return "players" in event ? event.players.map((p) => p.name) : [];
+  };
+
+  // Cat signs up after the list was taken in, and the director starts without her.
+  value(await registerPlayer(db, { id: ref.id, player: player("Cat", "416-555-0103") }));
+  value(await startEvent(db, ref));
+  const late = await addRegistrations(db, ref);
+  refused(late, "refused", /locked once the tournament starts\.$/);
+  assert.deepEqual(await names(), ["Ann", "Ben"]);
+  await pg.close();
+});
+
+test("malformed event data comes back as a refusal, not a crash", async () => {
+  const { db, pg } = await localDb();
+  const key = "k".repeat(24);
+  // A caller sends a tournament with no player list.
+  const broken = { v: 3, id: "broken01", seed: "s", name: "Broken" } as never;
+  refused(await saveEvent(db, { id: "broken01", key, event: broken, baseRev: 0 }), "invalid", /missing parts/);
+  // An older client stored one anyway: reading either copy refuses instead of throwing.
+  await db.rpc("save_tournament", { p_id: "broken01", p_key: key, p_state: { v: 1, id: "broken01" }, p_private: { v: 1, id: "broken01" }, p_base_rev: 0 });
+  refused(await readPublicEvent(db, { id: "broken01" }), "refused", /could not be read/);
+  refused(await loadEvent(db, { id: "broken01", key }), "refused", /could not be read/);
   await pg.close();
 });
 

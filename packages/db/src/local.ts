@@ -7,10 +7,36 @@ import { PGlite } from "@electric-sql/pglite";
 
 const folder = new URL("../supabase/migrations/", import.meta.url);
 
-/** Every migration script, in the order Supabase runs them (by file name). */
-export const MIGRATION = readdirSync(folder)
-  .filter((file) => /^\d{4}_.+\.sql$/.test(file))
-  .sort()
+const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
+
+/**
+ * The migration files in the order Supabase runs them (by file name). Throws,
+ * naming the files, when a name is off the pattern or the numbers repeat or
+ * skip: two branches that each add the next number would otherwise both run,
+ * in an order nobody chose.
+ */
+export function migrationOrder(files: string[]): string[] {
+  const visible = files.filter((file) => !file.startsWith("."));
+  const misnamed = visible.filter((file) => !NAME.test(file));
+  if (misnamed.length) {
+    throw new Error(`Migration files must be named like 0003_short_name.sql (four digits, lower case): ${misnamed.join(", ")}`);
+  }
+  const sorted = [...visible].sort();
+  sorted.forEach((file, i) => {
+    const expected = String(i + 1).padStart(4, "0");
+    if (file.slice(0, 4) === expected) return;
+    const same = sorted.filter((f) => f.slice(0, 4) === file.slice(0, 4));
+    throw new Error(
+      same.length > 1
+        ? `Migration number ${file.slice(0, 4)} is used twice: ${same.join(", ")}. Renumber one of them.`
+        : `Migration ${expected} is missing: after ${sorted[i - 1] ?? "the start"} comes ${file}. Number them 0001, 0002, ... with no gaps.`,
+    );
+  });
+  return sorted;
+}
+
+/** Every migration script, joined in the order Supabase runs them. */
+export const MIGRATION = migrationOrder(readdirSync(folder))
   .map((file) => readFileSync(new URL(file, folder), "utf8"))
   .join("\n");
 

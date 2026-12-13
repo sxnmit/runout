@@ -52,7 +52,8 @@ export const WRONG_KEY = "That is not the director key for this event.";
 // "No function with these arguments": PostgREST's code, and Postgres's own.
 const NO_SUCH_FUNCTION = new Set(["PGRST202", "42883"]);
 
-const sentence = (s: string) => {
+/** `s` as a sentence: a capital first letter and a full stop at the end. */
+export const sentence = (s: string) => {
   const t = s.charAt(0).toUpperCase() + s.slice(1);
   return /[.!?]$/.test(t) ? t : `${t}.`;
 };

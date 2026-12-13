@@ -10,3 +10,13 @@ export const secureRandom: Rng = () => {
   crypto.getRandomValues(buffer);
   return buffer[0] / 4294967296;
 };
+
+/**
+ * A director key: 36 characters from 18 random bytes. Whoever holds it can
+ * change the event, so it comes from the same cryptographic source.
+ */
+export function newKey(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("");
+}

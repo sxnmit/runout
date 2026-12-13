@@ -4,9 +4,9 @@
 // packages/db/supabase/migrations/0002_signups.sql; this only sends and receives.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { signupInfo, type Db, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
+import { registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
 import { cloud } from "./store";
-import { trimPhone, type RegistrationStatus, type SignupInput } from "@runout/domain/signup";
+import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
 
 export type { SignupAdmin, SignupInfo, SignupReply };
 
@@ -41,25 +41,19 @@ const asDb = (c: SupabaseClient): Db => ({
   publicEvent: (id) => c.from("tournaments").select("state, rev").eq("id", id).maybeSingle(),
 });
 
-/** Null value means this event does not take sign-ups. */
-export async function fetchSignupInfo(id: string): Promise<Result<SignupInfo | null>> {
+/** Runs a @runout/api action on the Supabase client and words its refusal for this app. */
+async function viaApi<T>(action: (db: Db) => Promise<ApiResult<T>>): Promise<Result<T>> {
   const c = cloud();
   if (!c) return { ok: false, error: NOT_CONNECTED };
-  const result = await signupInfo(asDb(c), { id });
+  const result = await action(asDb(c));
   if (result.ok) return result;
   return result.reason === "not-set-up" ? { ok: false, error: NOT_SET_UP, scriptMissing: true } : { ok: false, error: result.error };
 }
 
-export const register = (id: string, input: SignupInput) =>
-  call<SignupReply>("register_player", {
-    p_event_id: id,
-    p_name: input.name,
-    p_phone: trimPhone(input.phone),
-    p_email: input.email.trim() || null,
-    p_fargo_rating: input.fargoRating,
-    p_skill: input.skill,
-    p_fargo_id: input.fargoId || null,
-  });
+/** Null value means this event does not take sign-ups. */
+export const fetchSignupInfo = (id: string) => viaApi((db) => signupInfo(db, { id }));
+
+export const register = (id: string, player: SignupInput) => viaApi<SignupReply>((db) => registerPlayer(db, { id, player }));
 
 export const fetchRegistrations = (id: string, key: string) => call<SignupAdmin>("load_registrations", { p_id: id, p_key: key });
 

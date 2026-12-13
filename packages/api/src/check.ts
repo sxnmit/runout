@@ -6,7 +6,9 @@ import { fail, WRONG_KEY, type Failure } from "./db.ts";
 /** A director's reference to an event: its id and the director key. */
 export type EventRef = { id: string; key: string };
 
-// The same limits save_tournament puts on ids and keys.
+// save_tournament takes ids of this shape and keys of at least 16 characters.
+// It sets no maximum key length; 200 is ours, so a caller cannot send any
+// amount of text as a key. Keys Runout makes are 36 characters.
 const ID = /^[a-z0-9]{6,16}$/;
 const MIN_KEY = 16;
 const MAX_KEY = 200;
