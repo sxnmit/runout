@@ -432,3 +432,12 @@ export function upgrade(raw: Tournament | V2 | V1): Tournament {
   }
   return { ...rest, v: 3, seed, draws };
 }
+
+/**
+ * The public copy of a lives tournament, whatever version stored it. A copy
+ * published by an older version, or a director's full local copy, is brought
+ * up to date and stripped the same way the published copy is.
+ */
+export function publicCopy(raw: Tournament | PublicTournament | V2 | V1): PublicTournament {
+  return raw.v === 3 && !("seed" in raw) ? raw : toPublic(upgrade(raw as Tournament | V2 | V1));
+}

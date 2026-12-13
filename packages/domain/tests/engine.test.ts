@@ -10,6 +10,7 @@ import {
   livesForRating,
   matchesOnTables,
   payouts,
+  publicCopy,
   removePlayer,
   reportWinner,
   standings,
@@ -417,4 +418,21 @@ test("tournaments saved before seeds get a stable one", () => {
   assert.equal(a.v, 3);
   assert.equal(a.seed, b.seed, "every device derives the same seed");
   assert.deepEqual(a.draws, t.draws);
+});
+
+test("any stored copy reads as the same public copy", () => {
+  const rng = rngFrom(71);
+  let t = createTournament({ houseFee: 4 }, rng);
+  for (const name of ["A", "B", "C"]) t = addPlayer(t, { name, rating: 500, paid: true }, rng);
+  t = start(t, rng);
+  const pub = toPublic(t);
+
+  assert.equal(publicCopy(pub), pub, "a published copy is used as it is");
+  assert.deepEqual(publicCopy(t), pub, "a director's full copy is stripped");
+  assert.ok(!JSON.stringify(publicCopy(t)).includes(t.seed));
+  const { seed, ...rest } = t;
+  assert.ok(seed);
+  const fromV2 = publicCopy({ ...rest, v: 2 as const });
+  assert.ok(!("seed" in fromV2), "an older copy is brought up to date without gaining a seed");
+  assert.deepEqual(fromV2.players, pub.players);
 });

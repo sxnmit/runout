@@ -47,3 +47,7 @@ playwright-report
 
 # turborepo
 .turbo
+
+# expo
+.expo/
+/apps/mobile/dist
