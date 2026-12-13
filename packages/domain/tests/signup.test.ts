@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTournament, start, toPublic, type Tournament } from "../src/engine.ts";
-import { addEntries, checkSignup, entriesToAdd, isEmail, isPhone, spotsLeft, type Entry, type SignupInput } from "../src/signup.ts";
+import { addRegistrations, checkSignup, registrationsToAdd, isEmail, isPhone, spotsLeft, type Registration, type SignupInput } from "../src/signup.ts";
 
 const input = (over: Partial<SignupInput> = {}): SignupInput => ({
   name: "Ann Lee",
@@ -12,7 +12,7 @@ const input = (over: Partial<SignupInput> = {}): SignupInput => ({
   ...over,
 });
 
-const entry = (over: Partial<Entry> = {}): Entry => ({
+const registration = (over: Partial<Registration> = {}): Registration => ({
   id: "e1",
   playerId: "p1",
   name: "Ann Lee",
@@ -59,38 +59,38 @@ test("spots left counts down to zero and is unlimited without a cap", () => {
   assert.equal(spotsLeft(null, 20), null);
 });
 
-test("only confirmed entries that are not in the list yet get added", () => {
+test("only confirmed registrations that are not in the list yet get added", () => {
   const t = createTournament({ name: "Night" });
-  const entries = [entry({ id: "a" }), entry({ id: "b", status: "waitlisted" }), entry({ id: "c", status: "withdrawn" }), entry({ id: "d" })];
-  assert.deepEqual(entriesToAdd(t, entries).map((e) => e.id), ["a", "d"]);
-  const once = addEntries(t, entries);
+  const registrations = [registration({ id: "a" }), registration({ id: "b", status: "waitlisted" }), registration({ id: "c", status: "withdrawn" }), registration({ id: "d" })];
+  assert.deepEqual(registrationsToAdd(t, registrations).map((e) => e.id), ["a", "d"]);
+  const once = addRegistrations(t, registrations);
   assert.equal(once.players.length, 2);
-  // Adding the same entries again changes nothing.
-  assert.equal(addEntries(once, entries).players.length, 2);
-  assert.deepEqual(entriesToAdd(once, entries), []);
+  // Adding the same registrations again changes nothing.
+  assert.equal(addRegistrations(once, registrations).players.length, 2);
+  assert.deepEqual(registrationsToAdd(once, registrations), []);
 });
 
 test("an added player keeps the rating they gave, starts unpaid, and sets lives from the chart", () => {
-  const t = addEntries(createTournament({ name: "Night" }), [
-    entry({ id: "hi", name: "Strong", fargoRating: 640 }),
-    entry({ id: "mid", name: "Middle", fargoRating: 500 }),
-    entry({ id: "none", name: "Unknown" }),
+  const t = addRegistrations(createTournament({ name: "Night" }), [
+    registration({ id: "hi", name: "Strong", fargoRating: 640 }),
+    registration({ id: "mid", name: "Middle", fargoRating: 500 }),
+    registration({ id: "none", name: "Unknown" }),
   ]);
   const byName = (n: string) => t.players.find((p) => p.name === n)!;
   assert.deepEqual([byName("Strong").rating, byName("Strong").lives], [640, 1]);
   assert.deepEqual([byName("Middle").rating, byName("Middle").lives], [500, 3]);
   assert.deepEqual([byName("Unknown").rating, byName("Unknown").lives], [null, 3]);
   assert.ok(t.players.every((p) => !p.paid));
-  assert.deepEqual(t.players.map((p) => p.entryId), ["hi", "mid", "none"]);
+  assert.deepEqual(t.players.map((p) => p.registrationId), ["hi", "mid", "none"]);
 });
 
 test("the player list stays locked once the tournament has started", () => {
-  let t: Tournament = addEntries(createTournament({ name: "Night" }), [entry({ id: "a" }), entry({ id: "b", name: "Ben" })]);
+  let t: Tournament = addRegistrations(createTournament({ name: "Night" }), [registration({ id: "a" }), registration({ id: "b", name: "Ben" })]);
   t = start(t);
-  assert.throws(() => addEntries(t, [entry({ id: "c", name: "Late" })]), /locked/);
+  assert.throws(() => addRegistrations(t, [registration({ id: "c", name: "Late" })]), /locked/);
 });
 
 test("the link back to the sign-up is never published", () => {
-  const t = addEntries(createTournament({ name: "Night" }), [entry({ id: "secret-entry" })]);
-  assert.ok(!JSON.stringify(toPublic(t)).includes("secret-entry"));
+  const t = addRegistrations(createTournament({ name: "Night" }), [registration({ id: "secret-registration" })]);
+  assert.ok(!JSON.stringify(toPublic(t)).includes("secret-registration"));
 });

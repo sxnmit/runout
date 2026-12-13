@@ -2,7 +2,7 @@
 --
 -- Three tables, none readable or writable directly by the app's public key:
 --   players         one row per person, found again by their phone or email
---   entries         one row per player per event, with a status
+--   registrations   one row per player per event, with a status
 --   signup_settings one row per event that takes sign-ups: open or closed, and a cap
 -- Everything goes through the functions below. The public can read a short
 -- summary (names only) and sign up. Contact details come back only with the
@@ -10,7 +10,7 @@
 
 create table if not exists public.players (
   id uuid primary key default gen_random_uuid(),
-  -- The name the person first signed up with. Each entry keeps the name it was given.
+  -- The name the person first signed up with. Each registration keeps the name it was given.
   name text not null,
   contact text not null,
   -- The contact in one canonical form: lower-case email, or the phone's digits.
@@ -25,7 +25,7 @@ create table if not exists public.signup_settings (
   cap integer check (cap is null or cap between 1 and 200)
 );
 
-create table if not exists public.entries (
+create table if not exists public.registrations (
   id uuid primary key default gen_random_uuid(),
   event_id text not null references public.tournaments (id) on delete cascade,
   player_id uuid not null references public.players (id),
@@ -37,15 +37,15 @@ create table if not exists public.entries (
   unique (event_id, player_id)
 );
 
-create index if not exists entries_by_event on public.entries (event_id, created_at);
+create index if not exists registrations_by_event on public.registrations (event_id, created_at);
 
 alter table public.players enable row level security;
 alter table public.signup_settings enable row level security;
-alter table public.entries enable row level security;
+alter table public.registrations enable row level security;
 -- No policies: these tables are only reachable from the functions below.
 revoke all on public.players from anon, authenticated;
 revoke all on public.signup_settings from anon, authenticated;
-revoke all on public.entries from anon, authenticated;
+revoke all on public.registrations from anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Helpers. Not callable from the app.
@@ -91,15 +91,15 @@ as $$
 declare
   spots bigint;
 begin
-  select coalesce(s.cap, 1000000) - (select count(*) from public.entries e where e.event_id = p_id and e.status = 'confirmed')
+  select coalesce(s.cap, 1000000) - (select count(*) from public.registrations e where e.event_id = p_id and e.status = 'confirmed')
     into spots
     from public.signup_settings s where s.event_id = p_id;
   if spots is null or spots <= 0 then
     return;
   end if;
-  update public.entries set status = 'confirmed'
+  update public.registrations set status = 'confirmed'
    where id in (
-     select id from public.entries
+     select id from public.registrations
       where event_id = p_id and status = 'waitlisted'
       order by created_at, id
       limit spots
@@ -131,9 +131,9 @@ as $$
     'started', (t.state ->> 'status') is distinct from 'setup',
     'confirmed', coalesce((
       select jsonb_agg(e.name order by e.created_at, e.id)
-        from public.entries e where e.event_id = t.id and e.status = 'confirmed'
+        from public.registrations e where e.event_id = t.id and e.status = 'confirmed'
     ), '[]'::jsonb),
-    'waitlisted', (select count(*) from public.entries e where e.event_id = t.id and e.status = 'waitlisted')
+    'waitlisted', (select count(*) from public.registrations e where e.event_id = t.id and e.status = 'waitlisted')
   )
   from public.tournaments t
   join public.signup_settings s on s.event_id = t.id
@@ -165,8 +165,8 @@ declare
   v_settings public.signup_settings%rowtype;
   v_state jsonb;
   v_player uuid;
-  v_entry public.entries%rowtype;
-  v_had_entry boolean;
+  v_registration public.registrations%rowtype;
+  v_had_registration boolean;
   v_confirmed bigint;
   v_status text;
 begin
@@ -204,7 +204,7 @@ begin
   if (v_state ->> 'status') is distinct from 'setup' then
     raise exception 'this tournament has already started';
   end if;
-  if (select count(*) from public.entries where event_id = p_event_id) >= 400 then
+  if (select count(*) from public.registrations where event_id = p_event_id) >= 400 then
     raise exception 'this event has reached its sign-up limit';
   end if;
 
@@ -215,22 +215,22 @@ begin
   on conflict (contact_key) do update set fargo_id = coalesce(public.players.fargo_id, excluded.fargo_id)
   returning id into v_player;
 
-  select * into v_entry from public.entries where event_id = p_event_id and player_id = v_player for update;
-  v_had_entry := found;
-  if v_had_entry and v_entry.status <> 'withdrawn' then
-    return jsonb_build_object('status', v_entry.status, 'already', true);
+  select * into v_registration from public.registrations where event_id = p_event_id and player_id = v_player for update;
+  v_had_registration := found;
+  if v_had_registration and v_registration.status <> 'withdrawn' then
+    return jsonb_build_object('status', v_registration.status, 'already', true);
   end if;
 
-  select count(*) into v_confirmed from public.entries where event_id = p_event_id and status = 'confirmed';
+  select count(*) into v_confirmed from public.registrations where event_id = p_event_id and status = 'confirmed';
   v_status := case when v_settings.cap is null or v_confirmed < v_settings.cap then 'confirmed' else 'waitlisted' end;
 
-  if v_had_entry then
+  if v_had_registration then
     -- Coming back after withdrawing puts them at the back of the line.
-    update public.entries
+    update public.registrations
        set status = v_status, name = v_name, fargo_rating = p_fargo_rating, skill = p_skill, created_at = now()
-     where id = v_entry.id;
+     where id = v_registration.id;
   else
-    insert into public.entries (event_id, player_id, name, fargo_rating, skill, status)
+    insert into public.registrations (event_id, player_id, name, fargo_rating, skill, status)
     values (p_event_id, v_player, v_name, p_fargo_rating, p_skill, v_status);
   end if;
   return jsonb_build_object('status', v_status, 'already', false);
@@ -264,7 +264,7 @@ begin
 end;
 $$;
 
-create or replace function public.load_entries(p_id text, p_key text)
+create or replace function public.load_registrations(p_id text, p_key text)
 returns jsonb
 language plpgsql
 security definer
@@ -275,7 +275,7 @@ begin
   return jsonb_build_object(
     'open', coalesce((select s.open from public.signup_settings s where s.event_id = p_id), false),
     'cap', (select s.cap from public.signup_settings s where s.event_id = p_id),
-    'entries', coalesce((
+    'registrations', coalesce((
       select jsonb_agg(
         jsonb_build_object(
           'id', e.id,
@@ -288,14 +288,14 @@ begin
           'status', e.status,
           'at', (extract(epoch from e.created_at) * 1000)::bigint
         ) order by e.created_at, e.id)
-        from public.entries e join public.players p on p.id = e.player_id
+        from public.registrations e join public.players p on p.id = e.player_id
        where e.event_id = p_id
     ), '[]'::jsonb)
   );
 end;
 $$;
 
-create or replace function public.set_entry_status(p_id text, p_key text, p_entry_id uuid, p_status text)
+create or replace function public.set_registration_status(p_id text, p_key text, p_registration_id uuid, p_status text)
 returns void
 language plpgsql
 security definer
@@ -307,9 +307,9 @@ begin
     raise exception 'bad status';
   end if;
   perform 1 from public.signup_settings where event_id = p_id for update;
-  update public.entries set status = p_status where id = p_entry_id and event_id = p_id;
+  update public.registrations set status = p_status where id = p_registration_id and event_id = p_id;
   if not found then
-    raise exception 'no such entry';
+    raise exception 'no such registration';
   end if;
   -- Removing someone brings the next person in line off the waiting list.
   perform public.promote_waitlist(p_id);
@@ -319,10 +319,10 @@ $$;
 revoke all on function public.signup_info(text) from public;
 revoke all on function public.register_player(text, text, text, integer, integer, text) from public;
 revoke all on function public.set_signup(text, text, boolean, integer) from public;
-revoke all on function public.load_entries(text, text) from public;
-revoke all on function public.set_entry_status(text, text, uuid, text) from public;
+revoke all on function public.load_registrations(text, text) from public;
+revoke all on function public.set_registration_status(text, text, uuid, text) from public;
 grant execute on function public.signup_info(text) to anon, authenticated;
 grant execute on function public.register_player(text, text, text, integer, integer, text) to anon, authenticated;
 grant execute on function public.set_signup(text, text, boolean, integer) to anon, authenticated;
-grant execute on function public.load_entries(text, text) to anon, authenticated;
-grant execute on function public.set_entry_status(text, text, uuid, text) to anon, authenticated;
+grant execute on function public.load_registrations(text, text) to anon, authenticated;
+grant execute on function public.set_registration_status(text, text, uuid, text) to anon, authenticated;

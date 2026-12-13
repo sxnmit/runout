@@ -6,7 +6,7 @@ import type { BrowserContext } from "@playwright/test";
 // real script): key check, a save based on an old revision is refused, private
 // data only with the key. Each browser context is a separate device.
 
-export type FakeEntry = {
+export type FakeRegistration = {
   id: string;
   playerId: string;
   name: string;
@@ -23,7 +23,7 @@ export type Row = {
   priv: unknown;
   rev: number;
   /** Set once the director has opened sign-ups, as the database does with signup_settings. */
-  signup?: { open: boolean; cap: number | null; entries: FakeEntry[] };
+  signup?: { open: boolean; cap: number | null; registrations: FakeRegistration[] };
 };
 export type Db = Map<string, Row>;
 export type Options = {
@@ -81,21 +81,21 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
     }
     // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql.
     const rpc = url.pathname.split("/rpc/")[1];
-    if (rpc && ["signup_info", "register_player", "set_signup", "load_entries", "set_entry_status"].includes(rpc)) {
+    if (rpc && ["signup_info", "register_player", "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
       const body = request.postDataJSON();
       const row = db.get(body.p_event_id ?? body.p_id);
       const directorOnly = rpc !== "signup_info" && rpc !== "register_player";
       if (directorOnly && !(row && row.key === body.p_key)) return json(400, { message: "wrong key" });
       const promote = (s: NonNullable<Row["signup"]>) => {
-        for (const e of s.entries.filter((x) => x.status === "waitlisted").sort((a, b) => a.at - b.at)) {
-          if (s.cap != null && s.entries.filter((x) => x.status === "confirmed").length >= s.cap) break;
+        for (const e of s.registrations.filter((x) => x.status === "waitlisted").sort((a, b) => a.at - b.at)) {
+          if (s.cap != null && s.registrations.filter((x) => x.status === "confirmed").length >= s.cap) break;
           e.status = "confirmed";
         }
       };
       const info = (r: Row) => {
         const s = r.signup;
         if (!s) return null;
-        const live = [...s.entries].sort((a, b) => a.at - b.at);
+        const live = [...s.registrations].sort((a, b) => a.at - b.at);
         return {
           open: s.open,
           cap: s.cap,
@@ -110,18 +110,18 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (rpc === "signup_info") return json(200, row ? info(row) : null);
       if (rpc === "set_signup") {
         if (!row) return json(400, { message: "wrong key" });
-        row.signup = { open: body.p_open, cap: body.p_cap, entries: row.signup?.entries ?? [] };
+        row.signup = { open: body.p_open, cap: body.p_cap, registrations: row.signup?.registrations ?? [] };
         promote(row.signup);
         return json(200, info(row));
       }
-      if (rpc === "load_entries") {
+      if (rpc === "load_registrations") {
         const s = row?.signup;
-        return json(200, { open: s?.open ?? false, cap: s?.cap ?? null, entries: s?.entries ?? [] });
+        return json(200, { open: s?.open ?? false, cap: s?.cap ?? null, registrations: s?.registrations ?? [] });
       }
-      if (rpc === "set_entry_status") {
-        const entry = row?.signup?.entries.find((e) => e.id === body.p_entry_id);
-        if (!row?.signup || !entry) return json(400, { message: "no such entry" });
-        entry.status = body.p_status;
+      if (rpc === "set_registration_status") {
+        const registration = row?.signup?.registrations.find((e) => e.id === body.p_registration_id);
+        if (!row?.signup || !registration) return json(400, { message: "no such registration" });
+        registration.status = body.p_status;
         promote(row.signup);
         return json(200, null);
       }
@@ -132,10 +132,10 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (row.state.status !== "setup") return json(400, { message: "this tournament has already started" });
       const key = (c: string) => (c.includes("@") ? c.trim().toLowerCase() : c.replace(/\D/g, ""));
       const contact = String(body.p_contact).trim();
-      const existing = s.entries.find((e) => key(e.contact) === key(contact));
+      const existing = s.registrations.find((e) => key(e.contact) === key(contact));
       if (existing && existing.status !== "withdrawn") return json(200, { status: existing.status, already: true });
-      const status = s.cap == null || s.entries.filter((e) => e.status === "confirmed").length < s.cap ? "confirmed" : "waitlisted";
-      const entry: FakeEntry = {
+      const status = s.cap == null || s.registrations.filter((e) => e.status === "confirmed").length < s.cap ? "confirmed" : "waitlisted";
+      const registration: FakeRegistration = {
         id: crypto.randomUUID(),
         playerId: existing?.playerId ?? crypto.randomUUID(),
         name: body.p_name,
@@ -146,7 +146,7 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         status,
         at: Date.now(),
       };
-      s.entries = [...s.entries.filter((e) => e !== existing), entry];
+      s.registrations = [...s.registrations.filter((e) => e !== existing), registration];
       return json(200, { status, already: false });
     }
     return json(404, { message: "not mocked" });

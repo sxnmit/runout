@@ -57,7 +57,7 @@ test("a player signs up from the link and the director brings them into the game
   const player = await playerDevice(browser, db);
   await signUp(player, id, "Ann Lee", "ann@example.com", "640");
   await expect(player.getByRole("status")).toContainText("You're in");
-  await expect(player.getByRole("status")).toContainText("Entry is $30");
+  await expect(player.getByRole("status")).toContainText("Registration is $30");
   // The page shows the name, never the contact.
   await expect(player.locator(".list-row", { hasText: "Ann Lee" })).toBeVisible();
   await expect(player.locator("body")).not.toContainText("ann@example.com");
@@ -126,12 +126,12 @@ test("the form says what is wrong and sends nothing until it is right", async ({
   await player.getByLabel("League skill level (1 to 9)").fill("0");
   await submit.click();
   await expect(player.locator("form [role=alert]")).toContainText("1 to 9");
-  expect(db.get(id)?.signup?.entries ?? []).toHaveLength(0);
+  expect(db.get(id)?.signup?.registrations ?? []).toHaveLength(0);
 
   await player.getByLabel("League skill level (1 to 9)").fill("4");
   await submit.click();
   await expect(player.getByRole("status")).toContainText("You're in");
-  expect(db.get(id)?.signup?.entries.map((e) => [e.name, e.skill])).toEqual([["Cat", 4]]);
+  expect(db.get(id)?.signup?.registrations.map((e) => [e.name, e.skill])).toEqual([["Cat", 4]]);
 });
 
 test("the register page explains when sign-ups are not open", async ({ browser }) => {
@@ -182,7 +182,7 @@ test("sign-ups need the database script, and the director is told what to run", 
   const db: Db = new Map();
   const { page: director } = await directorWithEvent(browser, db);
   // A database where 0002_signups.sql has not been run has none of these functions.
-  await director.context().route("**/rest/v1/rpc/load_entries", (route) =>
+  await director.context().route("**/rest/v1/rpc/load_registrations", (route) =>
     route.fulfill({
       status: 404,
       headers: { "access-control-allow-origin": "*", "content-type": "application/json" },

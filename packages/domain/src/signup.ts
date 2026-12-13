@@ -4,7 +4,7 @@
 
 import { addPlayer, livesForRating, type Tournament } from "./engine.ts";
 
-export type EntryStatus = "confirmed" | "waitlisted" | "withdrawn";
+export type RegistrationStatus = "confirmed" | "waitlisted" | "withdrawn";
 
 /** What a player types on the register page. */
 export type SignupInput = {
@@ -19,7 +19,7 @@ export type SignupInput = {
 };
 
 /** One player's sign-up for one event, as the director sees it. */
-export type Entry = {
+export type Registration = {
   id: string;
   playerId: string;
   name: string;
@@ -27,7 +27,7 @@ export type Entry = {
   fargoId: string | null;
   fargoRating: number | null;
   skill: number | null;
-  status: EntryStatus;
+  status: RegistrationStatus;
   /** When the player signed up, in milliseconds since 1970. */
   at: number;
 };
@@ -66,21 +66,21 @@ export function checkSignup(input: SignupInput): string[] {
 /** Spots left for a cap, or null when there is no limit. */
 export const spotsLeft = (cap: number | null, confirmed: number): number | null => (cap == null ? null : Math.max(0, cap - confirmed));
 
-/** The confirmed entries that are not in the tournament's player list yet. */
-export const entriesToAdd = (t: Pick<Tournament, "players">, entries: Entry[]): Entry[] => {
-  const added = new Set(t.players.flatMap((p) => (p.entryId ? [p.entryId] : [])));
-  return entries.filter((e) => e.status === "confirmed" && !added.has(e.id));
+/** The confirmed registrations that are not in the tournament's player list yet. */
+export const registrationsToAdd = (t: Pick<Tournament, "players">, registrations: Registration[]): Registration[] => {
+  const added = new Set(t.players.flatMap((p) => (p.registrationId ? [p.registrationId] : [])));
+  return registrations.filter((e) => e.status === "confirmed" && !added.has(e.id));
 };
 
 /**
- * Adds the given entries to the player list, skipping any that are already in
+ * Adds the given registrations to the player list, skipping any that are already in
  * it. Players are added unpaid: the director marks them paid at the door.
  * Someone with no Fargo rating starts on the default lives, for the director
  * to adjust after sizing them up.
  */
-export function addEntries(t0: Tournament, entries: Entry[]): Tournament {
-  return entriesToAdd(t0, entries).reduce(
-    (t, e) => addPlayer(t, { name: e.name, rating: e.fargoRating, lives: livesForRating(e.fargoRating), paid: false, entryId: e.id }),
+export function addRegistrations(t0: Tournament, registrations: Registration[]): Tournament {
+  return registrationsToAdd(t0, registrations).reduce(
+    (t, e) => addPlayer(t, { name: e.name, rating: e.fargoRating, lives: livesForRating(e.fargoRating), paid: false, registrationId: e.id }),
     t0,
   );
 }

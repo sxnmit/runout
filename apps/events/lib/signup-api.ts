@@ -4,7 +4,7 @@
 // packages/db/supabase/migrations/0002_signups.sql; this only sends and receives.
 
 import { cloud } from "./store";
-import type { Entry, EntryStatus, SignupInput } from "@runout/domain/signup";
+import type { Registration, RegistrationStatus, SignupInput } from "@runout/domain/signup";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean };
 
@@ -21,7 +21,7 @@ export type SignupInfo = {
 };
 
 /** The director's view of sign-ups for one event. */
-export type SignupAdmin = { open: boolean; cap: number | null; entries: Entry[] };
+export type SignupAdmin = { open: boolean; cap: number | null; registrations: Registration[] };
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 // PostgREST's code for "no function with these arguments": the database script has not been run.
@@ -57,10 +57,10 @@ export const register = (id: string, input: SignupInput) =>
     p_fargo_id: input.fargoId || null,
   });
 
-export const fetchEntries = (id: string, key: string) => call<SignupAdmin>("load_entries", { p_id: id, p_key: key });
+export const fetchRegistrations = (id: string, key: string) => call<SignupAdmin>("load_registrations", { p_id: id, p_key: key });
 
 export const saveSignup = (id: string, key: string, open: boolean, cap: number | null) =>
   call<SignupInfo>("set_signup", { p_id: id, p_key: key, p_open: open, p_cap: cap });
 
-export const setEntryStatus = (id: string, key: string, entryId: string, status: EntryStatus) =>
-  call<null>("set_entry_status", { p_id: id, p_key: key, p_entry_id: entryId, p_status: status });
+export const setRegistrationStatus = (id: string, key: string, registrationId: string, status: RegistrationStatus) =>
+  call<null>("set_registration_status", { p_id: id, p_key: key, p_registration_id: registrationId, p_status: status });

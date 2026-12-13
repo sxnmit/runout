@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { NumberField } from "@/components/fields";
 import type { Tournament } from "@runout/domain/engine";
-import { addEntries, entriesToAdd, type Entry, type EntryStatus } from "@runout/domain/signup";
-import { fetchEntries, saveSignup, setEntryStatus, type SignupAdmin } from "@/lib/signup-api";
+import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
 
@@ -29,7 +29,7 @@ export function SignupsTab({
   const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
 
   const refresh = useCallback(async () => {
-    const result = await fetchEntries(id, directorKey);
+    const result = await fetchRegistrations(id, directorKey);
     if (result.ok) {
       setData(result.value);
       setProblem(null);
@@ -59,12 +59,12 @@ export function SignupsTab({
 
   const open = data?.open ?? false;
   const cap = data?.cap ?? null;
-  const entries = data?.entries ?? [];
-  const confirmed = entries.filter((e) => e.status === "confirmed");
-  const waiting = entries.filter((e) => e.status === "waitlisted");
-  const removed = entries.filter((e) => e.status === "withdrawn");
+  const registrations = data?.registrations ?? [];
+  const confirmed = registrations.filter((e) => e.status === "confirmed");
+  const waiting = registrations.filter((e) => e.status === "waitlisted");
+  const removed = registrations.filter((e) => e.status === "withdrawn");
   const locked = t.status !== "setup";
-  const toAdd = entriesToAdd(t, entries);
+  const toAdd = registrationsToAdd(t, registrations);
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
     const result = await saveSignup(id, directorKey, nextOpen, nextCap);
@@ -72,19 +72,19 @@ export function SignupsTab({
     await refresh();
   };
 
-  const move = async (entry: Entry, status: EntryStatus) => {
-    const result = await setEntryStatus(id, directorKey, entry.id, status);
+  const move = async (registration: Registration, status: RegistrationStatus) => {
+    const result = await setRegistrationStatus(id, directorKey, registration.id, status);
     if (!result.ok) return say(result.error);
     await refresh();
   };
 
-  const line = (e: Entry) =>
+  const line = (e: Registration) =>
     [e.contact, e.fargoRating != null && `Fargo ${e.fargoRating}`, e.skill != null && `Skill ${e.skill}`, e.fargoId && `ID ${e.fargoId}`]
       .filter(Boolean)
       .join(" · ");
 
-  const row = (e: Entry) => {
-    const added = t.players.some((p) => p.entryId === e.id);
+  const row = (e: Registration) => {
+    const added = t.players.some((p) => p.registrationId === e.id);
     return (
       <div key={e.id} className="person">
         <div className="person-top">
@@ -94,7 +94,7 @@ export function SignupsTab({
         <span className="small muted">{line(e)}</span>
         <div className="person-actions">
           {e.status === "confirmed" && !added && !locked && (
-            <button className="btn small" onClick={() => apply((x) => addEntries(x, [e]))}>
+            <button className="btn small" onClick={() => apply((x) => addRegistrations(x, [e]))}>
               Add to players
             </button>
           )}
@@ -146,7 +146,7 @@ export function SignupsTab({
       </div>
 
       {toAdd.length > 0 && !locked && (
-        <button className="btn primary" onClick={() => apply((x) => addEntries(x, toAdd))}>
+        <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, toAdd))}>
           Add {toAdd.length} to the player list
         </button>
       )}
