@@ -1,0 +1,126 @@
+// Puts the pictures from apps/events/e2e/screens.spec.ts into a pull request.
+// Run by .github/workflows/screenshots.yml; no packages, only Node.
+//
+//   node screenshots.mjs prepare   copies this run's pictures into the screenshots
+//                                  branch checkout and writes the block for the PR body
+//   node screenshots.mjs failed    writes a block that says the pictures could not be made
+//   node screenshots.mjs body      puts the block into the PR body, between the markers
+//
+// Environment: SHOTS (this run's pictures), BRANCH (checkout of the screenshots branch),
+// BLOCK (the block's file), PR, SHA, REPO, SERVER, RUN_URL, GH_TOKEN.
+
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const START = "<!-- screenshots:start -->";
+const END = "<!-- screenshots:end -->";
+const DEVICES = ["phone", "desktop", "tv"];
+const WIDTH = { phone: 220, desktop: 420, tv: 420 };
+
+const env = (name) => {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+};
+
+const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+function prepare() {
+  const shots = env("SHOTS");
+  const branch = env("BRANCH");
+  const sha7 = env("SHA").slice(0, 7);
+  const dir = `pr-${env("PR")}/${sha7}`;
+  const titles = JSON.parse(readFileSync(path.join(shots, "screens.json"), "utf8"));
+  const baseline = path.join(branch, "dev");
+  const hasBaseline = existsSync(path.join(baseline, "screens.json"));
+  const url = (file) => `${env("SERVER")}/${env("REPO")}/blob/screenshots/${file}`;
+  const img = (file, device) => `<a href="${url(file)}"><img src="${url(file)}?raw=true" width="${WIDTH[device]}" alt=""></a>`;
+
+  mkdirSync(path.join(branch, dir, "after"), { recursive: true });
+  const rows = { changed: [], added: [], same: [] };
+  for (const [name, title] of Object.entries(titles)) {
+    for (const device of DEVICES) {
+      const file = `${name}.${device}.png`;
+      if (!existsSync(path.join(shots, file))) continue;
+      const after = `${dir}/after/${file}`;
+      copyFileSync(path.join(shots, file), path.join(branch, after));
+      const label = `${title} (${device})`;
+      const old = path.join(baseline, file);
+      if (!existsSync(old)) {
+        rows.added.push(`| ${label} | new | ${img(after, device)} |`);
+      } else if (hash(old) === hash(path.join(shots, file))) {
+        rows.same.push(`| ${label} | ${img(after, device)} |`);
+      } else {
+        // A copy of dev's picture, so the "before" stays put when dev moves on.
+        const before = `${dir}/before/${file}`;
+        mkdirSync(path.join(branch, dir, "before"), { recursive: true });
+        copyFileSync(old, path.join(branch, before));
+        rows.changed.push(`| ${label} | ${img(before, device)} | ${img(after, device)} |`);
+      }
+    }
+  }
+
+  const count = (n, word) => `${n} ${word}`;
+  const summary = hasBaseline
+    ? `Compared with \`dev\`: ${count(rows.changed.length, "changed")}, ${count(rows.added.length, "new")}, ${count(rows.same.length, "the same")}.`
+    : "There is no picture of `dev` to compare with yet, so every screen is shown as new.";
+  const lines = [
+    START,
+    "### Screenshots",
+    "",
+    `Made by CI on test data at commit ${sha7} ([run](${env("RUN_URL")})), from \`apps/events/e2e/screens.spec.ts\`. ${summary}`,
+    "",
+  ];
+  const shown = [...rows.changed, ...rows.added];
+  if (shown.length) lines.push("| Screen | Before (dev) | After (this PR) |", "|---|---|---|", ...shown, "");
+  else lines.push("No screen looks different from `dev`.", "");
+  if (rows.same.length) {
+    lines.push(`<details><summary>Unchanged screens (${rows.same.length})</summary>`, "", "| Screen | This PR |", "|---|---|", ...rows.same, "", "</details>", "");
+  }
+  lines.push(END);
+  writeFileSync(env("BLOCK"), lines.join("\n"));
+}
+
+function failed() {
+  const lines = [
+    START,
+    "### Screenshots",
+    "",
+    `The screenshots job could not make the pictures for commit ${env("SHA").slice(0, 7)}. See the [run](${env("RUN_URL")}).`,
+    END,
+  ];
+  writeFileSync(env("BLOCK"), lines.join("\n"));
+}
+
+async function body() {
+  const api = `https://api.github.com/repos/${env("REPO")}/pulls/${env("PR")}`;
+  const headers = {
+    authorization: `Bearer ${env("GH_TOKEN")}`,
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+  };
+  const res = await fetch(api, { headers });
+  if (!res.ok) throw new Error(`reading the pull request: ${res.status}`);
+  const current = (await res.json()).body ?? "";
+  const block = readFileSync(env("BLOCK"), "utf8");
+  const at = current.indexOf(START);
+  const end = current.indexOf(END, at);
+  let next;
+  if (at >= 0 && end >= 0) {
+    next = current.slice(0, at) + block + current.slice(end + END.length);
+  } else {
+    // Above the "Generated with" footer if there is one, so the footer stays last.
+    const footer = current.search(/^.*Generated with \[Claude Code\].*$/m);
+    next = footer >= 0 ? `${current.slice(0, footer)}${block}\n\n${current.slice(footer)}` : `${current.trimEnd()}\n\n${block}\n`;
+  }
+  if (next === current) return;
+  const patch = await fetch(api, { method: "PATCH", headers, body: JSON.stringify({ body: next }) });
+  if (!patch.ok) throw new Error(`updating the pull request: ${patch.status}`);
+}
+
+const command = process.argv[2];
+if (command === "prepare") prepare();
+else if (command === "failed") failed();
+else if (command === "body") await body();
+else throw new Error(`unknown command ${command}`);
