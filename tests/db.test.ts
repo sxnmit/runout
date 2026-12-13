@@ -89,6 +89,59 @@ test("the key is checked, and bad input is refused", async () => {
   await db.close();
 });
 
+// #156: in SQL a comparison with null is null, not true or false, and a plpgsql
+// `if` on null does not raise, so a null key once skipped every key check.
+
+/** save_tournament with any argument left null, as anyone can send it over the API. */
+const saveRaw = (db: PGlite, id: string | null, key: string | null, state: object | null, priv: object | null, baseRev: number | null) =>
+  db.query("select public.save_tournament($1, $2, $3, $4, $5)", [id, key, state && JSON.stringify(state), priv && JSON.stringify(priv), baseRev]);
+
+/** Every stored event and key row, read as the database's owner. */
+async function everything(db: PGlite) {
+  await db.exec("reset role");
+  const { rows } = await db.query<{ all: unknown }>(`
+    select jsonb_build_object(
+      'tournaments', (select jsonb_agg(t order by t.id) from public.tournaments t),
+      'keys', (select jsonb_agg(k order by k.id) from public.tournament_keys k)
+    ) as all`);
+  await db.exec("set role anon");
+  return rows[0].all;
+}
+
+test("a save with a missing key, id or state is refused and changes nothing, for an existing event and a new one", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "event156";
+  const fresh = "new00156";
+  await save(db, id, KEY, { id, n: "director" }, { id, secret: "phones" }, 0);
+  const before = await everything(db);
+
+  for (const target of [id, fresh]) {
+    const state = { id: target, n: "hijack", updatedAt: 99999999999999 };
+    for (const baseRev of [1, null]) {
+      await refuses(() => saveRaw(db, target, null, state, { id: target, secret: "gone" }, baseRev), /bad id or key/);
+      await refuses(() => saveRaw(db, target, null, state, null, baseRev), /bad id or key/);
+      await refuses(() => saveRaw(db, null, KEY, state, null, baseRev), /bad id or key/);
+      await refuses(() => saveRaw(db, null, null, null, null, baseRev), /bad id or key/);
+      await refuses(() => saveRaw(db, target, KEY, null, null, baseRev), /bad state/);
+      await refuses(() => saveRaw(db, target, KEY, null, { id: target, secret: "gone" }, baseRev), /bad state/);
+    }
+    // The four-argument call older app versions make.
+    await refuses(
+      () => db.query("select public.save_tournament($1, $2, $3, $4)", [target, null, JSON.stringify(state), null]),
+      /bad id or key/,
+    );
+  }
+
+  assert.deepEqual(await everything(db), before, "nothing above changed any row");
+  const loaded = (await db.query<{ e: { private: { secret: string }; state: { n: string }; rev: number } }>("select public.load_event($1, $2) as e", [id, KEY]))
+    .rows[0].e;
+  assert.deepEqual([loaded.state.n, loaded.private.secret, loaded.rev], ["director", "phones", 1]);
+  // The director's own key still saves.
+  assert.deepEqual(await save(db, id, KEY, { id, n: "director again" }, { id, secret: "phones" }, 1), { status: "saved", rev: 2 });
+  await db.close();
+});
+
 test("the public can read the public copy and nothing else", async () => {
   const db = await freshDatabase();
   await db.exec("set role anon");
