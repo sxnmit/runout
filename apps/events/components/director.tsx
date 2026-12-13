@@ -336,6 +336,7 @@ function PayoutsTab({
   share: (which: ShareLink) => void;
 }) {
   const p = payouts(t);
+  const deposit = t.depositToHold === true;
   return (
     <div className="stack">
       <WinnerBanner t={t} />
@@ -383,6 +384,20 @@ function PayoutsTab({
         />
         <NumberField label="1st gets (%)" value={t.firstPct} onCommit={(n) => apply((x) => updateSettings(x, { firstPct: n }))} />
       </div>
+      <button
+        className={`btn${deposit ? " primary" : ""}`}
+        style={{ justifyContent: "space-between" }}
+        aria-pressed={deposit}
+        aria-describedby="deposit-note"
+        disabled={t.status !== "setup"}
+        onClick={() => apply((x) => updateSettings(x, { depositToHold: x.depositToHold !== true }))}
+      >
+        Deposit needed to hold a spot
+        <span aria-hidden="true">{deposit ? "On" : "Off"}</span>
+      </button>
+      <p id="deposit-note" className="small muted">
+        Just a note for you. Runout won&apos;t ask players for a deposit or track who paid, and players don&apos;t see this.
+      </p>
       <NumberField label="Tables" value={t.tables} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
 
       <span className="label muted">Links</span>
