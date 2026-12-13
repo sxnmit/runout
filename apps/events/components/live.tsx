@@ -93,13 +93,15 @@ function LiveTournament({
         <div className="live-grid">
           <div className="stack">
             <WinnerBanner t={t} />
-            {t.status === "setup" && (
-              <>
+            {t.status === "setup" ? (
+              // Polite live region: a player already on the page hears sign-ups open, fill or close.
+              <div className="stack" aria-live="polite">
                 <SignupBanner id={t.id} stage={stageOf(t, signup)} info={signup} />
                 <p className="empty">Stay on this page to watch the round 1 draw when play starts.</p>
-              </>
+              </div>
+            ) : (
+              <RoundBoard t={t} />
             )}
-            <RoundBoard t={t} />
             <DrawHistory views={t.draws.map((d) => livesDrawView(t, d))} onReplay={setReplay} />
             <Link className="link-btn" href={`/live/${t.id}/board`}>
               Big-screen board
@@ -122,18 +124,19 @@ function SignupBanner({ id, stage, info }: { id: string; stage: SignupStage | un
   // Only the director's own device keeps the event.
   const isDirector = useMemo(() => hydrated && loadLocal(id) !== null, [hydrated, id]);
 
+  // The cap counts online sign-ups only (players the director adds by hand are not in it), so the banner says "online".
   if (info && (stage === "open" || stage === "full")) {
     const left = spotsLeft(info.cap, info.confirmed.length);
     return (
       <div className="banner stack" style={{ gap: 8 }}>
-        <span className="label">{stage === "full" ? "The field is full" : "Sign-ups are open"}</span>
-        <span>
+        <h2 className="label">{stage === "full" ? "Online spots are full" : "Sign-ups are open"}</h2>
+        <p>
           {stage === "full"
             ? "You can still join the waiting list. The host will contact you if a spot opens up."
             : left == null
-              ? `${info.confirmed.length} signed up so far.`
-              : `${left} of ${info.cap} spots left.`}
-        </span>
+              ? `${info.confirmed.length} signed up online so far.`
+              : `${left} of ${info.cap} online spots left.`}
+        </p>
         <Link className="btn primary" href={`/join/${id}`}>
           {stage === "full" ? "Join the waiting list" : "Sign up"}
         </Link>
@@ -145,16 +148,17 @@ function SignupBanner({ id, stage, info }: { id: string; stage: SignupStage | un
   const directorNote = isDirector && (stage === "closed" || stage === "none") && (
     <p className="small muted">
       Only you see this: sign-ups aren&apos;t open, so players can watch this page but can&apos;t sign up from it.{" "}
-      <Link href={`/t/${id}`}>Open them in the Sign-ups tab</Link>.
+      <Link href={`/t/${id}?tab=signups`}>Open them in the Sign-ups tab</Link>.
     </p>
   );
 
   if (stage === "closed") {
     return (
       <>
-        <div className="banner stack" style={{ gap: 4 }}>
-          <span className="label">Sign-ups are closed</span>
-          <span>Ask the host if you&apos;d like to play.</span>
+        {/* Quieter than the open banner: there is nothing for a player to do here. */}
+        <div className="banner quiet stack" style={{ gap: 4 }}>
+          <h2 className="label">Sign-ups are closed</h2>
+          <p>Ask the host if you&apos;d like to play.</p>
         </div>
         {directorNote}
       </>

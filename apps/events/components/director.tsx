@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
@@ -25,7 +25,9 @@ import { fetchSignupInfo } from "@/lib/signup-api";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
-type Tab = "round" | "players" | "signups" | "payouts";
+const TABS = ["round", "players", "signups", "payouts"] as const;
+type Tab = (typeof TABS)[number];
+const isTab = (s: string | null): s is Tab => TABS.some((tab) => tab === s);
 type Apply = ApplyOf<Tournament>;
 
 // Before seeds, a lives tournament was published whole. Such a copy can still
@@ -34,6 +36,19 @@ const fromLegacyPublic = (copy: Stored): Tournament | null => {
   const raw = copy as Tournament;
   return raw.v === 3 ? null : upgrade(raw);
 };
+
+const NOTE_WAIT_MS = 3000;
+
+/**
+ * The hint for a live view shared while it can't take sign-ups, or null when
+ * sign-ups are open or the database is slow to say: the share is never held up for it.
+ */
+async function closedNote(id: string): Promise<string | null> {
+  const timeout = new Promise<null>((done) => setTimeout(() => done(null), NOTE_WAIT_MS));
+  const info = await Promise.race([fetchSignupInfo(id), timeout]);
+  if (!info?.ok || info.value?.open) return null;
+  return "Sign-ups aren't open, so players can watch but not sign up. Open them in the Sign-ups tab.";
+}
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
@@ -62,19 +77,16 @@ export default function Director() {
     return ok;
   };
   const [picked, setPicked] = useState<Tab | null>(null);
+  // `?tab=signups` opens a tab directly, e.g. from the note on the live view.
+  const asked = useSearchParams().get("tab");
 
   if (status === "loading") return <main className="app" />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
-  const tab = picked ?? (t.status === "setup" ? "players" : "round");
+  const tab = picked ?? (isTab(asked) ? asked : t.status === "setup" ? "players" : "round");
   // Players can sign up from the live view only while sign-ups are open, so say so when it is shared before the start.
-  const shareLive = async () => {
-    await share("public");
-    if (t.status !== "setup" || !cloudEnabled) return;
-    const info = await fetchSignupInfo(t.id);
-    if (info.ok && !info.value?.open) say("Sign-ups aren't open, so players who open that link can watch but not sign up. Open them in the Sign-ups tab.");
-  };
+  const shareLive = () => share("public", { note: t.status === "setup" && cloudEnabled ? closedNote(t.id) : undefined });
 
   return (
     <DirectorShell

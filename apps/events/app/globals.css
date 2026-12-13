@@ -488,6 +488,20 @@
   border: 2px solid var(--accent);
 }
 
+/* A banner with nothing to act on, such as sign-ups closed. */
+.banner.quiet {
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+@media (min-width: 860px) {
+  /* A full-width button across the wide column reads heavier than the banner around it. */
+  .banner > .btn {
+    align-self: flex-start;
+    min-width: 200px;
+  }
+}
+
 .toast {
   position: fixed;
   /* Pinned to both edges and centred by its margins. Centring with left: 50%

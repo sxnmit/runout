@@ -291,7 +291,7 @@ const SCREENS: Screen[] = [
   },
   {
     name: "live-signup-full",
-    title: "Live view before the start, field full",
+    title: "Live view before the start, online spots full",
     open: (d) => liveBeforeStart(d, (id) => d.openSignups(id, 3), "Waiting list open"),
   },
   {

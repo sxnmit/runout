@@ -87,8 +87,9 @@ test("with sign-ups open, a player gets from the live link to the form in one ta
   const player = await playerOn(browser, db, id);
 
   await expect(badge(player)).toHaveText("Sign-up open");
-  await expect(player.getByText("Sign-ups are open")).toBeVisible();
-  await expect(player.getByText("14 of 16 spots left.")).toBeVisible();
+  // The title is a heading, for screen readers that move by heading. The cap counts online sign-ups only.
+  await expect(player.getByRole("heading", { name: "Sign-ups are open" })).toBeVisible();
+  await expect(player.getByText("14 of 16 online spots left.")).toBeVisible();
   await player.getByRole("link", { name: "Sign up", exact: true }).click();
   await player.waitForURL(new RegExp(`/join/${id}$`));
   await expect(player.getByLabel("Name", { exact: true })).toBeVisible();
@@ -101,7 +102,7 @@ test("with no limit on spots, the live view counts who has signed up", async ({ 
   setSignups(db, id, true, null, [signedUp(1, "Ann Lee")]);
   const player = await playerOn(browser, db, id);
 
-  await expect(player.getByText("1 signed up so far.")).toBeVisible();
+  await expect(player.getByText("1 signed up online so far.")).toBeVisible();
   await expect(player.getByRole("link", { name: "Sign up", exact: true })).toHaveAttribute("href", `/join/${id}`);
 });
 
@@ -112,7 +113,7 @@ test("with the field full, the live view offers the waiting list", async ({ brow
   const player = await playerOn(browser, db, id);
 
   await expect(badge(player)).toHaveText("Waiting list open");
-  await expect(player.getByText("The field is full")).toBeVisible();
+  await expect(player.getByRole("heading", { name: "Online spots are full" })).toBeVisible();
   await expect(player.getByText("You can still join the waiting list. The host will contact you if a spot opens up.")).toBeVisible();
   await expect(player.getByRole("link", { name: "Sign up", exact: true })).toHaveCount(0);
   await player.getByRole("link", { name: "Join the waiting list" }).click();
@@ -127,7 +128,7 @@ test("with sign-ups closed, the live view says so and offers no way to sign up",
   const player = await playerOn(browser, db, id);
 
   await expect(badge(player)).toHaveText("Sign-up closed");
-  await expect(player.getByText("Sign-ups are closed")).toBeVisible();
+  await expect(player.getByRole("heading", { name: "Sign-ups are closed" })).toBeVisible();
   await expect(player.getByText("Ask the host if you'd like to play.")).toBeVisible();
   await neverClaimsOpen(player);
   await expect(player.getByText(/Only you see this/)).toHaveCount(0);
@@ -135,8 +136,10 @@ test("with sign-ups closed, the live view says so and offers no way to sign up",
   // On the director's own phone the same page says how to let players in.
   await director.goto(`/live/${id}`);
   await expect(director.getByText(/Only you see this: sign-ups aren't open/)).toBeVisible();
+  // The link opens the tab it names.
   await director.getByRole("link", { name: "Open them in the Sign-ups tab" }).click();
-  await director.waitForURL(new RegExp(`/t/${id}$`));
+  await director.waitForURL(new RegExp(`/t/${id}\\?tab=signups$`));
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
 });
 
 test("a player already on the live view sees sign-ups open, and close, without reloading", async ({ browser }) => {
@@ -197,15 +200,25 @@ test("the live view shows the event without waiting for the sign-up answer", asy
   await expect(player.getByText("Sign-ups are closed")).toHaveCount(0);
 });
 
+const HINT = "Sign-ups aren't open, so players can watch but not sign up. Open them in the Sign-ups tab.";
+const shareLive = (page: Page) => page.getByRole("button", { name: "Share the live view link" });
+
+/** Presses the header Share and waits until the sign-up check it starts has been answered, plus a moment for any toast. */
+async function pressShare(page: Page) {
+  const asked = page.waitForResponse("**/rest/v1/rpc/signup_info");
+  await shareLive(page).click();
+  await asked;
+  await page.waitForTimeout(300);
+}
+
 test("the director is told when the live view they shared can't take sign-ups yet", async ({ browser }) => {
   const db: Db = new Map();
   const { page: director, id } = await directorWithEvent(browser, db);
   await director.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 
-  await director.getByRole("button", { name: "Share the live view link" }).click();
-  await expect(director.getByRole("status")).toHaveText(
-    "Sign-ups aren't open, so players who open that link can watch but not sign up. Open them in the Sign-ups tab.",
-  );
+  // One toast: the copy is confirmed, with the hint beside it.
+  await pressShare(director);
+  await expect(director.getByRole("status")).toHaveText(`Live view link copied. ${HINT}`);
   expect(await director.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/live/${id}$`));
 
   // With sign-ups open, the live view is all players need, and the Sign-ups tab says so.
@@ -215,12 +228,54 @@ test("the director is told when the live view they shared can't take sign-ups ye
   await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
   await expect(director.getByText(/The live view is the one link players need/)).toBeVisible();
   await director.getByRole("button", { name: "Share live view", exact: true }).click();
-  await expect(director.getByRole("status")).toHaveText("Public link copied");
+  await expect(director.getByRole("status")).toHaveText("Live view link copied");
   expect(await director.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/live/${id}$`));
-  await director.getByRole("button", { name: "Share register link" }).click();
-  await expect(director.getByRole("status")).toHaveText("Register link copied");
+  await director.getByRole("button", { name: "Share sign-up form" }).click();
+  await expect(director.getByRole("status")).toHaveText("Sign-up form link copied");
   expect(await director.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/join/${id}$`));
 
-  await director.getByRole("button", { name: "Share the live view link" }).click();
-  await expect(director.getByRole("status")).toHaveText("Public link copied");
+  await pressShare(director);
+  await expect(director.getByRole("status")).toHaveText("Live view link copied");
+});
+
+test("when the link can't be copied, the toast that shows it is never replaced", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await director.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: () => Promise.reject(new Error("denied")) });
+  });
+
+  await pressShare(director);
+  // The link itself, to copy by hand, and no hint over it.
+  await expect(director.getByRole("status")).toHaveText(new RegExp(`^https?://[^ ]+/live/${id}$`));
+});
+
+test("a dismissed share sheet shows nothing", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director } = await directorWithEvent(browser, db);
+  await director.evaluate(() => {
+    Object.defineProperty(navigator, "share", { configurable: true, value: () => Promise.reject(new DOMException("Share canceled", "AbortError")) });
+  });
+
+  await pressShare(director);
+  await expect(director.getByRole("status")).toHaveCount(0);
+});
+
+test("after sharing through the share sheet, only the hint shows", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await director.evaluate(() => {
+    const w = window as unknown as { shared?: string };
+    Object.defineProperty(navigator, "share", {
+      configurable: true,
+      value: (data: ShareData) => {
+        w.shared = data.url;
+        return Promise.resolve();
+      },
+    });
+  });
+
+  await pressShare(director);
+  await expect(director.getByRole("status")).toHaveText(HINT);
+  expect(await director.evaluate(() => (window as unknown as { shared?: string }).shared)).toMatch(new RegExp(`/live/${id}$`));
 });

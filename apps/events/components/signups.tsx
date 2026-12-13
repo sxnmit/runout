@@ -141,17 +141,19 @@ export function SignupsTab({
           {locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
         </button>
         <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
+        {/* Short labels under one "Share" heading, so each fits on one line on a phone. */}
+        <span className="label muted">Share</span>
         <div className="grid-2">
-          <button className="btn" onClick={() => share("public")}>
-            Share live view
+          <button className="btn" aria-label="Share live view" onClick={() => share("public")}>
+            Live view
           </button>
-          <button className="btn" onClick={() => share("register")}>
-            Share register link
+          <button className="btn" aria-label="Share sign-up form" onClick={() => share("register")}>
+            Sign-up form
           </button>
         </div>
         <p className="small muted">
           The live view is the one link players need: while sign-ups are open it has a Sign up button, and once you start it shows the draw and
-          standings. The register link opens the sign-up form on its own.
+          standings. The sign-up form link opens the form on its own.
         </p>
         <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
