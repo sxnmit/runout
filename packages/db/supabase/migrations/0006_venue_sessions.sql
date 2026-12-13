@@ -16,7 +16,8 @@
 --     is the backstop if anything gets past the lock.
 --   - The start and end times come from the database's clock, not the device.
 --   - Money is whole cents plus a currency code. The currency is the rate's,
---     which is always the venue's (0005), and a tab takes the venue's.
+--     which is always the venue's (0005), and a tab takes the venue's. The
+--     venue's currency can't change while a session or tab is open.
 --   - Nothing is deleted: a session is a record of money owed. Ending is the
 --     only change, besides renaming. A table with sessions on record can be
 --     set inactive but not deleted.
@@ -193,6 +194,30 @@ create trigger change_session
   before update on venue.sessions
   for each row execute function venue.change_session();
 
+-- Any update that names ended_at or label on an ended session is refused, even
+-- one that would write the same values: now() doesn't move inside a
+-- transaction, so a second end there would otherwise go through silently. It
+-- fires only for updates that name those columns, so deleting a rate, event or
+-- user can still clear its link on an ended session.
+create or replace function venue.keep_ended_session()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if old.table_id is null then
+    raise exception 'This tab is already closed.';
+  end if;
+  raise exception 'This session has already ended.';
+end;
+$$;
+
+drop trigger if exists keep_ended_session on venue.sessions;
+create trigger keep_ended_session
+  before update of ended_at, label on venue.sessions
+  for each row when (old.ended_at is not null)
+  execute function venue.keep_ended_session();
+
 -- A table with sessions on record keeps them: it can be set inactive, not
 -- deleted. Deleting the whole venue still takes its tables and sessions.
 create or replace function venue.keep_table_history()
@@ -218,6 +243,30 @@ drop trigger if exists keep_table_history on venue.tables;
 create trigger keep_table_history
   before delete on venue.tables
   for each row execute function venue.keep_table_history();
+
+-- A venue's currency stays put while it has a session or tab open, since each
+-- open one is billed in the currency it started in. 0005's check_venue already
+-- refuses while the venue has rates; this covers open sessions whose rate was
+-- deleted, and open tabs, which have no rate.
+create or replace function venue.keep_open_currency()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (select 1 from venue.sessions s where s.venue_id = new.id and s.ended_at is null) then
+    raise exception 'This venue has sessions or tabs open in %. End them before changing its currency.', old.currency;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists keep_open_currency on venue.venues;
+create trigger keep_open_currency
+  before update of currency on venue.venues
+  for each row when (new.currency is distinct from old.currency)
+  execute function venue.keep_open_currency();
 
 -- ---------------------------------------------------------------------------
 -- What the app calls
@@ -272,12 +321,22 @@ as $$
 declare
   v_row venue.sessions;
 begin
-  update venue.sessions s set ended_at = now()
-   where s.id = end_session.session_id
-  returning * into v_row;
+  -- Locked first, so a second end waits for the first and then sees it ended.
+  -- Checking here rather than trusting the update: now() is the same for every
+  -- statement in a transaction, so a second end could set the same time again.
+  select * into v_row from venue.sessions s where s.id = end_session.session_id for update;
   if not found then
     raise exception 'That session was not found.';
   end if;
+  if v_row.ended_at is not null then
+    if v_row.table_id is null then
+      raise exception 'This tab is already closed.';
+    end if;
+    raise exception 'This session has already ended.';
+  end if;
+  update venue.sessions s set ended_at = now()
+   where s.id = end_session.session_id
+  returning * into v_row;
   return v_row;
 end;
 $$;
@@ -312,7 +371,9 @@ grant update (label, ended_at) on venue.sessions to authenticated;
 
 revoke all on function venue.open_session() from public, anon, authenticated;
 revoke all on function venue.change_session() from public, anon, authenticated;
+revoke all on function venue.keep_ended_session() from public, anon, authenticated;
 revoke all on function venue.keep_table_history() from public, anon, authenticated;
+revoke all on function venue.keep_open_currency() from public, anon, authenticated;
 revoke all on function venue.start_session(uuid, uuid, text) from public, anon, authenticated;
 revoke all on function venue.start_tab(uuid, text) from public, anon, authenticated;
 revoke all on function venue.end_session(uuid) from public, anon, authenticated;

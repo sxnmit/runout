@@ -606,6 +606,69 @@ test("ending twice is refused, for table time and for a tab", async () => {
   await db.close();
 });
 
+test("ending twice inside one transaction is refused, though now() hasn't moved", async () => {
+  const db = await venueDatabase();
+  const { venueId, tableId, rateId } = await hallWithIds(db);
+  await as(db, CAL);
+  const id = await startSession(db, tableId, rateId);
+  const tab = await startTab(db, venueId, "Bar");
+  await db.exec("begin");
+  await endSession(db, id);
+  await refuses(() => endSession(db, id), /^This session has already ended\.$/);
+  await db.exec("rollback");
+  await db.exec("begin");
+  await endSession(db, tab);
+  await refuses(() => endSession(db, tab), /^This tab is already closed\.$/);
+  await db.exec("rollback");
+
+  // A plain update that writes the same end time again is refused too.
+  await db.exec("begin");
+  await db.query("update venue.sessions set ended_at = now() where id = $1", [id]);
+  await refuses(() => db.query("update venue.sessions set ended_at = now() where id = $1", [id]), /^This session has already ended\.$/);
+  await db.exec("rollback");
+  await db.exec("begin");
+  await db.query("update venue.sessions set ended_at = now() where id = $1", [id]);
+  await refuses(() => db.query("update venue.sessions set label = label where id = $1", [id]), /^This session has already ended\.$/);
+  await db.exec("rollback");
+
+  // Deleting the rate still clears its link on an ended session.
+  await endSession(db, id);
+  await as(db, DEE);
+  assert.equal(await changed(db, "delete from venue.rates where id = $1", [rateId]), 1);
+  assert.equal((await session(db, id)).rate_id, null);
+  await db.close();
+});
+
+test("a venue's currency can't change while a session or tab is open", async () => {
+  const db = await venueDatabase();
+  const { venueId, tableId, rateId } = await hallWithIds(db);
+  await as(db, CAL);
+  const id = await startSession(db, tableId, rateId);
+  const tab = await startTab(db, venueId, "Bar");
+  // With the rate gone, 0005's rates check no longer stands in the way.
+  await as(db, DEE);
+  await db.query("delete from venue.rates where id = $1", [rateId]);
+  await refuses(
+    () => db.query("update venue.venues set currency = 'USD' where id = $1", [venueId]),
+    /^This venue has sessions or tabs open in CAD\. End them before changing its currency\.$/,
+  );
+  // Other settings still change while sessions are open.
+  assert.equal(await changed(db, "update venue.venues set tax_rate_bp = 500, currency = 'CAD' where id = $1", [venueId]), 1);
+
+  await as(db, CAL);
+  await endSession(db, id);
+  await as(db, DEE);
+  await refuses(() => db.query("update venue.venues set currency = 'USD' where id = $1", [venueId]), /tabs open in CAD/);
+  await as(db, CAL);
+  await endSession(db, tab);
+  await as(db, DEE);
+  assert.equal(await changed(db, "update venue.venues set currency = 'USD' where id = $1", [venueId]), 1);
+  // Ended sessions keep the currency they were billed in.
+  await as(db, CAL);
+  assert.deepEqual((await db.query("select distinct currency from venue.sessions")).rows, [{ currency: "CAD" }]);
+  await db.close();
+});
+
 test("a tab has no table, rate or price, and needs a name", async () => {
   const db = await venueDatabase();
   const { venueId, rateId } = await hallWithIds(db);
