@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "One Supabase migrations folder for the whole system, tested on PGlite.",
+  "exports": {
+    "./local": "./src/local.ts"
+  },
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",

@@ -72,9 +72,9 @@ The repo is an npm workspaces monorepo run with Turborepo.
 | `apps/events/public/sw.js` | Service worker for offline reloads. |
 | `apps/mobile` | The native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
 | `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up form checks, phone matching, turning registrations into players), with their unit tests. |
-| `packages/db` | The one Supabase migrations folder, and `tests/db.test.ts`, which runs it on Postgres (PGlite). |
+| `packages/db` | The one Supabase migrations folder, `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and `tests/db.test.ts`, which checks its rules there. |
 | `packages/ui` | Shared components for the web apps (empty for now). |
-| `packages/api` | Typed actions such as create event or register a player (empty for now). |
+| `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read an event, create, load and save it, sign-ups, start, report a result. Each takes a small `Db` client, checks its input and answers in plain words. Tested on the local Postgres. The register page reads its summary through it. |
 
 ## Checks
 

@@ -7,6 +7,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Tournament } from "@runout/domain/engine";
 import { isNewer } from "@runout/domain/sync";
+export { newKey } from "@runout/domain/random";
 
 /** Anything Runout stores: a lives tournament or a team event. */
 export type Stored = { id: string; name: string; date: string; updatedAt: number; kind?: string };
@@ -69,12 +70,6 @@ function write(k: string, v: unknown): boolean {
   } catch {
     return false;
   }
-}
-
-export function newKey(): string {
-  const bytes = new Uint8Array(18);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("");
 }
 
 export function listLocal(): IndexEntry[] {

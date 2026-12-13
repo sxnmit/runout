@@ -3,8 +3,24 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Typed actions (create event, register, report game), later served as an MCP server.",
+  "description": "Typed actions over the database functions and the rules in @runout/domain, for the web app, the mobile app and the MCP server.",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@runout/domain": "*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.16",
+    "@runout/db": "*",
+    "@types/node": "^20",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "typescript": "^5"
   }
 }
