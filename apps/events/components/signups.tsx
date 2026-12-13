@@ -63,7 +63,7 @@ export function SignupsTab({
         <p className="empty">{problem.message}</p>
         {problem.scriptMissing && (
           <p className="small muted">
-            In the Supabase SQL editor, paste and run <code>packages/db/supabase/migrations/0002_signups.sql</code>, then reopen this tab.
+            In the Supabase SQL editor, paste and run every file in <code>packages/db/supabase/migrations</code>, one at a time in number order, then reopen this tab.
           </p>
         )}
       </div>
