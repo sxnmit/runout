@@ -214,10 +214,10 @@ test("the director is told when the live view they shared can't take sign-ups ye
   await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
   await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
   await expect(director.getByText(/The live view is the one link players need/)).toBeVisible();
-  await director.getByRole("button", { name: "Share the live view", exact: true }).click();
+  await director.getByRole("button", { name: "Share live view", exact: true }).click();
   await expect(director.getByRole("status")).toHaveText("Public link copied");
   expect(await director.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/live/${id}$`));
-  await director.getByRole("button", { name: "Share the register link" }).click();
+  await director.getByRole("button", { name: "Share register link" }).click();
   await expect(director.getByRole("status")).toHaveText("Register link copied");
   expect(await director.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/join/${id}$`));
 

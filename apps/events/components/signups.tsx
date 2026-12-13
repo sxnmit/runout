@@ -143,10 +143,10 @@ export function SignupsTab({
         <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
         <div className="grid-2">
           <button className="btn" onClick={() => share("public")}>
-            Share the live view
+            Share live view
           </button>
           <button className="btn" onClick={() => share("register")}>
-            Share the register link
+            Share register link
           </button>
         </div>
         <p className="small muted">
