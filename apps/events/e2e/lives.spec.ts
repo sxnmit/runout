@@ -1,7 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { addPlayer, createLivesTournament, seeded, skipDraw, tables, type LivesPlayer } from "./flows";
 
 // Ratings chosen to hit every row of the lives chart, plus one unrated player.
-const PLAYERS: { name: string; rating: string; lives: number; paid: boolean }[] = [
+const PLAYERS: LivesPlayer[] = [
   { name: "Marcus T.", rating: "650", lives: 1, paid: true },
   { name: "Priya S.", rating: "560", lives: 2, paid: true },
   { name: "Dev K.", rating: "500", lives: 3, paid: true },
@@ -12,52 +13,6 @@ const PLAYERS: { name: string; rating: string; lives: number; paid: boolean }[] 
   { name: "Chris D.", rating: "459", lives: 4, paid: true },
   { name: "Omar H.", rating: "600", lives: 1, paid: true },
 ];
-
-function seeded(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
-
-const tables = (page: Page) => page.locator("section.card[aria-label^='Table']");
-const drawOnScreen = (page: Page) => page.locator("section.card[aria-label$=' draw']");
-
-/** Waits for the screen to settle after a change, and skips the draw if one is playing. */
-async function skipDraw(page: Page) {
-  await expect(tables(page).or(drawOnScreen(page)).or(page.locator(".banner")).first()).toBeVisible();
-  if (await drawOnScreen(page).isVisible()) await page.getByRole("button", { name: "Skip" }).click();
-}
-
-
-async function createLivesTournament(page: Page): Promise<string> {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Create and add players" }).click();
-  await page.waitForURL(/\/t\/[a-z0-9]+$/);
-  return page.url().split("/t/")[1];
-}
-
-async function addPlayer(page: Page, p: (typeof PLAYERS)[number]) {
-  await page.getByLabel("Name").fill(p.name);
-  const noRating = page.getByRole("button", { name: "Don't have a Fargo rating?" });
-  const hasRating = page.getByRole("button", { name: "Have a Fargo rating?", exact: true });
-  if (p.rating === "") {
-    // The counter replaces the rating field and starts at 3.
-    if (await noRating.isVisible()) await noRating.click();
-    await expect(page.getByLabel("Lives", { exact: true })).toHaveValue("3");
-    await page.getByLabel("Lives", { exact: true }).fill(String(p.lives));
-  } else {
-    if (await hasRating.isVisible()) await hasRating.click();
-    await page.getByLabel("Fargo rating").fill(p.rating);
-    await expect(page.locator("#rating-lives")).toHaveText(`Gives you ${p.lives} ${p.lives === 1 ? "life" : "lives"} based on the rating chart.`);
-  }
-  await page.getByRole("checkbox").setChecked(p.paid);
-  await page.getByRole("button", { name: "Add player" }).click();
-  const row = page.locator(".person", { hasText: p.name });
-  await expect(row).toBeVisible();
-  await expect(row.locator(".ball")).toHaveCount(p.lives);
-}
 
 test("a lives tournament runs from sign-up to payouts", async ({ page, context }) => {
   const errors: string[] = [];

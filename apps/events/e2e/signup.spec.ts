@@ -1,59 +1,14 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
-import { connect, type Db } from "./fake-db";
+import { expect, test, type Page } from "@playwright/test";
+import { type Db } from "./fake-db";
+import { directorWithEvent, openSignups, openSignupsTab, playerDevice, signUp } from "./flows";
 
 // Player sign-up from two devices: the director's phone and a player's phone.
 // The database is the in-memory stand-in in fake-db.ts; packages/db/tests/db.test.ts checks
 // the real script on a real Postgres engine.
 
-async function directorWithEvent(browser: Browser, db: Db) {
-  const context = await browser.newContext();
-  await connect(context, db);
-  const page = await context.newPage();
-  await page.goto("/");
-  await page.getByRole("button", { name: "Create and add players" }).click();
-  await page.waitForURL(/\/t\/[a-z0-9]+$/);
-  const id = page.url().split("/t/")[1];
-  // The event has to reach the database before anyone can sign up for it.
-  await expect(page.locator("header .live-dot")).toHaveText("Live");
-  return { page, id };
-}
-
-async function playerDevice(browser: Browser, db: Db) {
-  const context = await browser.newContext();
-  await connect(context, db);
-  return context.newPage();
-}
-
-const openSignupsTab = (page: Page) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Sign-ups" }).click();
-
 const openPayoutsTab = (page: Page) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Payouts" }).click();
 
 const depositButton = (page: Page) => page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true });
-
-async function openSignups(page: Page, spots?: number) {
-  await openSignupsTab(page);
-  await page.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
-  await expect(page.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
-  if (spots != null) {
-    await page.getByLabel("Spots (0 for no limit)").fill(String(spots));
-    await page.getByLabel("Spots (0 for no limit)").blur();
-    await expect(page.getByLabel("Spots (0 for no limit)")).toHaveValue(String(spots));
-  }
-}
-
-async function signUp(page: Page, id: string, name: string, phone: string, extra: { email?: string; rating?: string; fargoId?: string } = {}) {
-  await page.goto(`/join/${id}`);
-  await page.getByLabel("Name", { exact: true }).fill(name);
-  await page.getByLabel("Phone", { exact: true }).fill(phone);
-  if (extra.email || extra.rating || extra.fargoId) {
-    await page.getByRole("button", { name: "Add email or rating (optional)" }).click();
-    if (extra.email) await page.getByLabel("Email", { exact: true }).fill(extra.email);
-    if (extra.rating) await page.getByLabel("Fargo rating").fill(extra.rating);
-    if (extra.fargoId) await page.getByLabel("Fargo ID").fill(extra.fargoId);
-  }
-  // When the spots are full the same button says it is the waiting list.
-  await page.getByRole("button", { name: /^(Sign up|Join the waiting list)$/ }).click();
-}
 
 test("a player signs up from the link and the director brings them into the game", async ({ browser }) => {
   const db: Db = new Map();

@@ -1,0 +1,147 @@
+name: QA walk-through
+
+# The browser walk-through UI QA signs off on (docs/process/roles.md). On each pull request
+# into dev that changes app code, builds apps/events in production mode (next build +
+# next start) against the stand-in database and walks the main journeys at phone and
+# desktop width (apps/events/e2e/qa.spec.ts): director creates and runs an event, player
+# sign-up through the shared link, the live view, the bar's TV board. Every step gets a
+# full-page picture, an axe accessibility scan and its console errors.
+# The pictures and report.md / index.html go up as the `qa-walkthrough` artifact, and
+# report.md into the job summary. It replaced the Vercel preview of each pull request (Dec 14).
+#
+# The walkthrough job runs the pull request's code with no secrets and a token that can only
+# read. The publish job runs none of its code: it copies the artifact to the orphan branch
+# `screenshots` (pr-<number>/qa/<commit>/), as the Screenshots workflow does with its pictures,
+# because agents' sandboxes can read that branch through the GitHub API but can't download
+# artifacts. Nothing is posted to the pull request.
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - "apps/events/**"
+      - "packages/api/**"
+      - "packages/db/src/**"
+      - "packages/domain/**"
+      - "packages/ui/**"
+      - "package.json"
+      - "package-lock.json"
+      - "turbo.json"
+      - ".github/workflows/qa.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: qa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  walkthrough:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      QA_DIR: ${{ github.workspace }}/apps/events/qa-report
+      QA_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      QA_PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/events
+      # Builds against a stand-in database address; the spec's fake database answers every request.
+      - run: npm run qa
+        working-directory: apps/events
+      - name: Write the report
+        if: always()
+        run: |
+          npm run qa:report
+          cat "$QA_DIR/report.md"
+        working-directory: apps/events
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-walkthrough
+          path: apps/events/qa-report
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: qa-traces
+          path: apps/events/test-results
+          retention-days: 7
+
+  publish:
+    needs: walkthrough
+    # A pull request from a fork gets a read-only token; its pictures stay in the artifact.
+    if: >-
+      always() && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && (needs.walkthrough.result == 'success' || needs.walkthrough.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the screenshots branch
+    env:
+      REPO: ${{ github.repository }}
+      SERVER: ${{ github.server_url }}
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Name the working folders
+        run: |
+          echo "QA=$RUNNER_TEMP/qa" >> "$GITHUB_ENV"
+          echo "BRANCH=$RUNNER_TEMP/screenshots-branch" >> "$GITHUB_ENV"
+          echo "DEST=pr-${PR}/qa/${SHA::7}" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: qa-walkthrough
+          path: ${{ env.QA }}
+      - name: Put the walk-through on the screenshots branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if ! git ls-remote --exit-code --heads "$url" screenshots >/dev/null; then
+            echo "No screenshots branch yet (the Screenshots workflow makes it); the walk-through is only in the artifact."
+            exit 0
+          fi
+          # Only this pull request's walk-through folder is downloaded.
+          git clone --quiet --filter=blob:none --no-checkout --branch screenshots --single-branch "$url" "$BRANCH"
+          git -C "$BRANCH" sparse-checkout set "pr-${PR}/qa"
+          git -C "$BRANCH" checkout --quiet screenshots
+          git -C "$BRANCH" config user.name "github-actions[bot]"
+          git -C "$BRANCH" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -rf "${BRANCH:?}/$DEST"
+          mkdir -p "$BRANCH/$DEST"
+          cp -R "$QA"/. "$BRANCH/$DEST/"
+          cd "$BRANCH"
+          git add -A
+          if git diff --cached --quiet; then exit 0; fi
+          git commit --quiet -m "QA walk-through of pull request #${PR} at ${SHA::7}"
+          # Other pull requests push here too; their folders never overlap with this one.
+          for attempt in 1 2 3 4 5; do
+            if git push --quiet origin HEAD:screenshots; then
+              echo "The walk-through is at ${SERVER}/${REPO}/tree/screenshots/${DEST} (report.md, index.html, shots/)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep $((attempt * 3))
+            git fetch --quiet origin screenshots
+            git rebase --quiet origin/screenshots
+          done
+          echo "Could not push to the screenshots branch" >&2
+          exit 1

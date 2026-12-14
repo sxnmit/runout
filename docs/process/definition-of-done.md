@@ -27,9 +27,9 @@ A ticket is done when every box applies or has a written reason why not. "It wor
 ## The pull request
 
 - [ ] Every template section filled in; `## Ticket` links the issue.
-- [ ] Screenshots of changed screens in the description (the `Screenshots` job fills them).
+- [ ] Screenshots of changed screens in the description (the `Screenshots` job fills them; the QA walk-through's artifact has the rest).
 - [ ] `Sign-off: Reviewer: approved` for the head commit.
-- [ ] `Sign-off: UI QA: approved` for the head, if `needs-ui-qa`, after the walk-through on the Vercel preview.
+- [ ] `Sign-off: UI QA: approved` for the head, if `needs-ui-qa`, from the QA walk-through's screenshots and report for that head plus UI QA's own review.
 - [ ] `Sign-off: Backend QA: approved` for the head, if `needs-backend-qa`, with concurrency and load numbers and a Sentry check.
 - [ ] Every finding resolved or moved to its own issue by agreement.
 - [ ] The Process gate is green.
