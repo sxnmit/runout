@@ -9,6 +9,9 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Vercel sets VERCEL_ENV (production, preview or development) while building. Inlined so
+  // the browser code can tell the live site from a preview. Unset anywhere but Vercel.
+  env: { DEPLOY_ENV: process.env.VERCEL_ENV ?? "" },
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },

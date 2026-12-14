@@ -10,7 +10,7 @@
     "lint": "eslint",
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=e2e-test-key next build && playwright test",
+    "test:e2e": "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 NEXT_PUBLIC_SUPABASE_ANON_KEY=e2e-test-key NEXT_PUBLIC_PRODUCTION_SUPABASE_URL=https://live-database.invalid next build && playwright test",
     "check": "npm run lint && npm run typecheck && npm test && npm run test:e2e"
   },
   "dependencies": {

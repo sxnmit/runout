@@ -3,7 +3,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/space-grotesk";
 import "./globals.css";
 import { ServiceWorker } from "@/components/service-worker";
-import { ThemeInit } from "@/components/ui";
+import { EnvironmentNotice, ThemeInit } from "@/components/ui";
 
 export const metadata: Metadata = {
   title: "Runout",
@@ -27,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <ThemeInit />
         <ServiceWorker />
+        <EnvironmentNotice />
         {children}
       </body>
     </html>

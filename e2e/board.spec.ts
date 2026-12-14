@@ -84,7 +84,9 @@ test("the board shows every table and the next calls, and follows the director",
   const firstPlayer = t.players.find((p) => p.name === first[0]);
   await expect(tile(board, 1).locator(".board-side").first().getByRole("img")).toHaveAccessibleName(`${firstPlayer?.lives} ${firstPlayer?.lives === 1 ? "life" : "lives"}`);
 
-  // Two tables fill a TV without scrolling, in type that carries across a room.
+  // Two tables fill a TV without scrolling, in type that carries across a room,
+  // even with the test-database notice above them.
+  await expect(board.getByText("Test database. Nothing here reaches the live site.")).toBeVisible();
   expect(await fitsOneScreen(board)).toBe(true);
   expect(await nameSize(board)).toBeGreaterThanOrEqual(80);
   // Nothing on it needs a hand: no button but the theme switch, and no draw to skip.

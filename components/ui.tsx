@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { database } from "@/lib/store";
 import { stageTitle, type Stage } from "@/lib/board";
 import {
   alive,
@@ -25,6 +26,15 @@ export function Logo() {
       runout
     </Link>
   );
+}
+
+/** On a build that is not the live site, says which database it is using, or why it is using none. */
+export function EnvironmentNotice() {
+  if (database.status === "test") {
+    return <aside className="env-notice">Test database. Nothing here reaches the live site.</aside>;
+  }
+  if (database.status === "blocked") return <aside className="env-notice warn">{database.message}</aside>;
+  return null;
 }
 
 type Theme = "auto" | "light" | "dark";
