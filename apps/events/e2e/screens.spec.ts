@@ -115,10 +115,10 @@ function devices(browser: Browser, device: Device) {
   }
 
   /** Sign-ups open on an event already in the database. */
-  function openSignups(id: string, cap: number) {
+  function openSignups(id: string, cap: number, registrations: Registration[] = REGISTRATIONS) {
     const row = db.get(id);
     if (!row) throw new Error("the event never reached the database");
-    row.signup = { open: true, cap, registrations: structuredClone(REGISTRATIONS) };
+    row.signup = { open: true, cap, registrations: structuredClone(registrations) };
   }
 
   return { open, director, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
@@ -183,6 +183,32 @@ const SCREENS: Screen[] = [
       d.openSignups(t.id, 3);
       await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
       await expect(page.locator(".person", { hasText: REGISTRATIONS[0].name })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-signups-removed",
+    title: "Director: Sign-ups tab with a removed player to restore",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      d.openSignups(t.id, 3, [...REGISTRATIONS, registration(5, "Eli Park", { fargoRating: 580, status: "withdrawn" })]);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await expect(page.getByText("Removed (1)")).toBeVisible();
+      await expect(page.locator(".person", { hasText: "Eli Park" }).getByRole("button", { name: "Restore" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-signups-only-removed",
+    title: "Director: Sign-ups tab when the only sign-up was removed",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      d.openSignups(t.id, 3, [registration(5, "Eli Park", { fargoRating: 580, status: "withdrawn" })]);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await expect(page.getByText("Removed (1)")).toBeVisible();
+      await expect(page.getByText("Nobody is confirmed yet.")).toBeVisible();
       return page;
     },
   },

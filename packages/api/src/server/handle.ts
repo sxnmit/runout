@@ -6,22 +6,27 @@
 import { randomUUID } from "node:crypto";
 import { parseDirectorKey } from "@runout/domain/access";
 import { MAX_SAVE_BYTES } from "@runout/domain/save";
-import { MAX_SIGNUP_BYTES } from "@runout/domain/signup";
+import { CAP_MESSAGE, MAX_SIGNUP_BYTES, OPEN_MESSAGE, STATUS_MESSAGE } from "@runout/domain/signup";
 import { StoreUnavailable, type Store } from "@runout/db/server";
 import {
   ERROR_STATUS,
   EventId,
+  RegistrationId,
+  RegistrationStatusBody,
   REQUEST_ID_HEADER,
   REV_CACHE_CONTROL,
   SAVE_ID_HEADER,
   SaveEventBody,
   SaveId,
   SignupBody,
+  SignupSettingsBody,
   type ApiError,
   type ErrorCode,
   type EventRevReply,
   type LoadEventReply,
+  type SignupAdminReply,
   type SignupReply,
+  type SignupSettingsReply,
   type SignupSummary,
 } from "../contract.ts";
 import { loadEvent } from "./load-event.ts";
@@ -44,6 +49,7 @@ import { WRONG_KEY_BLOCK_MS } from "./limit-numbers.ts";
 import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
 import { signUp, signupSummary, type SignupOutcome } from "./signup.ts";
+import { loadSignups, setRegistrationStatus, setSignupSettings } from "./signup-admin.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
 export type RequestLog = { method: string; route: string; status: number; ms: number; requestId: string; eventId: string | null };
@@ -77,7 +83,10 @@ type RouteName =
   | "GET /api/v1/events/:id"
   | "GET /api/v1/events/:id/rev"
   | "GET /api/v1/events/:id/signup"
-  | "POST /api/v1/events/:id/signups";
+  | "POST /api/v1/events/:id/signups"
+  | "GET /api/v1/events/:id/signups"
+  | "PUT /api/v1/events/:id/signup-settings"
+  | "PATCH /api/v1/events/:id/signups/:registrationId";
 
 /** The routes, by method and the path after the event id. */
 const ROUTES: { method: string; rest: string; name: RouteName }[] = [
@@ -86,8 +95,13 @@ const ROUTES: { method: string; rest: string; name: RouteName }[] = [
   { method: "GET", rest: "/rev", name: "GET /api/v1/events/:id/rev" },
   { method: "GET", rest: "/signup", name: "GET /api/v1/events/:id/signup" },
   { method: "POST", rest: "/signups", name: "POST /api/v1/events/:id/signups" },
+  { method: "GET", rest: "/signups", name: "GET /api/v1/events/:id/signups" },
+  { method: "PUT", rest: "/signup-settings", name: "PUT /api/v1/events/:id/signup-settings" },
+  { method: "PATCH", rest: "/signups/:registrationId", name: "PATCH /api/v1/events/:id/signups/:registrationId" },
 ];
-const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signups)?$/;
+const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signup-settings|\/signups(?:\/([^/]+))?)?$/;
+/** The path after the event id as ROUTES names it: a registration id becomes its placeholder. */
+const restOf = (match: RegExpExecArray) => (match[3] === undefined ? (match[2] ?? "") : "/signups/:registrationId");
 
 const MESSAGES: Partial<Record<ErrorCode, string>> = {
   "no-key": "This needs the event's director key.",
@@ -119,6 +133,29 @@ const SUMMARY_MESSAGES: Partial<Record<ErrorCode, string>> = {
   ...READ_MESSAGES,
   "use-legacy": "The server cannot show sign-ups here yet. Read them the old way.",
 };
+
+/** A director's change to sign-ups (slice 4): settings and statuses are changed, not "saved". */
+const SIGNUP_ADMIN_MESSAGES: Partial<Record<ErrorCode, string>> = {
+  "too-large": "That change is too big. Nothing was changed.",
+  "unsupported-media-type": "A change has to be sent as JSON. Nothing was changed.",
+  "use-legacy": "The server cannot change sign-ups here yet. Change them the old way.",
+  unavailable: "Could not reach the database. Nothing was changed. Try again in a moment.",
+  internal: "Something went wrong on the server. Nothing was changed.",
+};
+
+/** The messages each route falls back on, over MESSAGES. */
+const ROUTE_MESSAGES: Partial<Record<RouteName, Partial<Record<ErrorCode, string>>>> = {
+  "GET /api/v1/events/:id": READ_MESSAGES,
+  "GET /api/v1/events/:id/rev": READ_MESSAGES,
+  "GET /api/v1/events/:id/signup": SUMMARY_MESSAGES,
+  "POST /api/v1/events/:id/signups": SIGNUP_MESSAGES,
+  "GET /api/v1/events/:id/signups": SUMMARY_MESSAGES,
+  "PUT /api/v1/events/:id/signup-settings": SIGNUP_ADMIN_MESSAGES,
+  "PATCH /api/v1/events/:id/signups/:registrationId": SIGNUP_ADMIN_MESSAGES,
+};
+
+/** The most a settings or status change reads, in bytes of request body. Either is well under 100. */
+const MAX_SIGNUP_ADMIN_BYTES = 1_024;
 
 /**
  * Postgres's codes for text it can't store: 22021 (a byte sequence that is not
@@ -349,6 +386,86 @@ async function signup(request: Request, rawId: string, ctx: Context): Promise<Si
   return refuse({ code: "refused", message: outcome.message });
 }
 
+/** The director key from the Authorization header, or a 401 before any database call (#156). */
+function directorKey(request: Request) {
+  const key = parseDirectorKey(request.headers.get("authorization"));
+  if (!key) refuse({ code: "no-key" });
+  return key;
+}
+
+/** A small JSON body for a director's change, parsed with `schema`, or a 400 whose message `explain` picks from the failed paths. */
+async function changeBody<T>(
+  request: Request,
+  schema: { safeParse(x: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } },
+  explain: (paths: string[]) => string,
+): Promise<T> {
+  if (!isJson(request.headers.get("content-type"))) refuse({ code: "unsupported-media-type" });
+  const text = await readLimited(request, MAX_SIGNUP_ADMIN_BYTES);
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    refuse({ code: "invalid", message: "The request is not valid JSON. Nothing was changed.", fields: [{ path: "", message: "not JSON" }] });
+  }
+  const body = schema.safeParse(json);
+  if (!body.success) {
+    const fields = issues(body.error);
+    refuse({ code: "invalid", message: explain(fields.map((f) => f.path)), fields });
+  }
+  return body.data;
+}
+
+/**
+ * The director's list of sign-ups (load_registrations): every sign-up with
+ * its phone, email and Fargo ID. Only with the event's key; the wrong key is
+ * limited as on every director route. The answer, like every answer here, is
+ * no-store, and its contents never reach the request log or the error report.
+ */
+async function signupList(request: Request, rawId: string, ctx: Context): Promise<SignupAdminReply> {
+  const id = eventId(rawId);
+  const key = directorKey(request);
+  const blockedUntil = await blockOn(ctx, id);
+  const outcome = await loadSignups(ctx.store, { id, key });
+  if (!outcome.ok) return wrongKeyAnswer(ctx, id, blockedUntil, false, { code: outcome.code, message: outcome.message });
+  return outcome.reply;
+}
+
+/** Opens or closes sign-ups and sets the spots (set_signup). Refused for a team event. */
+async function signupSettings(request: Request, rawId: string, ctx: Context): Promise<SignupSettingsReply> {
+  const id = eventId(rawId);
+  const key = directorKey(request);
+  const settings = await changeBody(request, SignupSettingsBody, (paths) =>
+    paths.includes("cap") ? CAP_MESSAGE : paths.includes("open") ? OPEN_MESSAGE : "Sign-up settings are whether they are open and the spots, nothing else.",
+  );
+  const blockedUntil = await blockOn(ctx, id);
+  const outcome = await setSignupSettings(ctx.store, { id, key, settings });
+  if (outcome.ok) return outcome.reply;
+  if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
+  return refuse({ code: "refused", message: outcome.message });
+}
+
+/**
+ * Confirms, waitlists or removes one sign-up (set_registration_status). An
+ * id that is not this event's sign-up (malformed ones included) is 404 with
+ * `fields` naming registrationId, so a client never mistakes it for "no such
+ * route", and only after the key has passed.
+ */
+async function registrationStatus(request: Request, rawId: string, rawRegistrationId: string, ctx: Context): Promise<null> {
+  const id = eventId(rawId);
+  const key = directorKey(request);
+  const noSuchSignup = (message: string): Failure => ({ code: "not-found", message, fields: [{ path: "registrationId", message }] });
+  const { status } = await changeBody(request, RegistrationStatusBody, () => STATUS_MESSAGE);
+  // A malformed id is not refused here: the key is checked first, so a wrong key is 403 (and counted by the
+  // wrong-key limit) whatever id it names, and only the director learns that no such sign-up exists.
+  const parsed = RegistrationId.safeParse(rawRegistrationId);
+  const registrationId = parsed.success ? parsed.data.toLowerCase() : null;
+  const blockedUntil = await blockOn(ctx, id);
+  const outcome = await setRegistrationStatus(ctx.store, { id, key, registrationId, status });
+  if (outcome.ok) return null;
+  if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
+  return refuse(noSuchSignup(outcome.message));
+}
+
 /**
  * The revision alone, for anyone: it is the number the public key can read
  * from tournaments today, and this answer may be cached at the edge, where no
@@ -395,17 +512,11 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
   const requestId = deps.requestId?.() ?? `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const path = new URL(request.url).pathname.replace(/\/+$/, "");
   const match = EVENT_PATH.exec(path);
-  const found = match ? ROUTES.find((r) => r.method === request.method && r.rest === (match[2] ?? "")) : undefined;
+  const found = match ? ROUTES.find((r) => r.method === request.method && r.rest === restOf(match)) : undefined;
   const route = found?.name ?? `${request.method} unknown`;
+  // The event id only: never a registration id, which names one player's sign-up.
   const loggedId = match && EventId.safeParse(match[1]).success ? match[1] : null;
-  const messages =
-    found?.name === "POST /api/v1/events/:id/signups"
-      ? { ...MESSAGES, ...SIGNUP_MESSAGES }
-      : found?.name === "GET /api/v1/events/:id/signup"
-        ? { ...MESSAGES, ...SUMMARY_MESSAGES }
-        : request.method === "GET"
-          ? { ...MESSAGES, ...READ_MESSAGES }
-          : MESSAGES;
+  const messages = { ...MESSAGES, ...(found ? ROUTE_MESSAGES[found.name] : request.method === "GET" ? READ_MESSAGES : {}) };
 
   /** Reports an error that is not a refusal: its kind and code only (ErrorReport). */
   const report = (e: unknown) => {
@@ -433,6 +544,9 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], ctx) };
     else if (found.name === "GET /api/v1/events/:id/signup") body = { data: await summary(match[1], ctx) };
     else if (found.name === "POST /api/v1/events/:id/signups") body = { data: await signup(request, match[1], ctx) };
+    else if (found.name === "GET /api/v1/events/:id/signups") body = { data: await signupList(request, match[1], ctx) };
+    else if (found.name === "PUT /api/v1/events/:id/signup-settings") body = { data: await signupSettings(request, match[1], ctx) };
+    else if (found.name === "PATCH /api/v1/events/:id/signups/:registrationId") body = { data: await registrationStatus(request, match[1], match[3], ctx) };
     else {
       body = { data: await rev(request, match[1], ctx) };
       cacheControl = REV_CACHE_CONTROL;

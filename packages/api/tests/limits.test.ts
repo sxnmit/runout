@@ -204,6 +204,8 @@ function revStore(answer: (id: string) => Promise<number | null>) {
     limit: never,
     readSignupSummary: never,
     withSignupLocked: never,
+    loadSignups: never,
+    withSignupAdmin: never,
   };
   return { store, reads };
 }

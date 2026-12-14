@@ -286,3 +286,59 @@ export function addRegistrations(t0: Tournament, registrations: Registration[]):
     t0,
   );
 }
+
+// ---------------------------------------------------------------------------
+// The director's side (logic migration slice 4): opening and closing sign-ups,
+// the cap, and confirm, waitlist or remove with promotion from the waiting
+// list. set_signup, set_registration_status and promote_waitlist
+// (0002_signups.sql) hold their own copy until slice 4's close-out revokes them.
+// ---------------------------------------------------------------------------
+
+export const REGISTRATION_STATUSES: readonly RegistrationStatus[] = ["confirmed", "waitlisted", "withdrawn"];
+
+export const isRegistrationStatus = (s: unknown): s is RegistrationStatus => REGISTRATION_STATUSES.includes(s as RegistrationStatus);
+
+/** The most spots a director may set (signup_settings.cap's check). No cap means no limit. */
+export const MAX_CAP = 200;
+
+/** True for a cap a director may set: null (no limit) or a whole number from 1 to MAX_CAP. */
+export const isCap = (cap: unknown): cap is number | null => cap === null || (Number.isInteger(cap) && (cap as number) >= 1 && (cap as number) <= MAX_CAP);
+
+/** What the settings route says about a cap it will not take, and about an open flag that is not true or false. */
+export const CAP_MESSAGE = "Spots must be between 1 and 200, or no limit.";
+export const OPEN_MESSAGE = "Say whether sign-ups are open.";
+export const STATUS_MESSAGE = "A sign-up is confirmed, waitlisted or withdrawn.";
+/** What a director is told about a sign-up id that is not one of this event's sign-ups. */
+export const NO_SUCH_SIGNUP = "There is no such sign-up for this event.";
+
+/** set_signup's refusal for a team event, in its words as a sentence. Team events take team requests, not sign-ups (slices 9 and 10). */
+export const TEAM_SIGNUP_REFUSAL = "Sign-ups are for single-player events.";
+
+/**
+ * Null when a director may open, close or cap sign-ups for an event of this
+ * kind (the `kind` in its public copy: absent for a lives tournament), or the
+ * refusal. Only set_signup refused team events; the list and the status
+ * changes never did, and do not now.
+ */
+export const settingsRefusal = (kind: unknown): string | null => (kind === "team" ? TEAM_SIGNUP_REFUSAL : null);
+
+/** A waitlisted sign-up as promotion sees it: its id and when it joined the line, in microseconds since 1970 (the database's precision). */
+export type InLine = { id: string; at: number };
+
+/**
+ * Who comes off the waiting list, as promote_waitlist decides: oldest first
+ * (by when they joined the line, then by id, as the director's list orders
+ * them), as many as there are free spots. No cap means every one. A cap at
+ * or below the confirmed count frees nobody, and nobody is ever moved back
+ * to the waiting list: lowering the cap only stops new people getting in.
+ * Run after every settings change and every status change, under the event's
+ * lock, so a spot is never given twice.
+ */
+export function toPromote(cap: number | null, confirmed: number, waiting: InLine[]): string[] {
+  const free = cap == null ? waiting.length : cap - confirmed;
+  if (free <= 0) return [];
+  return [...waiting]
+    .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .slice(0, free)
+    .map((w) => w.id);
+}

@@ -324,6 +324,8 @@ test("without the limits' secret every route answers use-legacy and reaches no d
     limit: () => Promise.reject(new Error("reached")),
     readSignupSummary: () => Promise.reject(new Error("reached")),
     withSignupLocked: () => Promise.reject(new Error("reached")),
+    loadSignups: () => Promise.reject(new Error("reached")),
+    withSignupAdmin: () => Promise.reject(new Error("reached")),
   };
   const { put, get, rev, send, pg } = await setup("2026-12-14T21:37:00Z", { store: () => untouchable, limits: null });
   const t = tournament();
@@ -332,7 +334,11 @@ test("without the limits' secret every route answers use-legacy and reaches no d
     body: { name: "Ann", phone: "416-555-0101", email: "", fargoRating: null, skill: null, fargoId: "" },
   });
   const summary = await send("GET", `/api/v1/events/${t.id}/signup`, { key: null });
-  for (const sent of [await put(t, 0), await get(t.id), await rev(t.id), signup, summary]) {
+  // The director's sign-up routes (slice 4) follow the same switch.
+  const list = await send("GET", `/api/v1/events/${t.id}/signups`);
+  const settings = await send("PUT", `/api/v1/events/${t.id}/signup-settings`, { body: { open: true, cap: 8 } });
+  const status = await send("PATCH", `/api/v1/events/${t.id}/signups/00000000-0000-4000-8000-000000000001`, { body: { status: "withdrawn" } });
+  for (const sent of [await put(t, 0), await get(t.id), await rev(t.id), signup, summary, list, settings, status]) {
     assert.equal(sent.status, 503);
     assert.equal(sent.body.error?.code, "use-legacy");
     assert.equal(sent.headers.get("retry-after"), null);

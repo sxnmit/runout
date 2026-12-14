@@ -1,20 +1,30 @@
 "use client";
 
 // The calls behind player sign-up. The rules are in packages/domain/src/signup.ts; this only sends
-// and receives. The public page's two calls (the summary and the sign-up) go through the server's
-// routes (logic migration slice 3B, docs/decisions/0006-logic-in-repo.md) and fall back to the
-// database functions signup_info and register_player only when the server says its routes are off
-// here. The director's calls still go to the database functions until slice 4.
+// and receives. Every call goes through the server's routes (logic migration slices 3B and 4,
+// docs/decisions/0006-logic-in-repo.md): the public page's summary and sign-up, and the director's
+// list, settings and status changes. Each falls back to its database function (signup_info,
+// register_player, load_registrations, set_signup, set_registration_status) only when the server
+// says its routes are off here, and then the server path rests for 10 minutes (pauseServer).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isId, registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
-import { signUpOnServer, signupSummaryFromServer } from "@runout/api/client";
+import {
+  registrationStatusOnServer,
+  signUpOnServer,
+  signupSettingsOnServer,
+  signupSummaryFromServer,
+  signupsFromServer,
+  type ServerSignupChange,
+} from "@runout/api/client";
 import { cloud, pauseServer, serverOn } from "./store";
+import { NOT_DIRECTOR, refusal } from "./director-refusal";
 import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
 
 export type { SignupAdmin, SignupInfo, SignupReply };
 
-export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean };
+/** `notDirector`: this device's key is not the event's, so asking again will get the same answer. */
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean; notDirector?: boolean };
 
 const NOT_CONNECTED = "The database is not connected.";
 const NOT_SET_UP = "Sign-ups are not set up on the database yet.";
@@ -31,7 +41,7 @@ async function call<T>(fn: string, args: Record<string, unknown>): Promise<Resul
     const { data, error } = await c.rpc(fn, args);
     if (error) {
       if (error.code === NO_SUCH_FUNCTION) return { ok: false, error: NOT_SET_UP, scriptMissing: true };
-      return { ok: false, error: error.message === "wrong key" ? "This device is not the director of this event." : sentence(error.message) };
+      return error.message === "wrong key" ? { ok: false, error: NOT_DIRECTOR, notDirector: true } : { ok: false, error: sentence(error.message) };
     }
     return { ok: true, value: data as T };
   } catch {
@@ -92,10 +102,52 @@ export async function register(id: string, player: SignupInput): Promise<Result<
   return viaApi<SignupReply>((db) => registerPlayer(db, { id, player }));
 }
 
-export const fetchRegistrations = (id: string, key: string) => call<SignupAdmin>("load_registrations", { p_id: id, p_key: key });
+/**
+ * The director's list with contact details. Asked of the server (GET
+ * /api/v1/events/:id/signups, key in a header). A read changes nothing, so
+ * when the server says its route is off here or gives no clear answer,
+ * load_registrations is asked directly as before.
+ */
+export async function fetchRegistrations(id: string, key: string): Promise<Result<SignupAdmin>> {
+  if (!cloud()) return { ok: false, error: NOT_CONNECTED };
+  if (isId(id) && serverOn()) {
+    const result = await signupsFromServer({ id, key }, { timeoutMs: SERVER_TIMEOUT_MS });
+    if (result.status === "list") return { ok: true, value: result.list };
+    if (result.status === "refused") return { ok: false, ...refusal(result.code, result.message) };
+    if (result.status === "use-legacy") pauseServer();
+  }
+  return call<SignupAdmin>("load_registrations", { p_id: id, p_key: key });
+}
 
+/**
+ * Sends a director's change through the server, and to the old function only
+ * when the server says its route is off here. Never on a timeout or an unclear
+ * failure: the change may have gone through, and the tab reads the list again.
+ */
+async function directorChange<T>(id: string, viaServer: () => Promise<ServerSignupChange<T>>, viaOld: () => Promise<Result<T>>): Promise<Result<T>> {
+  if (!cloud()) return { ok: false, error: NOT_CONNECTED };
+  if (isId(id) && serverOn()) {
+    const result = await viaServer();
+    if (result.status === "changed") return { ok: true, value: result.value };
+    if (result.status === "refused") return { ok: false, ...refusal(result.code, result.message) };
+    if (result.status === "error") return { ok: false, error: UNREACHABLE };
+    pauseServer();
+  }
+  return viaOld();
+}
+
+/** Opens or closes sign-ups and sets the cap (PUT /api/v1/events/:id/signup-settings, or set_signup). */
 export const saveSignup = (id: string, key: string, open: boolean, cap: number | null) =>
-  call<SignupInfo>("set_signup", { p_id: id, p_key: key, p_open: open, p_cap: cap });
+  directorChange<SignupInfo>(
+    id,
+    () => signupSettingsOnServer({ id, key, open, cap }, { timeoutMs: SERVER_TIMEOUT_MS }),
+    () => call<SignupInfo>("set_signup", { p_id: id, p_key: key, p_open: open, p_cap: cap }),
+  );
 
+/** Confirms, waitlists or removes one sign-up (PATCH /api/v1/events/:id/signups/:registrationId, or set_registration_status). */
 export const setRegistrationStatus = (id: string, key: string, registrationId: string, status: RegistrationStatus) =>
-  call<null>("set_registration_status", { p_id: id, p_key: key, p_registration_id: registrationId, p_status: status });
+  directorChange<null>(
+    id,
+    () => registrationStatusOnServer({ id, key, registrationId, status }, { timeoutMs: SERVER_TIMEOUT_MS }),
+    () => call<null>("set_registration_status", { p_id: id, p_key: key, p_registration_id: registrationId, p_status: status }),
+  );
