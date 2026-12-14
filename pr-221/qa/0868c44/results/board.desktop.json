@@ -1,0 +1,34 @@
+{
+  "journey": "board",
+  "title": "Bar TV board",
+  "device": "desktop",
+  "size": "1440x900",
+  "status": "passed",
+  "error": null,
+  "steps": [
+    {
+      "n": 1,
+      "title": "Board: round in play",
+      "who": "tv",
+      "path": "/live/v3ajpn7v/board",
+      "file": "board.desktop.01-board-round-in-play.png",
+      "consoleErrors": [
+        "director: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "axe": []
+    },
+    {
+      "n": 2,
+      "title": "Board: after a result",
+      "who": "tv",
+      "path": "/live/v3ajpn7v/board",
+      "file": "board.desktop.02-board-after-a-result.png",
+      "consoleErrors": [],
+      "axe": []
+    }
+  ],
+  "pageErrors": [],
+  "standInErrors": 5,
+  "notes": [],
+  "ms": 29386
+}

@@ -1,0 +1,97 @@
+{
+  "journey": "director-runs-event",
+  "title": "Director creates and runs an event",
+  "device": "phone",
+  "size": "390x844",
+  "status": "passed",
+  "error": null,
+  "steps": [
+    {
+      "n": 1,
+      "title": "Home: new event",
+      "who": "director",
+      "path": "/",
+      "file": "director-runs-event.phone.01-home-new-event.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 2,
+      "title": "New event: Players tab, empty",
+      "who": "director",
+      "path": "/t/cg7jdd7d",
+      "file": "director-runs-event.phone.02-new-event-players-tab-empty.png",
+      "consoleErrors": [
+        "director: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "axe": []
+    },
+    {
+      "n": 3,
+      "title": "Players: error when the rating is missing",
+      "who": "director",
+      "path": "/t/cg7jdd7d",
+      "file": "director-runs-event.phone.03-players-error-when-the-rating-is-missing.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 4,
+      "title": "Players: four added, one not paid",
+      "who": "director",
+      "path": "/t/cg7jdd7d",
+      "file": "director-runs-event.phone.04-players-four-added-one-not-paid.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 5,
+      "title": "Round 1 draw",
+      "who": "director",
+      "path": "/t/cg7jdd7d",
+      "file": "director-runs-event.phone.05-round-1-draw.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 6,
+      "title": "Round 1: two tables in play",
+      "who": "director",
+      "path": "/t/cg7jdd7d",
+      "file": "director-runs-event.phone.06-round-1-two-tables-in-play.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 7,
+      "title": "Confirm the winner",
+      "who": "director",
+      "path": "/t/cg7jdd7d",
+      "file": "director-runs-event.phone.07-confirm-the-winner.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 8,
+      "title": "Final result",
+      "who": "director",
+      "path": "/t/cg7jdd7d",
+      "file": "director-runs-event.phone.08-final-result.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 9,
+      "title": "Payouts",
+      "who": "director",
+      "path": "/t/cg7jdd7d",
+      "file": "director-runs-event.phone.09-payouts.png",
+      "consoleErrors": [],
+      "axe": []
+    }
+  ],
+  "pageErrors": [],
+  "standInErrors": 0,
+  "notes": [],
+  "ms": 6913
+}
