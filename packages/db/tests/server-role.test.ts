@@ -53,11 +53,16 @@ async function executable(db: PGlite, role: string) {
   return rows.map((r) => r.name);
 }
 
-test("runout_server can read and insert the two event tables, update only what a save writes, and nothing else", async () => {
+test("runout_server can read and insert the two event tables, update only what a save writes, count requests, and nothing else", async () => {
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
-    assert.deepEqual(await tableGrants(db, "runout_server"), ["public.tournament_keys: INSERT, SELECT", "public.tournaments: INSERT, SELECT"]);
+    assert.deepEqual(await tableGrants(db, "runout_server"), [
+      "public.api_limits: DELETE, INSERT, SELECT",
+      "public.tournament_keys: INSERT, SELECT",
+      "public.tournaments: INSERT, SELECT",
+    ]);
     assert.deepEqual(await updatableColumns(db, "runout_server"), [
+      "public.api_limits.count",
       "public.tournament_keys.last_save_hash",
       "public.tournament_keys.last_save_id",
       "public.tournament_keys.private",

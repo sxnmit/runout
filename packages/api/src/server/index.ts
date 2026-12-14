@@ -3,4 +3,5 @@
 // (ESLint refuses the import in client code).
 
 export { handle, type Deps, type ErrorReport, type RequestLog } from "./handle.ts";
-export { saveEvent, hashKey, type SaveInput, type SaveOutcome } from "./save-event.ts";
+export { saveEvent, hashKey, type SaveInput, type SaveLimits, type SaveOutcome } from "./save-event.ts";
+export { limitsFromEnv, LIMITS_SECRET_VARIABLE, type LimitsConfig } from "./limits.ts";

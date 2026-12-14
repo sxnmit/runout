@@ -14,6 +14,7 @@ import { postgresStore, StoreUnavailable, type Store } from "@runout/db/server";
 import { handle, type Deps, type ErrorReport, type RequestLog } from "../src/server/index.ts";
 import type { ApiError } from "../src/contract.ts";
 
+const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
 const KEY = "k".repeat(24);
 const OTHER_KEY = "x".repeat(24);
 const hash = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
@@ -34,7 +35,7 @@ async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> 
   const pg = await freshDatabase();
   const logs: RequestLog[] = [];
   const reports: ErrorReport[] = [];
-  const deps: Deps = { store: store ? store(pg) : pgliteStore(pg), log: (l) => logs.push(l), report: (r) => reports.push(r), ...extra };
+  const deps: Deps = { store: store ? store(pg) : pgliteStore(pg), limits: { secret: LIMITS_SECRET }, log: (l) => logs.push(l), report: (r) => reports.push(r), ...extra };
   const put = async (
     id: string,
     body: unknown,
@@ -67,7 +68,7 @@ async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> 
 }
 
 /** A store whose every method does `fn`. */
-const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn });
+const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn });
 
 const errorOf = (sent: Sent) => {
   assert.ok(sent.body.error, `expected an error, got ${JSON.stringify(sent.body)}`);

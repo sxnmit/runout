@@ -15,6 +15,7 @@ import { postgresStore, StoreUnavailable, type Store } from "@runout/db/server";
 import { handle, type Deps, type ErrorReport, type RequestLog } from "../src/server/index.ts";
 import { REV_CACHE_CONTROL, type ApiError, type LoadEventReply } from "../src/contract.ts";
 
+const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
 const KEY = "k".repeat(24);
 const OTHER_KEY = "x".repeat(24);
 const hash = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
@@ -66,13 +67,13 @@ type Reply = { data?: LoadEventReply | { rev: number | null }; error?: ApiError 
 type Sent = { status: number; headers: Headers; body: Reply };
 
 /** A store whose every method does `fn`. */
-const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn });
+const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn });
 
 async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> = {}) {
   const pg = await freshDatabase();
   const logs: RequestLog[] = [];
   const reports: ErrorReport[] = [];
-  const deps: Deps = { store: store ? store(pg) : pgliteStore(pg), log: (l) => logs.push(l), report: (r) => reports.push(r), ...extra };
+  const deps: Deps = { store: store ? store(pg) : pgliteStore(pg), limits: { secret: LIMITS_SECRET }, log: (l) => logs.push(l), report: (r) => reports.push(r), ...extra };
   const send = async (method: string, path: string, opts: { key?: string | null; scheme?: string; body?: unknown } = {}): Promise<Sent> => {
     const headers: Record<string, string> = { "content-type": "application/json" };
     const key = opts.key === undefined ? KEY : opts.key;

@@ -21,6 +21,9 @@ import {
   type LoadEventReply,
 } from "../contract.ts";
 import { loadEvent } from "./load-event.ts";
+import { blockedRefusal, callerOf, check, keyBlock, keyBlockBucket, overLimit, pastWrongKeyLimit, saveLimits, startsBlock, wrongKeyCounter, type LimitsConfig, type RateLimited } from "./limits.ts";
+import { WRONG_KEY_BLOCK_MS } from "./limit-numbers.ts";
+import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
@@ -37,6 +40,14 @@ export type ErrorReport = { requestId: string; route: string; kind: "unavailable
 export type Deps = {
   /** Null when the server has no database here (RUNOUT_DATABASE_URL unset): every route answers use-legacy. */
   store: Store | null;
+  /**
+   * The request limits' secret (RUNOUT_LIMITS_SECRET). Null when it is not
+   * set: every route answers use-legacy, so the server path is never open
+   * without its limits.
+   */
+  limits: LimitsConfig | null;
+  /** The clock, in milliseconds since the epoch. Tests pass their own. */
+  now?: () => number;
   log?: (line: RequestLog) => void;
   report?: (error: ErrorReport) => void;
   requestId?: () => string;
@@ -69,7 +80,7 @@ const READ_MESSAGES: Partial<Record<ErrorCode, string>> = {
   internal: "Something went wrong on the server.",
 };
 
-type Failure = { code: ErrorCode; message?: string; fields?: ApiError["fields"]; rev?: number };
+type Failure = { code: ErrorCode; message?: string; fields?: ApiError["fields"]; rev?: number; retryAfter?: number };
 
 class Refused extends Error {
   readonly failure: Failure;
@@ -117,7 +128,70 @@ function eventId(rawId: string): string {
   return id.data;
 }
 
-async function save(request: Request, rawId: string, store: Store) {
+/** What every limited route needs: the store, the clock, the caller (hashed only when first asked for), and where errors are reported. */
+type Context = { store: Store; now: () => number; caller: () => string; memo: RevMemo; report: (e: unknown) => void };
+
+const rateLimited = (refused: RateLimited): never => refuse({ code: "rate-limited", message: refused.message, retryAfter: refused.retryAfter });
+
+/**
+ * Before a director route reads the event: the end of this caller's block on
+ * this event (too many wrong keys), or null. The block does not stop the
+ * right key: everyone at a venue shares one address and event ids are public,
+ * so a block that refused the right key would let anyone on the venue's wifi
+ * hold the director's saves off. Keys are 144 random bits, so guessing is
+ * hopeless anyway; the block only makes a noisy caller's wrong keys cheaper
+ * (wrongKeyAnswer). Also deletes a few ended counter rows (the clean-up rides
+ * on this check).
+ */
+async function blockOn(ctx: Context, id: string): Promise<Date | null> {
+  const { blockedUntil } = await ctx.store.limit(check(ctx.now(), [], [keyBlockBucket(id, ctx.caller())]));
+  return blockedUntil;
+}
+
+/**
+ * Counts a wrong key from this caller for this event and returns its count,
+ * or null when the count could not be made. The one that reaches the limit
+ * (the 10th) writes the block. The key was already found wrong, so a database
+ * that fails here does not change the answer: the error is reported and the
+ * caller still gets its 403 (that one wrong key goes uncounted). A block that
+ * fails to be written is reported too; the count still decides this answer.
+ */
+async function countWrongKey(ctx: Context, id: string, now: number): Promise<number | null> {
+  let count: number;
+  try {
+    [count] = (await ctx.store.limit(check(now, [wrongKeyCounter(id, ctx.caller(), now)], []))).counts;
+  } catch (e) {
+    ctx.report(e);
+    return null;
+  }
+  if (startsBlock(count)) {
+    try {
+      await ctx.store.limit(check(now, [keyBlock(id, ctx.caller(), now)], []));
+    } catch (e) {
+      ctx.report(e);
+    }
+  }
+  return count;
+}
+
+/**
+ * The answer to a wrong key (or an unknown id on a load). During a block:
+ * 429 with Retry-After, nothing counted. Otherwise the wrong key is counted,
+ * and its own count decides: up to the limit (the 10th included) `failure`
+ * (403 wrong-key); past it, 429 as in a block, from now until the block ends.
+ * The count, not the block check at the start of the request, decides,
+ * because many wrong keys sent at once all pass that check before the 10th
+ * one's block is written. A count that failed keeps the 403.
+ */
+async function wrongKeyAnswer(ctx: Context, id: string, blockedUntil: Date | null, saving: boolean, failure: Failure): Promise<never> {
+  if (blockedUntil) rateLimited(blockedRefusal(blockedUntil, ctx.now(), saving));
+  const now = ctx.now();
+  const count = await countWrongKey(ctx, id, now);
+  if (count !== null && pastWrongKeyLimit(count)) rateLimited(blockedRefusal(new Date(now + WRONG_KEY_BLOCK_MS), now, saving));
+  return refuse(failure);
+}
+
+async function save(request: Request, rawId: string, ctx: Context) {
   const id = eventId(rawId);
   // The key is checked before anything is read or looked up (#156).
   const key = parseDirectorKey(request.headers.get("authorization"));
@@ -138,20 +212,37 @@ async function save(request: Request, rawId: string, store: Store) {
   const body = SaveEventBody.safeParse(json);
   if (!body.success) refuse({ code: "invalid", message: "The save is not in the expected shape. Nothing was saved.", fields: issues(body.error) });
 
-  const outcome = await saveEvent(store, { id, key, body: body.data, saveId: saveId?.success ? saveId.data : null, bodyHash: hashBody(text) });
-  if (!outcome.ok) {
-    refuse({ code: outcome.code, message: outcome.message, rev: outcome.rev, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] });
+  const blockedUntil = await blockOn(ctx, id);
+  const now = ctx.now();
+  // A wrong key is answered from the save's unlocked read (beforeLock in
+  // save-event.ts), during a block too: one indexed read, no lock, no write.
+  const outcome = await saveEvent(ctx.store, {
+    id,
+    key,
+    body: body.data,
+    saveId: saveId?.success ? saveId.data : null,
+    bodyHash: hashBody(text),
+    limits: { limits: (creating) => saveLimits(id, ctx.caller(), now, creating), judge: (limits, counts) => overLimit(limits, counts, now) },
+  });
+  if (outcome.ok) {
+    ctx.memo.forget(id);
+    return { rev: outcome.rev };
   }
-  return { rev: outcome.rev };
+  if (outcome.code === "rate-limited") return rateLimited(outcome);
+  const failure: Failure = { code: outcome.code, message: outcome.message, rev: outcome.rev, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] };
+  if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, failure);
+  return refuse(failure);
 }
 
-async function load(request: Request, rawId: string, store: Store): Promise<LoadEventReply> {
+async function load(request: Request, rawId: string, ctx: Context): Promise<LoadEventReply> {
   const id = eventId(rawId);
   // As for a save: no usable key ends the request before any database call.
   const key = parseDirectorKey(request.headers.get("authorization"));
   if (!key) refuse({ code: "no-key" });
-  const outcome = await loadEvent(store, { id, key });
-  if (!outcome.ok) refuse({ code: outcome.code, message: outcome.message });
+  const blockedUntil = await blockOn(ctx, id);
+  // The key hash alone is read first (loadEvent), during a block too: a wrong key reads neither copy.
+  const outcome = await loadEvent(ctx.store, { id, key });
+  if (!outcome.ok) return wrongKeyAnswer(ctx, id, blockedUntil, false, { code: outcome.code, message: outcome.message });
   return outcome.reply;
 }
 
@@ -160,23 +251,41 @@ async function load(request: Request, rawId: string, store: Store): Promise<Load
  * from tournaments today, and this answer may be cached at the edge, where no
  * key could be checked. Any Authorization header is ignored.
  */
-async function rev(request: Request, rawId: string, store: Store): Promise<EventRevReply> {
-  // The edge caches by the full address, so a query string (even a bare "?")
-  // would skip its copy and make every request a database call on the
-  // server's one connection. The app never sends one; refuse it before any
-  // database call. The refusal, like every refusal, is no-store.
+async function rev(request: Request, rawId: string, ctx: Context): Promise<EventRevReply> {
+  // The edge caches by the full address, so a query string would skip its
+  // copy. The app never sends one, and any query string that reaches here is
+  // refused before any database call (no-store, like every refusal). Next.js
+  // drops an empty query before the handler sees it, though: "/rev?",
+  // "/rev?&" and "/rev?&&" arrive as the plain address and are answered, even
+  // if the edge keys its cache on them as different addresses (#213). Their
+  // database reads are bounded anyway: each server instance reuses an event's
+  // revision for a second and shares a running read (rev-memo.ts), so the
+  // number of reads does not depend on the address.
   if (request.url.split("#")[0].includes("?")) {
     refuse({ code: "invalid", message: "The revision address takes no query string.", fields: [{ path: "query", message: "none allowed" }] });
   }
-  return { rev: await store.readRev(eventId(rawId)) };
+  return { rev: await ctx.memo.read(eventId(rawId), ctx.now) };
 }
 
-const reply = (status: number, body: unknown, requestId: string, cacheControl = "no-store") =>
+const reply = (status: number, body: unknown, requestId: string, cacheControl = "no-store", retryAfter?: number) =>
   new Response(JSON.stringify(body), {
     status,
     // No CORS headers: a page on another origin cannot call the API. No cookies are read or set.
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": cacheControl, [REQUEST_ID_HEADER]: requestId },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": cacheControl,
+      [REQUEST_ID_HEADER]: requestId,
+      ...(retryAfter === undefined ? {} : { "retry-after": String(retryAfter) }),
+    },
   });
+
+/** One memo per store, so per server instance in production and per test database in tests. */
+const memos = new WeakMap<Store, RevMemo>();
+const memoFor = (store: Store) => {
+  let memo = memos.get(store);
+  if (!memo) memos.set(store, (memo = revMemo(store)));
+  return memo;
+};
 
 export async function handle(request: Request, deps: Deps): Promise<Response> {
   const started = Date.now();
@@ -188,28 +297,42 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
   const loggedId = match && EventId.safeParse(match[1]).success ? match[1] : null;
   const messages = request.method === "GET" ? { ...MESSAGES, ...READ_MESSAGES } : MESSAGES;
 
+  /** Reports an error that is not a refusal: its kind and code only (ErrorReport). */
+  const report = (e: unknown) => {
+    const code = (e as { code?: unknown } | null)?.code;
+    deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: typeof code === "string" ? code : "" });
+  };
+
   let status: number;
   let body: unknown;
   let cacheControl: string | undefined;
+  let retryAfter: number | undefined;
   try {
     if (!found || !match) refuse({ code: "not-found" });
-    if (!deps.store) refuse({ code: "use-legacy" });
-    const store = deps.store;
-    if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], store) };
-    else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], store) };
+    // No database, or no secret for the limits: the server path stays off and the app uses the old one.
+    if (!deps.store || !deps.limits) refuse({ code: "use-legacy" });
+    const { store, limits } = deps;
+    let caller: string | undefined;
+    const ctx: Context = {
+      store,
+      now: deps.now ?? Date.now,
+      caller: () => (caller ??= callerOf(request.headers, limits.secret)),
+      memo: memoFor(store),
+      report,
+    };
+    if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], ctx) };
+    else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], ctx) };
     else {
-      body = { data: await rev(request, match[1], store) };
+      body = { data: await rev(request, match[1], ctx) };
       cacheControl = REV_CACHE_CONTROL;
     }
     status = 200;
   } catch (e) {
     const failure: Failure =
       e instanceof Refused ? e.failure : e instanceof StoreUnavailable ? { code: "unavailable" } : { code: "internal" };
-    if (!(e instanceof Refused)) {
-      const code = (e as { code?: unknown } | null)?.code;
-      deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: typeof code === "string" ? code : "" });
-    }
+    if (!(e instanceof Refused)) report(e);
     status = ERROR_STATUS[failure.code];
+    retryAfter = failure.retryAfter;
     const error: ApiError = {
       code: failure.code,
       message: failure.message ?? messages[failure.code] ?? "That was refused.",
@@ -220,5 +343,5 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     body = { error };
   }
   deps.log?.({ method: request.method, route, status, ms: Date.now() - started, requestId, eventId: loggedId });
-  return reply(status, body, requestId, cacheControl);
+  return reply(status, body, requestId, cacheControl, retryAfter);
 }
