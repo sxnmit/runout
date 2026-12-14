@@ -40,7 +40,7 @@ A Reviewer who is not the Engineer reads the whole diff against AGENTS.md, the i
 
 **Docs ship with the change.** If the pull request changes setup, structure, commands, env vars or architecture, the Reviewer checks that `README.md` or the relevant docs (AGENTS.md, `docs/process/`, an app's `.env.example`) are updated in the same pull request, and requests changes if not. The template's checklist line asks the Engineer to confirm it or write N/A (#186).
 
-**Decisions close with the change.** If the pull request carries out one of Sunny's decisions, or changes a phase's scope or order, the Reviewer checks its `Docs closed:` line: links to the Notion Waiting on Sunny entry marked answered and shipped (with this pull request's link), the Agent decision log entry, and the Roadmap update. The Reviewer opens each link and requests changes if the line is missing, empty, or the pages don't show the update. `N/A` is accepted only when the pull request carries out no decision and changes no phase ([AGENTS.md](../../AGENTS.md#how-work-flows), #194, #195).
+**Decisions close with the change.** If the pull request carries out one of Sunny's decisions, the Reviewer checks its `Docs closed:` line: the Engineer names the `docs/decisions/` record it carries out, and before merge the Coordinator or project lead adds links to the Notion Waiting on Sunny entry marked "answered, in #N" and the Agent decision log entry. If the pull request changes a phase's scope or order, or the decision changes the plan, the line also links the Roadmap update. Only the Coordinator or project lead writes to Notion; `docs/decisions/` stays the source of truth ([decision 0001](../decisions/0001-github-is-the-channel.md)). The Reviewer opens each link and requests changes if the line is missing, empty, or the pages don't show the update; a Reviewer without Notion access cites a pull request comment from the Coordinator or project lead confirming the pages. `N/A` is accepted only when the pull request carries out no decision and changes no phase. At merge, or at the latest in [end-of-round](#end-of-each-round) step 4, the Coordinator or project lead flips the entry to shipped ([AGENTS.md](../../AGENTS.md#how-work-flows), #194, #195).
 
 ### 5. QA (Backend QA, UI QA)
 
@@ -73,12 +73,12 @@ Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull r
 
 ## End of each round
 
-The Coordinator closes every round with these steps, in order, before starting the next one or sending Sunny anything:
+The Coordinator closes every round with these steps, in order, before starting the next round or sending Sunny the round's medium batch:
 
 1. Check that no pull request merged this round without its sign-offs; a miss becomes a `process-miss` record.
 2. Confirm every migration merged this round is on staging, md5 checked and advisors run ([Merge to dev](#6-merge-to-dev)).
 3. Mirror new records from `docs/decisions/` into the Notion "Agent decision log".
-4. Sync the Notion Roadmap and the Waiting on Sunny page with what merged and what was decided this round, including decisions made in chat or on a call. A merged pull request whose `Docs closed:` line was `N/A` but did carry out a decision is closed here and logged as a `process-miss`.
+4. The Coordinator or project lead syncs the Notion Waiting on Sunny page, the Agent decision log and the Roadmap with what merged and what was decided this round, including decisions made in chat or on a call: flip each entry still marked "answered, in #N" whose pull request merged to shipped, mark the Waiting entry and decision log for every decision carried out, and update the Roadmap where a phase's scope or order changed or a decision changed the plan. A merged pull request whose `Docs closed:` line was `N/A` but did carry out a decision is closed here and logged as a `process-miss`.
 5. Send Sunny the batch of new `size: medium` records, leaving out anything the Waiting on Sunny page or the decision log already shows as answered.
 
 Added Dec 14 after Sunny was asked about a decision already shipped (#194) and the Roadmap missed the logic migration and the day's merges (#195).
@@ -99,7 +99,7 @@ So: business-logic questions are assume-and-document, **except** ones that shape
 
 **Never idle.** A major question parks only the piece it touches. The rest of the board keeps moving: UI audits, bug fixes, audit gaps, other roadmap features and infra that don't conflict with the open question. When unsure between medium and major, ask one question: would a wrong guess mean heavy rebuilding? If not, it is medium: assume, write it down and keep building.
 
-When Sunny answers, the record's status becomes `answered` and, if the answer differs from the assumption, a new record supersedes it and the PM updates the issue. The answer is also closed on the Notion Waiting on Sunny page and in the Agent decision log: by the pull request that carries it out (its `Docs closed:` line), or by the Coordinator in the same round if no pull request does. Nobody asks Sunny a question without checking those two first.
+When Sunny answers, the record's status becomes `answered` and, if the answer differs from the assumption, a new record supersedes it and the PM updates the issue. Once carried out, the answer is also closed on the Notion Waiting on Sunny page ("answered, in #N", then shipped at merge) and in the Agent decision log, and the Roadmap is updated if it changes a phase's scope or order or the plan. The Coordinator or project lead makes those Notion edits: before the pull request that carries it out merges (listed on its `Docs closed:` line), or in the same round if no pull request does. Nobody asks Sunny a question without checking those two pages first.
 
 ## Sunny's input on GitHub
 

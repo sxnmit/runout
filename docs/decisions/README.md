@@ -2,7 +2,7 @@
 
 Every non-obvious decision, assumption, open question, verdict, defect that changes direction, and process miss gets a short record here, in the pull request where it happens. Together with issues and pull request comments, this is the trail Sunny reads to see which part of the agent team is working and which isn't ([docs/process/workflow.md](../process/workflow.md#the-trail)).
 
-The Coordinator mirrors new records into the Notion "Agent decision log" (https://app.notion.com/p/43547b329109814b908ec4a4007d1cef) each round. The files here are the source of truth; agents don't write to Notion themselves.
+The Coordinator mirrors new records into the Notion "Agent decision log" (https://app.notion.com/p/43547b329109814b908ec4a4007d1cef) each round. The files here are the source of truth; only the Coordinator or project lead writes to Notion, including closing decisions on the Waiting on Sunny page ([0007](0007-process-miss-decisions-not-closed.md)).
 
 ## When to write one
 
@@ -53,4 +53,5 @@ Keep each record short enough to read in a minute.
 | [0003](0003-migration-numbers.md) | decision | small | accepted | Migration numbers 0006 to 0009, Phase 3 from 0010 |
 | [0004](0004-process-miss-team-signup.md) | process-miss | medium | accepted | Team events showed "Sign-up open" with no way to sign up |
 | [0005](0005-team-signup-design.md) | decision | medium | proposed | Team sign-up requests live in their own table |
+| 0006 | decision | | reserved | Reserved for #189 (`0006-logic-in-repo.md`), not on `dev` yet |
 | [0007](0007-process-miss-decisions-not-closed.md) | process-miss | medium | accepted | Decisions weren't closed after they shipped, so Sunny was asked again |

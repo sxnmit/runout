@@ -19,20 +19,21 @@ Which stage should have caught it: the merge of #145 (the pull request that carr
 
 What changes:
 
-- The Notion Waiting on Sunny page is the single source of truth for open decisions.
-- A pull request that carries out one of Sunny's decisions, or changes a phase's scope or order, closes it in the same pull request: the Waiting on Sunny entry marked answered and shipped with the link, the Agent decision log entry, and the Roadmap. Its `Docs closed:` line lists the links. The Reviewer blocks it otherwise.
-- A decision made outside a pull request is closed by the Coordinator in the same round.
+- The Notion Waiting on Sunny page is the page Sunny reads for open decisions; `docs/decisions/` stays the source of truth, and Notion stays a mirror only the Coordinator or project lead writes ([0001](0001-github-is-the-channel.md); the project lead role arrives with #200).
+- A decision is closed before the pull request that carries it out merges. When a pull request carries out one of Sunny's decisions, the Coordinator or project lead marks its Waiting on Sunny entry "answered, in #N" and adds or updates its Agent decision log entry. When it changes a phase's scope or order, or the decision changes the plan, the Coordinator or project lead also updates the Roadmap. At merge, or at the latest in end-of-round step 4, they flip the entry to shipped.
+- The `Docs closed:` line records it: the Engineer fills it with the `docs/decisions/` record the pull request carries out, or `N/A`; the Coordinator or project lead adds the Notion links before merge. The Reviewer blocks the pull request until the line is filled and the pages show the update; a Reviewer without Notion access cites a pull request comment from the Coordinator or project lead confirming them.
+- A decision made outside a pull request is closed the same way by the Coordinator or project lead in the same round.
 - Before asking Sunny any decision, check the Waiting on Sunny page and the decision log.
 - The round ends with a written checklist whose sync step updates the Roadmap and the Waiting on Sunny page.
 
 ## Alternatives
 
 - **A Process gate check that fails without a `Docs closed:` line.** Not now: the gate can't tell whether a pull request carries out a decision, so it would have to accept `N/A` from everyone, and it can't read Notion to check the links. The Reviewer can judge both. Worth revisiting if `missed-by:reviewer` defects show the check being skipped.
-- **The Coordinator syncs everything at the end of each round, with no pull request step.** That is what failed: one step, owned by one role, done from memory. Closing in the pull request puts the update next to the change, and the round step catches what happens outside pull requests.
+- **The Coordinator syncs everything at the end of each round, with no pull request step.** That is what failed: one step, done from memory at the end, with nobody checking it. Closing before the pull request merges puts the update next to the change where the Reviewer sees it, and the round step catches what happens outside pull requests. The writer stays the Coordinator or project lead, so 0001 holds.
 
 ## Consequences
 
-Pull requests that carry out decisions take a few more minutes and need Notion access from whoever opens them. The Reviewer opens three more links on those pull requests. The weekly retro can count `missed-by:coordinator` and `missed-by:reviewer` defects for this rule to see whether it holds.
+Pull requests that carry out decisions wait a few minutes before merge for the Coordinator or project lead to update Notion; Engineers need no Notion access. The Reviewer opens up to three more links on those pull requests, or cites the Coordinator's or lead's confirming comment. The weekly retro can count `missed-by:coordinator` and `missed-by:reviewer` defects for this rule to see whether it holds.
 
 ## Links
 
