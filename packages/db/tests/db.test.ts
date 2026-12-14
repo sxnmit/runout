@@ -73,6 +73,18 @@ test("the key is checked, and bad input is refused", async () => {
   await db.close();
 });
 
+// The uptime probe in apps/events/lib/health.ts (PROBE). The values must match it.
+// Copied rather than imported, because a package must not depend on an app.
+const HEALTH_PROBE = { p_id: "health-check", p_key: "health" };
+
+test("the uptime probe can never be registered, so load_event always refuses it", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await refuses(() => save(db, HEALTH_PROBE.p_id, HEALTH_PROBE.p_key, { id: HEALTH_PROBE.p_id }, null, 0), /bad id or key/);
+  await refuses(() => db.query("select public.load_event($1, $2)", [HEALTH_PROBE.p_id, HEALTH_PROBE.p_key]), /wrong key/);
+  await db.close();
+});
+
 // #156: in SQL a comparison with null is null, not true or false, and a plpgsql
 // `if` on null does not raise. Each guard below once let a null through.
 
