@@ -41,5 +41,5 @@ A ticket is done when every box applies or has a written reason why not. "It wor
 - [ ] The issue is closed by the pull request.
 - [ ] Staging has any new migration applied by the `Staging migrations` workflow right after merge (checked by the Coordinator), advisors run, with a comment on the pull request ([workflow](workflow.md#6-merge-to-dev)).
 - [ ] The Coordinator mirrored new decision records to Notion.
-- [ ] The Waiting on Sunny entry is flipped from "answered, in #N" to shipped by the Coordinator or project lead, at merge or at the latest in end-of-round step 4.
+- [ ] The Waiting on Sunny entry is flipped from "answered, in #N" to shipped by the Coordinator or project lead, at merge or at the latest in end-of-round step 5.
 - [ ] The round's end-of-round checklist ran, including syncing the Notion Waiting on Sunny page, the Agent decision log and the Roadmap with what merged and what was decided ([workflow](workflow.md#end-of-each-round)).

@@ -46,7 +46,7 @@ Required: Reviewer on every pull request; UI QA when the `needs-ui-qa` label is 
 
 Model: <!-- The model that wrote this change, for example Sonnet or Opus (AGENTS.md, "Models"). -->
 
-Docs closed: <!-- Engineer: the docs/decisions record this carries out, or N/A when it carries out no decision of Sunny's and changes no phase. Coordinator or project lead, before merge: links to the Waiting on Sunny entry marked "answered, in #N", the Agent decision log entry, and the Roadmap if a phase's scope or order or the plan changed (AGENTS.md, "Decisions close in the same pull request"). -->
+Docs closed: <!-- Engineer: the docs/decisions record this carries out; "N/A, no decision; changes phase X" when it carries out no decision of Sunny's but changes phase X's scope or order; or N/A when it carries out no decision and changes no phase. Coordinator or project lead, before merge: links to the Waiting on Sunny entry marked "answered, in #N", the Agent decision log entry, and the Roadmap if a phase's scope or order or the plan changed (the Roadmap link alone for a phase change with no decision; AGENTS.md, "Decisions close in the same pull request"). -->
 
 <!-- screenshots:start -->
 <!-- screenshots:end -->
