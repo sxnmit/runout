@@ -160,7 +160,14 @@ async function load(request: Request, rawId: string, store: Store): Promise<Load
  * from tournaments today, and this answer may be cached at the edge, where no
  * key could be checked. Any Authorization header is ignored.
  */
-async function rev(rawId: string, store: Store): Promise<EventRevReply> {
+async function rev(request: Request, rawId: string, store: Store): Promise<EventRevReply> {
+  // The edge caches by the full address, so a query string (even a bare "?")
+  // would skip its copy and make every request a database call on the
+  // server's one connection. The app never sends one; refuse it before any
+  // database call. The refusal, like every refusal, is no-store.
+  if (request.url.split("#")[0].includes("?")) {
+    refuse({ code: "invalid", message: "The revision address takes no query string.", fields: [{ path: "query", message: "none allowed" }] });
+  }
   return { rev: await store.readRev(eventId(rawId)) };
 }
 
@@ -191,7 +198,7 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], store) };
     else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], store) };
     else {
-      body = { data: await rev(match[1], store) };
+      body = { data: await rev(request, match[1], store) };
       cacheControl = REV_CACHE_CONTROL;
     }
     status = 200;

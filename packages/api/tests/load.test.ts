@@ -93,7 +93,7 @@ async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> 
   };
   const rows = async () =>
     (await pg.query("select t.id, t.state, t.rev, t.updated_at, k.key_hash, k.private, k.last_save_id from public.tournaments t left join public.tournament_keys k on k.id = t.id order by t.id")).rows;
-  return { pg, get, rev, put, insert, rows, logs, reports };
+  return { pg, send, get, rev, put, insert, rows, logs, reports };
 }
 
 const errorOf = (sent: Sent) => {
@@ -289,6 +289,33 @@ test("only a successful revision answer may be cached, for 2 seconds at the edge
     assert.equal(sent.headers.get("access-control-allow-origin"), null);
     assert.equal(sent.headers.get("set-cookie"), null);
   }
+  await pg.close();
+});
+
+test("the revision route refuses any query string with 400 before the database is reached; the plain address still answers and caches", async () => {
+  // A query string makes a new edge cache key, so ?x=1 would turn every request into a database call.
+  let calls = 0;
+  const { send, rev, put, pg } = await setup((db) => {
+    const real = pgliteStore(db);
+    return { ...real, readRev: (id) => (calls++, real.readRev(id)), loadEvent: (...a) => (calls++, real.loadEvent(...a)) };
+  });
+  const t = tournament();
+  await put(t.id, t, 0);
+  calls = 0;
+  for (const query of ["?x=1", "?", "?rev=1&t=2", `?id=${t.id}`]) {
+    const sent = await send("GET", `/api/v1/events/${t.id}/rev${query}`, { key: null });
+    assert.equal(sent.status, 400, query);
+    assert.equal(errorOf(sent).code, "invalid", query);
+    assert.deepEqual(errorOf(sent).fields, [{ path: "query", message: "none allowed" }], query);
+    assert.equal(sent.headers.get("cache-control"), "no-store", `${query}: a refusal is never cached`);
+    assert.equal(sent.body.data, undefined, `${query}: no number in a refusal`);
+  }
+  assert.equal(calls, 0, "no store call for a refused query string");
+  const ok = await rev(t.id);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.body, { data: { rev: 1 } });
+  assert.equal(ok.headers.get("cache-control"), REV_CACHE_CONTROL);
+  assert.equal(calls, 1, "the plain address reads the revision once");
   await pg.close();
 });
 

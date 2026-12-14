@@ -77,7 +77,7 @@ export type Unusable = "no-director-copy" | "wrong-kind" | "unreadable";
  */
 export type LoadEventReply = { event: Record<string, unknown>; rev: number } | { event: null; rev: number; unusable: Unusable };
 
-/** 200 to GET /api/v1/events/:id/rev (no key): the stored revision, or null for an event never saved. Nothing else. */
+/** 200 to GET /api/v1/events/:id/rev (no key): the stored revision, or null for an event never saved. Nothing else. The address takes no query string (400 invalid). */
 export type EventRevReply = { rev: number | null };
 
 /**
