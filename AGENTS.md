@@ -92,7 +92,7 @@ These merge into `dev` like any other work, with the `sunny-review` label, and S
 
 Checklist when `dev` goes to `main`:
 
-- **Vercel build guard.** `apps/events/vercel.json` runs `apps/events/scripts/vercel-ignore.sh`, which overrides the live `runout` project's own Ignored Build Step once live builds from `apps/events`. The script keeps live on `main` only by reading `VERCEL_PROJECT_NAME`. On live's first `main` deployment after the move, open the build log and check that the step printed `Vercel project: runout, branch: main.`, and that the next push to any other branch shows `Live project builds only main: skipping.` If it printed `Vercel project: not set`, the variable is not reaching the step and live would build a preview, against live's environment, for every branch: fix that before anything else lands.
+- **Vercel build guard.** `apps/events/vercel.json` deploys only `dev` and `main` (`git.deploymentEnabled`) and runs `apps/events/scripts/vercel-ignore.sh`, which overrides the live `runout` project's own Ignored Build Step once live builds from `apps/events`. The script builds `runout-dev` on `dev` only and live on `main` only, by reading `VERCEL_PROJECT_NAME` and `VERCEL_GIT_COMMIT_REF`. On live's first `main` deployment after the move, open the build log and check that the step printed `Vercel project: runout, branch: main.` and `Live project on main: building.` If it printed `Vercel project: not set`, the variable is not reaching the step: main still builds, but live would also build `dev` against live's environment, so fix that before anything else lands.
 
 ## Databases
 
