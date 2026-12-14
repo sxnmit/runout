@@ -1,0 +1,77 @@
+name: QA walk-through
+
+# The browser walk-through UI QA signs off on (docs/process/roles.md). On each pull request
+# into dev that changes app code, builds apps/events in production mode (next build +
+# next start) against the stand-in database and walks the main journeys at phone and
+# desktop width (apps/events/e2e/qa.spec.ts): director creates and runs an event, player
+# sign-up through the shared link, the live view, the bar's TV board. Every step gets a
+# full-page picture, an axe accessibility scan and its console errors.
+# The pictures and report.md / index.html go up as the `qa-walkthrough` artifact, and
+# report.md into the job summary. It replaced the Vercel preview of each pull request (Dec 14).
+#
+# Read-only: no secrets, a token that can only read, nothing posted to the pull request.
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - "apps/events/**"
+      - "packages/api/**"
+      - "packages/db/src/**"
+      - "packages/domain/**"
+      - "packages/ui/**"
+      - "package.json"
+      - "package-lock.json"
+      - "turbo.json"
+      - ".github/workflows/qa.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: qa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  walkthrough:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      QA_DIR: ${{ github.workspace }}/apps/events/qa-report
+      QA_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/events
+      # Builds against a stand-in database address; the spec's fake database answers every request.
+      - run: npm run qa
+        working-directory: apps/events
+      - name: Write the report
+        if: always()
+        run: npm run qa:report
+        working-directory: apps/events
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-walkthrough
+          path: apps/events/qa-report
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: qa-traces
+          path: apps/events/test-results
+          retention-days: 7
