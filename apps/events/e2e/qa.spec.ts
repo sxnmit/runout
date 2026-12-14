@@ -81,8 +81,14 @@ class Walk {
       await page.evaluate(() => document.fonts.ready);
       const n = this.steps.length + 1;
       const file = `${this.journey}.${this.device}.${String(n).padStart(2, "0")}-${slug(title)}.png`;
-      await page.screenshot({ path: path.join(OUT, "shots", file), fullPage: true, animations: "disabled", caret: "hide" });
       const scan = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+      // The whole page, taken with a window as tall as the page rather than as a full-page shot,
+      // so bars fixed to the bottom (the director's tabs) stay at the bottom (as screens.spec.ts does).
+      const size = page.viewportSize() ?? SIZES[this.device];
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      await page.setViewportSize({ width: size.width, height: Math.min(Math.max(height, size.height), 4000) });
+      await page.screenshot({ path: path.join(OUT, "shots", file), animations: "disabled", caret: "hide" });
+      await page.setViewportSize(size);
       const axe = scan.violations.map((v) => ({
         id: v.id,
         impact: v.impact ?? "unknown",
