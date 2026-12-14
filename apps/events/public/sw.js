@@ -6,7 +6,8 @@
 //   with the last good copy as the fallback when the network fails or stalls.
 // - Other origins (the database) are left alone, and so is our own API under
 //   /api/: its answers are never cached or replayed (the server also sends
-//   Cache-Control: no-store), so a director never sees an old save result.
+//   Cache-Control: no-store), so a director never sees an old save result
+//   and the uptime monitor's health check is always live.
 
 const CACHE = "runout-v1";
 

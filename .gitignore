@@ -55,3 +55,5 @@ playwright-report
 # screenshots for pull requests (apps/*/e2e/screens.spec.ts)
 /apps/events/screenshots
 /apps/venue/screenshots
+# the QA walk-through's pictures and report (apps/events/e2e/qa.spec.ts)
+/apps/events/qa-report

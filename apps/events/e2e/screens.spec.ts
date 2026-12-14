@@ -4,6 +4,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from "@pla
 import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import type { Registration } from "@runout/domain/signup";
 import { connect, type Db } from "./fake-db";
+import { seeded } from "./flows";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
 // The "screens" job in .github/workflows/screenshots.yml runs this file
@@ -26,14 +27,6 @@ type Device = keyof typeof SIZES;
 const NOW = Date.parse("2026-12-10T20:15:00-05:00");
 const DIRECTOR_KEY = "screens-director-key";
 const NAMES = ["Marcus T.", "Priya S.", "Dev K.", "Jo L.", "Sam R.", "Alex W.", "Nina P.", "Chris D.", "Omar H."];
-
-function seeded(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
 
 /** Builds data as if it was made ten minutes before NOW, so no draw is fresh enough to play. */
 function madeEarlier<T>(make: () => T): T {
