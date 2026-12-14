@@ -3,7 +3,9 @@
 // Postgres 16 bin folder (initdb, pg_ctl, psql), for example
 // /usr/lib/postgresql/16/bin; CI's races job sets it. The cluster lives in the
 // system's temp folder, listens on a Unix socket only, trusts local
-// connections, and is removed by stop().
+// connections, and is removed by stop(). It takes up to 400 connections: the
+// sign-up races open 50 server connections each, and a store's connections
+// close only when idle for 20 seconds.
 
 import { execFileSync } from "node:child_process";
 import { chmodSync, chownSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -55,7 +57,7 @@ export function startCluster(bin: string): Cluster {
   chmodSync(dir, 0o777);
   const port = 50000 + Math.floor(Math.random() * 10000);
   asClusterOwner(`${bin}/initdb`, ["-D", join(dir, "data"), "-U", "postgres", "-A", "trust"]);
-  asClusterOwner(`${bin}/pg_ctl`, ["-D", join(dir, "data"), "-o", `-c listen_addresses='' -k ${dir} -p ${port}`, "-l", join(dir, "log"), "-w", "start"]);
+  asClusterOwner(`${bin}/pg_ctl`, ["-D", join(dir, "data"), "-o", `-c listen_addresses='' -k ${dir} -p ${port} -c max_connections=400`, "-l", join(dir, "log"), "-w", "start"]);
   const psql = (database: string, args: string[]) =>
     execFileSync(`${bin}/psql`, ["-X", "-q", "-h", dir, "-p", String(port), "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", ...args], { stdio: "pipe" });
   return {

@@ -1,7 +1,16 @@
 // A typed client for the /api/v1 routes, for the web app now and the mobile
 // app and MCP server later. Browser-safe: it imports only the contract.
 
-import { SAVE_ID_HEADER, type ApiReply, type EventRevReply, type LoadEventReply, type SaveEventReply } from "./contract.ts";
+import {
+  SAVE_ID_HEADER,
+  type ApiReply,
+  type EventRevReply,
+  type LoadEventReply,
+  type SaveEventReply,
+  type SignupBody,
+  type SignupReply,
+  type SignupSummary,
+} from "./contract.ts";
 
 /**
  * How a save through the server ended.
@@ -128,5 +137,83 @@ export async function revFromServer(id: string, opts: Options = {}): Promise<Ser
   const { response, reply } = got;
   if (isUseLegacy(response, reply)) return { status: "use-legacy" };
   if (response.ok && reply && "data" in reply && reply.data && (reply.data.rev === null || isRev(reply.data.rev))) return { status: "rev", rev: reply.data.rev };
+  return { status: "error" };
+}
+
+/**
+ * How a read of the public sign-up summary through the server ended.
+ * - summary: what signup_info would answer (null when the event takes no sign-ups).
+ * - use-legacy: the route is not available here (404, 405, 501, or 503 use-legacy).
+ * - error: no clear answer (offline, timeout, 503 unavailable, 5xx, a refusal, an answer it cannot read).
+ *
+ * A read changes nothing, so the caller may ask signup_info after "error" as well as after "use-legacy".
+ */
+export type ServerSignupSummary = { status: "summary"; summary: SignupSummary | null } | { status: "use-legacy" } | { status: "error" };
+
+const isStrings = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === "string");
+
+/** The summary's shape, checked field by field before the page shows it. */
+const isSummary = (x: unknown): x is SignupSummary =>
+  isObject(x) &&
+  typeof x.open === "boolean" &&
+  (x.cap === null || Number.isInteger(x.cap)) &&
+  typeof x.started === "boolean" &&
+  isStrings(x.confirmed) &&
+  Number.isInteger(x.waitlisted);
+
+/** GET /api/v1/events/:id/signup. No key. Never throws. */
+export async function signupSummaryFromServer(id: string, opts: Options = {}): Promise<ServerSignupSummary> {
+  const got = await getJson<SignupSummary | null>(`/api/v1/events/${encodeURIComponent(id)}/signup`, { cache: "no-store" }, opts);
+  if (!got) return { status: "error" };
+  const { response, reply } = got;
+  if (isUseLegacy(response, reply)) return { status: "use-legacy" };
+  if (response.ok && reply && "data" in reply && (reply.data === null || isSummary(reply.data))) return { status: "summary", summary: reply.data };
+  return { status: "error" };
+}
+
+/**
+ * How a sign-up through the server ended.
+ * - signed-up: the server's answer (confirmed, waitlisted or listed).
+ * - refused: the server will not sign this up (400, 413, 415, 422, or 429 too many sign-ups). Nobody
+ *   was signed up; `message` is for the player.
+ * - use-legacy: the route is not available here (404, 405, 501, or 503 use-legacy). Only these definite
+ *   answers send the page to register_player.
+ * - error: no clear answer (offline, timeout, 503 unavailable, 5xx). The sign-up may have gone through,
+ *   so the old path is not tried: a second try answers "listed" if it did.
+ */
+export type ServerSignup =
+  | { status: "signed-up"; reply: SignupReply }
+  | { status: "refused"; code: string; message: string }
+  | { status: "use-legacy" }
+  | { status: "error" };
+
+const SIGNUP_STATUSES = new Set(["confirmed", "waitlisted", "listed"]);
+
+/** POST /api/v1/events/:id/signups. No key: anyone with the link may sign up. Never throws. */
+export async function signUpOnServer(request: { id: string; player: SignupBody }, opts: Options = {}): Promise<ServerSignup> {
+  const send = opts.fetch ?? fetch;
+  let response: Response;
+  try {
+    response = await send(`${opts.origin ?? ""}/api/v1/events/${encodeURIComponent(request.id)}/signups`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request.player),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
+      cache: "no-store",
+    });
+  } catch {
+    return { status: "error" };
+  }
+  if (LEGACY_STATUSES.has(response.status)) return { status: "use-legacy" };
+  let reply: ApiReply<SignupReply> | null = null;
+  try {
+    reply = (await response.json()) as ApiReply<SignupReply>;
+  } catch {
+    reply = null;
+  }
+  if (response.ok && reply && "data" in reply && SIGNUP_STATUSES.has(reply.data?.status)) return { status: "signed-up", reply: { status: reply.data.status } };
+  const error = reply && "error" in reply ? reply.error : null;
+  if (response.status === 503 && error?.code === "use-legacy") return { status: "use-legacy" };
+  if ([400, 413, 415, 422, 429].includes(response.status) && error && typeof error.message === "string") return { status: "refused", code: error.code, message: error.message };
   return { status: "error" };
 }

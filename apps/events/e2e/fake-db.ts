@@ -23,7 +23,8 @@ export type Options = {
   /** Behave like a database where the script has not been re-run since revisions were added. */
   beforeRevisions?: boolean;
   /**
-   * Answer the server's /api/v1 event routes (save, load, revision) from the
+   * Answer the server's /api/v1 event routes (save, load, revision, sign-up
+   * summary and sign-up) from the
    * same map, the way the real route handlers answer with a database behind
    * them, instead of the built app's handlers, which have none here and
    * answer use-legacy. The rules themselves are tested on the real handlers
@@ -32,6 +33,12 @@ export type Options = {
   server?: boolean;
   /** With `server`, the director load route answers 503 `unavailable`, as when the server cannot reach the database. */
   loadUnavailable?: boolean;
+  /**
+   * With `server`, the sign-up route answers 429 `rate-limited` once this many
+   * sign-ups have come through it, the way the request limits answer the 6th
+   * sign-up from one connection in 10 minutes (packages/api/src/server/limit-numbers.ts).
+   */
+  signupsBeforeLimit?: number;
   /** Every database and API call this device makes, as "METHOD path", for tests that check which path was taken. */
   calls?: string[];
 };
@@ -93,27 +100,6 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       const row = db.get(body.p_event_id ?? body.p_id);
       const directorOnly = rpc !== "signup_info" && rpc !== "register_player";
       if (directorOnly && !(row && row.key === body.p_key)) return json(400, { message: "wrong key" });
-      const promote = (s: NonNullable<Row["signup"]>) => {
-        for (const e of s.registrations.filter((x) => x.status === "waitlisted").sort((a, b) => a.at - b.at)) {
-          if (s.cap != null && s.registrations.filter((x) => x.status === "confirmed").length >= s.cap) break;
-          e.status = "confirmed";
-        }
-      };
-      const info = (r: Row) => {
-        const s = r.signup;
-        if (!s) return null;
-        const live = [...s.registrations].sort((a, b) => a.at - b.at);
-        return {
-          open: s.open,
-          cap: s.cap,
-          name: r.state.name ?? "",
-          date: r.state.date ?? "",
-          entryFee: r.state.entryFee ?? 0,
-          started: r.state.status !== "setup",
-          confirmed: live.filter((e) => e.status === "confirmed").map((e) => e.name),
-          waitlisted: live.filter((e) => e.status === "waitlisted").length,
-        };
-      };
       if (rpc === "signup_info") return json(200, row ? info(row) : null);
       if (rpc === "set_signup") {
         if (!row) return json(400, { message: "wrong key" });
@@ -133,42 +119,83 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         return json(200, null);
       }
       // register_player
-      const s = row?.signup;
-      if (!row || !s) return json(400, { message: "sign-ups are not open for this event" });
-      if (!s.open) return json(400, { message: "sign-ups are closed" });
-      if (row.state.status !== "setup") return json(400, { message: "this tournament has already started" });
-      const phone = trimPhone(String(body.p_phone));
-      const existing = s.registrations.find((e) => phoneKey(e.phone) === phoneKey(phone));
-      // Never the existing registration's status: whoever typed the phone may not own it.
-      if (existing && existing.status !== "withdrawn") return json(200, { status: "listed" });
-      const status = s.cap == null || s.registrations.filter((e) => e.status === "confirmed").length < s.cap ? "confirmed" : "waitlisted";
-      const registration: Registration = {
-        id: crypto.randomUUID(),
-        playerId: existing?.playerId ?? crypto.randomUUID(),
+      const result = register(row, {
         name: body.p_name,
-        phone,
+        phone: body.p_phone,
         email: body.p_email,
         fargoId: body.p_fargo_id,
         fargoRating: body.p_fargo_rating,
         skill: body.p_skill,
-        status,
-        at: Date.now(),
-      };
-      s.registrations = [...s.registrations.filter((e) => e !== existing), registration];
-      return json(200, { status });
+      });
+      return "refused" in result ? json(400, { message: result.refused }) : json(200, result);
     }
     return json(404, { message: "not mocked" });
   });
 }
 
+/** Lets people off the waiting list, in line order, while spots are free (promote_waitlist). */
+function promote(s: NonNullable<Row["signup"]>) {
+  for (const e of s.registrations.filter((x) => x.status === "waitlisted").sort((a, b) => a.at - b.at)) {
+    if (s.cap != null && s.registrations.filter((x) => x.status === "confirmed").length >= s.cap) break;
+    e.status = "confirmed";
+  }
+}
+
+/** What anyone may see about an event's sign-ups (signup_info, and the summary route). */
+function info(r: Row) {
+  const s = r.signup;
+  if (!s) return null;
+  const live = [...s.registrations].sort((a, b) => a.at - b.at);
+  return {
+    open: s.open,
+    cap: s.cap,
+    name: r.state.name ?? "",
+    date: r.state.date ?? "",
+    entryFee: r.state.entryFee ?? 0,
+    started: r.state.status !== "setup",
+    confirmed: live.filter((e) => e.status === "confirmed").map((e) => e.name),
+    waitlisted: live.filter((e) => e.status === "waitlisted").length,
+  };
+}
+
+type Typed = { name: string; phone: string; email: string | null; fargoId: string | null; fargoRating: number | null; skill: number | null };
+
+/** Signs a player up by the rules register_player and the sign-up route share (decideSignup). Refusals in the database's words. */
+function register(row: Row | undefined, p: Typed): { status: string } | { refused: string } {
+  const s = row?.signup;
+  if (!row || !s) return { refused: "sign-ups are not open for this event" };
+  if (!s.open) return { refused: "sign-ups are closed" };
+  if (row.state.status !== "setup") return { refused: "this tournament has already started" };
+  const phone = trimPhone(String(p.phone));
+  const existing = s.registrations.find((e) => phoneKey(e.phone) === phoneKey(phone));
+  // Never the existing registration's status: whoever typed the phone may not own it.
+  if (existing && existing.status !== "withdrawn") return { status: "listed" };
+  const status = s.cap == null || s.registrations.filter((e) => e.status === "confirmed").length < s.cap ? "confirmed" : "waitlisted";
+  const registration: Registration = {
+    id: crypto.randomUUID(),
+    playerId: existing?.playerId ?? crypto.randomUUID(),
+    name: p.name,
+    phone,
+    email: p.email,
+    fargoId: p.fargoId,
+    fargoRating: p.fargoRating,
+    skill: p.skill,
+    status,
+    at: Date.now(),
+  };
+  s.registrations = [...s.registrations.filter((e) => e !== existing), registration];
+  return { status };
+}
+
 /** The /api/v1 event routes, answered as the server answers them (packages/api/src/server/handle.ts). */
 async function serve(context: BrowserContext, db: Db, opts: Options) {
+  let signups = 0;
   await context.route(/\/api\/v1\/events\//, async (route) => {
     const request = route.request();
     if (opts.down?.()) return route.abort("connectionfailed");
     const url = new URL(request.url());
     opts.calls?.push(`${request.method()} ${url.pathname}`);
-    const [, id, rest] = /^\/api\/v1\/events\/([^/]+)(\/rev)?$/.exec(url.pathname) ?? [];
+    const [, id, rest] = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signups)?$/.exec(url.pathname) ?? [];
     const json = (status: number, body: unknown, cache = "no-store") =>
       route.fulfill({ status, headers: { "content-type": "application/json", "cache-control": cache }, body: JSON.stringify(body) });
     const error = (status: number, code: string, extra: object = {}) => json(status, { error: { code, message: `the ${code} message`, requestId: "req_e2e", fields: [], ...extra } });
@@ -176,6 +203,28 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
     const row = id ? db.get(id) : undefined;
 
     if (request.method() === "GET" && rest === "/rev") return json(200, { data: { rev: row?.rev ?? null } }, "public, max-age=0, s-maxage=2");
+    if (request.method() === "GET" && rest === "/signup") return json(200, { data: row ? info(row) : null });
+    if (request.method() === "POST" && rest === "/signups") {
+      if (opts.signupsBeforeLimit !== undefined && signups >= opts.signupsBeforeLimit) {
+        return json(429, {
+          error: {
+            code: "rate-limited",
+            message: "Too many sign-ups were sent from this connection. Nobody was signed up. Try again in 7 minutes.",
+            requestId: "req_e2e",
+            fields: [],
+          },
+        });
+      }
+      signups++;
+      const p = request.postDataJSON() as { name: string; phone: string; email: string; fargoId: string; fargoRating: number | null; skill: number | null };
+      const result = register(row, { ...p, email: p.email.trim() || null, fargoId: p.fargoId.trim() || null });
+      if ("refused" in result) {
+        const message = `${result.refused[0].toUpperCase()}${result.refused.slice(1)}.`;
+        return json(422, { error: { code: "refused", message, requestId: "req_e2e", fields: [] } });
+      }
+      return json(200, { data: result });
+    }
+    if (rest === "/signup" || rest === "/signups") return error(404, "not-found");
     if (request.method() === "GET" && id) {
       if (opts.loadUnavailable) return error(503, "unavailable");
       if (!key || key.length < 16) return error(401, "no-key");

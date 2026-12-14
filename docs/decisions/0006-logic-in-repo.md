@@ -5,7 +5,7 @@
 - **role:** Engineer (repo copy of Sunny's ADR 0006 in Notion; slice 1 notes added)
 - **type:** decision
 - **size:** major (the ADR itself, accepted by Sunny); the slice 1, slice 2 and slice 3A notes below are small or medium as marked
-- **status:** accepted for the ADR; the slice 1 notes merged with #189; the slice 2 notes merged with #212 (ticket #211); the slice 3A notes merged with #216 (ticket #215)
+- **status:** accepted for the ADR; the slice 1 notes merged with #189; the slice 2 notes merged with #212 (ticket #211); the slice 3A notes merged with #216 (ticket #215); the slice 3B notes are in the pull request for #220
 
 ## Context
 
@@ -152,7 +152,43 @@ The project lead split slice 3 in two (**medium**, the lead's: smaller pieces so
 - **Known cost, open, for Sunny before the server path is turned on for real users: a venue's wifi shares one limit on new events** (Reviewer on #216). New events are counted per caller address, and everyone on a venue's wifi is one caller (one IPv4 address or one IPv6 /64). So if anyone there makes 10 new events through `/api/v1` in an hour (30 in a UTC day), the director's next new event is refused 429 until that window ends (up to midnight UTC for the day's limit). A 429 on a save never falls back to `save_tournament` (`client.ts` reads it as "no clear answer"), so the new event stays on the director's device and players can't join it until then. Events that already exist are not affected (their saves are counted per event, not per caller). Nobody is affected today: the server path is off everywhere (no database login on `runout-dev`, the live project untouched until cutover). Options, none picked: (a) on a 429 for a first save, fall back to `save_tournament` while that path exists; (b) higher limits; (c) count new events per signed-in director once accounts exist; (d) accept the risk.
 - Part of #117 for the server path only: one caller is held to 10 new events an hour and 30 a day. Not done here: `save_tournament` still creates events with no limit until slice 1's close-out revokes it, and #117's smaller size caps and takedown path are still open.
 
+## Slice 3B notes (the public sign-up through the server, #220)
+
+Two routes replace the two public sign-up functions while they still exist: `GET /api/v1/events/:id/signup` answers what `signup_info` answers, field for field, and `POST /api/v1/events/:id/signups` does what `register_player` does. The sign-up page (`apps/events/lib/signup-api.ts`) tries them first and falls back to the old functions on `use-legacy`, sharing the director screen's 10-minute pause. Nothing is revoked: the old functions stay until slice 3's close-out.
+
+The rules are in `packages/domain/src/signup.ts`: `checkSignup` (the input checks, one copy for the form, the old action and the server), `cleanSignup` (what is stored), and `decideSignup`, which takes what the locked read found and answers a refusal, "listed", or a join as confirmed or waitlisted. The store (`withSignupLocked` in `packages/db/src/store.ts`) runs it in one transaction that first counts the request limits, then locks the event's `signup_settings` row `for update` (as `register_player` does), then reads the event's status, its sign-up counts and any registration for the phone in a new statement, so a sign-up that waited on the lock sees every sign-up committed before it. The use case is `signUp` in `packages/api/src/server/signup.ts`.
+
+Migration `0014_server_signups.sql` gives `runout_server` what that needs and nothing more: select and insert on `players` and `registrations`, update on the registration columns a returning player's sign-up rewrites (`status`, `name`, `phone`, `email`, `fargo_id`, `fargo_rating`, `skill`, `created_at`), select on `signup_settings` and update on its `open` column only, because `select ... for update` needs an update privilege on the table (without one Postgres refuses the lock with "permission denied"). The server never writes that column in this slice; slice 4 does. One policy per table, for `runout_server` only. No delete, no other column, nothing for `anon` or `authenticated`. Safe to run again (revokes first, policies dropped and made again). It depends on none of 0007 to 0011.
+
+| What | Bucket | Limit |
+| --- | --- | --- |
+| Sign-up to one event | `signup:<event>:<caller>` | 5 in a 10-minute window |
+| Sign-ups across events | `signup-hour:<caller>` | 30 an hour |
+
+### Decisions (small unless marked)
+
+- **medium: the summary route is not rate limited.** The sign-up page reads it every 8 seconds while open, and it answers names only, the same as the public `signup_info` today. A limit would be a database write on every poll. Floods of it are for Vercel's firewall, as for `/rev`'s unknown ids.
+- **medium: every sign-up that reaches the database counts toward the limits, including "listed" and one refused by a rule (closed, started, full); a sign-up refused by the limit is not counted** (its counts roll back with the transaction, as for saves in 3A), and nothing that fails before the database (bad JSON, a bad field, a name with a hidden character) is counted. The counts are taken inside the sign-up's transaction before the settings lock, so a refused sign-up never waits on the event's lock.
+- **medium: the sign-up page shows a 429 and does not fall back to `register_player`.** Falling back would undo the limit. Any other answer that is not clear (a network error, a 5xx other than `use-legacy`) shows the page's old "could not reach" message, as before; `use-legacy` (and a 404 or 501 from an older server) falls back.
+- **medium: a sign-up's place in line is the moment it got the lock.** The route stamps `created_at` with `clock_timestamp()` at the insert, not `now()` (the transaction's start), so the line order the director sees and `promote_waitlist` uses matches who got a spot. `register_player` stamps `now()`, so while both paths run, an old-path sign-up that waited on the lock can sit earlier in the line than its spot (the Postgres 16 race test with both paths at once asserts counts only, for this reason). It goes away when `register_player` is revoked.
+- **medium: the name is stored cleaned:** Unicode NFC, runs of spaces (tabs and line breaks included) as one space, and trimmed; its length counted in characters (code points), not UTF-16 units. `register_player` only trims. A name with a hidden or direction-changing character (controls, zero-width space, bidi marks and overrides, the byte-order mark, a lone surrogate) is refused, on the form and on the server: "That name has a character that can't be shown". The list matches the team sign-up's in #80. A zero-width joiner is allowed (emoji sequences).
+- **medium (wording, `sunny-review`):** two messages are new. "That name has a character that can't be shown" (form and server), and the 429: "Too many sign-ups were sent from this connection. Nobody was signed up. Try again in 7 minutes." Every other message a player sees is unchanged: input problems are `checkSignup`'s, joined as the old action joined them, and refusals are `register_player`'s words turned into sentences as `@runout/api` did ("Sign-ups are closed.").
+- **medium: a body is checked against a strict shape** (`SignupBody` in `contract.ts`: the six fields, `fargoRating` and `skill` a number or `null`, no other field), refused 400 with the old action's sentence. A rating or skill that is not a whole number is then refused by `checkSignup` in the form's words. A body is at most 4 KB (413).
+- **small: refusals are 422 `refused`** (a new code in `ERROR_STATUS`); input problems are 400 `invalid` with each problem in `fields`.
+- **small: the existing registration is not locked `for update`.** The settings row lock already serializes sign-ups for the event, and `register_player` and the route both take it; the save trigger (`write_event_rows`) never changes a sign-up row's status.
+- **small: a new player row is inserted with `on conflict (phone_key) do nothing` and read back by phone if another sign-up made it first,** so the same new phone on two events at once makes one player (race test). A later sign-up never changes the player row, as before: anyone can type any phone.
+- **small: the 400-row limit is checked before "listed",** as in `register_player`: on a full event a phone already on the list is refused too. A withdrawn row still counts.
+
+### If #137 merges first
+
+PR #137 (`0011`, sign-up cancel codes) changes `register_player` to issue a private code for each new sign-up. This slice is built against `register_player` as it is on `dev` without #137. If #137 merges first, issuing the code moves into this route (into the join branch of `signUp`, with the column it adds granted to `runout_server` in a follow-up migration) and the parity tests gain the code. Follow-up, not built here. The same applies to #80 (`0009`, team sign-up) if it adds rows of another `source`: the route counts and reads `source = 'signup'` rows only, as `register_player` does.
+
+### Known costs, open
+
+- **For Sunny before the server path is turned on for real users: a venue's wifi shares the sign-up limit.** Everyone on one wifi is one caller (one IPv4 address or IPv6 /64), so the 6th player signing up for one event from the venue's wifi within the same 10-minute window gets the 429 and has to wait or use mobile data. Nobody is affected today: the server path is off everywhere. Options, none picked: (a) higher numbers (they are in `limit-numbers.ts`); (b) fall back to `register_player` on a 429 while it exists (undoes the limit); (c) count per device or per signed-in player once accounts exist; (d) accept it.
+- **For Backend QA on staging:** a sign-up makes four statements while it holds the event's lock (lock, read, add the player, add the registration), against the 2-second `lock_timeout` for whoever waits. Locally 50 at once finish well inside it; through the pooler each statement is a round trip, so a burst of sign-ups for one event should be timed on `runout-dev` once the server role has a login.
+
 ## Links
 
 - Notion: ADR 0006 and "Logic migration plan"
-- Migration `0012_server_role.sql`, `packages/domain/src/save.ts`, `packages/domain/src/load.ts`, `packages/api/src/server/`, `packages/db/src/server.ts`, `packages/db/src/store.ts`
+- Migrations `0012_server_role.sql`, `0013_api_limits.sql`, `0014_server_signups.sql`, `packages/domain/src/save.ts`, `packages/domain/src/signup.ts`, `packages/domain/src/load.ts`, `packages/api/src/server/`, `packages/db/src/server.ts`, `packages/db/src/store.ts`

@@ -1,11 +1,15 @@
 "use client";
 
-// The database calls behind player sign-up. The rules are in packages/domain/src/signup.ts and
-// packages/db/supabase/migrations/0002_signups.sql; this only sends and receives.
+// The calls behind player sign-up. The rules are in packages/domain/src/signup.ts; this only sends
+// and receives. The public page's two calls (the summary and the sign-up) go through the server's
+// routes (logic migration slice 3B, docs/decisions/0006-logic-in-repo.md) and fall back to the
+// database functions signup_info and register_player only when the server says its routes are off
+// here. The director's calls still go to the database functions until slice 4.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
-import { cloud } from "./store";
+import { isId, registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
+import { signUpOnServer, signupSummaryFromServer } from "@runout/api/client";
+import { cloud, pauseServer, serverOn } from "./store";
 import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
 
 export type { SignupAdmin, SignupInfo, SignupReply };
@@ -50,10 +54,43 @@ async function viaApi<T>(action: (db: Db) => Promise<ApiResult<T>>): Promise<Res
   return result.reason === "not-set-up" ? { ok: false, error: NOT_SET_UP, scriptMissing: true } : { ok: false, error: result.error };
 }
 
-/** Null value means this event does not take sign-ups. */
-export const fetchSignupInfo = (id: string) => viaApi((db) => signupInfo(db, { id }));
+const SERVER_TIMEOUT_MS = 8000;
 
-export const register = (id: string, player: SignupInput) => viaApi<SignupReply>((db) => registerPlayer(db, { id, player }));
+/**
+ * Null value means this event does not take sign-ups.
+ *
+ * Asked of the server (GET /api/v1/events/:id/signup, no key). A read changes
+ * nothing, so when the server says its route is off here or gives no clear
+ * answer, signup_info is asked directly as before.
+ */
+export async function fetchSignupInfo(id: string): Promise<Result<SignupInfo | null>> {
+  if (!cloud()) return { ok: false, error: NOT_CONNECTED };
+  if (isId(id) && serverOn()) {
+    const result = await signupSummaryFromServer(id, { timeoutMs: SERVER_TIMEOUT_MS });
+    if (result.status === "summary") return { ok: true, value: result.summary };
+    if (result.status === "use-legacy") pauseServer();
+  }
+  return viaApi((db) => signupInfo(db, { id }));
+}
+
+/**
+ * Signs a player up through the server (POST /api/v1/events/:id/signups). Only
+ * when the server answers that its route is not available here does it call
+ * register_player directly, as before; never on a timeout or an unclear
+ * failure, because that sign-up may have gone through (signing up again with
+ * the same phone then answers "listed").
+ */
+export async function register(id: string, player: SignupInput): Promise<Result<SignupReply>> {
+  if (!cloud()) return { ok: false, error: NOT_CONNECTED };
+  if (isId(id) && serverOn()) {
+    const result = await signUpOnServer({ id, player }, { timeoutMs: SERVER_TIMEOUT_MS });
+    if (result.status === "signed-up") return { ok: true, value: result.reply };
+    if (result.status === "refused") return { ok: false, error: result.message };
+    if (result.status === "error") return { ok: false, error: UNREACHABLE };
+    pauseServer();
+  }
+  return viaApi<SignupReply>((db) => registerPlayer(db, { id, player }));
+}
 
 export const fetchRegistrations = (id: string, key: string) => call<SignupAdmin>("load_registrations", { p_id: id, p_key: key });
 

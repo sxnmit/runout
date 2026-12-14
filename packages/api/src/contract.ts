@@ -18,6 +18,8 @@ export const ERROR_STATUS = {
   stale: 409,
   /** The `Idempotency-Key` of the last accepted save, sent again with a different body. Nothing was saved. `rev` is the stored revision. */
   "save-id-reused": 422,
+  /** A rule said no (slice 3B: sign-ups not open, closed, started, or the event's sign-up limit). The message says which, in the words players have always read. */
+  refused: 422,
   /** Body over the limit. */
   "too-large": 413,
   /** The body is not sent as application/json. */
@@ -88,6 +90,46 @@ export type EventRevReply = { rev: number | null };
  * this answer is ever cached; every other reply is no-store.
  */
 export const REV_CACHE_CONTROL = "public, max-age=0, s-maxage=2";
+
+/**
+ * POST /api/v1/events/:id/signups. What a player typed, every field present
+ * ("" or null when not given), nothing else. The rating and skill level are
+ * checked as whole numbers in range by checkSignup in @runout/domain/signup,
+ * with the words the form shows.
+ */
+export const SignupBody = z.strictObject({
+  name: z.string(),
+  phone: z.string(),
+  email: z.string(),
+  fargoRating: z.number().nullable(),
+  skill: z.number().nullable(),
+  fargoId: z.string(),
+});
+export type SignupBody = z.infer<typeof SignupBody>;
+
+/**
+ * 200 to POST /api/v1/events/:id/signups. "listed" means the phone was already
+ * on the list for this event; it never says whether that person has a spot,
+ * because whoever typed the phone may not be its owner.
+ */
+export type SignupReply = { status: "confirmed" | "waitlisted" | "listed" };
+
+/**
+ * 200 to GET /api/v1/events/:id/signup (no key): what signup_info has always
+ * answered, or null when the event takes no sign-ups. Names only: never a
+ * phone, an email, a Fargo ID or whether anyone paid. `name`, `date` and
+ * `entryFee` are read from the public copy as they are (null when missing).
+ */
+export type SignupSummary = {
+  open: boolean;
+  cap: number | null;
+  name: string;
+  date: string;
+  entryFee: number;
+  started: boolean;
+  confirmed: string[];
+  waitlisted: number;
+};
 
 /** The client's id for one queued save, sent as `Idempotency-Key`. A UUID fits. */
 export const SaveId = z.string().regex(/^[A-Za-z0-9_-]{8,100}$/);

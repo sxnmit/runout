@@ -53,16 +53,29 @@ async function executable(db: PGlite, role: string) {
   return rows.map((r) => r.name);
 }
 
-test("runout_server can read and insert the two event tables, update only what a save writes, count requests, and nothing else", async () => {
+test("runout_server can read and insert the event and sign-up tables, update only what a save or a sign-up writes, count requests, and nothing else", async () => {
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
     assert.deepEqual(await tableGrants(db, "runout_server"), [
       "public.api_limits: DELETE, INSERT, SELECT",
+      "public.players: INSERT, SELECT",
+      "public.registrations: INSERT, SELECT",
+      "public.signup_settings: SELECT",
       "public.tournament_keys: INSERT, SELECT",
       "public.tournaments: INSERT, SELECT",
     ]);
     assert.deepEqual(await updatableColumns(db, "runout_server"), [
       "public.api_limits.count",
+      "public.registrations.created_at",
+      "public.registrations.email",
+      "public.registrations.fargo_id",
+      "public.registrations.fargo_rating",
+      "public.registrations.name",
+      "public.registrations.phone",
+      "public.registrations.skill",
+      "public.registrations.status",
+      // Only so the sign-up can lock the event's settings row (FOR UPDATE needs it); slice 4 writes it.
+      "public.signup_settings.open",
       "public.tournament_keys.last_save_hash",
       "public.tournament_keys.last_save_id",
       "public.tournament_keys.private",
@@ -142,12 +155,53 @@ test("as runout_server: no deletes, no other tables, and the constraints still r
   await refuses(() => db.query("update public.tournaments set id = 'server09' where id = 'server01'"), /permission denied/);
   const saved = await db.query(`update public.tournaments set state = '{"id":"server01","n":2}', rev = 2, updated_at = now() where id = 'server01'`);
   assert.equal(saved.affectedRows, 1, "the columns a save writes can be updated");
-  await refuses(() => db.query("select * from public.players"), /permission denied/);
-  await refuses(() => db.query("select * from public.registrations"), /permission denied/);
-  await refuses(() => db.query("select * from public.signup_settings"), /permission denied/);
   await refuses(() => db.query("select * from public.matches"), /permission denied/);
   await refuses(() => db.query("select * from venue.venues"), /permission denied/);
   await refuses(() => db.query(`select public.save_tournament('server03', '${KEY}', '{"id":"server03"}')`), /permission denied/);
+  await db.close();
+});
+
+test("0014, as runout_server: a sign-up's rows can be written, and the tables still refuse a duplicate, a delete and a change of who or where", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await db.query(`select public.save_tournament('signup01', '${KEY}', '{"id":"signup01","status":"setup"}', '{"id":"signup01"}', 0)`);
+  await db.query(`select public.save_tournament('signup02', '${KEY}', '{"id":"signup02","status":"setup"}', '{"id":"signup02"}', 0)`);
+  await db.query(`select public.set_signup('signup01', '${KEY}', true, 16)`);
+  await db.exec("set role runout_server");
+  const locked = await db.query("select open, cap from public.signup_settings where event_id = 'signup01' for update");
+  assert.deepEqual(locked.rows, [{ open: true, cap: 16 }], "the sign-up can lock the event's settings row");
+  const { rows } = await db.query<{ id: string }>("insert into public.players (name, phone, phone_key) values ('Ann', '416-555-0101', '4165550101') returning id");
+  const ann = rows[0].id;
+  await db.query("insert into public.registrations (event_id, player_id, name, phone, status) values ('signup01', $1, 'Ann', '416-555-0101', 'confirmed')", [ann]);
+  // The database still refuses a second sign-up of one player for one event, and a second player with one phone.
+  await refuses(() => db.query("insert into public.registrations (event_id, player_id, name, phone, status) values ('signup01', $1, 'Ann', '416-555-0101', 'waitlisted')", [ann]), /duplicate key/);
+  await refuses(() => db.query("insert into public.players (name, phone, phone_key) values ('Not Ann', '(416) 555-0101', '4165550101')"), /duplicate key/);
+  await refuses(() => db.query("insert into public.registrations (event_id, player_id, name, phone, status) values ('signup01', $1, 'Ann', '416', 'paid')", [ann]), /check constraint/);
+  // No deletes, no changing a player, and a registration never moves to another event, player or source.
+  await refuses(() => db.query("delete from public.registrations"), /permission denied/);
+  await refuses(() => db.query("delete from public.players"), /permission denied/);
+  await refuses(() => db.query("update public.players set name = 'Taken'"), /permission denied/);
+  await refuses(() => db.query("update public.registrations set event_id = 'signup02'"), /permission denied/);
+  await refuses(() => db.query("update public.registrations set player_id = player_id"), /permission denied/);
+  await refuses(() => db.query("update public.registrations set source = 'director'"), /permission denied/);
+  await refuses(() => db.query("update public.registrations set entry_id = null"), /permission denied/);
+  await refuses(() => db.query("update public.signup_settings set cap = 200"), /permission denied/);
+  await refuses(() => db.query("insert into public.signup_settings (event_id, open) values ('signup02', true)"), /permission denied/);
+  await refuses(() => db.query("delete from public.signup_settings"), /permission denied/);
+  const back = await db.query("update public.registrations set status = 'withdrawn' where event_id = 'signup01'");
+  assert.equal(back.affectedRows, 1, "a status can change, as rejoining after withdrawing needs");
+  await db.close();
+});
+
+test("0014 changes nothing for the public roles: they still read no contact details and write the sign-up tables only through register_player", async () => {
+  const db = await freshDatabase();
+  for (const role of ["anon", "authenticated"]) {
+    await db.exec(`set role ${role}`);
+    await refuses(() => db.query("select * from public.players"), /permission denied/);
+    await refuses(() => db.query("select * from public.registrations"), /permission denied/);
+    await refuses(() => db.query("insert into public.players (name, phone, phone_key) values ('x', '1', '1')"), /permission denied/);
+  }
+  await db.exec("reset role");
   await db.close();
 });
 

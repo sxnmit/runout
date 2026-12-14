@@ -122,12 +122,13 @@ const NO_SUCH_COLUMN = "42703";
 export const newSaveId = () => crypto.randomUUID();
 
 // After the server says its routes are not available here (it has no
-// database set up), save and load the old way for a while instead of asking
-// it again on every change and every follow tick.
+// database set up), save, load and sign up the old way for a while instead of
+// asking it again on every change and every follow tick. The sign-up page
+// (signup-api.ts) shares this pause.
 const LEGACY_PAUSE_MS = 10 * 60 * 1000;
 let legacyUntil = 0;
-const serverOn = () => Date.now() >= legacyUntil;
-const pauseServer = () => {
+export const serverOn = () => Date.now() >= legacyUntil;
+export const pauseServer = () => {
   legacyUntil = Date.now() + LEGACY_PAUSE_MS;
 };
 

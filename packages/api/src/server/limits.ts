@@ -15,6 +15,9 @@ import {
   MIN_SECRET_LENGTH,
   MINUTE_MS,
   SAVES_PER_MINUTE,
+  SIGNUP_WINDOW_MS,
+  SIGNUPS_PER_EVENT,
+  SIGNUPS_PER_HOUR,
   SWEEP_AFTER_MS,
   SWEEP_BATCH,
   WRONG_KEY_BLOCK_MS,
@@ -143,6 +146,33 @@ export function saveLimits(id: string, caller: string, now: number, creating: bo
     );
   }
   return limits;
+}
+
+const SIGNUP_MESSAGE = (wait: string) => `Too many sign-ups were sent from this connection. Nobody was signed up. Try again ${wait}.`;
+
+/**
+ * The counters every sign-up adds to: this caller's sign-ups for this event
+ * in the 10 minutes, and across all events in the hour. Counted inside the
+ * sign-up's transaction, before the event is locked (signup.ts).
+ */
+export function signupLimits(id: string, caller: string, now: number): Limit[] {
+  return [
+    { bucket: `signup:${id}:${caller}`, ...windowAt(now, SIGNUP_WINDOW_MS), max: SIGNUPS_PER_EVENT, message: SIGNUP_MESSAGE },
+    { bucket: `signup-hour:${caller}`, ...windowAt(now, HOUR_MS), max: SIGNUPS_PER_HOUR, message: SIGNUP_MESSAGE },
+  ];
+}
+
+/**
+ * Thrown inside a transaction to roll it back when a count passes its limit,
+ * so the counts of a refused request are rolled back with it and nothing it
+ * would have written is written.
+ */
+export class OverLimit extends Error {
+  readonly refused: RateLimited;
+  constructor(refused: RateLimited) {
+    super("over a request limit");
+    this.refused = refused;
+  }
 }
 
 /**
