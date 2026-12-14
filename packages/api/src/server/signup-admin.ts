@@ -65,14 +65,19 @@ export type StatusOutcome = { ok: true } | WrongKey | { ok: false; code: "not-fo
  * Confirms, waitlists or removes one sign-up (set_registration_status), then
  * lets people off the waiting list while spots are free. A director may
  * confirm past the cap: the cap holds sign-ups back, not the director.
+ * `registrationId` is null when the id was malformed: the key is still
+ * checked first, so a wrong key is refused whatever id it names.
  */
 export async function setRegistrationStatus(
   store: Store,
-  input: { id: string; key: DirectorKey; registrationId: string; status: RegistrationStatus },
+  input: { id: string; key: DirectorKey; registrationId: string | null; status: RegistrationStatus },
 ): Promise<StatusOutcome> {
+  const { registrationId } = input;
   const outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
+    // A malformed id (null) names no sign-up: answered after the key check, before any lock.
+    if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
     const settings = await write.lockSettings();
-    if (!(await write.setStatus(input.registrationId, input.status))) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+    if (!(await write.setStatus(registrationId, input.status))) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
     // An event that never took sign-ups has no cap to fill: promote_waitlist did nothing then.
     if (settings) await promote(write, settings.cap);
     return { ok: true };

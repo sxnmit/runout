@@ -40,6 +40,12 @@ export type Options = {
    * sign-up from one connection in 10 minutes (packages/api/src/server/limit-numbers.ts).
    */
   signupsBeforeLimit?: number;
+  /**
+   * With `server`, a wrong key on the director's sign-up routes answers 429
+   * `rate-limited` in the server's words, as after 10 wrong keys in a minute
+   * from one connection (packages/api/src/server/limit-numbers.ts).
+   */
+  wrongKeyBlocked?: boolean;
   /** Every database and API call this device makes, as "METHOD path", for tests that check which path was taken. */
   calls?: string[];
 };
@@ -232,7 +238,13 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
       (request.method() === "PATCH" && registrationId !== undefined);
     if (director) {
       if (!key || key.length < 16) return error(401, "no-key");
-      if (!row || row.key !== key) return error(403, "wrong-key");
+      if (!row || row.key !== key) {
+        if (opts.wrongKeyBlocked) {
+          const message = "Too many wrong director keys were tried for this event from this connection. Try again in 5 minutes.";
+          return error(429, "rate-limited", { message });
+        }
+        return error(403, "wrong-key");
+      }
       if (request.method() === "GET") {
         const s = row.signup;
         return json(200, { data: { open: s?.open ?? false, cap: s?.cap ?? null, registrations: [...(s?.registrations ?? [])].sort((a, b) => a.at - b.at) } });

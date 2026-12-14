@@ -356,7 +356,7 @@ test("a registration id from another event is 404, names registrationId, and cha
   await pg.close();
 });
 
-test("an id that is no sign-up (unknown, malformed, or a player the director typed in) is 404; a wrong key is 403 before any id is looked at", async () => {
+test("an id that is no sign-up (unknown, malformed, or a player the director typed in) is 404; a wrong key is 403 before any id is looked at, malformed ones included", async () => {
   const { pg, status, send } = await setup();
   await event(pg, "mine0002", 2);
   const ann = await signUp(pg, "mine0002", "Ann", "416-555-0101");
@@ -378,10 +378,33 @@ test("an id that is no sign-up (unknown, malformed, or a player the director typ
   refused(await status("mine0002", ann, "withdrawn", { key: WRONG }), 403, "wrong-key");
   // A wrong key never learns whether a sign-up exists.
   refused(await status("mine0002", "00000000-0000-4000-8000-000000000000", "withdrawn", { key: WRONG }), 403, "wrong-key", "That is not the director key for this event.");
+  // A wrong key with a malformed id is 403 too: the key is checked before the id is read.
+  refused(await status("mine0002", "not-a-uuid", "withdrawn", { key: WRONG }), 403, "wrong-key", "That is not the director key for this event.");
   // An upper-case id is the same sign-up.
   assert.equal((await status("mine0002", ann.toUpperCase(), "withdrawn")).status, 200);
   refused(await send("PATCH", `/api/v1/events/mine0002/signups/${ann}`, { body: { status: "paid" } }), 400, "invalid", "A sign-up is confirmed, waitlisted or withdrawn.");
   refused(await send("PATCH", `/api/v1/events/mine0002/signups/${ann}`, { body: { status: "confirmed", note: "x" } }), 400, "invalid");
+  await pg.close();
+});
+
+test("a wrong key with a malformed registration id is 403 and counts toward the wrong-key limit, as with a real id", async () => {
+  const { pg, status, list } = await setup();
+  await event(pg, "badid001", 2);
+  const ann = await signUp(pg, "badid001", "Ann", "416-555-0101");
+  for (let i = 0; i < 10; i++) {
+    const sent = await status("badid001", i % 2 ? "not-a-uuid" : "%00", "withdrawn", { key: WRONG });
+    refused(sent, 403, "wrong-key");
+    assert.equal(sent.body.error?.fields?.length ?? 0, 0, "a wrong key is never told about the registration id");
+  }
+  // The 11th wrong key from this connection is blocked, whichever route and id it names.
+  refused(await status("badid001", "not-a-uuid", "withdrawn", { key: WRONG }), 429, "rate-limited");
+  refused(await list("badid001", { key: WRONG }), 429, "rate-limited");
+  // The director's own key is never blocked, and a malformed id is 404 for them, naming registrationId.
+  const sent = await status("badid001", "not-a-uuid", "withdrawn");
+  refused(sent, 404, "not-found", "There is no such sign-up for this event.");
+  assert.equal(sent.body.error?.fields[0]?.path, "registrationId");
+  assert.deepEqual(await statuses(pg, "badid001"), ["Ann:confirmed"]);
+  assert.equal((await status("badid001", ann, "withdrawn")).status, 200);
   await pg.close();
 });
 

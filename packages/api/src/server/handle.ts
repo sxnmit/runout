@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { parseDirectorKey } from "@runout/domain/access";
 import { MAX_SAVE_BYTES } from "@runout/domain/save";
-import { CAP_MESSAGE, MAX_SIGNUP_BYTES, NO_SUCH_SIGNUP, OPEN_MESSAGE, STATUS_MESSAGE } from "@runout/domain/signup";
+import { CAP_MESSAGE, MAX_SIGNUP_BYTES, OPEN_MESSAGE, STATUS_MESSAGE } from "@runout/domain/signup";
 import { StoreUnavailable, type Store } from "@runout/db/server";
 import {
   ERROR_STATUS,
@@ -446,18 +446,21 @@ async function signupSettings(request: Request, rawId: string, ctx: Context): Pr
 
 /**
  * Confirms, waitlists or removes one sign-up (set_registration_status). An
- * id that is not this event's sign-up is 404 with `fields` naming
- * registrationId, so a client never mistakes it for "no such route".
+ * id that is not this event's sign-up (malformed ones included) is 404 with
+ * `fields` naming registrationId, so a client never mistakes it for "no such
+ * route", and only after the key has passed.
  */
 async function registrationStatus(request: Request, rawId: string, rawRegistrationId: string, ctx: Context): Promise<null> {
   const id = eventId(rawId);
   const key = directorKey(request);
   const noSuchSignup = (message: string): Failure => ({ code: "not-found", message, fields: [{ path: "registrationId", message }] });
-  const registrationId = RegistrationId.safeParse(rawRegistrationId);
-  if (!registrationId.success) refuse(noSuchSignup(NO_SUCH_SIGNUP));
   const { status } = await changeBody(request, RegistrationStatusBody, () => STATUS_MESSAGE);
+  // A malformed id is not refused here: the key is checked first, so a wrong key is 403 (and counted by the
+  // wrong-key limit) whatever id it names, and only the director learns that no such sign-up exists.
+  const parsed = RegistrationId.safeParse(rawRegistrationId);
+  const registrationId = parsed.success ? parsed.data.toLowerCase() : null;
   const blockedUntil = await blockOn(ctx, id);
-  const outcome = await setRegistrationStatus(ctx.store, { id, key, registrationId: registrationId.data.toLowerCase(), status });
+  const outcome = await setRegistrationStatus(ctx.store, { id, key, registrationId, status });
   if (outcome.ok) return null;
   if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
   return refuse(noSuchSignup(outcome.message));

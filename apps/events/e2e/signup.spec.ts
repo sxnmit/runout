@@ -467,8 +467,61 @@ test("without the server, the director's Sign-ups tab falls back to load_registr
   await signUp(player, id, "Ann", "416-555-0101");
   await director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Remove" }).click({ timeout: 12_000 });
   await expect(director.getByText("Removed (1)")).toBeVisible();
+  // Someone signed up, so the empty Confirmed list does not say nobody has.
+  await expect(director.getByText("Nobody is confirmed yet.")).toBeVisible();
+  await expect(director.getByText("Nobody has signed up yet.")).toHaveCount(0);
   expect(calls).toContain("POST /rest/v1/rpc/load_registrations");
   expect(calls).toContain("POST /rest/v1/rpc/set_signup");
   expect(calls).toContain("POST /rest/v1/rpc/set_registration_status");
   await context.close();
 });
+
+/**
+ * A second device that holds its own copy of the event under another key, so
+ * the director view opens from that copy (the event load refuses its key, but
+ * the copy is already on the device) and the Sign-ups tab asks with the wrong key.
+ */
+async function wrongDevice(browser: Browser, db: Db, id: string, opts: Parameters<typeof connect>[2]) {
+  const row = db.get(id);
+  if (!row) throw new Error("the event never reached the database");
+  const context = await browser.newContext();
+  await connect(context, db, opts);
+  const t = row.priv ?? row.state;
+  await context.addInitScript(
+    ([slot, saved, index]) => {
+      localStorage.setItem(slot, saved);
+      localStorage.setItem("runout:index", index);
+    },
+    [
+      `runout:t:${id}`,
+      JSON.stringify({ t, key: "x".repeat(24), undo: [], rev: row.rev, unsent: false }),
+      JSON.stringify([{ id, name: row.state.name ?? "", date: row.state.date ?? "", updatedAt: row.state.updatedAt }]),
+    ],
+  );
+  const page = await context.newPage();
+  await page.goto(`/t/${id}`);
+  await openSignupsTab(page);
+  return { page, context };
+}
+
+for (const [what, blocked] of [
+  ["a wrong key", false],
+  ["a wrong key the server has started to block", true],
+] as const) {
+  test(`with the server on, a device with ${what} is told it is not the director, and the tab stops asking`, async ({ browser }) => {
+    const db: Db = new Map();
+    const { page: director, id, context: directorContext } = await directorDevice(browser, db, { server: true });
+    await openSignups(director, 1);
+    const calls: string[] = [];
+    const { page, context } = await wrongDevice(browser, db, id, { server: true, calls, wrongKeyBlocked: blocked });
+    await expect(page.getByText("This device is not the director of this event.")).toBeVisible({ timeout: 12_000 });
+    await expect(page.getByText(/Too many wrong director keys/)).toHaveCount(0);
+    // The tab asks every 6 seconds while it has a list to show. After "not the director" it stops, so this
+    // device does not count one more wrong key every 6 seconds and trip the server's limit.
+    await page.waitForTimeout(13_000);
+    expect(calls.filter((c) => c === `GET /api/v1/events/${id}/signups`)).toHaveLength(1);
+    await expect(page.getByText("This device is not the director of this event.")).toBeVisible();
+    await context.close();
+    await directorContext.close();
+  });
+}

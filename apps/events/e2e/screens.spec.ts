@@ -200,6 +200,19 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "director-signups-only-removed",
+    title: "Director: Sign-ups tab when the only sign-up was removed",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      d.openSignups(t.id, 3, [registration(5, "Eli Park", { fargoRating: 580, status: "withdrawn" })]);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await expect(page.getByText("Removed (1)")).toBeVisible();
+      await expect(page.getByText("Nobody is confirmed yet.")).toBeVisible();
+      return page;
+    },
+  },
+  {
     name: "director-signups-not-set-up",
     title: "Director: Sign-ups tab before the migrations are run",
     open: async (d) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import type { Tournament } from "@runout/domain/engine";
 import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
@@ -27,6 +27,14 @@ export function SignupsTab({
   const id = t.id;
   const [data, setData] = useState<SignupAdmin | null>(null);
   const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
+  // Set once the server or the database says this device's key is not the event's. Asking again would get
+  // the same answer and, on the server path, count one more wrong key a time, so the tab stops asking until
+  // the page is opened again or the device gets another key. Held as the key that was refused.
+  const [refusedKey, setRefusedKey] = useState<string | null>(null);
+  const notDirector = refusedKey === directorKey;
+  // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
+  const [saving, setSaving] = useState(false);
+  const sending = useRef(false);
 
   const refresh = useCallback(async () => {
     const result = await fetchRegistrations(id, directorKey);
@@ -35,11 +43,12 @@ export function SignupsTab({
       setProblem(null);
     } else {
       setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
+      if (result.notDirector) setRefusedKey(directorKey);
     }
   }, [id, directorKey]);
 
   useEffect(() => {
-    if (!cloudEnabled) return;
+    if (!cloudEnabled || notDirector) return;
     const tick = () => {
       if (!document.hidden) void refresh();
     };
@@ -51,7 +60,7 @@ export function SignupsTab({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [refresh]);
+  }, [refresh, notDirector]);
 
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
@@ -83,14 +92,28 @@ export function SignupsTab({
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
     const result = await saveSignup(id, directorKey, nextOpen, nextCap);
-    if (!result.ok) return say(result.error);
+    if (!result.ok) {
+      if (result.notDirector) setRefusedKey(directorKey);
+      return say(result.error);
+    }
     await refresh();
   };
 
   const move = async (registration: Registration, status: RegistrationStatus) => {
-    const result = await setRegistrationStatus(id, directorKey, registration.id, status);
-    if (!result.ok) return say(result.error);
-    await refresh();
+    if (sending.current) return;
+    sending.current = true;
+    setSaving(true);
+    try {
+      const result = await setRegistrationStatus(id, directorKey, registration.id, status);
+      if (!result.ok) {
+        if (result.notDirector) setRefusedKey(directorKey);
+        return say(result.error);
+      }
+      await refresh();
+    } finally {
+      sending.current = false;
+      setSaving(false);
+    }
   };
 
   const line = (e: Registration) =>
@@ -114,17 +137,17 @@ export function SignupsTab({
             </button>
           )}
           {e.status === "waitlisted" && (
-            <button className="btn small" onClick={() => move(e, "confirmed")}>
+            <button className="btn small" disabled={saving} onClick={() => move(e, "confirmed")}>
               Confirm
             </button>
           )}
           {e.status === "withdrawn" && (
-            <button className="btn small" onClick={() => move(e, "waitlisted")}>
+            <button className="btn small" disabled={saving} onClick={() => move(e, "waitlisted")}>
               Restore
             </button>
           )}
           {e.status !== "withdrawn" && !added && (
-            <button className="btn small danger" onClick={() => move(e, "withdrawn")}>
+            <button className="btn small danger" disabled={saving} onClick={() => move(e, "withdrawn")}>
               Remove
             </button>
           )}
@@ -159,7 +182,11 @@ export function SignupsTab({
       )}
 
       <span className="label muted">Confirmed ({confirmed.length})</span>
-      {confirmed.length === 0 ? <p className="empty">Nobody has signed up yet.</p> : <div className="list">{confirmed.map(row)}</div>}
+      {confirmed.length === 0 ? (
+        <p className="empty">{registrations.length === 0 ? "Nobody has signed up yet." : "Nobody is confirmed yet."}</p>
+      ) : (
+        <div className="list">{confirmed.map(row)}</div>
+      )}
 
       {waiting.length > 0 && (
         <>

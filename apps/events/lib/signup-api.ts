@@ -18,15 +18,16 @@ import {
   type ServerSignupChange,
 } from "@runout/api/client";
 import { cloud, pauseServer, serverOn } from "./store";
+import { NOT_DIRECTOR, refusal } from "./director-refusal";
 import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
 
 export type { SignupAdmin, SignupInfo, SignupReply };
 
-export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean };
+/** `notDirector`: this device's key is not the event's, so asking again will get the same answer. */
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean; notDirector?: boolean };
 
 const NOT_CONNECTED = "The database is not connected.";
 const NOT_SET_UP = "Sign-ups are not set up on the database yet.";
-const NOT_DIRECTOR = "This device is not the director of this event.";
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 // PostgREST's code for "no function with these arguments": the database script has not been run.
 const NO_SUCH_FUNCTION = "PGRST202";
@@ -40,7 +41,7 @@ async function call<T>(fn: string, args: Record<string, unknown>): Promise<Resul
     const { data, error } = await c.rpc(fn, args);
     if (error) {
       if (error.code === NO_SUCH_FUNCTION) return { ok: false, error: NOT_SET_UP, scriptMissing: true };
-      return { ok: false, error: error.message === "wrong key" ? NOT_DIRECTOR : sentence(error.message) };
+      return error.message === "wrong key" ? { ok: false, error: NOT_DIRECTOR, notDirector: true } : { ok: false, error: sentence(error.message) };
     }
     return { ok: true, value: data as T };
   } catch {
@@ -101,9 +102,6 @@ export async function register(id: string, player: SignupInput): Promise<Result<
   return viaApi<SignupReply>((db) => registerPlayer(db, { id, player }));
 }
 
-/** A refusal from a director route, in this app's words: a missing or wrong key reads as the old path's. */
-const refusal = (code: string, message: string) => (code === "no-key" || code === "wrong-key" ? NOT_DIRECTOR : message);
-
 /**
  * The director's list with contact details. Asked of the server (GET
  * /api/v1/events/:id/signups, key in a header). A read changes nothing, so
@@ -115,7 +113,7 @@ export async function fetchRegistrations(id: string, key: string): Promise<Resul
   if (isId(id) && serverOn()) {
     const result = await signupsFromServer({ id, key }, { timeoutMs: SERVER_TIMEOUT_MS });
     if (result.status === "list") return { ok: true, value: result.list };
-    if (result.status === "refused") return { ok: false, error: refusal(result.code, result.message) };
+    if (result.status === "refused") return { ok: false, ...refusal(result.code, result.message) };
     if (result.status === "use-legacy") pauseServer();
   }
   return call<SignupAdmin>("load_registrations", { p_id: id, p_key: key });
@@ -131,7 +129,7 @@ async function directorChange<T>(id: string, viaServer: () => Promise<ServerSign
   if (isId(id) && serverOn()) {
     const result = await viaServer();
     if (result.status === "changed") return { ok: true, value: result.value };
-    if (result.status === "refused") return { ok: false, error: refusal(result.code, result.message) };
+    if (result.status === "refused") return { ok: false, ...refusal(result.code, result.message) };
     if (result.status === "error") return { ok: false, error: UNREACHABLE };
     pauseServer();
   }
