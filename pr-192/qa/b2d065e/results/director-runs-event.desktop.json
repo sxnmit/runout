@@ -1,0 +1,95 @@
+{
+  "journey": "director-runs-event",
+  "title": "Director creates and runs an event",
+  "device": "desktop",
+  "size": "1440x900",
+  "status": "passed",
+  "error": null,
+  "steps": [
+    {
+      "n": 1,
+      "title": "Home: new event",
+      "who": "director",
+      "path": "/",
+      "file": "director-runs-event.desktop.01-home-new-event.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 2,
+      "title": "New event: Players tab, empty",
+      "who": "director",
+      "path": "/t/3skb8tpm",
+      "file": "director-runs-event.desktop.02-new-event-players-tab-empty.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 3,
+      "title": "Players: error when the rating is missing",
+      "who": "director",
+      "path": "/t/3skb8tpm",
+      "file": "director-runs-event.desktop.03-players-error-when-the-rating-is-missing.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 4,
+      "title": "Players: four added, one not paid",
+      "who": "director",
+      "path": "/t/3skb8tpm",
+      "file": "director-runs-event.desktop.04-players-four-added-one-not-paid.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 5,
+      "title": "Round 1 draw",
+      "who": "director",
+      "path": "/t/3skb8tpm",
+      "file": "director-runs-event.desktop.05-round-1-draw.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 6,
+      "title": "Round 1: two tables in play",
+      "who": "director",
+      "path": "/t/3skb8tpm",
+      "file": "director-runs-event.desktop.06-round-1-two-tables-in-play.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 7,
+      "title": "Confirm the winner",
+      "who": "director",
+      "path": "/t/3skb8tpm",
+      "file": "director-runs-event.desktop.07-confirm-the-winner.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 8,
+      "title": "Final result",
+      "who": "director",
+      "path": "/t/3skb8tpm",
+      "file": "director-runs-event.desktop.08-final-result.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 9,
+      "title": "Payouts",
+      "who": "director",
+      "path": "/t/3skb8tpm",
+      "file": "director-runs-event.desktop.09-payouts.png",
+      "consoleErrors": [],
+      "axe": []
+    }
+  ],
+  "pageErrors": [],
+  "standInErrors": 0,
+  "notes": [],
+  "ms": 7240
+}
