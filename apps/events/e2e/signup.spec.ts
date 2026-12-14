@@ -69,7 +69,7 @@ test("when the spots are full, the next player waits, and moves up when a spot o
   await director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Remove" }).click();
   await expect(director.getByText("Confirmed (1)")).toBeVisible();
   await expect(director.locator(".person", { hasText: "Ben" }).getByRole("button", { name: "Add to players" })).toBeVisible();
-  await expect(director.getByText("Waiting list")).toHaveCount(0);
+  await expect(director.getByText(/^Waiting list/)).toHaveCount(0);
   await expect(director.getByText("Removed (1)")).toBeVisible();
 
   // Signing up again with the same number, typed another way, is recognised, not counted twice.

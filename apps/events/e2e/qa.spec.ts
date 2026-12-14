@@ -267,10 +267,16 @@ for (const device of PHONE_AND_DESKTOP) {
 
     await director.locator(".person", { hasText: "Ann Lee" }).getByRole("button", { name: "Remove" }).click();
     await expect(director.getByText("Confirmed (1)")).toBeVisible();
-    await expect(director.getByText("1 removed")).toBeVisible();
+    await expect(director.getByText("Removed (1)")).toBeVisible();
     const benRow = director.locator(".person", { hasText: "Ben Ortiz" });
     await expect(benRow.getByRole("button", { name: "Add to players" })).toBeVisible();
     await w.shot(director, "Director: a sign-up removed, the waiting list moves up", "director");
+
+    // Restoring Ann puts her back on the waiting list: Ben now holds the only spot.
+    await director.locator(".person", { hasText: "Ann Lee" }).getByRole("button", { name: "Restore" }).click();
+    await expect(director.getByText("Waiting list (1)")).toBeVisible();
+    await expect(director.getByText("Removed (1)")).toHaveCount(0);
+    await w.shot(director, "Director: a removed sign-up restored to the waiting list", "director");
 
     await benRow.getByRole("button", { name: "Add to players" }).click();
     await expect(benRow).toContainText("In the player list");
