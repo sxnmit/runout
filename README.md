@@ -119,7 +119,7 @@ Every pull request into `dev` uses the template in `.github/pull_request_templat
 
 ## The agent team
 
-Runout is built by a team of agents, each in its own role: PM, Engineer, Reviewer, Backend QA, UI QA and Coordinator. Nobody reviews or tests their own work.
+Runout is built by a team of agents, each in its own role: Project lead, PM, Engineer, Reviewer, Backend QA, UI QA and Coordinator. Nobody reviews or tests their own work. The project lead runs each round and keeps [LEAD.md](LEAD.md), the handoff a fresh lead starts from, current.
 
 - [AGENTS.md](AGENTS.md): the quality bar and the rules every role follows. `CLAUDE.md` loads it.
 - [docs/process](docs/process/workflow.md): how a ticket moves, [roles](docs/process/roles.md), the [user journey template](docs/process/journey-template.md), QA strategy and definition of done.

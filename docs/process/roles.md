@@ -21,6 +21,7 @@ Session agents post through the same GitHub account. The automated roles in PR #
 | Reviewer | Issue review before build; code review of every pull request | `Issue review: approved / changes requested` on the issue; `Sign-off: Reviewer: ...` on the PR | Reviews work it wrote or specified |
 | Backend QA | Data, API, MCP and rules: contract, concurrency, load, migrations, Sentry | `Sign-off: Backend QA: ...` when the PR has `needs-backend-qa` | Fixes the code it is testing (it files a defect instead) |
 | UI QA | What people see: E2E, the QA walk-through's screenshots and report from GitHub Actions, accessibility, visual and UX critique | `Sign-off: UI QA: ...` when the PR has `needs-ui-qa` | Fixes the code it is testing |
+| Project lead | One per project, persistent across rounds (Dec 13): this project's backlog, stories, roadmap, Notion space, `LEAD.md` and the Notion [Lead handoff](https://app.notion.com/p/43647b3291098162919ac708f070674b) page; runs the builders, Reviewer and QA each round; sends the Coordinator the round report | Nothing; its round report passes the Reviewer's handoff check first | Asks Sunny directly outside its own thread; sends a round report with a stale handoff |
 | Coordinator | Hands out tickets and migration numbers, runs the rounds, merges to `dev` on a green gate, applies merged migrations to staging, mirrors decision records to Notion, writes process-miss records, sends Sunny the medium decisions in a batch and the major ones at once | Nothing on its own work | Merges `dev` into `main`; skips a stage to save time |
 
 ## Decisions, for every role
@@ -57,6 +58,7 @@ Sunny gives the vision and the major features, and may comment on issues and pul
 
 ## Reviewer
 
+- **Lead handoff check (end of round)**: before the project lead's round report goes to the Coordinator, checks that `LEAD.md` and the Notion Lead handoff page both carry this round's date and match GitHub (every open pull request listed, every pull request merged this round shown as shipped, open decisions matching the Waiting on Sunny page). If either is stale, says so to the lead and the report waits until it's fixed ([decision 0008](../decisions/0008-project-leads.md)).
 - **Issue review**: is every actor's journey complete? Is there a way to undo each action? What happens on error, on an empty list, on a second phone, after the event starts? Are the acceptance criteria testable?
 - **Code review**: correctness against the journey and acceptance criteria, AGENTS.md (rules in `packages/domain`, money in integers, private data never in the public copy, plain-language errors, safe re-runnable migrations), security (RLS, `security definer` functions, what anon can reach), test quality (do the tests assert things a player or rule cares about?), slop.
 - **Docs**: a pull request that changes setup, structure, commands, env vars or architecture must update `README.md` or the relevant docs in the same pull request. If it doesn't, that is a blocking finding (#186).
@@ -69,6 +71,18 @@ Runs the backend half of [qa-strategy.md](qa-strategy.md): contract tests for `p
 ## UI QA
 
 Runs the UI half of [qa-strategy.md](qa-strategy.md): Playwright E2E for the journey; the `QA walk-through` run on the head commit in GitHub Actions, read from `pr-<N>/qa/<sha7>/` on the `screenshots` branch (or the run's `qa-walkthrough` artifact) (full-page screenshots of every step at phone (390) and desktop (1440) width, the board at TV size, axe findings, console errors); and its own judgment on top: keyboard and screen-reader basics, and a short UX and aesthetic critique (does it look like Runout, is anything cramped, unclear or ugly, does every state have a way forward). Adds a step to `apps/events/e2e/qa.spec.ts` when the change reaches a screen the walk-through doesn't. Signs off with the run's link, the screenshots that matter and the critique. There are no Vercel previews of pull requests (Dec 14).
+
+## Project lead
+
+Sunny's setup (Dec 13): one persistent lead per project in his projects channel (Runout, Runout Lab, the portfolio, and more as they start). The Runout lead works in this repo. Record: [decision 0008](../decisions/0008-project-leads.md).
+
+- Owns this project's backlog, issues and stories, the Notion [Roadmap](https://app.notion.com/p/43547b3291098175b123d57aa06e4ff1) and the rest of Runout HQ in Notion. Keeps the backlog in phase order and doesn't change a phase's order or scope without Sunny (AGENTS.md, "Where to stop and ask Sunny").
+- Runs each round: picks tickets from the current milestones, starts one builder, Reviewer and QA agent per ticket under the existing rules, and keeps the board moving when one piece is blocked.
+- Keeps [`LEAD.md`](../../LEAD.md) and the Notion Lead handoff page current every round: current state, open pull requests, in-flight slices, open decisions, next steps. Both say the same thing; a fresh lead starts from them.
+- Ends every round with the [lead's end-of-round steps](workflow.md#project-lead-end-of-round) and a report to the Coordinator: what shipped, what's blocked, decisions needing Sunny (each checked first against the Waiting on Sunny page and the Agent decision log), and where agents struggled.
+- Talks to Sunny only when he writes in the lead's own thread. Everything else goes to the Coordinator, which brings Sunny the decisions.
+- Takes asks from other projects' leads through the Coordinator (for Runout Lab: the Practice tab and the Phase 7 training schema), and never edits another lead's handoff page.
+- The Coordinator's duties below stay with the Coordinator unless it hands one to the lead.
 
 ## Coordinator
 

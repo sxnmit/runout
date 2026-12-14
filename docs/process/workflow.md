@@ -1,6 +1,6 @@
 # How a ticket moves
 
-Runout is built by a team of agents, each in its own role (see [roles.md](roles.md)). This page is the lifecycle every change follows, from idea to `dev`. The goal is that nothing ships half thought through, nobody grades their own work, and every decision leaves a trail Sunny can read later.
+Runout is built by a team of agents, each in its own role (see [roles.md](roles.md)), run round by round by the project lead (see [Project lead: end of round](#project-lead-end-of-round)). This page is the lifecycle every change follows, from idea to `dev`. The goal is that nothing ships half thought through, nobody grades their own work, and every decision leaves a trail Sunny can read later.
 
 The channel is GitHub: issues and pull request comments. A decision made only inside an agent's session doesn't exist ([decision 0001](../decisions/0001-github-is-the-channel.md)).
 
@@ -177,6 +177,18 @@ gh api -X POST repos/sxnmit/runout/actions/runs/<run id>/rerun
 **What the gate proves.** Session agents all post as one GitHub account, so for them the gate proves a sign-off's format and the commit it covers, not which agent wrote it. Role separation is enforced by the Coordinator starting a separate agent per role and by the trail. Bot sign-offs don't count (see [Automated sign-offs](#automated-sign-offs-advisory-for-now)). The gate reads comments as they are now: GitHub's API doesn't show deleted comments, so deleting a newer `changes requested` brings back the approval before it on the same head. Edits are caught; deletes can't be. That adds no new hole, since anyone who can post through the shared account can already type an approval.
 
 **Not checked yet:** the issue review (stage 2). The gate only checks that the Ticket names an existing issue, not that it has `Issue review: approved` or `agent-ready`. Follow-up: #109.
+
+## Project lead: end of round
+
+Each project has one persistent project lead (Sunny, Dec 13; [roles](roles.md#project-lead), [decision 0008](../decisions/0008-project-leads.md)). The Runout lead closes every round with these steps, in order:
+
+1. Check the round's work against GitHub: what merged to `dev`, what is still open and at which stage, what is blocked and on what.
+2. **Update `LEAD.md` and the Lead handoff page.** Both carry the round's date and the same content: current state, open pull requests, in-flight slices, open decisions, next steps. `LEAD.md` goes into `dev` in a pull request (docs only, so Reviewer sign-off only); the Notion page is updated directly.
+3. Check every decision it wants to raise against the Notion Waiting on Sunny page and the Agent decision log. Act on anything already answered there; give the rest a size and a record in `docs/decisions/`.
+4. **Reviewer handoff check.** A Reviewer who isn't the lead compares `LEAD.md` and the Lead handoff page with GitHub and Waiting on Sunny. If either is stale (wrong date, an open pull request missing, a merged one not moved to shipped, open decisions that don't match), the report waits until the lead fixes it.
+5. Send the Coordinator the round report: what shipped, what's blocked, decisions needing Sunny, where agents struggled ([AGENTS.md](../../AGENTS.md#project-lead)).
+
+The Coordinator's own end-of-round steps (decision log sync, the medium batch to Sunny, staging migrations) start from the leads' reports. When the Coordinator's "End of each round" checklist from #199 is on `dev`, its first step is: every project lead has updated `LEAD.md` and the Lead handoff page, passed the Reviewer's handoff check, and sent its report. The lead never sends Sunny anything directly unless he writes in the lead's own thread.
 
 ## Defects and process misses
 
