@@ -7,8 +7,10 @@ name: Agent UI QA
 # Needs two repository secrets, and does nothing (and passes) until both are set:
 # - CLAUDE_CODE_OAUTH_TOKEN: runs on Sunny's Claude subscription.
 # - VERCEL_AUTOMATION_BYPASS_SECRET: runout-dev previews sit behind Vercel's login
-#   (Deployment Protection); this is the project's "Protection Bypass for Automation" value,
-#   sent as a header so the browser can open the preview. It never goes into the prompt.
+#   (Deployment Protection); this is the project's "Protection Bypass for Automation" value.
+#   A setup step sends it once, to the preview only, and keeps the bypass cookie Vercel sets
+#   for that preview's host. The agent's browser starts with that cookie and never has the
+#   secret, so no page or redirect can send it anywhere else. It never goes into the prompt.
 #
 # deployment_status runs this file from the deployed commit, so it applies once a branch has it.
 # Vercel is the actor here, hence allowed_bots.
@@ -76,23 +78,73 @@ jobs:
         env:
           BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: |
-          npx -y playwright@1.65.1 install --with-deps chromium
-          mkdir -p "$RUNNER_TEMP/ui-qa" /tmp/ui-qa/shots
-          # Playwright MCP config: the bypass header rides on every request, so the agent
-          # never sees the value. Written with node so the value isn't echoed or quoted by the shell.
+          mkdir -p "$RUNNER_TEMP/ui-qa/pw" /tmp/ui-qa/shots
+          cd "$RUNNER_TEMP/ui-qa/pw"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund playwright@1.65.1 >/dev/null
+          npx playwright install --with-deps chromium
+          # Open the preview once with the bypass header, sent to its host only, and keep the
+          # cookie Vercel sets. The agent's browser gets that cookie, never the secret.
+          node -e '
+            const { chromium } = require("playwright");
+            const [url, statePath] = process.argv.slice(1);
+            const host = new URL(url).host;
+            (async () => {
+              const browser = await chromium.launch();
+              const context = await browser.newContext();
+              await context.route("**/*", (route) => {
+                const req = route.request();
+                if (new URL(req.url()).host !== host) return route.continue();
+                route.continue({ headers: { ...req.headers(),
+                  "x-vercel-protection-bypass": process.env.BYPASS,
+                  "x-vercel-set-bypass-cookie": "true" } });
+              });
+              const page = await context.newPage();
+              const res = await page.goto(url, { waitUntil: "domcontentloaded" });
+              const state = await context.storageState();
+              const own = state.cookies.filter((c) => host.endsWith(c.domain.replace(/^\./, "")));
+              await browser.close();
+              if (!res || res.status() >= 400 || own.length === 0) {
+                console.error(`::error::The preview did not let the bypass in (status ${res && res.status()}).`);
+                process.exit(1);
+              }
+              require("fs").writeFileSync(statePath, JSON.stringify({ cookies: own, origins: [] }));
+            })();
+          ' "$PREVIEW_URL" "$RUNNER_TEMP/ui-qa/state.json"
           node -e '
             const fs = require("fs");
-            fs.writeFileSync(process.argv[1], JSON.stringify({
+            const [dir] = process.argv.slice(1);
+            fs.writeFileSync(dir + "/playwright.json", JSON.stringify({
               browser: { browserName: "chromium", launchOptions: { headless: true },
-                contextOptions: { extraHTTPHeaders: {
-                  "x-vercel-protection-bypass": process.env.BYPASS,
-                  "x-vercel-set-bypass-cookie": "true" } } },
+                contextOptions: { storageState: dir + "/state.json" } },
               outputDir: "/tmp/ui-qa/shots"
             }));
-            fs.writeFileSync(process.argv[2], JSON.stringify({ mcpServers: { playwright: {
-              command: "npx", args: ["-y", "@playwright/mcp@0.0.87", "--config", process.argv[1]] } } }));
-          ' "$RUNNER_TEMP/ui-qa/playwright.json" "$RUNNER_TEMP/ui-qa/mcp.json"
+            fs.writeFileSync(dir + "/mcp.json", JSON.stringify({ mcpServers: { playwright: {
+              command: "npx", args: ["-y", "@playwright/mcp@0.0.87", "--config", dir + "/playwright.json"] } } }));
+          ' "$RUNNER_TEMP/ui-qa"
 
+      - name: Pick the model
+        id: model
+        if: steps.pr.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          # Sunny's rule (Dec 13): Sonnet by default to keep usage down. Opus only for large or
+          # risky pull requests: over 500 changed lines, or touching migrations or SQL, auth,
+          # RLS or policies, payments, or these agent workflows. Never Fable.
+          set -euo pipefail
+          lines=$(gh api "repos/$REPO/pulls/$PR" --jq '.additions + .deletions')
+          risky=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' \
+            | grep -Ei '(^|/)migrations/|\.sql$|(^|[/_.-])(auth[nz]?|rls|sign-?in|log-?in)([/_.-]|$)|polic(y|ies)|payment|stripe|billing|checkout|deposit|^\.github/workflows/agent-' || true)
+          if [ "$lines" -gt 500 ] || [ -n "$risky" ]; then
+            echo "model=opus" >> "$GITHUB_OUTPUT"
+            echo "::notice::Opus: $lines changed lines; risky paths: $(echo ${risky:-none} | tr '\n' ' ')"
+          else
+            echo "model=sonnet" >> "$GITHUB_OUTPUT"
+            echo "::notice::Sonnet: $lines changed lines, no risky paths"
+          fi
       - uses: anthropics/claude-code-action@v1
         if: steps.pr.outputs.number != ''
         with:
@@ -123,10 +175,11 @@ jobs:
             "Screenshots: <RUN> (artifact ui-qa-screenshots)", then
             "Automated UI QA (claude[bot]), run: <RUN>". Never edit a comment.
           claude_args: >-
+            --model ${{ steps.model.outputs.model }}
             --max-turns 80
             --mcp-config ${{ runner.temp }}/ui-qa/mcp.json
             --allowedTools "Read,Glob,Grep,mcp__playwright,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*)"
-            --disallowedTools "Read(/${{ runner.temp }}/**)"
+            --disallowedTools "Read(/${{ runner.temp }}/**),Grep(/${{ runner.temp }}/**),Glob(/${{ runner.temp }}/**)"
 
       - uses: actions/upload-artifact@v4
         if: always() && steps.pr.outputs.number != ''
