@@ -69,15 +69,34 @@ Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a c
 
 ### 7. dev to main
 
-Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it. The checklist for that merge is in AGENTS.md ("Sunny reviews before `main`"); the live database part of it is below.
+Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it. The checklist for that merge is in AGENTS.md ("Sunny reviews before `main`"). It includes running the live database changes below in the same sitting, so they go with the production cutover (#25) and every later merge of `dev` into `main`.
 
 #### Live database changes Sunny runs by hand
 
-Agents can't reach the live Supabase project: the Supabase connector reaches only staging since Dec 14, there is no `LIVE_DATABASE_URL`, and Sunny doesn't have live's database password (AGENTS.md, "Environments as of Dec 14"). Until he decides otherwise, every change to the live database is his to run by hand, so the release checklist lists them:
+Agents can't reach the live Supabase project: the Supabase connector reaches only staging since Dec 14, there is no `LIVE_DATABASE_URL`, and Sunny doesn't have live's database password (AGENTS.md, "Environments as of Dec 14"). Until he decides otherwise, every change to the live database is his to run by hand. Agents can't see what live has, so this list is what `dev` has that live most likely doesn't.
 
-- **Every migration on `dev` that live doesn't have yet,** in number order, with what it does in one line. Sunny runs them on live, in order, before or with the merge of `dev` into `main`, and the project lead moves each to done once he confirms.
-- **Today:** `0012_server_role`, the server's database role for logic migration slice 1 (#189). Applied to staging on Dec 14 between 05:20 and 05:30 UTC through the Supabase connector; not on live.
-- The project lead keeps this list current in `LEAD.md` ("Live database changes Sunny runs by hand") every round, and adds each migration as it reaches staging.
+Steps, in the same sitting as the merge of `dev` into `main`:
+
+1. **Check what live has.** In the Supabase dashboard for the live `runout` project, open Database > Migrations, or run `select name from supabase_migrations.schema_migrations order by name;` in its SQL editor. A database set up by pasting files into the SQL editor may have no rows there; then check for the tables and functions each file below adds.
+2. **Compare `0001` first.** Live was set up from `main`'s `supabase/migrations/0001_tournaments.sql` plus the fix for #156 (a save with a null director key), so it may differ from `dev`'s `packages/db/supabase/migrations/0001_tournaments.sql`. Compare the two before re-running `dev`'s `0001`; every file is written to be safe to re-run, but check first.
+3. **Run only what's missing, in number order,** from `packages/db/supabase/migrations` on `dev`, then the merge goes ahead. The project lead moves each one to done in `LEAD.md` once Sunny confirms.
+
+On `dev` that live doesn't have (as of Dec 14):
+
+| Migration | What it adds |
+|---|---|
+| `0002_signups` | Player sign-up: players, registrations and sign-up settings tables, reached only through functions (public sign-up, the director's list with phones) |
+| `0003_save_rows` | Each save of an event also writes a player and registration row for every player in it, through a trigger |
+| `0004_matches_games` | Matches and games (racks) tables, with public views that show names only |
+| `0005_venue` | The venue schema: venues, staff, invites, tables and rates, each behind row level security |
+| `0006_venue_sessions` | Table sessions and bar tabs for venues |
+
+Joining later:
+
+- `0012_server_role`, the server's database role for logic migration slice 1, joins this list when #189 merges into `dev`. Today it is only in #189 and on staging (applied Dec 14 between 05:20 and 05:30 UTC through the Supabase connector).
+- `0007` to `0011` come from open pull requests: #79 (`0007`, write match and game rows on each save), #76 (`0008`, tournaments read-only for the public), #80 (`0009`, team sign-up), #131 (`0010`, event lifecycle; it also changes `0001`) and #137 (`0011`, sign-up cancel codes). Each joins as it merges into `dev`.
+
+The project lead keeps this list current in `LEAD.md` ("Live database changes Sunny runs by hand") every round, and adds each migration as it merges into `dev`.
 
 ## End of each round
 
@@ -222,8 +241,8 @@ Sunny handed his weekly "remove slop code" routine to the team on Dec 14 ([decis
 - **Skipped** that week if usage is past the pace limits (no new work once a 5-hour window is 70% used or the week is 80% used). The lead says so in its round report.
 - **Who:** one Sonnet builder (AGENTS.md, "Models").
 - **What counts:** AGENTS.md's [What counts as slop here](../../AGENTS.md#what-counts-as-slop-here), held to its [Quality bar](../../AGENTS.md#quality-bar). Nothing else.
-- **Output:** an issue "Weekly cleanup YYYY-MM-DD" (the ticket the process gate needs) and one pull request into `dev` from the branch `cleanup/YYYY-MM-DD` that closes it, with what was removed, why each counts as slop, and what was left for next time. A week with nothing worth removing opens no pull request; the issue says what was checked and is closed.
-- **Limits:** no behaviour change; about 200 changed lines at most; never weaken or delete a real test; no lint or type suppressions; no migrations; no package bumps. It leaves alone files an open pull request changes, and anything touching public text, money logic or a migration goes to its own issue instead.
+- **Output:** an issue "Weekly cleanup YYYY-MM-DD" (the ticket the process gate needs) and one pull request into `dev` from the branch `agent/cleanup-YYYY-MM-DD` that closes it, with what was removed, why each counts as slop, and what was left for next time. A week with nothing worth removing opens no pull request; the issue says what was checked and is closed.
+- **Limits:** no behaviour change; about 200 changed lines at most; never weaken or delete a real test; no lint or type suppressions; no migrations; no package bumps. It leaves alone files an open pull request into `dev` changes, and the director's save and load in `apps/events/lib/store.ts`, which the logic migration slices move (AGENTS.md, "Quality bar"). Anything touching public text, money logic or a migration goes to its own issue instead.
 - **Gates:** the normal Reviewer and QA sign-offs on the head commit (the path rules decide which QA), then the Coordinator or project lead merges it into `dev` on a green gate.
 
 ## Defects and process misses

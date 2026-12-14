@@ -2,7 +2,7 @@
 
 Read this first if you're picking up as the Runout project lead. It says the same as the Notion [Lead handoff](https://app.notion.com/p/43647b3291098162919ac708f070674b) page. The lead updates both at the end of every round, and the Reviewer blocks the round report if either is stale ([AGENTS.md](AGENTS.md#project-lead), [decision 0008](docs/decisions/0008-project-leads.md)). A round runs from one end-of-round report to the next.
 
-**Last updated:** 2026-12-14, 05:20 UTC (12:20 AM Dec 14 Toronto). Round of Dec 13 to 14.
+**Last updated:** 2026-12-14, 05:30 UTC (12:30 AM Dec 14 Toronto). Round of Dec 13 to 14.
 
 ## Your role
 
@@ -39,7 +39,7 @@ Sunny is studying for exams and chose a steady pace for this week.
 
 ## Recurring work
 
-- **Weekly cleanup** ([decision 0010](docs/decisions/0010-weekly-cleanup.md), [workflow](docs/process/workflow.md#weekly-cleanup)): every Wednesday at about 03:00 UTC, right after the weekly usage reset, one Sonnet builder opens an issue and one pull request into `dev` from `cleanup/YYYY-MM-DD` that removes slop as AGENTS.md defines it. No behaviour change, about 200 changed lines at most, no weakened or deleted real tests, no lint or type suppressions, no migrations, no package bumps. Normal Reviewer and QA gates, then merged into `dev`. Skipped that week if usage is past the pace limits above. The Coordinator sets the weekly trigger; Sunny's old routine (into `main`) is paused. First run: Wednesday Dec 16.
+- **Weekly cleanup** ([decision 0010](docs/decisions/0010-weekly-cleanup.md), [workflow](docs/process/workflow.md#weekly-cleanup)): every Wednesday at about 03:00 UTC, right after the weekly usage reset, one Sonnet builder opens an issue and one pull request into `dev` from `agent/cleanup-YYYY-MM-DD` that removes slop as AGENTS.md defines it. No behaviour change, about 200 changed lines at most, no weakened or deleted real tests, no lint or type suppressions, no migrations, no package bumps. Normal Reviewer and QA gates, then merged into `dev`. Skipped that week if usage is past the pace limits above. The Coordinator sets the weekly trigger; Sunny's old routine (into `main`) is paused. First run: Wednesday Dec 16.
 - **Daily report** to the Coordinator this week (see Pace).
 - **End-of-round report** to the Coordinator, after updating this file and the Notion page ([workflow](docs/process/workflow.md#project-lead-end-of-round)).
 
@@ -54,11 +54,19 @@ Sunny is studying for exams and chose a steady pace for this week.
 
 ## Live database changes Sunny runs by hand
 
-Every migration staging has and live doesn't, in order. Sunny runs these on live with the next merge of `dev` into `main`.
+Every migration on `dev` that live doesn't have. Agents can't see live, so this is what live most likely lacks: it was set up from `main`'s single `supabase/migrations/0001_tournaments.sql` plus the fix for #156. Sunny runs these in the same sitting as the merge of `dev` into `main`, starting with the production cutover (#25). First he checks live's applied migration list (Supabase dashboard, Database > Migrations, or `select name from supabase_migrations.schema_migrations`), compares live's `0001` with `dev`'s before re-running it, then runs only what's missing, in number order. Steps in the [release checklist](docs/process/workflow.md#live-database-changes-sunny-runs-by-hand).
 
-| Migration | What it does | Staging | Live |
+| Migration | What it adds | On `dev` | Live |
 |---|---|---|---|
-| `0012_server_role` | The server's database role for logic migration slice 1 (#189) | Applied Dec 14 between 05:20 and 05:30 UTC, through the Supabase connector (no confirmation tap needed after Sunny widened its permissions) | Not yet |
+| `0001_tournaments` | Tournaments and director keys (live has `main`'s version plus the #156 fix) | Yes | Compare first |
+| `0002_signups` | Player sign-up: players, registrations and sign-up settings, reached through functions | Yes | Most likely missing |
+| `0003_save_rows` | Each save also writes a player and registration row per player, through a trigger | Yes | Most likely missing |
+| `0004_matches_games` | Matches and games (racks) tables, public views with names only | Yes | Most likely missing |
+| `0005_venue` | Venue schema: venues, staff, invites, tables and rates, behind row level security | Yes | Most likely missing |
+| `0006_venue_sessions` | Table sessions and bar tabs for venues | Yes | Most likely missing |
+| `0012_server_role` | The server's database role for logic migration slice 1 | Joins when #189 merges into `dev`. Already on staging: applied Dec 14 between 05:20 and 05:30 UTC through the Supabase connector (no confirmation tap needed after Sunny widened its permissions) | Not yet |
+
+`0007` to `0011` come from open pull requests (#79, #76, #80, #131, #137) and join this table as each merges into `dev`.
 
 ## Product structure
 
@@ -99,9 +107,9 @@ Every open pull request, checked against GitHub at the time above.
 
 | What | PR | Into | State |
 |---|---|---|---|
-| Logic migration slice 1: save an event through the server | [#189](https://github.com/sxnmit/runout/pull/189) | dev | Reviewer, Backend QA and UI QA approved head `5c7bf36`, but it now conflicts with `dev` in `docs/decisions/README.md` (the decisions index). Needs that conflict fixed, then fresh sign-offs from all three on the new head |
+| Logic migration slice 1: save an event through the server | [#189](https://github.com/sxnmit/runout/pull/189) | dev | Reviewer, Backend QA and UI QA approved head `5c7bf36`, but it now conflicts with `dev` in `docs/decisions/README.md` (the decisions index). Needs that conflict fixed, then fresh sign-offs from all three on the new head. `0012_server_role` applied to staging Dec 14 05:2x UTC via the Supabase connector, verified: role exists with no login, two columns, two policies; history row `0012_server_role` |
 | Project lead role, LEAD.md, non-prod autonomy, weekly cleanup (decisions 0008, 0009, 0010) | [#200](https://github.com/sxnmit/runout/pull/200) | dev | Reviewer's findings fixed; waiting for re-review on the new head |
-| Staging migrations apply from GitHub Actions on merge to `dev` (#150) | [#208](https://github.com/sxnmit/runout/pull/208) | dev | Conflicts with #200's docs; rebases after #200 merges. Check before merge: staging now records `0012_server_role`, and #208 fails closed on any unrecorded file numbered at or below staging's highest, so the open pull requests carrying 0007 to 0011 (#79, #76, #80, #131, #137) would stop its apply job once they merge |
+| Staging migrations apply from GitHub Actions on merge to `dev` (#150) | [#208](https://github.com/sxnmit/runout/pull/208) | dev | Conflicts with #200's docs; rebases after #200 merges. Check before merge: staging now records `0012_server_role`, and #208 fails closed on any unrecorded file numbered at or below staging's highest, so the open pull requests carrying 0007 to 0011 (#79, #76, #80, #131, #137) would stop its apply job once they merge. Staging now records 0012 ahead of 0007 to 0011, so #208 must allow lower-numbered unrecorded files (fix pending in #208) |
 | Typed spots survive open, money typos refused, paid amounts recorded | [#178](https://github.com/sxnmit/runout/pull/178) | dev | In review, needs UI and Backend QA |
 | Agent role files with lessons, automated Reviewer and QA, weekly retro | [#142](https://github.com/sxnmit/runout/pull/142) | dev | In review |
 | A player cancels their own sign-up with a private link | [#137](https://github.com/sxnmit/runout/pull/137) | dev | In review |
@@ -152,7 +160,7 @@ The four pre-monorepo pull requests into `main` predate the monorepo; their work
 This list names every open item on [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051), not only the ones that block Runout work. Nothing new goes to Sunny this week (see Pace); major questions are added to that page for after exams.
 
 - **Not yet raised with Sunny:** pull the Phase 7 training schema ahead of Phases 4 to 6 so CV-L1-7 can sync by early February? Changing phase order is Sunny's call (AGENTS.md, "Where to stop and ask Sunny"). Nothing waits on it: CV L1 builds and runs before syncing. The Coordinator raises it when the CV lead is ready to schedule the sync, after exams.
-- **Merges only Sunny does:** the production cutover (#25), together with the live database changes listed above.
+- **Merges only Sunny does:** the production cutover (#25), together with the live database changes listed above, in the same sitting.
 - **Setup and approvals:** nothing waits on Sunny. Security box 1 (the read-only check of live's public copies) is done and closed; the setup items (slice 1 staging setup, #150's staging login, the venue preview setup from pool plan box 8) are closed as ours under decision 0009; Sunny's audit setup steps are done (Closed row added Dec 14).
 - **Decisions on Waiting on Sunny:** pool plan boxes 1 (how `main` is protected), 4 to 7, the last part of 8 (venue schema read directly or through functions) and 9; security boxes 2 to 7; CV boxes 2 to 9; #144 (does the sign-up cap count players added by hand); #121 (breach response plan); #124 (CASL before any text or email to players); agent team research box 4 (who approves new lessons and AGENTS.md changes; assumed: the Coordinator).
 - **For Sunny's review before `main`** (not decisions): the `sunny-review` pull requests listed on Waiting on Sunny, section 4.
@@ -168,3 +176,4 @@ One builder at a time this week, in this order, each checked against the usage l
 5. When the freeze lifts and slice 1 is on `dev`: start directors ending a tournament (#197) on the server path.
 6. Ticket the player app shell (bottom tabs) once the shell's phase is close; confirm the Practice tab placement with the CV lead through the Coordinator.
 7. Wednesday Dec 16, about 03:00 UTC: first weekly cleanup run, if the Coordinator has set the trigger and usage allows.
+8. **Cutover issue #25 needs the live database step added:** check live's applied migration list and run what's on `dev` that live doesn't have, in number order, in the same sitting as the merge (see "Live database changes Sunny runs by hand"). Editing #25 is a GitHub write the lead does.

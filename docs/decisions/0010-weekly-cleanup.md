@@ -18,7 +18,7 @@ Sunny's call: the weekly cleanup carries on, owned by the team. The team's desig
 - **When:** once a week, Wednesday at about 03:00 UTC, right after the weekly usage reset.
 - **Who:** one Sonnet builder (AGENTS.md, "Models").
 - **What:** removes what AGENTS.md's "What counts as slop here" lists, held to its "Quality bar". Nothing else.
-- **Output:** one issue for the week ("Weekly cleanup YYYY-MM-DD", so the pull request has a ticket for the process gate) and one pull request into `dev` from the branch `cleanup/YYYY-MM-DD` that closes it. Never into `main`.
+- **Output:** one issue for the week ("Weekly cleanup YYYY-MM-DD", so the pull request has a ticket for the process gate) and one pull request into `dev` from the branch `agent/cleanup-YYYY-MM-DD` (under `agent/`, the branches that are ours under [decision 0009](0009-non-prod-autonomy.md)) that closes it. Never into `main`.
 - **Limits:** no behaviour change; about 200 changed lines at most; never weaken or delete a real test; no lint or type suppressions; no migrations; no package bumps.
 - **Gates:** the normal ones. Reviewer, plus UI QA and Backend QA as the process gate's path rules ask, on the head commit; then the Coordinator or project lead merges it into `dev` on a green gate.
 - **Skipped** that week if usage is past the pace limits the lead runs under (LEAD.md, "Pace this week": no new work once a 5-hour window is 70% used or the week 80% used).
@@ -26,7 +26,8 @@ Sunny's call: the weekly cleanup carries on, owned by the team. The team's desig
 
 Assumed (small) while designing it:
 
-- The builder leaves alone any file an open pull request changes, so the cleanup never makes a conflict for work in flight.
+- The builder leaves alone any file an open pull request into `dev` changes, so the cleanup never makes a conflict for work in flight. Stale pull requests into `main` don't count.
+- The director's save and load in `apps/events/lib/store.ts` (`save_tournament`, the reads of the `tournaments` table, `load_event`, `load_private`) is out of scope: it still calls Supabase directly on purpose, and the logic migration slices (ADR 0006, slice 1 in #189) move it (AGENTS.md, "Quality bar").
 - A week with nothing worth removing opens no pull request; the issue says what was checked and is closed.
 - Anything that would touch public text, money logic or a migration is out of scope for the cleanup and goes to its own issue instead.
 
