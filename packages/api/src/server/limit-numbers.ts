@@ -24,6 +24,13 @@ export const WRONG_KEYS_PER_MINUTE = 10;
  */
 export const WRONG_KEY_BLOCK_MS = 5 * MINUTE_MS;
 
+/** Sign-ups one caller may send for one event in SIGNUP_WINDOW_MS (slice 3B). Counted before the rule, so a refused or "listed" sign-up counts too; one refused for the limit does not. */
+export const SIGNUPS_PER_EVENT = 5;
+/** The window of SIGNUPS_PER_EVENT: 10 minutes, aligned to UTC (:00, :10, :20 ...). */
+export const SIGNUP_WINDOW_MS = 10 * MINUTE_MS;
+/** Sign-ups one caller may send across all events in an hour. */
+export const SIGNUPS_PER_HOUR = 30;
+
 /** Counter rows are deleted this long after their window ends. */
 export const SWEEP_AFTER_MS = HOUR_MS;
 /** Ended rows deleted by one request at most. */

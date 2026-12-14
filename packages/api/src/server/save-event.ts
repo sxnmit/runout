@@ -7,7 +7,7 @@ import type { DirectorKey } from "@runout/domain/access";
 import { checkSnapshot, decideSave, refuseBeforeLock } from "@runout/domain/save";
 import type { Store } from "@runout/db/server";
 import type { ErrorCode, SaveEventBody } from "../contract.ts";
-import type { Limit, RateLimited } from "./limits.ts";
+import { OverLimit, type Limit, type RateLimited } from "./limits.ts";
 
 /**
  * The limits a save with the right key is counted against (limits.ts): the
@@ -85,14 +85,5 @@ export async function saveEvent(store: Store, input: SaveInput): Promise<SaveOut
   } catch (e) {
     if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
     throw e;
-  }
-}
-
-/** Thrown inside the save's transaction to roll it back when a count passes its limit. */
-class OverLimit extends Error {
-  readonly refused: RateLimited;
-  constructor(refused: RateLimited) {
-    super("over a request limit");
-    this.refused = refused;
   }
 }

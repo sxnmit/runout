@@ -5,7 +5,18 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { loadEventFromServer, revFromServer, saveEventOnServer, type ServerLoad, type ServerRev, type ServerSave } from "../src/client.ts";
+import {
+  loadEventFromServer,
+  revFromServer,
+  saveEventOnServer,
+  signUpOnServer,
+  signupSummaryFromServer,
+  type ServerLoad,
+  type ServerRev,
+  type ServerSave,
+  type ServerSignup,
+  type ServerSignupSummary,
+} from "../src/client.ts";
 
 const REQUEST = { id: "abc12345", key: "k".repeat(24), event: { id: "abc12345" }, baseRev: 3, saveId: "save-0001" };
 
@@ -151,4 +162,76 @@ test("each revision answer maps to a number, never saved, use-legacy or error", 
   for (const [status, body, expected] of cases) {
     assert.deepEqual(await revFromServer("abc12345", { origin: "http://localhost", fetch: answering(status, body) }), expected, `${status} ${JSON.stringify(body)}`);
   }
+});
+
+// The public sign-up routes (slice 3B).
+
+const PLAYER = { name: "Ann", phone: "416-555-0101", email: "", fargoRating: null, skill: null, fargoId: "" };
+const SUMMARY = { open: true, cap: 16, name: "Thursday", date: "2026-12-17", entryFee: 30, started: false, confirmed: ["Ann"], waitlisted: 0 };
+
+test("a sign-up sends the player as JSON with no key, and the summary read asks for no cached copy", async () => {
+  const seen: Request[] = [];
+  await signUpOnServer({ id: "abc12345", player: PLAYER }, { origin: "http://localhost", fetch: answering(200, { data: { status: "confirmed" } }, seen) });
+  await signupSummaryFromServer("abc12345", { origin: "http://localhost", fetch: answering(200, { data: SUMMARY }, seen) });
+  const [post, get] = seen;
+  assert.equal(post.method, "POST");
+  assert.equal(post.url, "http://localhost/api/v1/events/abc12345/signups");
+  assert.equal(post.headers.get("content-type"), "application/json");
+  assert.equal(post.headers.get("authorization"), null);
+  assert.deepEqual(await post.json(), PLAYER);
+  assert.equal(get.method, "GET");
+  assert.equal(get.url, "http://localhost/api/v1/events/abc12345/signup");
+  assert.equal(get.headers.get("authorization"), null);
+  assert.equal(get.cache, "no-store");
+});
+
+test("each sign-up answer maps to what the page does next: only a definite 'not here' falls back to register_player", async () => {
+  const cases: [number, unknown, ServerSignup][] = [
+    [200, { data: { status: "confirmed" } }, { status: "signed-up", reply: { status: "confirmed" } }],
+    [200, { data: { status: "waitlisted" } }, { status: "signed-up", reply: { status: "waitlisted" } }],
+    [200, { data: { status: "listed" } }, { status: "signed-up", reply: { status: "listed" } }],
+    [400, error("invalid"), { status: "refused", code: "invalid", message: "the invalid message" }],
+    [413, error("too-large"), { status: "refused", code: "too-large", message: "the too-large message" }],
+    [415, error("unsupported-media-type"), { status: "refused", code: "unsupported-media-type", message: "the unsupported-media-type message" }],
+    [422, error("refused"), { status: "refused", code: "refused", message: "the refused message" }],
+    [429, error("rate-limited"), { status: "refused", code: "rate-limited", message: "the rate-limited message" }],
+    [404, error("not-found"), { status: "use-legacy" }],
+    [405, "", { status: "use-legacy" }],
+    [501, "", { status: "use-legacy" }],
+    [503, error("use-legacy"), { status: "use-legacy" }],
+    [503, error("unavailable"), { status: "error" }],
+    [500, error("internal"), { status: "error" }],
+    [429, "<html>slow down</html>", { status: "error" }],
+    [200, "not json", { status: "error" }],
+    [200, { data: { status: "paid" } }, { status: "error" }],
+    [200, { data: null }, { status: "error" }],
+  ];
+  for (const [status, body, expected] of cases) {
+    assert.deepEqual(await signUpOnServer({ id: "abc12345", player: PLAYER }, { origin: "http://localhost", fetch: answering(status, body) }), expected, `${status} ${JSON.stringify(body)}`);
+  }
+});
+
+test("each summary answer maps to a summary, none, use-legacy or error", async () => {
+  const cases: [number, unknown, ServerSignupSummary][] = [
+    [200, { data: SUMMARY }, { status: "summary", summary: SUMMARY }],
+    [200, { data: null }, { status: "summary", summary: null }],
+    [404, "", { status: "use-legacy" }],
+    [503, error("use-legacy"), { status: "use-legacy" }],
+    [503, error("unavailable"), { status: "error" }],
+    [400, error("invalid"), { status: "error" }],
+    [200, { data: { ...SUMMARY, confirmed: "Ann" } }, { status: "error" }],
+    [200, { data: {} }, { status: "error" }],
+    [200, "not json", { status: "error" }],
+  ];
+  for (const [status, body, expected] of cases) {
+    assert.deepEqual(await signupSummaryFromServer("abc12345", { origin: "http://localhost", fetch: answering(status, body) }), expected, `${status} ${JSON.stringify(body)}`);
+  }
+});
+
+test("a sign-up that gets no answer is an error, never a fallback, and never throws", async () => {
+  const offline: typeof fetch = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  assert.deepEqual(await signUpOnServer({ id: "abc12345", player: PLAYER }, { fetch: offline }), { status: "error" });
+  assert.deepEqual(await signupSummaryFromServer("abc12345", { fetch: offline }), { status: "error" });
 });

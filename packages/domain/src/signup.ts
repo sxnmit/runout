@@ -1,6 +1,9 @@
-// Player sign-up rules. Pure functions, no I/O. The database enforces the same
-// checks (packages/db/supabase/migrations/0002_signups.sql); these exist so the
-// form can say what is wrong before anything is sent.
+// Player sign-up rules. Pure functions, no I/O. The one copy of the input
+// checks and of the rule that decides a sign-up: the form checks with them
+// before anything is sent, and the server's sign-up route (logic migration
+// slice 3B, docs/decisions/0006-logic-in-repo.md) checks and decides with them.
+// register_player (packages/db/supabase/migrations/0002_signups.sql) still
+// holds its own copy until slice 3's close-out revokes it.
 
 import { addPlayer, livesForRating, type Tournament } from "./engine.ts";
 
@@ -48,9 +51,14 @@ const digitsIn = (s: string) => s.replace(/\D/g, "");
  */
 export const trimPhone = (s: string) => s.replace(/^ +| +$/g, "");
 
+/**
+ * A plain email address. One with a control or hidden character (the same
+ * list as a name's, below) is refused: Postgres cannot store a NUL at all, and
+ * the director's list would show the others as nothing.
+ */
 export const isEmail = (s: string) => {
   const t = s.trim();
-  return EMAIL.test(t) && t.length <= 120;
+  return EMAIL.test(t) && t.length <= 120 && !hasHiddenCharacter(t);
 };
 export const isPhone = (s: string) => {
   const t = trimPhone(s);
@@ -69,12 +77,77 @@ export const phoneKey = (phone: string): string => {
   return d.length === 11 && d.startsWith("1") ? d.slice(1) : d;
 };
 
+// Runs of spaces, tabs, line breaks and the Unicode spaces become one space.
+// The same list as the team sign-up's cleanName (PR #80); unlike JavaScript's
+// \s it leaves out the byte-order mark, which is refused below instead.
+const SPACES = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g;
+
+/**
+ * A name as it is stored: Unicode NFC (so one name typed two ways is stored
+ * one way), inner runs of space collapsed to one, trimmed.
+ */
+export const cleanName = (s: string) => s.normalize("NFC").replace(SPACES, " ").replace(/^ +| +$/g, "");
+
+// Control characters, and the marks that reorder or hide text (bidi overrides
+// and isolates, zero-width space, byte-order mark). Shown on a public page they
+// can make one name look like another. The same list as the team sign-up's
+// (team_name_hidden in PR #80). The zero-width joiner is not on it: emoji are
+// built with it.
+const isHidden = (c: number) =>
+  c <= 0x1f ||
+  (c >= 0x7f && c <= 0x9f) ||
+  c === 0x061c ||
+  c === 0x200b ||
+  c === 0x200e ||
+  c === 0x200f ||
+  (c >= 0x202a && c <= 0x202e) ||
+  (c >= 0x2066 && c <= 0x2069) ||
+  c === 0xfeff;
+
+// Half of a surrogate pair with no other half: not a character at all, and
+// stored as U+FFFD (the replacement character) if it ever reached the database.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * True when text, exactly as given, holds a control character (C0, DEL, C1),
+ * a mark that reorders or hides text, or a lone surrogate. For any free text
+ * a sign-up stores; a name is checked once cleaned (hasHiddenCharacters).
+ */
+export function hasHiddenCharacter(t: string): boolean {
+  if (LONE_SURROGATE.test(t)) return true;
+  // Every character on the list is a single UTF-16 unit, so char codes are enough.
+  for (let i = 0; i < t.length; i++) if (isHidden(t.charCodeAt(i))) return true;
+  return false;
+}
+
+/** True when a name, once cleaned, holds a character the public page should never show. */
+export const hasHiddenCharacters = (s: string): boolean => hasHiddenCharacter(cleanName(s));
+
+/** What the form and the server say about a name with a hidden character: it most often comes from pasting. */
+export const HIDDEN_CHARACTER_MESSAGE = "That name has a hidden character. Try typing it instead of pasting it.";
+
+/**
+ * Problems as one message, each a sentence: the server's 400 and the old
+ * action join them this way. A problem that is already a sentence keeps its
+ * own full stop, so the form (which shows the first problem as written) and
+ * the server say a one-sentence problem the same way and a two-sentence one
+ * with the same punctuation.
+ */
+export const problemsMessage = (problems: string[]) => problems.map((p) => (/[.!?]$/.test(p) ? p : `${p}.`)).join(" ");
+
+/** The longest name, in characters (code points, as Postgres's length() counts them, so an emoji is one). */
+export const MAX_NAME_LENGTH = 60;
+
 /** Returns a list of problems in plain language. Empty means the sign-up is valid. */
 export function checkSignup(input: SignupInput): string[] {
   const problems: string[] = [];
-  const name = input.name.trim();
+  const name = cleanName(input.name);
   if (!name) problems.push("Enter your name");
-  else if (name.length > 60) problems.push("That name is too long");
+  else if ([...name].length > MAX_NAME_LENGTH) problems.push("That name is too long");
+  else if (hasHiddenCharacters(name)) problems.push(HIDDEN_CHARACTER_MESSAGE);
+  // A phone is digits, plain spaces and ( ) + . - only (isPhone), so no
+  // control or hidden character gets through; an email is checked for them
+  // (isEmail). Both in the form's own words.
   const phone = trimPhone(input.phone);
   if (!phone) problems.push("Enter your phone number so the host can reach you");
   else if (!isPhone(phone)) problems.push("That does not look like a phone number");
@@ -90,6 +163,103 @@ export function checkSignup(input: SignupInput): string[] {
   if (fargoId && !/^\d{1,12}$/.test(fargoId)) problems.push("A Fargo ID is made of digits only");
   return problems;
 }
+
+/**
+ * What a sign-up stores, once checkSignup has passed: the name cleaned, the
+ * phone trimmed of plain spaces (as register_player's btrim does) with its
+ * key, and the optional fields trimmed, null when blank.
+ */
+export type CleanSignup = {
+  name: string;
+  phone: string;
+  phoneKey: string;
+  email: string | null;
+  fargoRating: number | null;
+  skill: number | null;
+  fargoId: string | null;
+};
+
+export function cleanSignup(input: SignupInput): CleanSignup {
+  const phone = trimPhone(input.phone);
+  return {
+    name: cleanName(input.name),
+    phone,
+    phoneKey: phoneKey(phone),
+    email: input.email.trim() || null,
+    fargoRating: input.fargoRating,
+    skill: input.skill,
+    fargoId: input.fargoId.trim() || null,
+  };
+}
+
+/** The most sign-up rows one event takes, every status counted (register_player's limit). */
+export const MAX_SIGNUP_ROWS = 400;
+
+/** The largest sign-up the server reads, in bytes of request body. A full sign-up is well under 1,000. */
+export const MAX_SIGNUP_BYTES = 4_096;
+
+/** True when the event's public status says it is past setup: sign-ups are shut and the player list is locked. */
+export const hasStarted = (status: unknown) => status !== "setup";
+
+/** What the rule needs to know about an event, read with its sign-up settings locked. */
+export type SignupState = {
+  /** The event's sign-up settings, or null when it has never taken sign-ups (or does not exist). */
+  settings: { open: boolean; cap: number | null } | null;
+  /** The status in the event's public copy ("setup" until it starts). */
+  status: unknown;
+  /** Sign-ups for the event, every status counted. */
+  rows: number;
+  /** Confirmed sign-ups. */
+  confirmed: number;
+  /** This phone's sign-up for this event, if it has one. */
+  existing: { status: RegistrationStatus } | null;
+};
+
+/**
+ * The refusals, in register_player's words. The server sends them as written
+ * (refusalMessage) and the page shows them, so they match what players read
+ * today word for word.
+ */
+export const SIGNUP_REFUSALS = {
+  "not-open": "sign-ups are not open for this event",
+  closed: "sign-ups are closed",
+  started: "this tournament has already started",
+  full: "this event has reached its sign-up limit",
+} as const;
+
+export type SignupRefusal = keyof typeof SIGNUP_REFUSALS;
+
+/**
+ * What to do with a sign-up:
+ * - refused: nothing is written. Checked in register_player's order: no
+ *   settings, closed, started, then the 400-row limit.
+ * - listed: the phone already has a sign-up for this event that is not
+ *   withdrawn. Nothing is written, and the answer never says whether that
+ *   sign-up has a spot: whoever typed the phone may not be its owner.
+ * - join: write a sign-up with `status`. `returning` when this phone had
+ *   withdrawn: its row is reused and goes to the back of the line.
+ */
+export type SignupDecision =
+  | { kind: "refused"; refusal: SignupRefusal }
+  | { kind: "listed" }
+  | { kind: "join"; status: "confirmed" | "waitlisted"; returning: boolean };
+
+export function decideSignup(state: SignupState): SignupDecision {
+  if (!state.settings) return { kind: "refused", refusal: "not-open" };
+  if (!state.settings.open) return { kind: "refused", refusal: "closed" };
+  if (hasStarted(state.status)) return { kind: "refused", refusal: "started" };
+  if (state.rows >= MAX_SIGNUP_ROWS) return { kind: "refused", refusal: "full" };
+  if (state.existing && state.existing.status !== "withdrawn") return { kind: "listed" };
+  const { cap } = state.settings;
+  const status = cap == null || state.confirmed < cap ? "confirmed" : "waitlisted";
+  return { kind: "join", status, returning: state.existing !== null };
+}
+
+/** A refusal as the page shows it: register_player's words as a sentence, as @runout/api has always shown them. */
+export const refusalMessage = (refusal: SignupRefusal) => {
+  const s = SIGNUP_REFUSALS[refusal];
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
+};
 
 /** Spots left for a cap, or null when there is no limit. */
 export const spotsLeft = (cap: number | null, confirmed: number): number | null => (cap == null ? null : Math.max(0, cap - confirmed));

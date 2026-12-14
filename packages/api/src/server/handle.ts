@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { parseDirectorKey } from "@runout/domain/access";
 import { MAX_SAVE_BYTES } from "@runout/domain/save";
+import { MAX_SIGNUP_BYTES } from "@runout/domain/signup";
 import { StoreUnavailable, type Store } from "@runout/db/server";
 import {
   ERROR_STATUS,
@@ -15,16 +16,34 @@ import {
   SAVE_ID_HEADER,
   SaveEventBody,
   SaveId,
+  SignupBody,
   type ApiError,
   type ErrorCode,
   type EventRevReply,
   type LoadEventReply,
+  type SignupReply,
+  type SignupSummary,
 } from "../contract.ts";
 import { loadEvent } from "./load-event.ts";
-import { blockedRefusal, callerOf, check, keyBlock, keyBlockBucket, overLimit, pastWrongKeyLimit, saveLimits, startsBlock, wrongKeyCounter, type LimitsConfig, type RateLimited } from "./limits.ts";
+import {
+  blockedRefusal,
+  callerOf,
+  check,
+  keyBlock,
+  keyBlockBucket,
+  overLimit,
+  pastWrongKeyLimit,
+  saveLimits,
+  signupLimits,
+  startsBlock,
+  wrongKeyCounter,
+  type LimitsConfig,
+  type RateLimited,
+} from "./limits.ts";
 import { WRONG_KEY_BLOCK_MS } from "./limit-numbers.ts";
 import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
+import { signUp, signupSummary, type SignupOutcome } from "./signup.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
 export type RequestLog = { method: string; route: string; status: number; ms: number; requestId: string; eventId: string | null };
@@ -53,15 +72,22 @@ export type Deps = {
   requestId?: () => string;
 };
 
-type RouteName = "PUT /api/v1/events/:id" | "GET /api/v1/events/:id" | "GET /api/v1/events/:id/rev";
+type RouteName =
+  | "PUT /api/v1/events/:id"
+  | "GET /api/v1/events/:id"
+  | "GET /api/v1/events/:id/rev"
+  | "GET /api/v1/events/:id/signup"
+  | "POST /api/v1/events/:id/signups";
 
 /** The routes, by method and the path after the event id. */
 const ROUTES: { method: string; rest: string; name: RouteName }[] = [
   { method: "PUT", rest: "", name: "PUT /api/v1/events/:id" },
   { method: "GET", rest: "", name: "GET /api/v1/events/:id" },
   { method: "GET", rest: "/rev", name: "GET /api/v1/events/:id/rev" },
+  { method: "GET", rest: "/signup", name: "GET /api/v1/events/:id/signup" },
+  { method: "POST", rest: "/signups", name: "POST /api/v1/events/:id/signups" },
 ];
-const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)(\/rev)?$/;
+const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signups)?$/;
 
 const MESSAGES: Partial<Record<ErrorCode, string>> = {
   "no-key": "This needs the event's director key.",
@@ -79,6 +105,35 @@ const READ_MESSAGES: Partial<Record<ErrorCode, string>> = {
   unavailable: "Could not reach the database. Try again in a moment.",
   internal: "Something went wrong on the server.",
 };
+
+/** The public sign-up page's routes: a player, not a director, reads these, and nothing is "saved". */
+const SIGNUP_MESSAGES: Partial<Record<ErrorCode, string>> = {
+  "too-large": "That sign-up is too big. Nobody was signed up.",
+  "unsupported-media-type": "A sign-up has to be sent as JSON. Nobody was signed up.",
+  "use-legacy": "The server cannot take sign-ups here yet. Sign up the old way.",
+  unavailable: "Could not reach the database. Try again in a moment.",
+  internal: "Something went wrong on the server.",
+};
+
+const SUMMARY_MESSAGES: Partial<Record<ErrorCode, string>> = {
+  ...READ_MESSAGES,
+  "use-legacy": "The server cannot show sign-ups here yet. Read them the old way.",
+};
+
+/**
+ * Postgres's codes for text it can't store: 22021 (a byte sequence that is not
+ * valid in the encoding, such as a NUL in text) and 22P05 (a character that
+ * can't be translated, such as \u0000 in jsonb).
+ */
+const UNSTORABLE_TEXT = new Set(["22021", "22P05"]);
+const UNSTORABLE_SIGNUP = "That sign-up has a character that can't be saved. Nobody was signed up.";
+const codeOf = (e: unknown) => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
+};
+
+/** What a sign-up says when it is not the shape the route takes: the words @runout/api's action has always used. */
+const SIGNUP_SHAPE = "A sign-up needs a name, phone, email, Fargo ID, Fargo rating and skill level (blank or null when not given).";
 
 type Failure = { code: ErrorCode; message?: string; fields?: ApiError["fields"]; rev?: number; retryAfter?: number };
 
@@ -247,6 +302,54 @@ async function load(request: Request, rawId: string, ctx: Context): Promise<Load
 }
 
 /**
+ * The public summary of an event's sign-ups, for anyone: what signup_info
+ * answers, null when the event takes no sign-ups (never 404, which a client
+ * would take for "no such route"). Names only. Not limited, as signup_info is
+ * not: it is a read the page makes every 8 seconds, and a per-caller counter
+ * would turn each into a database write.
+ */
+async function summary(rawId: string, ctx: Context): Promise<SignupSummary | null> {
+  return signupSummary(ctx.store, eventId(rawId));
+}
+
+/**
+ * A player signs up. Open to anyone with the link, so no key: the input is
+ * checked here (checkSignup, the same rule the form uses), the request limits
+ * count the caller, and the rule decides under the event's lock (signup.ts).
+ */
+async function signup(request: Request, rawId: string, ctx: Context): Promise<SignupReply> {
+  const id = eventId(rawId);
+  if (!isJson(request.headers.get("content-type"))) refuse({ code: "unsupported-media-type" });
+  const text = await readLimited(request, MAX_SIGNUP_BYTES);
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    refuse({ code: "invalid", message: "The request is not valid JSON. Nobody was signed up.", fields: [{ path: "", message: "not JSON" }] });
+  }
+  const body = SignupBody.safeParse(json);
+  if (!body.success) refuse({ code: "invalid", message: SIGNUP_SHAPE, fields: issues(body.error) });
+  const now = ctx.now();
+  const limits = signupLimits(id, ctx.caller(), now);
+  let outcome: SignupOutcome;
+  try {
+    outcome = await signUp(ctx.store, { id, player: body.data, limits: { check: check(now, limits, []), judge: (counts) => overLimit(limits, counts, now) } });
+  } catch (e) {
+    // Defence in depth: checkSignup refuses control and hidden characters, so
+    // text Postgres can't store should never get this far. If some does, it is
+    // the caller's input, not a server fault: a 400 rather than a 500 and an
+    // error report per request (the transaction, and the caller's count with
+    // it, is rolled back either way).
+    if (UNSTORABLE_TEXT.has(codeOf(e))) refuse({ code: "invalid", message: UNSTORABLE_SIGNUP, fields: [{ path: "", message: UNSTORABLE_SIGNUP }] });
+    throw e;
+  }
+  if (outcome.ok) return outcome.reply;
+  if (outcome.code === "rate-limited") return rateLimited(outcome);
+  if (outcome.code === "invalid") return refuse({ code: "invalid", message: outcome.message, fields: outcome.problems.map((message) => ({ path: "", message })) });
+  return refuse({ code: "refused", message: outcome.message });
+}
+
+/**
  * The revision alone, for anyone: it is the number the public key can read
  * from tournaments today, and this answer may be cached at the edge, where no
  * key could be checked. Any Authorization header is ignored.
@@ -295,12 +398,18 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
   const found = match ? ROUTES.find((r) => r.method === request.method && r.rest === (match[2] ?? "")) : undefined;
   const route = found?.name ?? `${request.method} unknown`;
   const loggedId = match && EventId.safeParse(match[1]).success ? match[1] : null;
-  const messages = request.method === "GET" ? { ...MESSAGES, ...READ_MESSAGES } : MESSAGES;
+  const messages =
+    found?.name === "POST /api/v1/events/:id/signups"
+      ? { ...MESSAGES, ...SIGNUP_MESSAGES }
+      : found?.name === "GET /api/v1/events/:id/signup"
+        ? { ...MESSAGES, ...SUMMARY_MESSAGES }
+        : request.method === "GET"
+          ? { ...MESSAGES, ...READ_MESSAGES }
+          : MESSAGES;
 
   /** Reports an error that is not a refusal: its kind and code only (ErrorReport). */
   const report = (e: unknown) => {
-    const code = (e as { code?: unknown } | null)?.code;
-    deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: typeof code === "string" ? code : "" });
+    deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: codeOf(e) });
   };
 
   let status: number;
@@ -322,6 +431,8 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     };
     if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], ctx) };
     else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], ctx) };
+    else if (found.name === "GET /api/v1/events/:id/signup") body = { data: await summary(match[1], ctx) };
+    else if (found.name === "POST /api/v1/events/:id/signups") body = { data: await signup(request, match[1], ctx) };
     else {
       body = { data: await rev(request, match[1], ctx) };
       cacheControl = REV_CACHE_CONTROL;

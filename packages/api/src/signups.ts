@@ -2,21 +2,13 @@
 // packages/db/supabase/migrations/0002_signups.sql, which checks everything
 // again; these actions check first so a mistake comes back in plain words.
 
-import { checkSignup, trimPhone, type Registration, type RegistrationStatus, type SignupInput } from "@runout/domain/signup";
+import { checkSignup, problemsMessage, trimPhone, type Registration, type RegistrationStatus, type SignupInput } from "@runout/domain/signup";
 import { call, fail, ok, type Db, type Result } from "./db.ts";
 import { checkRef, isId, isWholeOrNone, type EventRef } from "./check.ts";
+import type { SignupReply as ServerSignupReply, SignupSummary } from "./contract.ts";
 
-/** What anyone with the register link may see. Names only. */
-export type SignupInfo = {
-  open: boolean;
-  cap: number | null;
-  name: string;
-  date: string;
-  entryFee: number;
-  started: boolean;
-  confirmed: string[];
-  waitlisted: number;
-};
+/** What anyone with the register link may see. Names only. The server's sign-up summary route answers the same shape. */
+export type SignupInfo = SignupSummary;
 
 /** The director's view of sign-ups for one event. */
 export type SignupAdmin = { open: boolean; cap: number | null; registrations: Registration[] };
@@ -24,9 +16,9 @@ export type SignupAdmin = { open: boolean; cap: number | null; registrations: Re
 /**
  * The answer to a sign-up. "listed" means the phone was already on the list for
  * this event; it never says whether that person has a spot, because whoever
- * typed the phone may not be its owner.
+ * typed the phone may not be its owner. The server's sign-up route answers the same.
  */
-export type SignupReply = { status: "confirmed" | "waitlisted" | "listed" };
+export type SignupReply = ServerSignupReply;
 
 const STATUSES: RegistrationStatus[] = ["confirmed", "waitlisted", "withdrawn"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -52,7 +44,7 @@ export async function registerPlayer(db: Db, input: { id: string; player: Signup
     (p.skill === null || typeof p.skill === "number");
   if (!shaped) return fail("invalid", "A sign-up needs a name, phone, email, Fargo ID, Fargo rating and skill level (blank or null when not given).");
   const problems = checkSignup(p);
-  if (problems.length) return fail("invalid", `${problems.join(". ")}.`);
+  if (problems.length) return fail("invalid", problemsMessage(problems));
   return (await call(db, "register_player", {
     p_event_id: input.id,
     p_name: p.name,

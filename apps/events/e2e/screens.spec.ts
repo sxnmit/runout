@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import type { Registration } from "@runout/domain/signup";
-import { connect, type Db } from "./fake-db";
+import { connect, type Db, type Options } from "./fake-db";
 import { seeded } from "./flows";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
@@ -85,11 +85,12 @@ function devices(browser: Browser, device: Device) {
   const db: Db = new Map();
   const contexts: BrowserContext[] = [];
 
-  async function open() {
+  /** A new device. `options` as connect's, for example the server's routes on (Options.server). */
+  async function open(options: Options = {}) {
     const context = await browser.newContext({ viewport: SIZES[device] });
     contexts.push(context);
     await context.clock.setFixedTime(NOW);
-    await connect(context, db);
+    await connect(context, db, options);
     return context.newPage();
   }
 
@@ -223,6 +224,42 @@ const SCREENS: Screen[] = [
       const page = await d.open();
       await page.goto(`/join/${t.id}`);
       await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-hidden-character",
+    title: "Player sign-up page: a name with a hidden character",
+    open: async (d) => {
+      const t = setupEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      const page = await d.open();
+      await page.goto(`/join/${t.id}`);
+      // A zero-width space, as when a name is pasted from somewhere else.
+      await page.getByLabel("Name", { exact: true }).fill("Ann\u200bLee");
+      await page.getByLabel("Phone", { exact: true }).fill("416-555-0199");
+      await page.getByRole("button", { name: "Sign up", exact: true }).click();
+      await expect(page.locator("form [role=alert]")).toHaveText("That name has a hidden character. Try typing it instead of pasting it.");
+      return page;
+    },
+  },
+  {
+    name: "join-rate-limited",
+    title: "Player sign-up page: too many sign-ups from one network (server path)",
+    open: async (d) => {
+      const t = setupEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      // The server's routes on, answering this device's first sign-up with the request limit's 429.
+      const page = await d.open({ server: true, signupsBeforeLimit: 0 });
+      await page.goto(`/join/${t.id}`);
+      await page.getByLabel("Name", { exact: true }).fill("Eve Park");
+      await page.getByLabel("Phone", { exact: true }).fill("416-555-0199");
+      await page.getByRole("button", { name: "Sign up", exact: true }).click();
+      await expect(page.locator("form [role=alert]")).toHaveText(
+        "Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in 7 minutes.",
+      );
       return page;
     },
   },

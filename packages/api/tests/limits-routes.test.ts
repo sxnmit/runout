@@ -322,10 +322,17 @@ test("without the limits' secret every route answers use-legacy and reaches no d
     loadEvent: () => Promise.reject(new Error("reached")),
     readRev: () => Promise.reject(new Error("reached")),
     limit: () => Promise.reject(new Error("reached")),
+    readSignupSummary: () => Promise.reject(new Error("reached")),
+    withSignupLocked: () => Promise.reject(new Error("reached")),
   };
-  const { put, get, rev, pg } = await setup("2026-12-14T21:37:00Z", { store: () => untouchable, limits: null });
+  const { put, get, rev, send, pg } = await setup("2026-12-14T21:37:00Z", { store: () => untouchable, limits: null });
   const t = tournament();
-  for (const sent of [await put(t, 0), await get(t.id), await rev(t.id)]) {
+  const signup = await send("POST", `/api/v1/events/${t.id}/signups`, {
+    key: null,
+    body: { name: "Ann", phone: "416-555-0101", email: "", fargoRating: null, skill: null, fargoId: "" },
+  });
+  const summary = await send("GET", `/api/v1/events/${t.id}/signup`, { key: null });
+  for (const sent of [await put(t, 0), await get(t.id), await rev(t.id), signup, summary]) {
     assert.equal(sent.status, 503);
     assert.equal(sent.body.error?.code, "use-legacy");
     assert.equal(sent.headers.get("retry-after"), null);

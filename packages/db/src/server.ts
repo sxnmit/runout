@@ -23,6 +23,10 @@ export {
   type LockedEvent,
   type LockedEventWriter,
   type EventWrite,
+  type SignupPerson,
+  type SignupRow,
+  type SignupSummaryRow,
+  type SignupWriter,
   type Store,
 } from "./store.ts";
 

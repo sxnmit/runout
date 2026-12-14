@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { type Db } from "./fake-db";
+import { connect, type Db } from "./fake-db";
 import { directorWithEvent, openSignups, openSignupsTab, playerDevice, signUp } from "./flows";
 
 // Player sign-up from two devices: the director's phone and a player's phone.
@@ -105,6 +105,12 @@ test("the form says what is wrong and sends nothing until it is right", async ({
   await player.getByLabel("Email", { exact: true }).fill("cat at example");
   await submit.click();
   await expect(player.locator("form [role=alert]")).toHaveText("That does not look like an email address");
+
+  // A name pasted with a zero-width space in it.
+  await player.getByLabel("Name", { exact: true }).fill("Cat\u200bLee");
+  await submit.click();
+  await expect(player.locator("form [role=alert]")).toHaveText("That name has a hidden character. Try typing it instead of pasting it.");
+  await player.getByLabel("Name", { exact: true }).fill("Cat");
 
   await player.getByLabel("Email", { exact: true }).fill("");
   await player.getByLabel("League skill level (1 to 9)").fill("0");
@@ -314,4 +320,67 @@ test("a sign-up that cannot reach the server says so in plain words, and works o
   await player.context().unroute("**/rest/v1/rpc/register_player");
   await player.getByRole("button", { name: "Sign up" }).click();
   await expect(player.getByRole("status")).toContainText("You're in");
+});
+
+// Slice 3B: the sign-up page reads the summary and signs up through
+// /api/v1/events/:id/signup(s) when the server takes them, and falls back to
+// signup_info and register_player when it answers use-legacy (as the built
+// app does here: it has no database behind it). The rules are tested on the
+// real handlers in packages/api/tests/signup.test.ts.
+
+test("with the server on, the sign-up page reads and signs up through /api/v1 and never calls the old functions", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 1);
+
+  const calls: string[] = [];
+  const context = await browser.newContext();
+  await connect(context, db, { server: true, calls });
+  const ann = await context.newPage();
+  await signUp(ann, id, "Ann Lee", "(416) 555-0199");
+  await expect(ann.getByRole("status")).toContainText("You're in");
+  await expect(ann.locator(".list-row", { hasText: "Ann Lee" })).toBeVisible();
+
+  await signUp(ann, id, "Ben", "416-555-0102");
+  await expect(ann.getByRole("status")).toContainText("You're on the waiting list");
+  await signUp(ann, id, "Ben", "+1 416 555 0102");
+  await expect(ann.getByRole("status")).toContainText("You're on the list");
+
+  expect(calls).toContain(`GET /api/v1/events/${id}/signup`);
+  expect(calls).toContain(`POST /api/v1/events/${id}/signups`);
+  expect(calls.filter((c) => /rpc\/(signup_info|register_player)/.test(c))).toEqual([]);
+  await context.close();
+});
+
+test("with the server on, a sign-up past the request limit shows the server's message and signs nobody up", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director);
+
+  const context = await browser.newContext();
+  await connect(context, db, { server: true, signupsBeforeLimit: 1 });
+  const page = await context.newPage();
+  await signUp(page, id, "Ann", "416-555-0101");
+  await expect(page.getByRole("status")).toContainText("You're in");
+  await signUp(page, id, "Ben", "416-555-0102");
+  // The form's own alert: Next's route announcer is also role="alert".
+  await expect(page.locator("form [role=alert]")).toHaveText("Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in 7 minutes.");
+  expect(db.get(id)?.signup?.registrations.map((r) => r.name)).toEqual(["Ann"]);
+  await context.close();
+});
+
+test("without the server, the sign-up page falls back to signup_info and register_player", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director);
+
+  const calls: string[] = [];
+  const context = await browser.newContext();
+  await connect(context, db, { calls });
+  const page = await context.newPage();
+  await signUp(page, id, "Ann", "416-555-0101");
+  await expect(page.getByRole("status")).toContainText("You're in");
+  expect(calls).toContain("POST /rest/v1/rpc/register_player");
+  expect(calls).toContain("POST /rest/v1/rpc/signup_info");
+  await context.close();
 });
