@@ -4,7 +4,7 @@
 
 import { checkSignup, trimPhone, type Registration, type RegistrationStatus, type SignupInput } from "@runout/domain/signup";
 import { call, fail, ok, type Db, type Result } from "./db.ts";
-import { checkRef, isId, isWholeOrNone, type EventRef } from "./check.ts";
+import { checkRef, isId, isUuid, isWholeOrNone, type EventRef } from "./check.ts";
 
 /** What anyone with the register link may see. Names only. */
 export type SignupInfo = {
@@ -29,7 +29,6 @@ export type SignupAdmin = { open: boolean; cap: number | null; registrations: Re
 export type SignupReply = { status: "confirmed" | "waitlisted" | "listed" };
 
 const STATUSES: RegistrationStatus[] = ["confirmed", "waitlisted", "withdrawn"];
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The public summary of sign-ups. Null when the event does not take sign-ups. No key needed. */
 export async function signupInfo(db: Db, input: { id: string }): Promise<Result<SignupInfo | null>> {
@@ -88,7 +87,7 @@ export async function setRegistrationStatus(
   const bad = checkRef(input);
   if (bad) return bad;
   if (!STATUSES.includes(input.status)) return fail("invalid", "A sign-up is confirmed, waitlisted or withdrawn.");
-  if (typeof input.registrationId !== "string" || !UUID.test(input.registrationId)) return fail("not-found", "There is no such sign-up for this event.");
+  if (!isUuid(input.registrationId)) return fail("not-found", "There is no such sign-up for this event.");
   const result = await call(db, "set_registration_status", {
     p_id: input.id,
     p_key: input.key,

@@ -11,7 +11,12 @@ export type DbFunction =
   | "register_player"
   | "set_signup"
   | "load_registrations"
-  | "set_registration_status";
+  | "set_registration_status"
+  | "team_signup_info"
+  | "register_team"
+  | "set_team_signup"
+  | "load_team_requests"
+  | "set_team_request_status";
 
 /** The shape Supabase answers in. `code` is Postgres's or PostgREST's error code. */
 export type DbReply = { data: unknown; error: { message: string; code?: string } | null };
