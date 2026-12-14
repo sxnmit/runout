@@ -1,6 +1,6 @@
 # How a ticket moves
 
-Runout is built by a team of agents, each in its own role (see [roles.md](roles.md)). This page is the lifecycle every change follows, from idea to `dev`. The goal is that nothing ships half thought through, nobody grades their own work, and every decision leaves a trail Sunny can read later.
+Runout is built by a team of agents, each in its own role (see [roles.md](roles.md)), run round by round by the project lead (see [Project lead: end of round](#project-lead-end-of-round)). This page is the lifecycle every change follows, from idea to `dev`. The goal is that nothing ships half thought through, nobody grades their own work, and every decision leaves a trail Sunny can read later.
 
 The channel is GitHub: issues and pull request comments. A decision made only inside an agent's session doesn't exist ([decision 0001](../decisions/0001-github-is-the-channel.md)).
 
@@ -40,7 +40,7 @@ A Reviewer who is not the Engineer reads the whole diff against AGENTS.md, the i
 
 **Docs ship with the change.** If the pull request changes setup, structure, commands, env vars or architecture, the Reviewer checks that `README.md` or the relevant docs (AGENTS.md, `docs/process/`, an app's `.env.example`) are updated in the same pull request, and requests changes if not. The template's checklist line asks the Engineer to confirm it or write N/A (#186).
 
-**Decisions close with the change.** If the pull request carries out one of Sunny's decisions, the Reviewer checks its `Docs closed:` line: the Engineer names the `docs/decisions/` record it carries out, and before merge the Coordinator or project lead adds links to the Notion Waiting on Sunny entry marked "answered, in #N" and the Agent decision log entry. If the pull request changes a phase's scope or order, or the decision changes the plan, the line also links the Roadmap update. Only the Coordinator or project lead writes to Notion; `docs/decisions/` stays the source of truth ([decision 0001](../decisions/0001-github-is-the-channel.md)). The Reviewer opens each link and requests changes if the line is missing, empty, or the pages don't show the update; a Reviewer without Notion access cites a pull request comment from the Coordinator or project lead confirming the pages. `N/A` is accepted only when the pull request carries out no decision and changes no phase. At merge, or at the latest in [end-of-round](#end-of-each-round) step 4, the Coordinator or project lead flips the entry to shipped ([AGENTS.md](../../AGENTS.md#how-work-flows), #194, #195).
+**Decisions close with the change.** If the pull request carries out one of Sunny's decisions, the Reviewer checks its `Docs closed:` line: the Engineer names the `docs/decisions/` record it carries out, and before merge the Coordinator or project lead adds links to the Notion Waiting on Sunny entry marked "answered, in #N" and the Agent decision log entry. If the pull request changes a phase's scope or order, or the decision changes the plan, the line also links the Roadmap update. Only the Coordinator or project lead writes to Notion; `docs/decisions/` stays the source of truth ([decision 0001](../decisions/0001-github-is-the-channel.md)). The Reviewer opens each link and requests changes if the line is missing, empty, or the pages don't show the update; a Reviewer without Notion access cites a pull request comment from the Coordinator or project lead confirming the pages. `N/A` is accepted only when the pull request carries out no decision and changes no phase; one that changes a phase's scope or order without carrying out a decision says `N/A, no decision; changes phase X` and links the Roadmap update. At merge, or at the latest in [end-of-round](#end-of-each-round) step 5, the Coordinator or project lead flips the entry to shipped ([AGENTS.md](../../AGENTS.md#how-work-flows), #194, #195).
 
 ### 5. QA (Backend QA, UI QA)
 
@@ -50,7 +50,7 @@ Defects QA finds are filed as their own issues from [`.github/ISSUE_TEMPLATE/def
 
 ### 6. Merge to dev
 
-Merge into `dev` only when all of these are true on the latest commit:
+The Coordinator or project lead merges, nobody else. Merge into `dev` only when all of these are true on the latest commit:
 
 - CI (`check`) is green, and the `QA walk-through` passed where it ran (pull requests that change app code). The `Vercel – runout-dev` status is no longer required: `runout-dev` builds only `dev`.
 - The **Process gate** check is green (it checks the template and sign-offs, see below).
@@ -60,26 +60,54 @@ Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits fo
 
 **A migration isn't done at merge.** Staging fell behind `dev` on Dec 13 because nothing applied merged migrations to it (#149). When a pull request adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the Coordinator:
 
-1. Posts the approval note from [AGENTS.md](../../AGENTS.md#asking-sunny-to-approve-something) (which project, what the migration touches, why now, whether it can be undone, what waits if he declines), then applies each new migration to staging (`runout_local`) only. Never the live `runout` project.
+1. Applies each new migration to staging (`runout_local`) only. Never the live `runout` project. Staging needs no approval since [decision 0009](../decisions/0009-non-prod-autonomy.md); the comment in step 4 is the log.
 2. Checks that the SQL staging recorded for each migration matches the file in the repo (md5 of both).
 3. Runs the Supabase advisors on staging.
 4. Comments on the merged pull request with the migrations now on staging and any advisor findings.
 
-Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). A CI check that fails when staging's applied migrations are behind `dev` is planned in #150; it needs a read-only staging credential that Sunny creates.
+Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). A CI check that fails when staging's applied migrations are behind `dev` is planned in #150; it needs a read-only staging login, which is ours to create ([decision 0009](../decisions/0009-non-prod-autonomy.md)), stored as a GitHub repository secret, which stays Sunny's until he says otherwise.
 
 ### 7. dev to main
 
-Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it.
+Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it. The checklist for that merge is in AGENTS.md ("Sunny reviews before `main`"). It includes running the live database changes below in the same sitting, so they go with the production cutover (#25) and every later merge of `dev` into `main`.
+
+#### Live database changes Sunny runs by hand
+
+Agents can't reach the live Supabase project: the Supabase connector reaches only staging since Dec 14, there is no `LIVE_DATABASE_URL`, and Sunny doesn't have live's database password (AGENTS.md, "Environments as of Dec 14"). Until he decides otherwise, every change to the live database is his to run by hand. Agents can't see what live has, so this list is what `dev` has that live most likely doesn't.
+
+Steps, in the same sitting as the merge of `dev` into `main`:
+
+1. **Check what live has.** In the Supabase dashboard for the live `runout` project, open Database > Migrations, or run `select name from supabase_migrations.schema_migrations order by name;` in its SQL editor. A database set up by pasting files into the SQL editor may have no rows there; then check for the tables and functions each file below adds.
+2. **Compare `0001` first.** Live was set up from `main`'s `supabase/migrations/0001_tournaments.sql` plus the fix for #156 (a save with a null director key), so it may differ from `dev`'s `packages/db/supabase/migrations/0001_tournaments.sql`. Compare the two before re-running `dev`'s `0001`; every file is written to be safe to re-run, but check first.
+3. **Run only what's missing, in number order,** from `packages/db/supabase/migrations` on `dev`, then the merge goes ahead. The project lead moves each one to done in `LEAD.md` once Sunny confirms.
+
+On `dev` that live doesn't have (as of Dec 14):
+
+| Migration | What it adds |
+|---|---|
+| `0002_signups` | Player sign-up: players, registrations and sign-up settings tables, reached only through functions (public sign-up, the director's list with phones) |
+| `0003_save_rows` | Each save of an event also writes a player and registration row for every player in it, through a trigger |
+| `0004_matches_games` | Matches and games (racks) tables, with public views that show names only |
+| `0005_venue` | The venue schema: venues, staff, invites, tables and rates, each behind row level security |
+| `0006_venue_sessions` | Table sessions and bar tabs for venues |
+
+Joining later:
+
+- `0012_server_role`, the server's database role for logic migration slice 1, joins this list when #189 merges into `dev`. Today it is only in #189 and on staging (applied Dec 14 between 05:20 and 05:30 UTC through the Supabase connector).
+- `0007` to `0011` come from open pull requests: #79 (`0007`, write match and game rows on each save), #76 (`0008`, tournaments read-only for the public), #80 (`0009`, team sign-up), #131 (`0010`, event lifecycle; it also changes `0001`) and #137 (`0011`, sign-up cancel codes). Each joins as it merges into `dev`.
+
+The project lead keeps this list current in `LEAD.md` ("Live database changes Sunny runs by hand") every round, and adds each migration as it merges into `dev`.
 
 ## End of each round
 
 The Coordinator closes every round with these steps, in order, before starting the next round or sending Sunny the round's medium batch:
 
-1. Check that no pull request merged this round without its sign-offs; a miss becomes a `process-miss` record.
-2. Confirm every migration merged this round is on staging, md5 checked and advisors run ([Merge to dev](#6-merge-to-dev)).
-3. Mirror new records from `docs/decisions/` into the Notion "Agent decision log".
-4. The Coordinator or project lead syncs the Notion Waiting on Sunny page, the Agent decision log and the Roadmap with what merged and what was decided this round, including decisions made in chat or on a call: flip each entry still marked "answered, in #N" whose pull request merged to shipped, mark the Waiting entry and decision log for every decision carried out, and update the Roadmap where a phase's scope or order changed or a decision changed the plan. A merged pull request whose `Docs closed:` line was `N/A` but did carry out a decision is closed here and logged as a `process-miss`.
-5. Send Sunny the batch of new `size: medium` records, leaving out anything the Waiting on Sunny page or the decision log already shows as answered.
+1. Check every project lead's updated `LEAD.md`, Lead handoff page and round report: each lead has updated both with this round's date, passed the Reviewer's handoff check and sent its report ([Project lead: end of round](#project-lead-end-of-round), [decision 0008](../decisions/0008-project-leads.md)). The steps below start from those reports.
+2. Check that no pull request merged this round without its sign-offs; a miss becomes a `process-miss` record.
+3. Confirm every migration merged this round is on staging, md5 checked and advisors run ([Merge to dev](#6-merge-to-dev)).
+4. Mirror new records from `docs/decisions/` into the Notion "Agent decision log".
+5. The Coordinator or project lead syncs the Notion Waiting on Sunny page, the Agent decision log and the Roadmap with what merged and what was decided this round, including decisions made in chat or on a call: flip each entry still marked "answered, in #N" whose pull request merged to shipped, mark the Waiting entry and decision log for every decision carried out, and update the Roadmap where a phase's scope or order changed or a decision changed the plan. A merged pull request whose `Docs closed:` line was `N/A` but did carry out a decision is closed here and logged as a `process-miss`.
+6. Send Sunny the batch of new `size: medium` records, leaving out anything the Waiting on Sunny page or the decision log already shows as answered.
 
 Added Dec 14 after Sunny was asked about a decision already shipped (#194) and the Roadmap missed the logic migration and the day's merges (#195).
 
@@ -146,7 +174,7 @@ Why not yet: a bot sign-off today isn't tied to the role or the pull request it 
 - that run's commit is the pull request's head, and it ran for that pull request,
 - and any API error refuses the sign-off.
 
-Even then a bot's sign-off won't count on a pull request the bot opened, or on one that changes what it loads or runs from: `.claude/`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json`, `.github/workflows/`, `.github/actions/`. That trust also leans on an outside control: Anthropic's token exchange only gives a workflow a `claude[bot]` token when the workflow file matches the default branch ("workflow validation" in claude-code-action's `src/github/token.ts`), which is also why #142's bots skip until their workflows are on `main`.
+Even then a bot's sign-off won't count on a pull request the bot opened, or on one that changes what it loads or runs from: `.claude/`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json`, `.github/workflows/`, `.github/actions/`. That trust also leans on an outside control: Anthropic's token exchange only gives a workflow a `claude[bot]` token when the workflow file matches the default branch ("workflow validation" in claude-code-action's `src/github/token.ts`), which is also why #142's bots skip until their workflows are on the default branch (`main` until Dec 14, `dev` since).
 
 See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 
@@ -176,7 +204,7 @@ A test classifies every tracked file in the repo and fails if any falls through 
 
 **Bootstrapping.** The pull request that adds the gate (#100) has no gate run of its own, because `dev` has no gate yet. It is reviewed by hand; the gate first runs, from `dev`, on the next pull request after it merges.
 
-**Re-running after a sign-off.** When a sign-off comment is posted, edited or deleted, `process-gate-comment.yml` re-runs the latest gate run for the pull request. Its trigger ignores case and is loose on purpose; the script re-runs only if the comment parses as a sign-off. GitHub only runs comment workflows from the default branch (`main`), so until Sunny merges this into `main`, whoever posts a sign-off re-runs the gate by hand (put the pull request's number in place of `<PR>`):
+**Re-running after a sign-off.** When a sign-off comment is posted, edited or deleted, `process-gate-comment.yml` re-runs the latest gate run for the pull request. Its trigger ignores case and is loose on purpose; the script re-runs only if the comment parses as a sign-off. GitHub only runs comment workflows from the default branch. That was `main` until Dec 14, when Sunny made `dev` the default branch, so the copy of `process-gate-comment.yml` on `dev` now does the re-run. If the gate hasn't re-run a few minutes after a sign-off, whoever posted it re-runs the gate by hand (put the pull request's number in place of `<PR>`):
 
 ```
 gh api "repos/sxnmit/runout/actions/workflows/process-gate.yml/runs?event=pull_request_target&per_page=100" \
@@ -191,6 +219,35 @@ gh api -X POST repos/sxnmit/runout/actions/runs/<run id>/rerun
 **What the gate proves.** Session agents all post as one GitHub account, so for them the gate proves a sign-off's format and the commit it covers, not which agent wrote it. Role separation is enforced by the Coordinator starting a separate agent per role and by the trail. Bot sign-offs don't count (see [Automated sign-offs](#automated-sign-offs-advisory-for-now)). The gate reads comments as they are now: GitHub's API doesn't show deleted comments, so deleting a newer `changes requested` brings back the approval before it on the same head. Edits are caught; deletes can't be. That adds no new hole, since anyone who can post through the shared account can already type an approval.
 
 **Not checked yet:** the issue review (stage 2). The gate only checks that the Ticket names an existing issue, not that it has `Issue review: approved` or `agent-ready`. Follow-up: #109.
+
+## Project lead: end of round
+
+Each project has one persistent project lead (Sunny, Dec 13; [roles](roles.md#project-lead), [decision 0008](../decisions/0008-project-leads.md)). A round runs from one end-of-round report to the next. The Runout lead closes every round with these steps, in order:
+
+1. Check the round's work against GitHub: what merged since the last report (into `dev`, and anything Sunny merged into `main`), what is still open and at which stage, what is blocked and on what.
+2. **Update `LEAD.md` and the Lead handoff page.** Both carry the round's date and the same content: current state, open pull requests, in-flight slices, open decisions, next steps. `LEAD.md` goes into `dev` in a pull request (docs only, so Reviewer sign-off only); the Notion page is updated directly.
+3. Check every decision it wants to raise against the Notion Waiting on Sunny page and the Agent decision log. Act on anything already answered there; give the rest a size and a record in `docs/decisions/`.
+4. **Close this round's decisions in Notion** (the duty [decision 0007](../decisions/0007-process-miss-decisions-not-closed.md) gives the Coordinator or project lead): flip each Waiting on Sunny entry still marked "answered, in #N" whose pull request merged to shipped; mark the Waiting on Sunny entry and the Agent decision log for every decision carried out this round, including ones made in chat or on a call; update the Roadmap where a phase's scope or order or the plan changed; log each non-prod change made this round ([decision 0009](../decisions/0009-non-prod-autonomy.md)); and check every pull request merged this round has its Notion links on its `Docs closed:` line.
+5. **Reviewer handoff check.** A Reviewer who isn't the lead compares `LEAD.md` and the Lead handoff page with GitHub and Waiting on Sunny. If either is stale (wrong date, an open pull request missing, a merged one not moved to shipped, open decisions that don't match), the report waits until the lead fixes it. A Reviewer without Notion access checks `LEAD.md` and cites a pull request comment in which the Coordinator or project lead confirms the Lead handoff page matches it.
+6. Send the Coordinator the round report: what shipped, what's blocked, decisions needing Sunny, where agents struggled ([AGENTS.md](../../AGENTS.md#project-lead)). Each pull request and ticket is described in plain words, a short phrase on what it does, with the number after it only when useful (Sunny, Dec 13).
+
+The Coordinator's own end-of-round steps (decision log sync, the medium batch to Sunny, staging migrations) start from the leads' reports: step 1 of the Coordinator's [End of each round](#end-of-each-round) checks that every project lead has updated `LEAD.md` and the Lead handoff page, passed the Reviewer's handoff check, and sent its report. The lead never sends Sunny anything directly unless he writes in the lead's own thread.
+
+## When the build queue is empty
+
+Sunny (Dec 14, [decision 0011](../decisions/0011-empty-queue-work.md)): every decision waiting on him lives on the Notion Waiting on Sunny page, and he works through it in one weekly sitting or on a call with the Coordinator; only urgent (major) decisions interrupt him. When nothing is buildable (the queue is empty, or everything left waits on his decisions), the project lead doesn't idle: within the pace rules it walks every user journey on `dev` and writes findings, with a screenshot and a severity, on the Notion page "Runout improvement findings", and keeps the Notion page "Fresh ideas", where each new idea gets an answer box for Sunny (accept into the roadmap, build a proof of concept, reject). The Coordinator brings the best ideas to him in a weekly or monthly sit-down. Details, links and limits: [LEAD.md](../../LEAD.md#when-the-build-queue-is-empty).
+
+## Weekly cleanup
+
+Sunny handed his weekly "remove slop code" routine to the team on Dec 14 ([decision 0010](../decisions/0010-weekly-cleanup.md)). His old routine targeted `main` and is paused; this one goes into `dev` through the normal gates.
+
+- **When:** once a week, Wednesday at about 03:00 UTC, right after the weekly usage reset. The Coordinator sets the weekly trigger; the project lead lists the job under recurring work in `LEAD.md`.
+- **Skipped** that week if usage is past the pace limits (no new work once a 5-hour window is 70% used or the week is 80% used). The lead says so in its round report.
+- **Who:** one Sonnet builder (AGENTS.md, "Models").
+- **What counts:** AGENTS.md's [What counts as slop here](../../AGENTS.md#what-counts-as-slop-here), held to its [Quality bar](../../AGENTS.md#quality-bar). Nothing else.
+- **Output:** an issue "Weekly cleanup YYYY-MM-DD" (the ticket the process gate needs) and one pull request into `dev` from the branch `agent/cleanup-YYYY-MM-DD` that closes it, with what was removed, why each counts as slop, and what was left for next time. A week with nothing worth removing opens no pull request; the issue says what was checked and is closed.
+- **Limits:** no behaviour change; about 200 changed lines at most; never weaken or delete a real test; no lint or type suppressions; no migrations; no package bumps. It leaves alone files an open pull request into `dev` changes, and the director's save and load in `apps/events/lib/store.ts`, which the logic migration slices move (AGENTS.md, "Quality bar"). Anything touching public text, money logic or a migration goes to its own issue instead.
+- **Gates:** the normal Reviewer and QA sign-offs on the head commit (the path rules decide which QA), then the Coordinator or project lead merges it into `dev` on a green gate.
 
 ## Defects and process misses
 
