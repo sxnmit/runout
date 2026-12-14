@@ -56,7 +56,7 @@ Which model writes what (Sunny's rule, Dec 14):
 
 - **Small fixes, tests, test scaffolding and routine QA:** the smaller model (Sonnet) where the tool lets you pick. In a session where only Opus is available, use Opus.
 - **Architecture, major decisions, and large features or services:** Opus.
-- **Fable:** only when Sunny gives explicit permission for a specific piece of work. Never by default, and never on an agent's own judgment. So far the one exception is the Dec 14 move of business logic out of the database.
+- **Fable:** only when Sunny gives explicit permission for a specific piece of work. Never by default, and never on an agent's own judgment. So far the one exception is planning the Dec 14 business-logic migration (writing the plan only); building and reviewing it follow the rules above.
 - **Every pull request description has a `Model:` line** naming the model that wrote the change, so the weekly retro can flag work done on the wrong model.
 
 ## Phases keep going on `dev`
