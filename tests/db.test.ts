@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
+import { PROBE } from "../lib/health.ts";
 
 const MIGRATION = readFileSync(new URL("../supabase/migrations/0001_tournaments.sql", import.meta.url), "utf8");
 const KEY = "k".repeat(24);
@@ -139,6 +140,14 @@ test("a save with a missing key, id or state is refused and changes nothing, for
   assert.deepEqual([loaded.state.n, loaded.private.secret, loaded.rev], ["director", "phones", 1]);
   // The director's own key still saves.
   assert.deepEqual(await save(db, id, KEY, { id, n: "director again" }, { id, secret: "phones" }, 1), { status: "saved", rev: 2 });
+  await db.close();
+});
+
+test("the uptime probe can never be registered, so load_event always refuses it", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await refuses(() => save(db, PROBE.p_id, PROBE.p_key, { id: PROBE.p_id }, null, 0), /bad id or key/);
+  await refuses(() => db.query("select public.load_event($1, $2)", [PROBE.p_id, PROBE.p_key]), /wrong key/);
   await db.close();
 });
 

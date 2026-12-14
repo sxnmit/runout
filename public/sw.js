@@ -67,5 +67,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // API answers (the health check above all) must always be live, never a saved copy.
+  if (url.pathname.startsWith("/api/")) return;
   event.respondWith(url.pathname.startsWith("/_next/static/") ? cacheFirst(request) : networkFirst(event));
 });
