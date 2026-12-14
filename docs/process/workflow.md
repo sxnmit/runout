@@ -71,7 +71,7 @@ Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits fo
 **Drift check.** `.github/workflows/staging-drift.yml` runs every day at 06:00 UTC on `dev` (and by hand: Actions > Staging drift check > Run workflow). It reads staging's history in a read-only session and transaction, with the same guard as the apply job, and reports in its summary:
 
 - **Failure:** a file on `dev` that staging hasn't recorded. The apply job should have run; check its last run on `dev` and re-run it. The drift check runs apart from the apply job (its own concurrency group, so it can never push a queued apply out of the queue), so if it read staging while an apply was part way through it can fail once on files that apply then finished; re-run it, and treat a failure that repeats as real.
-- **Warning:** a recorded name with no file on `dev`: applied ahead of its pull request (expected until that pull request merges; `0012_server_role` warns until #189 merges) or applied by hand.
+- **Warning:** a recorded name with no file on `dev`: applied ahead of its pull request (expected until that pull request merges) or applied by hand.
 - **Warning:** a file on `dev` whose newest recorded row (its own name or a re-run of it, such as `0001_tournaments_rerun_156`) stores statements that differ from the file. Older rows that differ, with a newer row after them, are listed as superseded, not warned about (staging's first `0001` and `0002` rows predate #176 and were re-run after it). It compares the md5 of the raw text first (rows the apply job wrote match byte for byte), and where that differs (older rows came from the Supabase connector) compares the text with comments, semicolons and whitespace outside quoted strings ignored. The summary says which comparison it used for each row. A difference usually means an applied file was edited: decide in that pull request's review whether the change needs a new migration instead.
 
 The Coordinator reads the latest drift check each round (end-of-round step 3) and fixes a failure, or files an issue for an unexpected warning.
@@ -101,10 +101,10 @@ On `dev` that live doesn't have (as of Dec 14):
 | `0004_matches_games` | Matches and games (racks) tables, with public views that show names only |
 | `0005_venue` | The venue schema: venues, staff, invites, tables and rates, each behind row level security |
 | `0006_venue_sessions` | Table sessions and bar tabs for venues |
+| `0012_server_role` | The server's database role for logic migration slice 1 (no login until Sunny gives it one on live) |
 
 Joining later:
 
-- `0012_server_role`, the server's database role for logic migration slice 1, joins this list when #189 merges into `dev`. Today it is only in #189 and on staging (applied Dec 14 between 05:20 and 05:30 UTC through the Supabase connector).
 - `0007` to `0011` come from open pull requests: #79 (`0007`, write match and game rows on each save), #76 (`0008`, tournaments read-only for the public), #80 (`0009`, team sign-up), #131 (`0010`, event lifecycle; it also changes `0001`) and #137 (`0011`, sign-up cancel codes). Each joins as it merges into `dev`.
 
 The project lead keeps this list current in `LEAD.md` ("Live database changes Sunny runs by hand") every round, and adds each migration as it merges into `dev`.
