@@ -15,10 +15,12 @@
 //       pending file into <out dir> (0001.sql, 0002.sql, ...) that runs the file and records it,
 //       for the workflow to run in order with `psql --single-transaction`. Exits 1 when the files
 //       and staging's history clash, so nothing is applied on a guess.
-//   node staging-migrations.mjs drift <migrations dir> <rows.json>
+//   node staging-migrations.mjs drift <migrations dir> <rows.json> [--pull-request]
 //       The daily drift check (staging-drift.yml): writes to the job summary which files staging
 //       hasn't recorded (exit 1), which recorded names have no file, and which recorded statements
-//       differ from the file (warnings).
+//       differ from the file (warnings). With --pull-request (the dry run), it reports against the
+//       branch's files for information and never fails: a pull request that edits an applied file
+//       sees the warning in its own checks.
 //
 // "Applied" is decided by NAME (the file name without .sql, e.g. 0006_venue_sessions), not by
 // version: staging's versions are timestamps written by whoever applied each migration, and some
@@ -357,8 +359,10 @@ export function compareStatements(statements, fileText) {
  * - reruns: recorded names that extend a file's name. Listed only.
  * - comparisons: one per recorded row of a file on dev, from compareStatements.
  * - differs / unknown: the comparisons that differ, or that couldn't be made. Warnings.
+ * With pullRequest (the dry run on a pull request, against the branch's files), unrecorded files are
+ * what the merge would apply, so they are listed, not failures, and nothing fails.
  */
-export function drift(files, rows) {
+export function drift(files, rows, { pullRequest = false } = {}) {
   const stems = files.map((f) => f.stem);
   const p = plan(stems, rows);
   const comparisons = [];
@@ -368,9 +372,13 @@ export function drift(files, rows) {
     }
   }
   const nameless = rows.filter((r) => !named(r.name)).length;
-  const failures = p.wouldApply.map((s) => `${s} is on dev but staging hasn't recorded it. The \`Staging migrations\` apply job should have applied it: check its last run on dev.`);
-  if (nameless) failures.push(`${nameless} row(s) in supabase_migrations.schema_migrations have no name; the apply job stops until they're named.`);
+  const failures = pullRequest
+    ? []
+    : p.wouldApply.map((s) => `${s} is on dev but staging hasn't recorded it. The \`Staging migrations\` apply job should have applied it: check its last run on dev.`);
+  if (nameless && !pullRequest) failures.push(`${nameless} row(s) in supabase_migrations.schema_migrations have no name; the apply job stops until they're named.`);
   return {
+    pullRequest,
+    unrecorded: p.wouldApply,
     failures,
     ahead: p.ahead,
     reruns: p.reruns,
@@ -384,13 +392,20 @@ export function drift(files, rows) {
 
 /** The drift check's job summary, names and versions only. */
 export function driftSummary(d) {
-  const lines = ["## Staging drift check (read-only)", "", `Compared ${d.files} migration file(s) on dev with ${d.rows} row(s) in staging's \`supabase_migrations.schema_migrations\`.`, ""];
-  const ok = !d.failures.length && !d.ahead.length && !d.differs.length && !d.unknown.length;
-  if (ok) lines.push("**No drift:** staging has recorded every file on dev, and every stored statement matches its file.", "");
+  const where = d.pullRequest ? "this branch" : "dev";
+  const lines = [
+    `## Staging drift ${d.pullRequest ? "report (read-only, this branch's files; information only)" : "check (read-only)"}`,
+    "",
+    `Compared ${d.files} migration file(s) on ${where} with ${d.rows} row(s) in staging's \`supabase_migrations.schema_migrations\`.`,
+    "",
+  ];
+  const ok = !d.unrecorded.length && !d.failures.length && !d.ahead.length && !d.differs.length && !d.unknown.length;
+  if (ok) lines.push(`**No drift:** staging has recorded every file on ${where}, and every stored statement matches its file.`, "");
+  if (d.pullRequest && d.unrecorded.length) lines.push("**Not on staging yet** (the merge applies them; see the plan above):", "", list(d.unrecorded), "");
   if (d.failures.length) lines.push("**Failure: staging is behind dev**", "", ...d.failures.map((f) => `- ${f}`), "");
   if (d.ahead.length) {
     lines.push(
-      "**Warning: recorded on staging with no file on dev**",
+      `**Warning: recorded on staging with no file on ${where}**`,
       "",
       "Applied ahead of its pull request (fine until that pull request merges; the apply job then skips it by name), or applied by hand. Check each one is expected:",
       "",
@@ -400,7 +415,7 @@ export function driftSummary(d) {
   }
   if (d.differs.length) {
     lines.push(
-      "**Warning: stored statements differ from the file on dev**",
+      `**Warning: stored statements differ from the file on ${where}**`,
       "",
       "The file changed after staging applied it (the apply job never re-runs a recorded name), or staging was given different SQL. A change to an applied file needs a new migration to reach staging and live.",
       "",
@@ -473,20 +488,22 @@ function main(argv) {
   }
   if (command === "drift") {
     const [dir, rowsPath] = args;
+    const pullRequest = args.includes("--pull-request");
     const rows = JSON.parse(readFileSync(rowsPath, "utf8"));
     const files = migrationStems(readdirSync(dir)).map((stem) => ({ stem, text: readFileSync(join(dir, `${stem}.sql`), "utf8") }));
-    const d = drift(files, rows);
+    const d = drift(files, rows, { pullRequest });
     const text = driftSummary(d);
     console.log(text);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + "\n");
-    for (const name of d.ahead) console.log(`::warning::${name} is recorded on staging but has no file on dev.`);
-    for (const c of d.differs) console.log(`::warning::${c.stem} (version ${c.version}): staging's stored statements differ from the file on dev.`);
+    const where = pullRequest ? "this branch" : "dev";
+    for (const name of d.ahead) console.log(`::warning::${name} is recorded on staging but has no file on ${where}.`);
+    for (const c of d.differs) console.log(`::warning::${c.stem} (version ${c.version}): staging's stored statements differ from the file on ${where}.`);
     for (const c of d.unknown) console.log(`::warning::${c.stem} (version ${c.version}): no statements stored, not compared.`);
     for (const f of d.failures) console.log(`::error::${f}`);
     if (d.failures.length) process.exit(1);
     return;
   }
-  console.error("usage: staging-migrations.mjs guard | sql read|drift|ensure | plan <migrations dir> <recorded.json> <out dir> [--dry-run] | drift <migrations dir> <rows.json>");
+  console.error("usage: staging-migrations.mjs guard | sql read|drift|ensure | plan <migrations dir> <recorded.json> <out dir> [--dry-run] | drift <migrations dir> <rows.json> [--pull-request]");
   process.exit(2);
 }
 

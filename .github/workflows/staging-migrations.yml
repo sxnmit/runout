@@ -9,7 +9,8 @@ name: Staging migrations
 #
 # - push to dev:        applies every pending migration, in order, one transaction each, and records it.
 # - pull_request (dev): DRY RUN. Reads staging's history in a read-only session and lists what the
-#                       merge would apply. It never runs a migration file from the pull request.
+#                       merge would apply, then the drift report against the branch's files
+#                       (information only). It never runs a migration file from the pull request.
 # - workflow_dispatch:  re-runs the apply on dev (Actions > Staging migrations > Run workflow, branch dev).
 #                       dev is the repository's default branch, so GitHub offers it.
 #
@@ -103,6 +104,16 @@ jobs:
       - name: List what the merge would apply
         if: steps.secret.outputs.present == 'true'
         run: node "$SCRIPT" plan "$MIGRATIONS" "$RUNNER_TEMP/recorded.json" "$RUNNER_TEMP/plan" --dry-run
+      # Information only (never fails): the same comparison as the daily drift check, against this
+      # branch's files, so a pull request that edits an already applied migration sees it here.
+      - name: Drift report against this branch (read-only)
+        if: steps.secret.outputs.present == 'true'
+        env:
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          node "$SCRIPT" sql drift > "$RUNNER_TEMP/drift.sql"
+          psql -X -q -A -t -d "$STAGING_DATABASE_URL" -f "$RUNNER_TEMP/drift.sql" > "$RUNNER_TEMP/rows.json"
+          node "$SCRIPT" drift "$MIGRATIONS" "$RUNNER_TEMP/rows.json" --pull-request
 
   apply:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'

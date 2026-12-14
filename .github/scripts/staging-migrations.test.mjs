@@ -333,6 +333,24 @@ test("drift: a nameless row is a failure, and an empty history is all failures",
   assert.equal(drift(filesOf({ "0001_a": "x", "0002_b": "y" }), []).failures.length, 2);
 });
 
+test("drift: on a pull request, files staging lacks are what the merge applies: listed, never a failure", () => {
+  const files = filesOf({ "0001_tournaments": "create table t (x int);\nalter table t add column s text;\n", "0007_save_matches": "y;" });
+  const rows = [
+    { version: "20261210120000", name: "0001_tournaments", statements: ["create table t (x int);\n"] },
+    { version: "20261214052500", name: "0012_server_role", statements: ["create role r"] },
+  ];
+  const d = drift(files, rows, { pullRequest: true });
+  assert.deepEqual(d.failures, []);
+  assert.deepEqual(d.unrecorded, ["0007_save_matches"]);
+  assert.deepEqual(d.differs.map((c) => c.stem), ["0001_tournaments"]);
+  const text = driftSummary(d);
+  assert.match(text, /this branch's files; information only/);
+  assert.match(text, /Not on staging yet[^]*`0007_save_matches`/);
+  assert.match(text, /differ from the file on this branch[^]*`0001_tournaments`/);
+  assert.doesNotMatch(text, /Failure/);
+  assert.equal(drift(files, [...rows, { version: "3", name: null }], { pullRequest: true }).failures.length, 0);
+});
+
 test("drift SQL: read-only session and transaction, rolled back, writes nothing", () => {
   assert.match(DRIFT_SQL, /set default_transaction_read_only = on;\nbegin transaction read only;/);
   assert.match(DRIFT_SQL, /rollback;\s*$/);
