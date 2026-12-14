@@ -7,6 +7,8 @@
   "director-payouts-deposit-off": "Director: Payouts tab, deposit note off",
   "director-payouts-deposit-on": "Director: Payouts tab, deposit note on",
   "join": "Player sign-up page",
+  "join-hidden-character": "Player sign-up page: a name with a hidden character",
+  "join-rate-limited": "Player sign-up page: too many sign-ups from one network (server path)",
   "join-unreachable": "Player sign-up page when the server can't be reached",
   "live": "Live view (public)",
   "board": "Big-screen board"
