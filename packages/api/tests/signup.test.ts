@@ -340,8 +340,9 @@ test("a sign-up that is not the expected shape is refused before the database: m
 
 test("only POST signs up and only GET reads the summary; other methods and paths are 404", async () => {
   const { pg, send } = await setup();
+  // GET /signups is the director's list since slice 4 (signup-admin.test.ts); with no key it is 401.
+  assert.equal((await send("GET", "/api/v1/events/abcdef12/signups")).status, 401);
   for (const [method, path] of [
-    ["GET", "/api/v1/events/abcdef12/signups"],
     ["POST", "/api/v1/events/abcdef12/signup"],
     ["PUT", "/api/v1/events/abcdef12/signups"],
     ["DELETE", "/api/v1/events/abcdef12/signups"],
@@ -442,6 +443,8 @@ test("without the limits' secret or the database, both routes answer use-legacy 
     limit: () => Promise.reject(new Error("reached")),
     readSignupSummary: () => Promise.reject(new Error("reached")),
     withSignupLocked: () => Promise.reject(new Error("reached")),
+    loadSignups: () => Promise.reject(new Error("reached")),
+    withSignupAdmin: () => Promise.reject(new Error("reached")),
   };
   for (const opts of [{ store: () => untouchable, limits: null }, { store: () => null }] as const) {
     const { pg, join, summary } = await setup(undefined, opts);
@@ -460,6 +463,8 @@ test("a database that cannot be reached is 503 unavailable for both routes, and 
     limit: () => Promise.reject(new StoreUnavailable("08006")),
     readSignupSummary: () => Promise.reject(new StoreUnavailable("08006")),
     withSignupLocked: () => Promise.reject(new StoreUnavailable("08006")),
+    loadSignups: () => Promise.reject(new StoreUnavailable("08006")),
+    withSignupAdmin: () => Promise.reject(new StoreUnavailable("08006")),
   };
   const reports: unknown[] = [];
   const { pg, join, summary, deps } = await setup(undefined, { store: () => down });

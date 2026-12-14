@@ -84,6 +84,7 @@ Every migration on `dev` that live doesn't have. Agents can't see live, so this 
 | `0012_server_role` | The server's database role for logic migration slice 1 | Yes (merged with #189, Dec 14). Also on staging, applied Dec 14 between 05:20 and 05:30 UTC | Missing |
 | `0013_api_limits` | The request limits table for logic migration slice 3A, readable and writable only by the server's role | Yes (merged with #216, Dec 14). Also on staging, applied after the merge | Missing |
 | `0014_server_signups` | Grants and policies so the server's role can sign players up (slice 3B): read and add players and registrations, change only what a sign-up writes, lock the event's sign-up settings row. No new table | Yes (merged with #221, Dec 14). Also on staging, applied at the merge (Dec 14, 16:27 UTC run) | Missing |
+| `0016_server_signup_admin` | Grants and policies so the server's role can open and close sign-ups and set the cap (slice 4): add and write the event's sign-up settings row (`open`, `cap`). No new table. Run after `0014` | Not yet (slice 4 pull request for #224) | Missing |
 
 `0007` to `0011` come from open pull requests (#79, #76, #80, #131, #137) and join this table as each merges into `dev`. They are numbered below `0012`, `0013` and `0014`, which are already on staging; the staging apply job (#208) allows that and applies them in number order.
 

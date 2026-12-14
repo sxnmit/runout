@@ -24,7 +24,8 @@ export type Options = {
   beforeRevisions?: boolean;
   /**
    * Answer the server's /api/v1 event routes (save, load, revision, sign-up
-   * summary and sign-up) from the
+   * summary and sign-up, and the director's sign-up list, settings and
+   * status changes) from the
    * same map, the way the real route handlers answer with a database behind
    * them, instead of the built app's handlers, which have none here and
    * answer use-legacy. The rules themselves are tested on the real handlers
@@ -195,7 +196,7 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
     if (opts.down?.()) return route.abort("connectionfailed");
     const url = new URL(request.url());
     opts.calls?.push(`${request.method()} ${url.pathname}`);
-    const [, id, rest] = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signups)?$/.exec(url.pathname) ?? [];
+    const [, id, rest, registrationId] = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signup-settings|\/signups(?:\/([^/]+))?)?$/.exec(url.pathname) ?? [];
     const json = (status: number, body: unknown, cache = "no-store") =>
       route.fulfill({ status, headers: { "content-type": "application/json", "cache-control": cache }, body: JSON.stringify(body) });
     const error = (status: number, code: string, extra: object = {}) => json(status, { error: { code, message: `the ${code} message`, requestId: "req_e2e", fields: [], ...extra } });
@@ -224,7 +225,31 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
       }
       return json(200, { data: result });
     }
-    if (rest === "/signup" || rest === "/signups") return error(404, "not-found");
+    // The director's side of sign-ups (slice 4): the key first, then the change, with promotion as promote_waitlist.
+    const director =
+      (request.method() === "GET" && rest === "/signups") ||
+      (request.method() === "PUT" && rest === "/signup-settings") ||
+      (request.method() === "PATCH" && registrationId !== undefined);
+    if (director) {
+      if (!key || key.length < 16) return error(401, "no-key");
+      if (!row || row.key !== key) return error(403, "wrong-key");
+      if (request.method() === "GET") {
+        const s = row.signup;
+        return json(200, { data: { open: s?.open ?? false, cap: s?.cap ?? null, registrations: [...(s?.registrations ?? [])].sort((a, b) => a.at - b.at) } });
+      }
+      if (request.method() === "PUT") {
+        const { open, cap } = request.postDataJSON() as { open: boolean; cap: number | null };
+        row.signup = { open, cap, registrations: row.signup?.registrations ?? [] };
+        promote(row.signup);
+        return json(200, { data: info(row) });
+      }
+      const registration = row.signup?.registrations.find((e) => e.id === registrationId);
+      if (!row.signup || !registration) return error(404, "not-found", { fields: [{ path: "registrationId", message: "There is no such sign-up for this event." }] });
+      registration.status = (request.postDataJSON() as { status: Registration["status"] }).status;
+      promote(row.signup);
+      return json(200, { data: null });
+    }
+    if (rest) return error(404, "not-found");
     if (request.method() === "GET" && id) {
       if (opts.loadUnavailable) return error(503, "unavailable");
       if (!key || key.length < 16) return error(401, "no-key");

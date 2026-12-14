@@ -53,7 +53,7 @@ async function executable(db: PGlite, role: string) {
   return rows.map((r) => r.name);
 }
 
-test("runout_server can read and insert the event and sign-up tables, update only what a save or a sign-up writes, count requests, and nothing else", async () => {
+test("runout_server can read and insert the event and sign-up tables, update only what a save, a sign-up or a director's sign-up change writes, count requests, and nothing else", async () => {
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
     assert.deepEqual(await tableGrants(db, "runout_server"), [
@@ -74,7 +74,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.registrations.phone",
       "public.registrations.skill",
       "public.registrations.status",
-      // Only so the sign-up can lock the event's settings row (FOR UPDATE needs it); slice 4 writes it.
+      // Slice 4 (0016): a director opens, closes and caps sign-ups through the server. The lock needs one of them too.
+      "public.signup_settings.cap",
       "public.signup_settings.open",
       "public.tournament_keys.last_save_hash",
       "public.tournament_keys.last_save_id",
@@ -185,40 +186,71 @@ test("0014, as runout_server: a sign-up's rows can be written, and the tables st
   await refuses(() => db.query("update public.registrations set player_id = player_id"), /permission denied/);
   await refuses(() => db.query("update public.registrations set source = 'director'"), /permission denied/);
   await refuses(() => db.query("update public.registrations set entry_id = null"), /permission denied/);
-  await refuses(() => db.query("update public.signup_settings set cap = 200"), /permission denied/);
-  await refuses(() => db.query("insert into public.signup_settings (event_id, open) values ('signup02', true)"), /permission denied/);
   await refuses(() => db.query("delete from public.signup_settings"), /permission denied/);
   const back = await db.query("update public.registrations set status = 'withdrawn' where event_id = 'signup01'");
   assert.equal(back.affectedRows, 1, "a status can change, as rejoining after withdrawing needs");
   await db.close();
 });
 
-test("0014, as runout_server: the sign-up settings row can be locked but never written, also after a re-run", async () => {
+/** Columns `role` may insert into on `table`, where it has no insert on the whole table. */
+async function insertableColumns(db: PGlite, role: string, table: string) {
+  const { rows } = await db.query<{ col: string }>(
+    `select a.attname as col from pg_attribute a
+      where a.attrelid = $2::regclass and a.attnum > 0 and not a.attisdropped and has_column_privilege($1, a.attrelid, a.attnum, 'INSERT')
+      order by 1`,
+    [role, table],
+  );
+  return rows.map((r) => r.col);
+}
+
+test("0016, as runout_server: the sign-up settings row can be added, locked and written (open and cap), never deleted or moved, also after a re-run", async () => {
   const db = await freshDatabase();
   await db.exec("set role anon");
   await db.query(`select public.save_tournament('signup01', '${KEY}', '{"id":"signup01","status":"setup"}', '{"id":"signup01"}', 0)`);
+  await db.query(`select public.save_tournament('signup02', '${KEY}', '{"id":"signup02","status":"setup"}', '{"id":"signup02"}', 0)`);
   await db.query(`select public.set_signup('signup01', '${KEY}', true, 16)`);
   await db.exec("reset role");
   for (let run = 0; run < 2; run++) {
+    assert.deepEqual(await insertableColumns(db, "runout_server", "public.signup_settings"), ["cap", "event_id", "open"], `run ${run + 1}`);
     await db.exec("set role runout_server");
     await db.exec("begin");
     const locked = await db.query("select open, cap from public.signup_settings where event_id = 'signup01' for update");
-    assert.deepEqual(locked.rows, [{ open: true, cap: 16 }], `run ${run + 1}: the sign-up can lock the event's settings row`);
+    assert.deepEqual(locked.rows, [{ open: run === 0, cap: run === 0 ? 16 : 8 }], `run ${run + 1}: the row can still be locked`);
+    const written = await db.query("update public.signup_settings set open = false, cap = 8 where event_id = 'signup01'");
+    assert.equal(written.affectedRows, 1, "open and cap can be written");
     await db.exec("commit");
-    // The grant allows `open` (the lock needs it), and row security refuses every row an update would write.
-    await refuses(() => db.query("update public.signup_settings set open = false where event_id = 'signup01'"), /row-level security/);
-    await refuses(() => db.query("update public.signup_settings set open = open"), /row-level security/);
+    await db.query("insert into public.signup_settings (event_id, open, cap) values ('signup02', true, null) on conflict (event_id) do nothing");
+    // Never the event id, never a delete, and the table's own check still holds.
+    await refuses(() => db.query("update public.signup_settings set event_id = 'signup02' where event_id = 'signup01'"), /permission denied/);
+    await refuses(() => db.query("delete from public.signup_settings"), /permission denied/);
+    await refuses(() => db.query("update public.signup_settings set cap = 201 where event_id = 'signup01'"), /check constraint/);
+    await refuses(() => db.query("insert into public.signup_settings (event_id, open) values ('nothere1', true)"), /foreign key/);
     await db.exec("reset role");
-    assert.deepEqual((await db.query("select open, cap from public.signup_settings")).rows, [{ open: true, cap: 16 }], "nothing changed");
+    assert.deepEqual((await db.query("select event_id, open, cap from public.signup_settings order by event_id")).rows, [
+      { event_id: "signup01", open: false, cap: 8 },
+      { event_id: "signup02", open: true, cap: null },
+    ]);
     await db.exec(MIGRATION);
   }
   const { rows } = await db.query<{ policyname: string; cmd: string; roles: string[]; qual: string | null; with_check: string | null }>(
     "select policyname, cmd, roles::text[] as roles, qual, with_check from pg_policies where schemaname = 'public' and tablename = 'signup_settings' order by policyname",
   );
   assert.deepEqual(rows, [
-    { policyname: "server locks sign-up settings", cmd: "UPDATE", roles: ["runout_server"], qual: "true", with_check: "false" },
+    { policyname: "server adds sign-up settings", cmd: "INSERT", roles: ["runout_server"], qual: null, with_check: "true" },
     { policyname: "server reads sign-up settings", cmd: "SELECT", roles: ["runout_server"], qual: "true", with_check: null },
+    { policyname: "server writes sign-up settings", cmd: "UPDATE", roles: ["runout_server"], qual: "true", with_check: "true" },
   ]);
+  await db.close();
+});
+
+test("0016 changes nothing for the public roles: they still reach sign-up settings only through set_signup", async () => {
+  const db = await freshDatabase();
+  for (const role of ["anon", "authenticated"]) {
+    await db.exec(`set role ${role}`);
+    await refuses(() => db.query("select * from public.signup_settings"), /permission denied/);
+    await refuses(() => db.query("update public.signup_settings set open = true"), /permission denied/);
+  }
+  await db.exec("reset role");
   await db.close();
 });
 
@@ -289,12 +321,15 @@ test("every table has row security on, and the public roles' write policies can 
   await db.close();
 });
 
-test("0012 may run before 0007 to 0011, which are waiting in open pull requests; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0011"]);
+test("0012 may run before 0007 to 0011, and 0016 before 0015, which are waiting in open pull requests; any other gap still stops the run", () => {
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0011", "0015"]);
   const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
   assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"], "some have landed");
   assert.throws(() => migrationOrder([...dev, "0013_next.sql"]), /0012 is missing: after 0006_f\.sql comes 0013_next\.sql/);
   assert.throws(() => migrationOrder([...dev, "0012_a.sql", "0012_b.sql"]), /0012 is used twice/);
   assert.throws(() => migrationOrder([...dev, "0012_server_role.sql"], []), /0007 is missing/, "with nothing waiting, the gap is refused");
+  const slices = [...dev, "0012_server_role.sql", "0013_api_limits.sql", "0014_server_signups.sql"];
+  assert.deepEqual(migrationOrder([...slices, "0016_server_signup_admin.sql"]), [...slices, "0016_server_signup_admin.sql"], "0015 is #137's");
+  assert.throws(() => migrationOrder([...slices, "0017_next.sql"]), /0016 is missing/, "only the numbers given out may be skipped");
 });

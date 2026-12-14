@@ -13,11 +13,12 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 /**
  * Numbers the Coordinator has given to migrations in open pull requests, which
  * a later migration on this branch may skip until they land: 0007 to 0011 for
- * #79, #76, #80, #131 and #137, skipped by 0012 (logic migration slice 1).
- * Once they are all on dev this list is emptied; a number in it that is
- * present changes nothing.
+ * #79, #76, #80, #131 and #137, skipped by 0012 (logic migration slice 1),
+ * and 0015 for #137 (renumbered), skipped by 0016 (slice 4). Once they are
+ * all on dev this list is emptied; a number in it that is present changes
+ * nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0011"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0011", "0015"];
 
 /**
  * The migration files in the order Supabase runs them (by file name). Throws,

@@ -7,14 +7,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   loadEventFromServer,
+  registrationStatusOnServer,
   revFromServer,
   saveEventOnServer,
   signUpOnServer,
+  signupSettingsOnServer,
   signupSummaryFromServer,
+  signupsFromServer,
   type ServerLoad,
   type ServerRev,
   type ServerSave,
   type ServerSignup,
+  type ServerSignupChange,
+  type ServerSignupList,
   type ServerSignupSummary,
 } from "../src/client.ts";
 
@@ -234,4 +239,116 @@ test("a sign-up that gets no answer is an error, never a fallback, and never thr
   };
   assert.deepEqual(await signUpOnServer({ id: "abc12345", player: PLAYER }, { fetch: offline }), { status: "error" });
   assert.deepEqual(await signupSummaryFromServer("abc12345", { fetch: offline }), { status: "error" });
+});
+
+// ---------------------------------------------------------------------------
+// The director's side of sign-ups (slice 4)
+// ---------------------------------------------------------------------------
+
+const KEY = "k".repeat(24);
+const REG_ID = "6f1c3a52-6b8e-4c1e-9a43-2f8d1c7b9e01";
+const ROW = {
+  id: REG_ID,
+  playerId: "0b7e2d3c-1a4f-4e5b-8c6d-7e8f9a0b1c2d",
+  name: "Ann",
+  phone: "416-555-0101",
+  email: "ann@example.com",
+  fargoId: "12410",
+  fargoRating: 640,
+  skill: 5,
+  status: "confirmed" as const,
+  at: 1_797_548_520_000,
+};
+const LIST = { open: true, cap: 16, registrations: [ROW] };
+
+test("the director's calls carry the key in a header, never in the address, and ask for no cached copy", async () => {
+  const seen: Request[] = [];
+  const opts = (status: number, body: unknown) => ({ origin: "http://localhost", fetch: answering(status, body, seen) });
+  await signupsFromServer({ id: "abc12345", key: KEY }, opts(200, { data: LIST }));
+  await signupSettingsOnServer({ id: "abc12345", key: KEY, open: false, cap: 8 }, opts(200, { data: SUMMARY }));
+  await registrationStatusOnServer({ id: "abc12345", key: KEY, registrationId: REG_ID, status: "withdrawn" }, opts(200, { data: null }));
+  const [get, put, patch] = seen;
+  assert.deepEqual([get.method, get.url], ["GET", "http://localhost/api/v1/events/abc12345/signups"]);
+  assert.deepEqual([put.method, put.url], ["PUT", "http://localhost/api/v1/events/abc12345/signup-settings"]);
+  assert.deepEqual([patch.method, patch.url], ["PATCH", `http://localhost/api/v1/events/abc12345/signups/${REG_ID}`]);
+  for (const sent of seen) {
+    assert.ok(!sent.url.includes(KEY), "the key is never in the address");
+    assert.equal(sent.headers.get("authorization"), `Bearer ${KEY}`);
+    assert.equal(sent.cache, "no-store");
+  }
+  assert.equal(put.headers.get("content-type"), "application/json");
+  assert.deepEqual(await put.json(), { open: false, cap: 8 });
+  assert.deepEqual(await patch.json(), { status: "withdrawn" });
+});
+
+test("each list answer maps to a list, a refusal, use-legacy or error", async () => {
+  const cases: [number, unknown, ServerSignupList][] = [
+    [200, { data: LIST }, { status: "list", list: LIST }],
+    [200, { data: { open: false, cap: null, registrations: [] } }, { status: "list", list: { open: false, cap: null, registrations: [] } }],
+    [401, error("no-key"), { status: "refused", code: "no-key", message: "the no-key message" }],
+    [403, error("wrong-key"), { status: "refused", code: "wrong-key", message: "the wrong-key message" }],
+    [429, error("rate-limited"), { status: "refused", code: "rate-limited", message: "the rate-limited message" }],
+    [404, "", { status: "use-legacy" }],
+    [503, error("use-legacy"), { status: "use-legacy" }],
+    [503, error("unavailable"), { status: "error" }],
+    [500, error("internal"), { status: "error" }],
+    [200, { data: { ...LIST, registrations: [{ ...ROW, status: "paid" }] } }, { status: "error" }],
+    [200, { data: { ...LIST, registrations: [{ ...ROW, phone: null }] } }, { status: "error" }],
+    [200, { data: { ...LIST, registrations: "Ann" } }, { status: "error" }],
+    [200, "not json", { status: "error" }],
+  ];
+  for (const [status, body, expected] of cases) {
+    assert.deepEqual(await signupsFromServer({ id: "abc12345", key: KEY }, { origin: "http://localhost", fetch: answering(status, body) }), expected, `${status} ${JSON.stringify(body)}`);
+  }
+});
+
+test("each change answer maps to what the Sign-ups tab does next: only a definite 'not here' falls back to the old function", async () => {
+  const noSuchSignup = error("not-found", { fields: [{ path: "registrationId", message: "the not-found message" }] });
+  const cases: [number, unknown, ServerSignupChange<null>][] = [
+    [200, { data: null }, { status: "changed", value: null }],
+    // Not one of this event's sign-ups: the route answered, so the old function is not tried.
+    [404, noSuchSignup, { status: "refused", code: "not-found", message: "the not-found message" }],
+    [400, error("invalid"), { status: "refused", code: "invalid", message: "the invalid message" }],
+    [401, error("no-key"), { status: "refused", code: "no-key", message: "the no-key message" }],
+    [403, error("wrong-key"), { status: "refused", code: "wrong-key", message: "the wrong-key message" }],
+    [413, error("too-large"), { status: "refused", code: "too-large", message: "the too-large message" }],
+    [415, error("unsupported-media-type"), { status: "refused", code: "unsupported-media-type", message: "the unsupported-media-type message" }],
+    [429, error("rate-limited"), { status: "refused", code: "rate-limited", message: "the rate-limited message" }],
+    // A 404 that names no sign-up is a missing route.
+    [404, error("not-found"), { status: "use-legacy" }],
+    [404, "<html>Not found</html>", { status: "use-legacy" }],
+    [405, "", { status: "use-legacy" }],
+    [501, "", { status: "use-legacy" }],
+    [503, error("use-legacy"), { status: "use-legacy" }],
+    [503, error("unavailable"), { status: "error" }],
+    [500, error("internal"), { status: "error" }],
+    [200, { data: { ok: true } }, { status: "error" }],
+    [200, "not json", { status: "error" }],
+  ];
+  for (const [status, body, expected] of cases) {
+    const got = await registrationStatusOnServer({ id: "abc12345", key: KEY, registrationId: REG_ID, status: "withdrawn" }, { origin: "http://localhost", fetch: answering(status, body) });
+    assert.deepEqual(got, expected, `${status} ${JSON.stringify(body)}`);
+  }
+  const settings: [number, unknown, ServerSignupChange<typeof SUMMARY>][] = [
+    [200, { data: SUMMARY }, { status: "changed", value: SUMMARY }],
+    [422, error("refused"), { status: "refused", code: "refused", message: "the refused message" }],
+    [400, error("invalid"), { status: "refused", code: "invalid", message: "the invalid message" }],
+    [404, "", { status: "use-legacy" }],
+    [503, error("use-legacy"), { status: "use-legacy" }],
+    [503, error("unavailable"), { status: "error" }],
+    [200, { data: null }, { status: "error" }],
+  ];
+  for (const [status, body, expected] of settings) {
+    const got = await signupSettingsOnServer({ id: "abc12345", key: KEY, open: true, cap: 8 }, { origin: "http://localhost", fetch: answering(status, body) });
+    assert.deepEqual(got, expected, `${status} ${JSON.stringify(body)}`);
+  }
+});
+
+test("a director's call that gets no answer is an error, never a fallback, and never throws", async () => {
+  const offline: typeof fetch = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  assert.deepEqual(await signupsFromServer({ id: "abc12345", key: KEY }, { fetch: offline }), { status: "error" });
+  assert.deepEqual(await signupSettingsOnServer({ id: "abc12345", key: KEY, open: true, cap: null }, { fetch: offline }), { status: "error" });
+  assert.deepEqual(await registrationStatusOnServer({ id: "abc12345", key: KEY, registrationId: REG_ID, status: "confirmed" }, { fetch: offline }), { status: "error" });
 });

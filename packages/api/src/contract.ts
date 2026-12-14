@@ -3,6 +3,7 @@
 // browsers: no server code, no database, no secrets.
 
 import { z } from "zod";
+import { MAX_CAP, REGISTRATION_STATUSES, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 
 /** Every failure answers `{ error: ApiError }` with the HTTP status of its code. */
 export const ERROR_STATUS = {
@@ -12,7 +13,11 @@ export const ERROR_STATUS = {
   "no-key": 401,
   /** The key is not this event's. Also the answer for an event row nobody may save, and for a load of an event that does not exist. */
   "wrong-key": 403,
-  /** No such route. A client may use the old path for this attempt. */
+  /**
+   * No such route: a client may use the old path for this attempt. Also (slice
+   * 4) no such sign-up for this event, with `fields` naming `registrationId`,
+   * so a client can tell the two apart.
+   */
   "not-found": 404,
   /** Someone saved first. `rev` is the stored revision. */
   stale: 409,
@@ -130,6 +135,44 @@ export type SignupSummary = {
   confirmed: string[];
   waitlisted: number;
 };
+
+/**
+ * PUT /api/v1/events/:id/signup-settings (director key). Opens or closes
+ * sign-ups and sets the spots, as set_signup took them: `cap` a whole number
+ * from 1 to 200, or null for no limit. Raising the cap lets people off the
+ * waiting list, oldest first; lowering it moves nobody back.
+ */
+export const SignupSettingsBody = z.strictObject({
+  open: z.boolean(),
+  cap: z.int().min(1).max(MAX_CAP).nullable(),
+});
+export type SignupSettingsBody = z.infer<typeof SignupSettingsBody>;
+
+/** 200 to PUT /api/v1/events/:id/signup-settings: the public summary after the change, as set_signup answered (signup_info). */
+export type SignupSettingsReply = SignupSummary;
+
+/**
+ * 200 to GET /api/v1/events/:id/signups (director key): what
+ * load_registrations answers. `open` is false and `cap` null when the event
+ * has never taken sign-ups. Every sign-up, every status, in line order, with
+ * the phone, email and Fargo ID as typed. Never cached.
+ */
+export type SignupAdminReply = { open: boolean; cap: number | null; registrations: Registration[] };
+
+/**
+ * PATCH /api/v1/events/:id/signups/:registrationId (director key): confirm,
+ * waitlist or remove one sign-up. Any change lets people off the waiting
+ * list while spots are free, as set_registration_status did. 200 answers
+ * `null`, as the function answered nothing; the list is read again for what
+ * changed.
+ */
+export const RegistrationStatusBody = z.strictObject({
+  status: z.enum(REGISTRATION_STATUSES as [RegistrationStatus, ...RegistrationStatus[]]),
+});
+export type RegistrationStatusBody = z.infer<typeof RegistrationStatusBody>;
+
+/** A registration id: a UUID, as Postgres writes it. */
+export const RegistrationId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 
 /** The client's id for one queued save, sent as `Idempotency-Key`. A UUID fits. */
 export const SaveId = z.string().regex(/^[A-Za-z0-9_-]{8,100}$/);

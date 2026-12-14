@@ -1,12 +1,14 @@
 // A typed client for the /api/v1 routes, for the web app now and the mobile
-// app and MCP server later. Browser-safe: it imports only the contract.
+// app and MCP server later. Browser-safe: it imports only the contract and domain types.
 
+import type { Registration, RegistrationStatus } from "@runout/domain/signup";
 import {
   SAVE_ID_HEADER,
   type ApiReply,
   type EventRevReply,
   type LoadEventReply,
   type SaveEventReply,
+  type SignupAdminReply,
   type SignupBody,
   type SignupReply,
   type SignupSummary,
@@ -216,4 +218,126 @@ export async function signUpOnServer(request: { id: string; player: SignupBody }
   if (response.status === 503 && error?.code === "use-legacy") return { status: "use-legacy" };
   if ([400, 413, 415, 422, 429].includes(response.status) && error && typeof error.message === "string") return { status: "refused", code: error.code, message: error.message };
   return { status: "error" };
+}
+
+// ---------------------------------------------------------------------------
+// The director's side of sign-ups (slice 4). Every call carries the director
+// key and is never cached.
+// ---------------------------------------------------------------------------
+
+/**
+ * How a read of the director's sign-up list through the server ended.
+ * - list: what load_registrations would answer, contact details included.
+ * - refused: no usable key, a wrong key or an unknown event, or too many wrong keys (400, 401, 403, 429).
+ *   The old function would refuse the key too; `message` is for the director.
+ * - use-legacy: the route is not available here (404, 405, 501, or 503 use-legacy).
+ * - error: no clear answer (offline, timeout, 503 unavailable, 5xx, an answer it cannot read).
+ *
+ * A read changes nothing, so the caller may ask load_registrations after "error" as well as after "use-legacy".
+ */
+export type ServerSignupList =
+  | { status: "list"; list: SignupAdminReply }
+  | { status: "refused"; code: string; message: string }
+  | { status: "use-legacy" }
+  | { status: "error" };
+
+/**
+ * How a director's change to sign-ups (the settings, or one sign-up's status) through the server ended.
+ * - changed: done; `value` is the server's answer (the public summary for settings, null for a status).
+ * - refused: nothing was changed (400, 401, 403, 413, 415, 422, 429, or 404 naming the sign-up when it
+ *   is not one of this event's); `message` is for the director.
+ * - use-legacy: the route is not available here (404, 405, 501, or 503 use-legacy). Only these definite
+ *   answers send the app to the old function.
+ * - error: no clear answer (offline, timeout, 503 unavailable, 5xx). The change may have gone through, so
+ *   the old path is not tried; reading the list again shows where things stand.
+ */
+export type ServerSignupChange<T> =
+  | { status: "changed"; value: T }
+  | { status: "refused"; code: string; message: string }
+  | { status: "use-legacy" }
+  | { status: "error" };
+
+const STATUSES = new Set<unknown>(["confirmed", "waitlisted", "withdrawn"]);
+const isText = (x: unknown) => typeof x === "string";
+const isTextOrNull = (x: unknown) => x === null || typeof x === "string";
+const isWholeOrNull = (x: unknown) => x === null || Number.isInteger(x);
+
+/** One sign-up in the director's list, checked field by field before the app shows it. */
+const isRegistration = (x: unknown): x is Registration =>
+  isObject(x) &&
+  isText(x.id) &&
+  isText(x.playerId) &&
+  isText(x.name) &&
+  isText(x.phone) &&
+  isTextOrNull(x.email) &&
+  isTextOrNull(x.fargoId) &&
+  isWholeOrNull(x.fargoRating) &&
+  isWholeOrNull(x.skill) &&
+  STATUSES.has(x.status) &&
+  Number.isFinite(x.at);
+
+const isSignupList = (x: unknown): x is SignupAdminReply =>
+  isObject(x) && typeof x.open === "boolean" && isWholeOrNull(x.cap) && Array.isArray(x.registrations) && x.registrations.every(isRegistration);
+
+/** GET /api/v1/events/:id/signups with the director key. Never throws. */
+export async function signupsFromServer(request: { id: string; key: string }, opts: Options = {}): Promise<ServerSignupList> {
+  const got = await getJson<SignupAdminReply>(`/api/v1/events/${encodeURIComponent(request.id)}/signups`, {
+    headers: { authorization: `Bearer ${request.key}` },
+    cache: "no-store",
+  }, opts);
+  if (!got) return { status: "error" };
+  const { response, reply } = got;
+  if (isUseLegacy(response, reply)) return { status: "use-legacy" };
+  if (response.ok && reply && "data" in reply && isSignupList(reply.data)) return { status: "list", list: reply.data };
+  const error = reply && "error" in reply ? reply.error : null;
+  if ([400, 401, 403, 429].includes(response.status) && error && typeof error.message === "string") return { status: "refused", code: error.code, message: error.message };
+  return { status: "error" };
+}
+
+/** Sends a director's change as JSON and sorts the answer. `valid` checks the data of a 200. */
+async function change<T>(method: "PUT" | "PATCH", path: string, key: string, body: unknown, valid: (x: unknown) => x is T, opts: Options): Promise<ServerSignupChange<T>> {
+  const send = opts.fetch ?? fetch;
+  let response: Response;
+  try {
+    response = await send(`${opts.origin ?? ""}${path}`, {
+      method,
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
+      cache: "no-store",
+    });
+  } catch {
+    return { status: "error" };
+  }
+  let reply: ApiReply<T> | null = null;
+  try {
+    reply = (await response.json()) as ApiReply<T>;
+  } catch {
+    reply = null;
+  }
+  const error = reply && "error" in reply ? reply.error : null;
+  // A 404 that names the sign-up is this route's own answer (no such sign-up here), not a missing route.
+  if (response.status === 404 && error?.code === "not-found" && Array.isArray(error.fields) && error.fields.some((f) => f?.path === "registrationId")) {
+    return { status: "refused", code: error.code, message: error.message };
+  }
+  if (isUseLegacy(response, reply)) return { status: "use-legacy" };
+  if (response.ok && reply && "data" in reply && valid(reply.data)) return { status: "changed", value: reply.data };
+  if ([400, 401, 403, 413, 415, 422, 429].includes(response.status) && error && typeof error.message === "string") return { status: "refused", code: error.code, message: error.message };
+  return { status: "error" };
+}
+
+/** PUT /api/v1/events/:id/signup-settings with the director key: opens or closes sign-ups and sets the cap. Never throws. */
+export function signupSettingsOnServer(request: { id: string; key: string; open: boolean; cap: number | null }, opts: Options = {}): Promise<ServerSignupChange<SignupSummary>> {
+  return change("PUT", `/api/v1/events/${encodeURIComponent(request.id)}/signup-settings`, request.key, { open: request.open, cap: request.cap }, isSummary, opts);
+}
+
+const isNull = (x: unknown): x is null => x === null;
+
+/** PATCH /api/v1/events/:id/signups/:registrationId with the director key: confirm, waitlist or remove one sign-up. Never throws. */
+export function registrationStatusOnServer(
+  request: { id: string; key: string; registrationId: string; status: RegistrationStatus },
+  opts: Options = {},
+): Promise<ServerSignupChange<null>> {
+  const path = `/api/v1/events/${encodeURIComponent(request.id)}/signups/${encodeURIComponent(request.registrationId)}`;
+  return change("PATCH", path, request.key, { status: request.status }, isNull, opts);
 }

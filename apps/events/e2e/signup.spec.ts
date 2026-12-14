@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { connect, type Db } from "./fake-db";
 import { directorWithEvent, openSignups, openSignupsTab, playerDevice, signUp } from "./flows";
 
@@ -70,7 +70,7 @@ test("when the spots are full, the next player waits, and moves up when a spot o
   await expect(director.getByText("Confirmed (1)")).toBeVisible();
   await expect(director.locator(".person", { hasText: "Ben" }).getByRole("button", { name: "Add to players" })).toBeVisible();
   await expect(director.getByText("Waiting list")).toHaveCount(0);
-  await expect(director.getByText("1 removed")).toBeVisible();
+  await expect(director.getByText("Removed (1)")).toBeVisible();
 
   // Signing up again with the same number, typed another way, is recognised, not counted twice.
   // The answer says the number is on the list but not whether it has a spot, since anyone can type a number.
@@ -78,6 +78,28 @@ test("when the spots are full, the next player waits, and moves up when a spot o
   await expect(ben.getByRole("status")).toContainText("You're on the list");
   await expect(ben.getByRole("status")).not.toContainText("Entry is");
   await expect(ben.getByRole("status")).not.toContainText("waiting list");
+
+  // Restoring Ann puts her back in line where she first signed up. Ben holds the only spot, so she waits.
+  await director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Restore" }).click();
+  await expect(director.getByText("Waiting list (1)")).toBeVisible();
+  await expect(director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Confirm" })).toBeVisible();
+  await expect(director.getByText(/^Removed/)).toHaveCount(0);
+});
+
+test("restoring a removed player when a spot is free confirms them, and they keep their place in line", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 2);
+  const player = await playerDevice(browser, db);
+  await signUp(player, id, "Ann", "416-555-0101");
+  await signUp(player, id, "Ben", "416-555-0102");
+  await expect(director.getByText("Confirmed (2)")).toBeVisible({ timeout: 12_000 });
+  await director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Remove" }).click();
+  await expect(director.getByText("Confirmed (1)")).toBeVisible();
+  await director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Restore" }).click();
+  await expect(director.getByText("Confirmed (2)")).toBeVisible();
+  await expect(director.locator(".person").first()).toContainText("Ann");
+  expect(db.get(id)?.signup?.registrations.map((r) => `${r.name}:${r.status}`)).toEqual(["Ann:confirmed", "Ben:confirmed"]);
 });
 
 test("the form says what is wrong and sends nothing until it is right", async ({ browser }) => {
@@ -382,5 +404,71 @@ test("without the server, the sign-up page falls back to signup_info and registe
   await expect(page.getByRole("status")).toContainText("You're in");
   expect(calls).toContain("POST /rest/v1/rpc/register_player");
   expect(calls).toContain("POST /rest/v1/rpc/signup_info");
+  await context.close();
+});
+
+// Slice 4: the director's Sign-ups tab lists, opens, caps and changes
+// statuses through /api/v1/events/:id/signups and /signup-settings when the
+// server takes them, and falls back to load_registrations, set_signup and
+// set_registration_status when it answers use-legacy (as the built app does
+// here). The rules are tested on the real handlers in
+// packages/api/tests/signup-admin.test.ts.
+
+/** A director's device, connected as `opts` says, with a new event that has reached the database. */
+async function directorDevice(browser: Browser, db: Db, opts: Parameters<typeof connect>[2]) {
+  const context = await browser.newContext();
+  await connect(context, db, opts);
+  const page = await context.newPage();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Create and add players" }).click();
+  await page.waitForURL(/\/t\/[a-z0-9]+$/);
+  await expect(page.locator("header .live-dot")).toHaveText("Live");
+  return { page, id: page.url().split("/t/")[1], context };
+}
+
+test("with the server on, the director's Sign-ups tab works through /api/v1 and never calls the old functions", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const { page: director, id, context } = await directorDevice(browser, db, { server: true, calls });
+  await openSignups(director, 1);
+
+  const player = await playerDevice(browser, db);
+  await signUp(player, id, "Ann Lee", "(416) 555-0199", { email: "ann@example.com" });
+  await signUp(player, id, "Ben", "416-555-0102");
+  const ann = director.locator(".person", { hasText: "Ann Lee" });
+  await expect(ann).toContainText("(416) 555-0199", { timeout: 12_000 });
+  await expect(ann).toContainText("ann@example.com");
+  await expect(director.getByText("Waiting list (1)")).toBeVisible();
+
+  // Removing Ann brings Ben in; restoring her puts her on the waiting list; confirming her is the director's call.
+  await ann.getByRole("button", { name: "Remove" }).click();
+  await expect(director.locator(".person", { hasText: "Ben" }).getByRole("button", { name: "Add to players" })).toBeVisible();
+  await ann.getByRole("button", { name: "Restore" }).click();
+  await expect(director.getByText("Waiting list (1)")).toBeVisible();
+  await ann.getByRole("button", { name: "Confirm" }).click();
+  await expect(director.getByText("Confirmed (2)")).toBeVisible();
+  await director.getByRole("button", { name: "Sign-ups are open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+
+  expect(calls).toContain(`GET /api/v1/events/${id}/signups`);
+  expect(calls).toContain(`PUT /api/v1/events/${id}/signup-settings`);
+  expect(calls.filter((c) => c.startsWith(`PATCH /api/v1/events/${id}/signups/`)).length).toBe(3);
+  expect(calls.filter((c) => /rpc\/(load_registrations|set_signup|set_registration_status)/.test(c))).toEqual([]);
+  expect(db.get(id)?.signup).toMatchObject({ open: false, cap: 1 });
+  await context.close();
+});
+
+test("without the server, the director's Sign-ups tab falls back to load_registrations, set_signup and set_registration_status", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const { page: director, id, context } = await directorDevice(browser, db, { calls });
+  await openSignups(director, 1);
+  const player = await playerDevice(browser, db);
+  await signUp(player, id, "Ann", "416-555-0101");
+  await director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Remove" }).click({ timeout: 12_000 });
+  await expect(director.getByText("Removed (1)")).toBeVisible();
+  expect(calls).toContain("POST /rest/v1/rpc/load_registrations");
+  expect(calls).toContain("POST /rest/v1/rpc/set_signup");
+  expect(calls).toContain("POST /rest/v1/rpc/set_registration_status");
   await context.close();
 });

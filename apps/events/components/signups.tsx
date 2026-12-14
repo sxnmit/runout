@@ -118,7 +118,12 @@ export function SignupsTab({
               Confirm
             </button>
           )}
-          {!added && (
+          {e.status === "withdrawn" && (
+            <button className="btn small" onClick={() => move(e, "waitlisted")}>
+              Restore
+            </button>
+          )}
+          {e.status !== "withdrawn" && !added && (
             <button className="btn small danger" onClick={() => move(e, "withdrawn")}>
               Remove
             </button>
@@ -163,7 +168,13 @@ export function SignupsTab({
         </>
       )}
 
-      {removed.length > 0 && <p className="small muted">{removed.length} removed</p>}
+      {removed.length > 0 && (
+        <>
+          <span className="label muted">Removed ({removed.length})</span>
+          <p className="small muted">Restore puts a player back on the waiting list in the place they first signed up. If a spot is free, they are confirmed.</p>
+          <div className="list">{removed.map(row)}</div>
+        </>
+      )}
     </div>
   );
 }

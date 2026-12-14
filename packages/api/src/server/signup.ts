@@ -5,7 +5,7 @@
 // (packages/domain/src/signup.ts: checkSignup, cleanSignup, decideSignup).
 
 import { checkSignup, cleanSignup, decideSignup, hasStarted, problemsMessage, refusalMessage } from "@runout/domain/signup";
-import type { LimitCheck, Store } from "@runout/db/server";
+import type { LimitCheck, SignupSummaryRow, Store } from "@runout/db/server";
 import type { SignupBody, SignupReply, SignupSummary } from "../contract.ts";
 import { OverLimit, type RateLimited } from "./limits.ts";
 
@@ -29,8 +29,11 @@ export type SignupOutcome =
  */
 export async function signupSummary(store: Store, id: string): Promise<SignupSummary | null> {
   const row = await store.readSignupSummary(id);
-  if (!row) return null;
-  // Exactly signup_info's fields, built one by one, so nothing else read can slip into the answer.
+  return row ? summaryOf(row) : null;
+}
+
+/** Exactly signup_info's fields, built one by one, so nothing else read can slip into the answer. */
+export function summaryOf(row: SignupSummaryRow): SignupSummary {
   return {
     open: row.open,
     cap: row.cap,

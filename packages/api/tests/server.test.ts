@@ -68,7 +68,7 @@ async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> 
 }
 
 /** A store whose every method does `fn`. */
-const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn, readSignupSummary: fn, withSignupLocked: fn });
+const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn, readSignupSummary: fn, withSignupLocked: fn, loadSignups: fn, withSignupAdmin: fn });
 
 const errorOf = (sent: Sent) => {
   assert.ok(sent.body.error, `expected an error, got ${JSON.stringify(sent.body)}`);
