@@ -60,6 +60,7 @@ Sunny gives the vision and the major features, and may comment on issues and pul
 - **Issue review**: is every actor's journey complete? Is there a way to undo each action? What happens on error, on an empty list, on a second phone, after the event starts? Are the acceptance criteria testable?
 - **Code review**: correctness against the journey and acceptance criteria, AGENTS.md (rules in `packages/domain`, money in integers, private data never in the public copy, plain-language errors, safe re-runnable migrations), security (RLS, `security definer` functions, what anon can reach), test quality (do the tests assert things a player or rule cares about?), slop.
 - **Docs**: a pull request that changes setup, structure, commands, env vars or architecture must update `README.md` or the relevant docs in the same pull request. If it doesn't, that is a blocking finding (#186).
+- **Decisions closed**: a pull request that carries out one of Sunny's decisions, or changes a phase's scope or order, must have a filled-in `Docs closed:` line linking the Notion Waiting on Sunny entry (marked answered and shipped, with the pull request's link), the Agent decision log entry and the Roadmap update. Open the links and check the pages say so. A missing or empty line on such a pull request is a blocking finding; `N/A` is fine only when it carries out no decision and changes no phase (#194, #195).
 - Every finding is a comment with a severity. Blocking findings mean `changes requested`.
 
 ## Backend QA
@@ -77,6 +78,9 @@ Runs the UI half of [qa-strategy.md](qa-strategy.md): Playwright E2E for the jou
 - Right after a pull request that adds or changes a migration merges, applies it to staging (`runout_local`) only, after the approval note Sunny asked for, checks its md5 against the file, runs the advisors and comments the result on the pull request ([workflow](workflow.md#6-merge-to-dev), #149).
 - After each round, mirrors new records from `docs/decisions/` into the Notion "Agent decision log", and checks that no pull request merged without its sign-offs. A miss becomes a `process-miss` record.
 - Each round, collects every new `size: medium` record and sends them to Sunny in one batch (what was assumed, how to check it, what changes if he disagrees). Sends a `size: major` question to him as soon as it is raised, and starts other work meanwhile.
+- Before asking Sunny any decision, checks the Notion Waiting on Sunny page and the Agent decision log first; if it is answered there, acts on the answer instead of asking again (#194).
+- Closes a decision Sunny made outside a pull request (in chat, on a call) within the same round: marks it answered on the Waiting on Sunny page, adds the decision log entry, and updates the Roadmap if it changes a phase.
+- Ends every round with the [end-of-round checklist](workflow.md#end-of-each-round).
 - Reports to Sunny only what needs him; the trail is in GitHub for when he wants to look.
 
 ## Sign-off format

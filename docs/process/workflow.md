@@ -40,6 +40,8 @@ A Reviewer who is not the Engineer reads the whole diff against AGENTS.md, the i
 
 **Docs ship with the change.** If the pull request changes setup, structure, commands, env vars or architecture, the Reviewer checks that `README.md` or the relevant docs (AGENTS.md, `docs/process/`, an app's `.env.example`) are updated in the same pull request, and requests changes if not. The template's checklist line asks the Engineer to confirm it or write N/A (#186).
 
+**Decisions close with the change.** If the pull request carries out one of Sunny's decisions, or changes a phase's scope or order, the Reviewer checks its `Docs closed:` line: links to the Notion Waiting on Sunny entry marked answered and shipped (with this pull request's link), the Agent decision log entry, and the Roadmap update. The Reviewer opens each link and requests changes if the line is missing, empty, or the pages don't show the update. `N/A` is accepted only when the pull request carries out no decision and changes no phase ([AGENTS.md](../../AGENTS.md#how-work-flows), #194, #195).
+
 ### 5. QA (Backend QA, UI QA)
 
 The process gate labels the pull request `needs-ui-qa` and/or `needs-backend-qa` from the files it changes. Each labelled role runs its part of [qa-strategy.md](qa-strategy.md) on the pull request's head commit and its Vercel preview, then signs off. QA tests the journey, not just the diff: if the issue says a player can unregister, QA tries to unregister, twice, after the event started, and from a second phone.
@@ -69,6 +71,18 @@ Until staging matches `dev`, a `runout-dev` preview that needs the new schema ca
 
 Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it.
 
+## End of each round
+
+The Coordinator closes every round with these steps, in order, before starting the next one or sending Sunny anything:
+
+1. Check that no pull request merged this round without its sign-offs; a miss becomes a `process-miss` record.
+2. Confirm every migration merged this round is on staging, md5 checked and advisors run ([Merge to dev](#6-merge-to-dev)).
+3. Mirror new records from `docs/decisions/` into the Notion "Agent decision log".
+4. Sync the Notion Roadmap and the Waiting on Sunny page with what merged and what was decided this round, including decisions made in chat or on a call. A merged pull request whose `Docs closed:` line was `N/A` but did carry out a decision is closed here and logged as a `process-miss`.
+5. Send Sunny the batch of new `size: medium` records, leaving out anything the Waiting on Sunny page or the decision log already shows as answered.
+
+Added Dec 14 after Sunny was asked about a decision already shipped (#194) and the Roadmap missed the logic migration and the day's merges (#195).
+
 ## Decisions: small, medium, major
 
 Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer."
@@ -85,7 +99,7 @@ So: business-logic questions are assume-and-document, **except** ones that shape
 
 **Never idle.** A major question parks only the piece it touches. The rest of the board keeps moving: UI audits, bug fixes, audit gaps, other roadmap features and infra that don't conflict with the open question. When unsure between medium and major, ask one question: would a wrong guess mean heavy rebuilding? If not, it is medium: assume, write it down and keep building.
 
-When Sunny answers, the record's status becomes `answered` and, if the answer differs from the assumption, a new record supersedes it and the PM updates the issue.
+When Sunny answers, the record's status becomes `answered` and, if the answer differs from the assumption, a new record supersedes it and the PM updates the issue. The answer is also closed on the Notion Waiting on Sunny page and in the Agent decision log: by the pull request that carries it out (its `Docs closed:` line), or by the Coordinator in the same round if no pull request does. Nobody asks Sunny a question without checking those two first.
 
 ## Sunny's input on GitHub
 

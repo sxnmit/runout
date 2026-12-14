@@ -34,9 +34,11 @@ A ticket is done when every box applies or has a written reason why not. "It wor
 - [ ] Every finding resolved or moved to its own issue by agreement.
 - [ ] The Process gate is green.
 - [ ] `sunny-review` added if it touches money, a migration that changes existing data, or public text players read.
+- [ ] `Docs closed:` links the Waiting on Sunny entry, the Agent decision log entry and the Roadmap update if it carries out one of Sunny's decisions or changes a phase's scope or order; otherwise `N/A`.
 
 ## After merge to dev
 
 - [ ] The issue is closed by the pull request.
 - [ ] Staging has any new migration applied by the Coordinator right after merge, md5 checked and advisors run, with a comment on the pull request ([workflow](workflow.md#6-merge-to-dev)).
 - [ ] The Coordinator mirrored new decision records to Notion.
+- [ ] The round's end-of-round checklist ran, including syncing the Notion Roadmap and the Waiting on Sunny page with what merged and what was decided ([workflow](workflow.md#end-of-each-round)).
