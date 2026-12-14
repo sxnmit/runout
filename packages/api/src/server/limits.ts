@@ -18,6 +18,7 @@ import {
   SIGNUP_WINDOW_MS,
   SIGNUPS_PER_EVENT,
   SIGNUPS_PER_HOUR,
+  STAFF_ACTIONS_PER_MINUTE,
   SWEEP_AFTER_MS,
   SWEEP_BATCH,
   WRONG_KEY_BLOCK_MS,
@@ -163,6 +164,22 @@ export function signupLimits(id: string, caller: string, now: number): Limit[] {
     { bucket: `signup:${id}:${caller}`, ...windowAt(now, SIGNUP_WINDOW_MS), max: SIGNUPS_PER_EVENT, message: SIGNUP_MESSAGE },
     { bucket: `signup-hour:${caller}`, ...windowAt(now, HOUR_MS), max: SIGNUPS_PER_HOUR, message: SIGNUP_MESSAGE },
   ];
+}
+
+/**
+ * A signed-in user as stored and counted (slice 5): an HMAC-SHA-256 of their
+ * user id with the server's secret, as for addresses, so api_limits holds no
+ * user id. Prefixed so a user can never share a counter with an address.
+ */
+export function userOf(userId: string, secret: string): string {
+  return createHmac("sha256", secret).update(`user:${userId}`, "utf8").digest("base64url");
+}
+
+const STAFF_MESSAGE = (wait: string) => `Too many changes from this account in a minute. Nothing was changed. Try again ${wait}.`;
+
+/** The one counter every venue route adds to: this user's actions this minute, across every venue. */
+export function staffLimits(user: string, now: number): Limit[] {
+  return [{ bucket: `staff:${user}`, ...windowAt(now, MINUTE_MS), max: STAFF_ACTIONS_PER_MINUTE, message: STAFF_MESSAGE }];
 }
 
 /**

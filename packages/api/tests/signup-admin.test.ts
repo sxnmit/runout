@@ -477,7 +477,7 @@ test("the request log and the error report never hold a name, phone, email, Farg
 test("a database that cannot be reached is 503 unavailable on every director route, and the report is a kind and a code", async () => {
   const down = (): Store => {
     const fail = () => Promise.reject(new StoreUnavailable("08006"));
-    return { withEventLocked: fail, loadEvent: fail, readRev: fail, limit: fail, readSignupSummary: fail, withSignupLocked: fail, loadSignups: fail, withSignupAdmin: fail };
+    return { withEventLocked: fail, loadEvent: fail, readRev: fail, limit: fail, readSignupSummary: fail, withSignupLocked: fail, loadSignups: fail, withSignupAdmin: fail, createVenue: fail, withVenueLocked: fail, withInviteLocked: fail };
   };
   const { pg, list, settings, status, reports } = await setup({ store: down });
   refused(await list("down0001"), 503, "unavailable", "Could not reach the database. Try again in a moment.");

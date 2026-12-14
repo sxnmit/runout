@@ -108,6 +108,7 @@ On `dev` that live doesn't have (as of Dec 14):
 | `0013_api_limits` | The request limits' counter table for logic migration slice 3A, readable and writable only by the server's role |
 | `0014_server_signups` | Grants and policies so the server's role can sign players up (logic migration slice 3B). No new table, nothing changes for the public roles; safe to run again |
 | `0016_server_signup_admin` | Grants and policies so the server's role can open and close sign-ups and set the cap (logic migration slice 4). No new table, nothing changes for the public roles; safe to run again. Run after `0014` |
+| `0017_server_venue_access` | Grants and policies so the server's role can run venue access: venues, staff and invites (logic migration slice 5). No new table, nothing revoked, nothing changes for the public roles; safe to run again. Run after `0012` |
 
 Joining later:
 

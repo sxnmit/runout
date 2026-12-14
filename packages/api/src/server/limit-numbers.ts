@@ -31,6 +31,13 @@ export const SIGNUP_WINDOW_MS = 10 * MINUTE_MS;
 /** Sign-ups one caller may send across all events in an hour. */
 export const SIGNUPS_PER_HOUR = 30;
 
+/**
+ * Venue routes (slice 5): actions one signed-in user may send in a minute,
+ * across every venue. Every request with a valid sign-in counts, refused
+ * ones included, before anything else is checked.
+ */
+export const STAFF_ACTIONS_PER_MINUTE = 120;
+
 /** Counter rows are deleted this long after their window ends. */
 export const SWEEP_AFTER_MS = HOUR_MS;
 /** Ended rows deleted by one request at most. */
