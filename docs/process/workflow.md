@@ -40,6 +40,8 @@ A Reviewer who is not the Engineer reads the whole diff against AGENTS.md, the i
 
 **Docs ship with the change.** If the pull request changes setup, structure, commands, env vars or architecture, the Reviewer checks that `README.md` or the relevant docs (AGENTS.md, `docs/process/`, an app's `.env.example`) are updated in the same pull request, and requests changes if not. The template's checklist line asks the Engineer to confirm it or write N/A (#186).
 
+**Decisions close with the change.** If the pull request carries out one of Sunny's decisions, the Reviewer checks its `Docs closed:` line: the Engineer names the `docs/decisions/` record it carries out, and before merge the Coordinator or project lead adds links to the Notion Waiting on Sunny entry marked "answered, in #N" and the Agent decision log entry. If the pull request changes a phase's scope or order, or the decision changes the plan, the line also links the Roadmap update. Only the Coordinator or project lead writes to Notion; `docs/decisions/` stays the source of truth ([decision 0001](../decisions/0001-github-is-the-channel.md)). The Reviewer opens each link and requests changes if the line is missing, empty, or the pages don't show the update; a Reviewer without Notion access cites a pull request comment from the Coordinator or project lead confirming the pages. `N/A` is accepted only when the pull request carries out no decision and changes no phase; one that changes a phase's scope or order without carrying out a decision says `N/A, no decision; changes phase X` and links the Roadmap update. At merge, or at the latest in [end-of-round](#end-of-each-round) step 5, the Coordinator or project lead flips the entry to shipped ([AGENTS.md](../../AGENTS.md#how-work-flows), #194, #195).
+
 ### 5. QA (Backend QA, UI QA)
 
 The process gate labels the pull request `needs-ui-qa` and/or `needs-backend-qa` from the files it changes. Each labelled role runs its part of [qa-strategy.md](qa-strategy.md) on the pull request's head commit, then signs off. UI QA works from the `QA walk-through` run on that commit in GitHub Actions (its screenshots and report, read from `pr-<N>/qa/<sha7>/` on the `screenshots` branch or the run's `qa-walkthrough` artifact) plus its own judgment of looks, layout and flows; there are no Vercel previews of pull requests since Dec 14. QA tests the journey, not just the diff: if the issue says a player can unregister, QA tries to unregister, twice, after the event started, and from a second phone.
@@ -48,7 +50,7 @@ Defects QA finds are filed as their own issues from [`.github/ISSUE_TEMPLATE/def
 
 ### 6. Merge to dev
 
-The Coordinator or the project lead merges, nobody else. Merge into `dev` only when all of these are true on the latest commit:
+The Coordinator or project lead merges, nobody else. Merge into `dev` only when all of these are true on the latest commit:
 
 - CI (`check`) is green, and the `QA walk-through` passed where it ran (pull requests that change app code). The `Vercel – runout-dev` status is no longer required: `runout-dev` builds only `dev`.
 - The **Process gate** check is green (it checks the template and sign-offs, see below).
@@ -69,6 +71,19 @@ Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a c
 
 Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it.
 
+## End of each round
+
+The Coordinator closes every round with these steps, in order, before starting the next round or sending Sunny the round's medium batch:
+
+1. Check every project lead's updated `LEAD.md`, Lead handoff page and round report: each lead has updated both with this round's date, passed the Reviewer's handoff check and sent its report ([Project lead: end of round](#project-lead-end-of-round), [decision 0008](../decisions/0008-project-leads.md)). The steps below start from those reports.
+2. Check that no pull request merged this round without its sign-offs; a miss becomes a `process-miss` record.
+3. Confirm every migration merged this round is on staging, md5 checked and advisors run ([Merge to dev](#6-merge-to-dev)).
+4. Mirror new records from `docs/decisions/` into the Notion "Agent decision log".
+5. The Coordinator or project lead syncs the Notion Waiting on Sunny page, the Agent decision log and the Roadmap with what merged and what was decided this round, including decisions made in chat or on a call: flip each entry still marked "answered, in #N" whose pull request merged to shipped, mark the Waiting entry and decision log for every decision carried out, and update the Roadmap where a phase's scope or order changed or a decision changed the plan. A merged pull request whose `Docs closed:` line was `N/A` but did carry out a decision is closed here and logged as a `process-miss`.
+6. Send Sunny the batch of new `size: medium` records, leaving out anything the Waiting on Sunny page or the decision log already shows as answered.
+
+Added Dec 14 after Sunny was asked about a decision already shipped (#194) and the Roadmap missed the logic migration and the day's merges (#195).
+
 ## Decisions: small, medium, major
 
 Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer."
@@ -85,7 +100,7 @@ So: business-logic questions are assume-and-document, **except** ones that shape
 
 **Never idle.** A major question parks only the piece it touches. The rest of the board keeps moving: UI audits, bug fixes, audit gaps, other roadmap features and infra that don't conflict with the open question. When unsure between medium and major, ask one question: would a wrong guess mean heavy rebuilding? If not, it is medium: assume, write it down and keep building.
 
-When Sunny answers, the record's status becomes `answered` and, if the answer differs from the assumption, a new record supersedes it and the PM updates the issue.
+When Sunny answers, the record's status becomes `answered` and, if the answer differs from the assumption, a new record supersedes it and the PM updates the issue. Once carried out, the answer is also closed on the Notion Waiting on Sunny page ("answered, in #N", then shipped at merge) and in the Agent decision log, and the Roadmap is updated if it changes a phase's scope or order or the plan. The Coordinator or project lead makes those Notion edits: before the pull request that carries it out merges (listed on its `Docs closed:` line), or in the same round if no pull request does. Nobody asks Sunny a question without checking those two pages first.
 
 ## Sunny's input on GitHub
 
@@ -185,11 +200,11 @@ Each project has one persistent project lead (Sunny, Dec 13; [roles](roles.md#pr
 1. Check the round's work against GitHub: what merged since the last report (into `dev`, and anything Sunny merged into `main`), what is still open and at which stage, what is blocked and on what.
 2. **Update `LEAD.md` and the Lead handoff page.** Both carry the round's date and the same content: current state, open pull requests, in-flight slices, open decisions, next steps. `LEAD.md` goes into `dev` in a pull request (docs only, so Reviewer sign-off only); the Notion page is updated directly.
 3. Check every decision it wants to raise against the Notion Waiting on Sunny page and the Agent decision log. Act on anything already answered there; give the rest a size and a record in `docs/decisions/`.
-4. **Close this round's decisions in Notion** (the duty #199 gives "the Coordinator or project lead"): flip each Waiting on Sunny entry still marked "answered, in #N" whose pull request merged to shipped; mark the Waiting on Sunny entry and the Agent decision log for every decision carried out this round, including ones made in chat or on a call; update the Roadmap where a phase's scope or order or the plan changed; log each non-prod change made this round ([decision 0009](../decisions/0009-non-prod-autonomy.md)); and check every pull request merged this round has its Notion links on its `Docs closed:` line.
-5. **Reviewer handoff check.** A Reviewer who isn't the lead compares `LEAD.md` and the Lead handoff page with GitHub and Waiting on Sunny. If either is stale (wrong date, an open pull request missing, a merged one not moved to shipped, open decisions that don't match), the report waits until the lead fixes it. A Reviewer without Notion access checks `LEAD.md` and cites a pull request comment in which the Coordinator or the lead confirms the Lead handoff page matches it.
+4. **Close this round's decisions in Notion** (the duty [decision 0007](../decisions/0007-process-miss-decisions-not-closed.md) gives the Coordinator or project lead): flip each Waiting on Sunny entry still marked "answered, in #N" whose pull request merged to shipped; mark the Waiting on Sunny entry and the Agent decision log for every decision carried out this round, including ones made in chat or on a call; update the Roadmap where a phase's scope or order or the plan changed; log each non-prod change made this round ([decision 0009](../decisions/0009-non-prod-autonomy.md)); and check every pull request merged this round has its Notion links on its `Docs closed:` line.
+5. **Reviewer handoff check.** A Reviewer who isn't the lead compares `LEAD.md` and the Lead handoff page with GitHub and Waiting on Sunny. If either is stale (wrong date, an open pull request missing, a merged one not moved to shipped, open decisions that don't match), the report waits until the lead fixes it. A Reviewer without Notion access checks `LEAD.md` and cites a pull request comment in which the Coordinator or project lead confirms the Lead handoff page matches it.
 6. Send the Coordinator the round report: what shipped, what's blocked, decisions needing Sunny, where agents struggled ([AGENTS.md](../../AGENTS.md#project-lead)). Each pull request and ticket is described in plain words, a short phrase on what it does, with the number after it only when useful (Sunny, Dec 13).
 
-The Coordinator's own end-of-round steps (decision log sync, the medium batch to Sunny, staging migrations) start from the leads' reports. When the Coordinator's "End of each round" checklist from #199 is on `dev`, its first step is: every project lead has updated `LEAD.md` and the Lead handoff page, passed the Reviewer's handoff check, and sent its report. The lead never sends Sunny anything directly unless he writes in the lead's own thread.
+The Coordinator's own end-of-round steps (decision log sync, the medium batch to Sunny, staging migrations) start from the leads' reports: step 1 of the Coordinator's [End of each round](#end-of-each-round) checks that every project lead has updated `LEAD.md` and the Lead handoff page, passed the Reviewer's handoff check, and sent its report. The lead never sends Sunny anything directly unless he writes in the lead's own thread.
 
 ## Defects and process misses
 

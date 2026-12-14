@@ -41,9 +41,12 @@ Required: Reviewer on every pull request; UI QA when the `needs-ui-qa` label is 
 ### Merge checklist
 
 - [ ] README/docs updated for any setup, structure, command, env var or architecture change, or N/A
+- [ ] Sunny's decisions this carries out are marked "answered, in #N" on the Notion Waiting on Sunny page and in the Agent decision log, and the Roadmap is updated if it changes a phase's scope or order or the decision changes the plan, with links on the Docs closed line (Coordinator or project lead), or N/A
 - [ ] Migration applied to staging after merge (coordinator), or no migration
 
 Model: <!-- The model that wrote this change, for example Sonnet or Opus (AGENTS.md, "Models"). -->
+
+Docs closed: <!-- Engineer: the docs/decisions record this carries out; "N/A, no decision; changes phase X" when it carries out no decision of Sunny's but changes phase X's scope or order; or N/A when it carries out no decision and changes no phase. Coordinator or project lead, before merge: links to the Waiting on Sunny entry marked "answered, in #N", the Agent decision log entry, and the Roadmap if a phase's scope or order or the plan changed (the Roadmap link alone for a phase change with no decision; AGENTS.md, "Decisions close in the same pull request"). -->
 
 <!-- screenshots:start -->
 <!-- screenshots:end -->

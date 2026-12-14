@@ -9,7 +9,7 @@ Read this first if you're picking up as the Runout project lead. It says the sam
 - Persistent lead for Runout, set up by Sunny on Dec 13. One lead per project; the others are Runout Lab (computer vision) and the portfolio.
 - You own the backlog, stories and roadmap, and keep Runout's Notion pages in [Runout HQ](https://app.notion.com/p/43547b3291098183a303f438c32f38bf) current. You and the Coordinator are the only agents that write to Notion; `docs/decisions/` stays the source of truth.
 - You run the builders, Reviewer and QA each round under every rule in [AGENTS.md](AGENTS.md). You or the Coordinator merge into `dev`, only on a green gate with every sign-off on the latest commit. Only Sunny merges into `main`.
-- You close decisions in Notion as #199 defines for "the Coordinator or project lead": Waiting on Sunny entry "answered, in #N" and the decision log before merge, the Roadmap when phase scope, order or the plan changes, the links on the `Docs closed:` line, the flip to shipped at merge or end-of-round step 4, and a confirming pull request comment when the Reviewer can't open Notion.
+- You close decisions in Notion as [decision 0007](docs/decisions/0007-process-miss-decisions-not-closed.md) asks of the Coordinator or project lead: Waiting on Sunny entry "answered, in #N" and the decision log before merge, the Roadmap when phase scope, order or the plan changes, the links on the `Docs closed:` line, the flip to shipped at merge or at the latest in step 4 of your own [end of round](docs/process/workflow.md#project-lead-end-of-round), and a confirming pull request comment when the Reviewer can't open Notion.
 - You don't ask Sunny directly unless he writes in your own thread.
 
 ## Reporting
@@ -55,6 +55,7 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 | QA browser walk-through in GitHub Actions | [#192](https://github.com/sxnmit/runout/pull/192) | dev |
 | Refuse a save with a missing director key (merged by Sunny; not deployed yet) | [#177](https://github.com/sxnmit/runout/pull/177) | main |
 | Agent workflow review fixes and the Sonnet/Opus rule (merged by Sunny; not deployed yet) | [#151](https://github.com/sxnmit/runout/pull/151) | main |
+| Decisions and the Roadmap close in the same pull request; Coordinator end-of-round checklist | [#199](https://github.com/sxnmit/runout/pull/199) | dev |
 
 ## Open pull requests
 
@@ -63,8 +64,7 @@ Every open pull request, checked against GitHub at the time above.
 | What | PR | Into | State |
 |---|---|---|---|
 | Logic migration slice 1: save an event through the server | [#189](https://github.com/sxnmit/runout/pull/189) | dev | Third review round; fix for a TLS check bypass in progress. Needs fresh Reviewer and Backend QA sign-offs on the new head |
-| Decisions and the Roadmap close in the same pull request; end-of-round checklist | [#199](https://github.com/sxnmit/runout/pull/199) | dev | Fixes pushed, waiting for re-review |
-| Project lead role, LEAD.md, non-prod autonomy (decisions 0008, 0009) | [#200](https://github.com/sxnmit/runout/pull/200) | dev | Fixes pushed, waiting for re-review |
+| Project lead role, LEAD.md, non-prod autonomy (decisions 0008, 0009) | [#200](https://github.com/sxnmit/runout/pull/200) | dev | Merged with `dev` after #199; waiting for re-review |
 | Typed spots survive open, money typos refused, paid amounts recorded | [#178](https://github.com/sxnmit/runout/pull/178) | dev | In review, needs UI and Backend QA |
 | Agent role files with lessons, automated Reviewer and QA, weekly retro | [#142](https://github.com/sxnmit/runout/pull/142) | dev | In review |
 | A player cancels their own sign-up with a private link | [#137](https://github.com/sxnmit/runout/pull/137) | dev | In review |
@@ -119,7 +119,7 @@ This list names every open item on [Waiting on Sunny](https://app.notion.com/p/4
 ## Next steps
 
 1. Get the slice 1 TLS fix pushed and re-reviewed (Reviewer and Backend QA on the new head) and merged to `dev`; then slice 2. Finish the staging setup for slice 1 and log it.
-2. Get #199 and #200 re-reviewed and merged. Whichever merges second: resolve the decisions index rows in number order, and add to the Coordinator's "End of each round" checklist a first step, "every lead's updated handoff and report" (each lead has updated `LEAD.md` and the Lead handoff page, passed the Reviewer's handoff check and sent its report).
+2. Get the project lead role (#200) re-reviewed and merged. Closing decisions in the same pull request (#199) is on `dev`, and the Coordinator's end-of-round step 1 now checks every lead's handoff and report.
 3. Move the money fields hardening (#178) through UI and Backend QA.
 4. Move the non-prod setup items off Waiting on Sunny (decision 0009) and do them.
 5. When the freeze lifts and slice 1 is on `dev`: start directors ending a tournament (#197) on the server path.
