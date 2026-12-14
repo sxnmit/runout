@@ -429,15 +429,26 @@ test("race: 50 wrong keys from one caller at once over 25 connections: exactly 1
     const rows = await admin<{ bucket: string; count: number }[]>`
       select bucket, count from public.api_limits where bucket like ${`wrong-key:${t.id}:%`} or bucket like ${`key-block:${t.id}:%`} order by bucket`;
     assert.deepEqual(
-      rows.map((r) => [r.bucket.split(":")[0], r.count]),
-      [
-        ["key-block", 1],
-        ["wrong-key", 50],
-      ],
-      `round ${round}: every wrong key counted, one block row`,
+      rows.map((r) => r.bucket.split(":")[0]),
+      ["key-block", "wrong-key"],
+      `round ${round}: one block row and one wrong-key row`,
+    );
+    assert.equal(rows[0].count, 1, `round ${round}: one block row, however many were in flight`);
+    // Every 403 is counted (counts 1 to 10; the 10th writes the block). A 429
+    // is either counted (it passed the block check before the block row was
+    // written, and its own count is past 10) or not counted (it met the block
+    // row at the start of its request). Which way each goes depends on real
+    // scheduling, so the count can be anything from 10 (every 429 met the
+    // block) to 50 (all 50 passed the check before the block was written).
+    const counted = rows[1].count;
+    assert.ok(
+      counted >= 10 && counted <= 50,
+      `round ${round}: ${counted} wrong keys counted, expected 10 to 50 (wrong keys that meet the block are answered 429 and not counted)`,
     );
     const next = await put(3, t.id, { event: { ...t, name: "Taken" }, baseRev: 1 }, { key: OTHER_KEY, from: 0 });
     assert.equal(next.status, 429, "the next wrong key meets the block");
+    const [{ count: after }] = await admin<{ count: number }[]>`select count from public.api_limits where bucket like ${`wrong-key:${t.id}:%`}`;
+    assert.equal(after, counted, `round ${round}: the next wrong key met the block and was not counted`);
   }
   await close();
 });
