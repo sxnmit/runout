@@ -33,7 +33,7 @@ An npm workspaces monorepo run with Turborepo.
 | `apps/events` | The live Runout web app (Next.js): director screens, sign-up, live view and board. Local-first storage with an optional push to Supabase (`lib/store.ts`), shared event hooks (`lib/use-event.ts`, `lib/use-public-event.ts`), a service worker for offline reloads, and Sentry. |
 | `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section in Runout's look. Runs on port 3001. |
 | `apps/mobile` | Native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
-| `packages/domain` | Pure rules with no UI, storage or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up checks, phone matching), `sync.ts` (following an event another device changes), `random.ts` (draws from a cryptographic source), `venue.ts` (table time, peak hours, tax, checkout totals). |
+| `packages/domain` | Pure rules with no UI, storage or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up checks, phone matching), `sync.ts` (following an event another device changes), `random.ts` (the cryptographic source for each event's seed and the director keys; the draws come from the seed), `venue.ts` (table time, peak hours, tax, checkout totals). |
 | `packages/db` | The one Supabase migrations folder (`supabase/migrations`, 0001 to 0006), `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and the database tests. |
 | `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read, create, load and save an event, sign-ups, start, report a result. Each takes a small `Db` client and answers in plain words. Used by the sign-up calls in `apps/events` and by the MCP server. |
 | `packages/mcp` | The `packages/api` actions as an MCP server over stdio, so an assistant can run a tournament for a director. Refuses any Supabase project but staging or a local one, and any key but a publishable one. |
@@ -45,10 +45,10 @@ An npm workspaces monorepo run with Turborepo.
 - **Supabase Postgres** for the shared copy of each event, sign-ups and the venue schema. The app reaches it with the publishable key through database functions and row-level security.
 - **npm workspaces and Turborepo** so the apps share `packages/domain`, `packages/api` and `packages/ui`, and lint, type-check and tests run across all of them in one command.
 - **PGlite** to run the real migrations on an in-process Postgres in tests, so nothing touches a hosted database.
-- **Playwright** for browser tests of every flow, and for the screenshots CI puts in pull requests.
+- **Playwright** for browser tests of every flow, the screenshots in pull requests, and the QA walk-through of each pull request (with `@axe-core/playwright` for accessibility).
 - **Expo** for the native app, sharing rules with the web through `packages/domain`.
 - **Sentry** for errors, traces and logs in `apps/events`, off until a DSN is set, with player names, phones and director keys kept out.
-- **Vercel** for hosting. The `runout-dev` project builds a preview for each pull request against the staging Supabase project; the live `runout` project builds only `main`.
+- **Vercel** for hosting, two branches only: the `runout-dev` project builds `dev` against the staging Supabase project, so Sunny can see what is on `dev`, and the live `runout` project builds only `main`. Pull requests get no Vercel preview; GitHub Actions builds and walks through each one instead (see Tests and QA).
 
 ## Run it locally
 
@@ -68,11 +68,15 @@ cp .env.example .env
 npx expo start       # scan the QR code with Expo Go
 ```
 
+After scanning, type an event id or paste its live link.
+
 The MCP server:
 
 ```bash
 RUNOUT_SUPABASE_URL=... RUNOUT_SUPABASE_ANON_KEY=... node packages/mcp/src/main.ts
 ```
+
+In an MCP client's config, the command is `node` with the absolute path to `packages/mcp/src/main.ts`, and the two variables go in its `env`. Tools that change an event or read its sign-ups need the event's director key.
 
 With no database settings, `apps/events` still works: everything is saved on the device, and the live view only works in the same browser.
 
@@ -91,7 +95,7 @@ Names only; never commit values. `apps/events` reads `apps/events/.env.local` (c
 | `RUNOUT_SUPABASE_URL`, `RUNOUT_SUPABASE_ANON_KEY` | `packages/mcp` | Project URL and publishable key for the MCP server. |
 | `RUNOUT_PG_BIN` | `packages/db` tests | Optional. A Postgres 16 bin folder to run the real lock races in `races.test.ts`; skipped otherwise, and CI doesn't set it. |
 
-Vercel sets `VERCEL_ENV` and `VERCEL_PROJECT_NAME` itself. The app reads the first to tag Sentry events, and `apps/events/scripts/vercel-ignore.sh` reads the second so the live project builds only `main`.
+Vercel sets `VERCEL_ENV`, `NEXT_PUBLIC_VERCEL_ENV`, `VERCEL_PROJECT_NAME` and `VERCEL_GIT_COMMIT_REF` itself. The app tags Sentry events with `NEXT_PUBLIC_VERCEL_ENV` in the browser and `VERCEL_ENV` on the server, and `apps/events/scripts/vercel-ignore.sh` reads the project name and branch so `runout-dev` builds only `dev` and live only `main`.
 
 ## Branches
 
@@ -106,9 +110,10 @@ npx turbo run lint typecheck test       # lint, types, unit tests and PGlite dat
 npm run test:e2e                        # builds, then drives the real screens with Playwright (needs Chromium)
 node --test .github/scripts/*.test.mjs  # the process gate's own tests
 npm run check                           # lint, typecheck, test, then e2e
+npm run qa && npm run qa:report         # in apps/events: the QA walk-through, into apps/events/qa-report (needs Chromium)
 ```
 
-The unit tests include 300 simulated tournaments. `npm run screens` in `apps/events` or `apps/venue` makes the same screenshots CI puts in pull requests. CI runs all of the above on every pull request.
+The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests, the gate's tests and `test:e2e` on every pull request. Two more workflows run on pull requests into `dev` that change app code: `Screenshots` runs `npm run screens` in `apps/events` and `apps/venue` and puts the changed screens in the pull request's description, and `QA walk-through` runs `npm run qa`, which builds `apps/events` in production mode and walks the main journeys (director runs an event, player sign-up through the shared link, live view, bar TV board) at phone and desktop width on test data, with a full-page screenshot, an axe accessibility scan and console errors for every step. Its pictures and report are the run's `qa-walkthrough` artifact and are copied to `pr-<number>/qa/<commit>/` on the `screenshots` branch; UI QA signs off from them.
 
 Every pull request into `dev` uses the template in `.github/pull_request_template.md`, gets a Reviewer sign-off, and gets UI QA and Backend QA sign-offs when the files it changes call for them. The `Process gate` check enforces this. The rules are in [AGENTS.md](AGENTS.md) and [docs/process](docs/process/workflow.md), including the [QA strategy](docs/process/qa-strategy.md) and the [definition of done](docs/process/definition-of-done.md).
 

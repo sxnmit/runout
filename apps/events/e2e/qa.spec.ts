@@ -321,7 +321,8 @@ for (const device of ["tv", "desktop"] as Device[]) {
     await w.shot(tv, "Board: round in play", "tv");
 
     await reportOne(director);
-    await expect(tv.getByRole("region", { name: /^Table \d+$/ })).toHaveCount(1, { timeout: 15_000 });
+    // Every table stays on the board; the one whose match ended shows as free.
+    await expect(tv.locator(".board-table.idle")).toHaveCount(1, { timeout: 15_000 });
     await w.shot(tv, "Board: after a result", "tv");
 
     const fits = await tv.evaluate(

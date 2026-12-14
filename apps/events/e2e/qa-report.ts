@@ -66,12 +66,12 @@ const consoleCount = (r: JourneyResult) => r.steps.reduce((n, s) => n + s.consol
 const axeCount = (r: JourneyResult) => r.steps.reduce((n, s) => n + s.axe.length, 0);
 const verdict = (r: JourneyResult) => (r.status === "passed" ? "passed" : `**${r.status}**`);
 
-export function markdown(results: JourneyResult[], meta: { commit: string; run: string }): string {
+export function markdown(results: JourneyResult[], meta: { commit: string; run: string; folder: string }): string {
   const lines: string[] = ["# QA walk-through", ""];
   lines.push(
     `Production build (\`next build\` + \`next start\`) on the stand-in database, made-up data only.${meta.commit ? ` Commit \`${meta.commit}\`.` : ""}${
-      meta.run ? ` [Run](${meta.run}); the pictures are in its \`qa-walkthrough\` artifact.` : ""
-    }`,
+      meta.run ? ` [Run](${meta.run}); the pictures are in its \`qa-walkthrough\` artifact` : ""
+    }${meta.folder ? ` and on the screenshots branch: [${meta.folder.split("/tree/screenshots/")[1]}](${meta.folder}).` : meta.run ? "." : ""}`,
     "",
   );
   if (results.length === 0) {
@@ -109,7 +109,7 @@ export function markdown(results: JourneyResult[], meta: { commit: string; run: 
   return lines.join("\n") + "\n";
 }
 
-export function html(results: JourneyResult[], meta: { commit: string; run: string }): string {
+export function html(results: JourneyResult[], meta: { commit: string; run: string; folder: string }): string {
   const out: string[] = [
     "<!doctype html><html lang=en><meta charset=utf-8><title>QA walk-through</title>",
     "<style>body{font:15px/1.5 system-ui,sans-serif;margin:2rem;max-width:1600px}figure{display:inline-block;vertical-align:top;margin:0 1rem 1.5rem 0;max-width:460px}" +
@@ -150,7 +150,13 @@ async function main() {
   const dir = path.resolve(process.env.QA_DIR ?? "qa-report");
   const results = await readResults(path.join(dir, "results"));
   const run = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : "";
-  const meta = { commit: process.env.QA_COMMIT ?? "", run };
+  const pr = process.env.QA_PR ?? "";
+  const commit = process.env.QA_COMMIT ?? "";
+  const folder =
+    pr && commit && process.env.GITHUB_REPOSITORY
+      ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/tree/screenshots/pr-${pr}/qa/${commit.slice(0, 7)}`
+      : "";
+  const meta = { commit, run, folder };
   const md = markdown(results, meta);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "report.md"), md);
