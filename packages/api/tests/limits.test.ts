@@ -137,7 +137,7 @@ test("a count over its limit refuses until the window ends; with several over, t
   assert.match(day?.message ?? "", /new events.*in 3 hours/);
 });
 
-test("wrong keys are counted per event and caller each minute; the 10th starts a 5-minute block that any key meets", () => {
+test("wrong keys are counted per event and caller each minute; the 10th starts a 5-minute block on wrong keys", () => {
   const counter = wrongKeyCounter("event001", "caller", AT);
   assert.deepEqual([counter.bucket, iso(counter.windowStart), iso(counter.windowEnd)], ["wrong-key:event001:caller", "2026-12-14T21:37:00.000Z", "2026-12-14T21:38:00.000Z"]);
   assert.deepEqual([1, 9, 10, 11].map(startsBlock), [false, false, true, true]);
@@ -249,4 +249,24 @@ test("a read that ends after a save on this instance does not put back the older
   assert.deepEqual([await old, await fresh], [4, 5]);
   clock += 10;
   assert.equal(await memo.read("event001", now), 5);
+});
+
+test("the revision memo dates an entry from when its read started, so a slow read is not kept for a second after it lands", async () => {
+  let clock = AT;
+  const now = () => clock;
+  let release: (rev: number) => void = () => {};
+  const { store, reads } = revStore(() => new Promise((resolve) => (release = resolve)));
+  const memo = revMemo(store, { ttlMs: 1000, maxEvents: 10 });
+  const slow = memo.read("event001", now);
+  clock += 700; // the read takes 0.7 s
+  release(4);
+  assert.equal(await slow, 4);
+  clock += 299;
+  assert.equal(await memo.read("event001", now), 4);
+  assert.equal(reads.length, 1, "0.999 s after the read started, the number is reused");
+  clock += 1;
+  const next = memo.read("event001", now);
+  release(5);
+  assert.equal(await next, 5);
+  assert.equal(reads.length, 2, "1 s after the read started (0.3 s after it landed), a new read");
 });

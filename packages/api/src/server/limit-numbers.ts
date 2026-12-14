@@ -13,12 +13,15 @@ export const CREATES_PER_HOUR = 10;
 /** New events one caller may make in a day. */
 export const CREATES_PER_DAY = 30;
 
-/** Saves of one event a minute, from anyone with its key. */
+/** Saves of one event a minute, from anyone with its key. Counted before the save writes, so one over the limit writes nothing. */
 export const SAVES_PER_MINUTE = 120;
 
-/** Wrong director keys one caller may send for one event in a minute; the next request is refused. */
+/** Wrong director keys one caller may send for one event in a minute; past that, its wrong keys are answered 429. */
 export const WRONG_KEYS_PER_MINUTE = 10;
-/** How long that caller is then refused on that event, whatever key it sends. */
+/**
+ * How long that caller's wrong keys for that event are then answered 429,
+ * uncounted. The right key still works during the block (handle.ts, blockOn).
+ */
 export const WRONG_KEY_BLOCK_MS = 5 * MINUTE_MS;
 
 /** Counter rows are deleted this long after their window ends. */
@@ -26,7 +29,7 @@ export const SWEEP_AFTER_MS = HOUR_MS;
 /** Ended rows deleted by one request at most. */
 export const SWEEP_BATCH = 100;
 
-/** How long one server instance reuses an event's revision for GET /events/:id/rev. */
+/** How long one server instance reuses an event's revision for GET /events/:id/rev, counted from when its read started. */
 export const REV_MEMO_MS = 1_000;
 /** Events whose revision one instance remembers at most; the oldest is dropped first. */
 export const REV_MEMO_EVENTS = 5_000;

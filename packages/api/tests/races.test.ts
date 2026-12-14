@@ -140,14 +140,24 @@ test("race: twenty saves from the same revision at once, exactly one wins", { sk
   await close();
 });
 
-test("race: two first saves of one new id with different keys, one creates it and the other is refused, never a 500", { skip }, async () => {
-  const { put, row, close } = arena(2);
+test("race: two first saves of one new id with different keys, one creates it and the other is refused, never a 500, and only the winner is counted", { skip }, async () => {
+  const { admin, put, row, close } = arena(2);
   for (let round = 0; round < 10; round++) {
     const t = tournament();
     const results = await Promise.all([put(0, t.id, { event: t, baseRev: 0 }, { key: KEY }), put(1, t.id, { event: { ...t, name: "Other" }, baseRev: 0 }, { key: OTHER_KEY })]);
     assert.deepEqual(results.map((r) => r.status).sort(), [200, 403], JSON.stringify(results));
     assert.equal((await row(t.id)).rev, 1);
   }
+  // Saves are counted before the insert, so the loser counted too, then its
+  // insert failed and rolled its counts back: one save and one new event per round.
+  const counted = await admin<{ kind: string; total: number; rows: number }[]>`
+    select split_part(bucket, ':', 1) as kind, sum(count)::int as total, count(*)::int as rows
+      from public.api_limits where bucket like 'save:%' or bucket like 'create-%' group by 1 order by 1`;
+  const byKind = Object.fromEntries(counted.map((c) => [c.kind, c.total]));
+  assert.equal(byKind.save, 10);
+  assert.equal(byKind["create-hour"], 10);
+  assert.equal(byKind["create-day"], 10);
+  assert.equal(counted.find((c) => c.kind === "save")?.rows, 10, "one save counted per event");
   await close();
 });
 

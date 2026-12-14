@@ -9,8 +9,8 @@ import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
 import { addPlayer, createTournament, type Tournament } from "@runout/domain/engine";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
-import type { Store } from "@runout/db/server";
-import { handle, type Deps, type RequestLog } from "../src/server/index.ts";
+import { StoreUnavailable, type Store } from "@runout/db/server";
+import { handle, type Deps, type ErrorReport, type RequestLog } from "../src/server/index.ts";
 import type { ApiError } from "../src/contract.ts";
 
 const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
@@ -126,6 +126,43 @@ test("the 121st save of one event in a minute is refused and changes nothing; an
   await pg.close();
 });
 
+test("a save or a new event over its limit writes nothing: it is refused before either copy is written", async () => {
+  const writes: string[] = [];
+  const watching = (pg: PGlite): Store => {
+    const inner = pgliteStore(pg);
+    return {
+      ...inner,
+      withEventLocked: (id, fn, beforeLock) =>
+        inner.withEventLocked(
+          id,
+          (row, write) =>
+            fn(row, {
+              ...write,
+              create: (w) => (writes.push(`create ${id}`), write.create(w)),
+              update: (w) => (writes.push(`update ${id}`), write.update(w)),
+            }),
+          beforeLock,
+        ),
+    };
+  };
+  const { put, tick, pg } = await setup("2026-12-14T21:10:00Z", { store: watching });
+  let t = tournament();
+  for (let rev = 0; rev < 120; rev++) {
+    t = { ...t, name: `Save ${rev + 1}` };
+    assert.equal((await put(t, rev)).status, 200);
+  }
+  writes.length = 0;
+  assert.equal((await put({ ...t, name: "Save 121" }, 120)).status, 429);
+  assert.deepEqual(writes, [], "the 121st save wrote neither copy");
+
+  tick(60_000);
+  for (let i = 1; i < 10; i++) assert.equal((await put(tournament(), 0)).status, 200);
+  writes.length = 0;
+  assert.equal((await put(tournament("One too many"), 0)).status, 429);
+  assert.deepEqual(writes, [], "the 11th new event of the hour inserted nothing");
+  await pg.close();
+});
+
 test("130 saves of one event at once after its first count exactly: 119 are judged, 11 are refused, and the counter says 120", async () => {
   const { put, counters, pg } = await setup("2026-12-14T21:37:00Z");
   const t = tournament();
@@ -143,8 +180,8 @@ test("130 saves of one event at once after its first count exactly: 119 are judg
 // Wrong director keys
 // ---------------------------------------------------------------------------
 
-test("after 10 wrong keys in a minute, the 11th request is 429 and so is every request from that caller on that event for 5 minutes, any key", async () => {
-  const { put, get, tick, pg } = await setup("2026-12-14T21:37:00Z");
+test("after 10 wrong keys in a minute, that caller's wrong keys on that event are 429 for 5 minutes, uncounted, while the right key still loads and saves", async () => {
+  const { put, get, tick, counters, pg } = await setup("2026-12-14T21:37:00Z");
   const t = tournament();
   assert.equal((await put(t, 0)).status, 200);
   const other = tournament("Other event");
@@ -156,15 +193,52 @@ test("after 10 wrong keys in a minute, the 11th request is 429 and so is every r
   }
   const message = limited(await get(t.id, { key: WRONG }), 300);
   assert.equal(message, "Too many wrong director keys were tried for this event from this connection. Try again in 5 minutes.");
-  limited(await get(t.id), 300);
-  assert.match(limited(await put({ ...t, name: "Mine" }, 1), 300), /Nothing was saved\./);
+  assert.match(limited(await put({ ...t, name: "Taken" }, 1, { key: WRONG }), 300), /Nothing was saved\./);
+
+  // The director on the same connection (one venue wifi) is not locked out.
+  const loaded = await get(t.id);
+  assert.equal(loaded.status, 200, "the right key loads during the block");
+  assert.equal(loaded.body.data?.rev, 1);
+  assert.equal((await put({ ...t, name: "Mine" }, 1)).status, 200, "the right key saves during the block");
+  assert.equal((await get(t.id, { from: BO })).body.data?.rev, 2, "and the save is stored");
   assert.equal((await get(t.id, { from: BO })).status, 200, "the director on another connection is unaffected");
   assert.equal((await get(other.id)).status, 200, "the same caller on another event is unaffected");
+  assert.equal((await get(t.id, { from: BO, key: WRONG })).status, 403, "a second caller's wrong key is its own count: 403, not 429");
+
+  // Wrong keys during the block are not counted (the minute's count stays at 10).
+  const wrongKeyCounts = async () => (await counters()).filter((c) => c.bucket.startsWith(`wrong-key:${t.id}:`)).map((c) => c.count).sort((x, y) => x - y);
+  assert.deepEqual(await wrongKeyCounts(), [1, 10], "the second caller's one, the blocked caller's ten");
   tick(299_000);
-  limited(await get(t.id), 1);
+  limited(await get(t.id, { key: WRONG }), 1);
+  assert.equal((await get(t.id)).status, 200);
   tick(1_000);
-  assert.equal((await get(t.id)).status, 200, "after 5 minutes, the right key works again");
-  assert.equal((await put({ ...t, name: "Mine" }, 1)).status, 200);
+  assert.equal((await get(t.id, { key: WRONG })).status, 403, "after 5 minutes a wrong key is counted again");
+  assert.equal((await put({ ...t, name: "Mine again" }, 2)).status, 200);
+  await pg.close();
+});
+
+test("a wrong key whose count fails (the database dropped after the key check) is still 403 wrong-key, and the failure is reported", async () => {
+  const flaky = (pg: PGlite): Store => {
+    const inner = pgliteStore(pg);
+    // The block check (no counters) works; the wrong key's count fails.
+    return { ...inner, limit: (c) => (c.counters.length > 0 ? Promise.reject(new StoreUnavailable("57P01")) : inner.limit(c)) };
+  };
+  const { put, get, deps, pg } = await setup("2026-12-14T21:37:00Z", { store: flaky });
+  const reports: ErrorReport[] = [];
+  deps.report = (r) => reports.push(r);
+  const t = tournament();
+  assert.equal((await put(t, 0)).status, 200);
+  for (const sent of [await get(t.id, { key: WRONG }), await put({ ...t, name: "Taken" }, 1, { key: WRONG })]) {
+    assert.equal(sent.status, 403);
+    assert.equal(sent.body.error?.code, "wrong-key");
+  }
+  assert.deepEqual(
+    reports.map((r) => [r.route, r.kind, r.code]),
+    [
+      ["GET /api/v1/events/:id", "unavailable", "57P01"],
+      ["PUT /api/v1/events/:id", "unavailable", "57P01"],
+    ],
+  );
   await pg.close();
 });
 

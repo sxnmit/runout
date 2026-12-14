@@ -173,7 +173,7 @@ export const keyBlock = (id: string, caller: string, now: number): Counter => ({
   windowEnd: new Date(now + WRONG_KEY_BLOCK_MS),
 });
 
-/** The refusal while a block runs, whatever key the request carries. */
+/** The answer to a wrong key while a block runs (the right key still goes through). */
 export function blockedRefusal(until: Date, now: number, saving: boolean): RateLimited {
   const retryAfter = secondsUntil(until.getTime(), now);
   const nothing = saving ? " Nothing was saved." : "";

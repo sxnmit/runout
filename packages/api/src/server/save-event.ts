@@ -12,7 +12,7 @@ import type { Limit, RateLimited } from "./limits.ts";
 /**
  * The limits a save with the right key is counted against (limits.ts): the
  * counters for a save, `creating` when it makes the event, and the rule that
- * judges the counts after.
+ * judges the counts, before the save writes anything.
  */
 export type SaveLimits = {
   limits(creating: boolean): Limit[];
@@ -50,41 +50,37 @@ export async function saveEvent(store: Store, input: SaveInput): Promise<SaveOut
   try {
     return await store.withEventLocked<SaveOutcome>(input.id, async (row, write) => {
       const decision = decideSave(row, presented);
-      let outcome: SaveOutcome;
-      switch (decision.kind) {
-        case "create":
-          await write.create({ ...copies, keyHash: presented.keyHash });
-          outcome = { ok: true, rev: decision.rev };
-          break;
-        case "update":
-          await write.update({ ...copies, rev: decision.rev });
-          outcome = { ok: true, rev: decision.rev };
-          break;
-        case "replay":
-          outcome = { ok: true, rev: decision.rev };
-          break;
-        case "stale":
-          outcome = { ok: false, code: "stale", message: STALE, rev: decision.rev };
-          break;
-        case "save-id-reused":
-          outcome = { ok: false, code: "save-id-reused", message: SAVE_ID_REUSED, rev: decision.rev };
-          break;
-        case "wrong-key":
-          // Counted by the caller (handle.ts), outside this transaction.
-          return wrongKey;
-      }
+      // Counted by the caller (handle.ts), outside this transaction.
+      if (decision.kind === "wrong-key") return wrongKey;
       // Every save the key allows is counted, in the save's own transaction
-      // and after its write: when a count passes its limit, OverLimit rolls
-      // back the write and the counts together. So a refused save is never
-      // counted (retries of a refused new event never use up the caller's
-      // day), and the loser of two first saves of one id is told "wrong key",
-      // as before, because its insert fails before anything is counted.
+      // and before its write, so a save over its limit is refused before it
+      // writes either copy (it holds the event's row lock only for this one
+      // short statement). When a count passes its limit, OverLimit rolls the
+      // counts back. So a refused save is never counted (retries of a refused
+      // new event never use up the caller's day), and the loser of two first
+      // saves of one id is still told "wrong key", as before: its insert fails
+      // after its counts, the whole transaction is rolled back, counts
+      // included, and the retry sees the winner's row and a wrong key before
+      // counting anything.
       if (input.limits) {
         const limits = input.limits.limits(decision.kind === "create");
         const refused = input.limits.judge(limits, await write.count(limits));
         if (refused) throw new OverLimit(refused);
       }
-      return outcome;
+      switch (decision.kind) {
+        case "create":
+          await write.create({ ...copies, keyHash: presented.keyHash });
+          return { ok: true, rev: decision.rev };
+        case "update":
+          await write.update({ ...copies, rev: decision.rev });
+          return { ok: true, rev: decision.rev };
+        case "replay":
+          return { ok: true, rev: decision.rev };
+        case "stale":
+          return { ok: false, code: "stale", message: STALE, rev: decision.rev };
+        case "save-id-reused":
+          return { ok: false, code: "save-id-reused", message: SAVE_ID_REUSED, rev: decision.rev };
+      }
     }, beforeLock);
   } catch (e) {
     if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
