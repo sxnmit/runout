@@ -5,7 +5,7 @@
 - **role:** Engineer (repo copy of Sunny's ADR 0006 in Notion; slice 1 notes added)
 - **type:** decision
 - **size:** major (the ADR itself, accepted by Sunny); the slice 1, slice 2 and slice 3A notes below are small or medium as marked
-- **status:** accepted for the ADR; the slice 1 notes merged with #189; the slice 2 notes merged with #212 (ticket #211); the slice 3A notes are proposed with ticket #215
+- **status:** accepted for the ADR; the slice 1 notes merged with #189; the slice 2 notes merged with #212 (ticket #211); the slice 3A notes merged with #216 (ticket #215)
 
 ## Context
 
