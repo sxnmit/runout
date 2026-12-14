@@ -59,6 +59,7 @@ Sunny gives the vision and the major features, and may comment on issues and pul
 
 - **Issue review**: is every actor's journey complete? Is there a way to undo each action? What happens on error, on an empty list, on a second phone, after the event starts? Are the acceptance criteria testable?
 - **Code review**: correctness against the journey and acceptance criteria, AGENTS.md (rules in `packages/domain`, money in integers, private data never in the public copy, plain-language errors, safe re-runnable migrations), security (RLS, `security definer` functions, what anon can reach), test quality (do the tests assert things a player or rule cares about?), slop.
+- **Docs**: a pull request that changes setup, structure, commands, env vars or architecture must update `README.md` or the relevant docs in the same pull request. If it doesn't, that is a blocking finding (#186).
 - Every finding is a comment with a severity. Blocking findings mean `changes requested`.
 
 ## Backend QA
