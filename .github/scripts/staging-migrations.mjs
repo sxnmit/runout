@@ -357,8 +357,10 @@ export function compareStatements(statements, fileText) {
  * - failures: files on dev staging hasn't recorded (the apply job should have run), rows with no name.
  * - ahead: recorded names with no file on dev and no file they re-run (applied ahead of a pull request, or by hand). Warning.
  * - reruns: recorded names that extend a file's name. Listed only.
- * - comparisons: one per recorded row of a file on dev, from compareStatements.
- * - differs / unknown: the comparisons that differ, or that couldn't be made. Warnings.
+ * - comparisons: one per recorded row of a file on dev or of its re-runs, from compareStatements;
+ *   `current` marks each file's newest such row, the one staging ran last.
+ * - differs / unknown: newest rows that differ, or that couldn't be compared. Warnings.
+ * - superseded: older rows that differ or couldn't be compared, with a newer row after them. Listed only.
  * With pullRequest (the dry run on a pull request, against the branch's files), unrecorded files are
  * what the merge would apply, so they are listed, not failures, and nothing fails.
  */
@@ -367,9 +369,15 @@ export function drift(files, rows, { pullRequest = false } = {}) {
   const p = plan(stems, rows);
   const comparisons = [];
   for (const f of files) {
-    for (const row of rows.filter((r) => r.name === f.stem)) {
-      comparisons.push({ stem: f.stem, version: String(row.version), ...compareStatements(row.statements, f.text) });
-    }
+    // The file's own rows and its re-runs, oldest first. The newest is what staging ran last for
+    // this file, so it alone decides; an older row that differs was superseded (for example
+    // 0001_tournaments before #176, re-run as 0001_tournaments_rerun_156 after it).
+    const mine = rows
+      .filter((r) => r.name === f.stem || isRerunOf(r.name, f.stem))
+      .sort((a, b) => String(a.version).localeCompare(String(b.version)));
+    mine.forEach((row, i) => {
+      comparisons.push({ stem: f.stem, name: row.name, version: String(row.version), current: i === mine.length - 1, ...compareStatements(row.statements, f.text) });
+    });
   }
   const nameless = rows.filter((r) => !named(r.name)).length;
   const failures = pullRequest
@@ -383,8 +391,9 @@ export function drift(files, rows, { pullRequest = false } = {}) {
     ahead: p.ahead,
     reruns: p.reruns,
     comparisons,
-    differs: comparisons.filter((c) => c.result === "differs"),
-    unknown: comparisons.filter((c) => c.result === "unknown"),
+    differs: comparisons.filter((c) => c.current && c.result === "differs"),
+    unknown: comparisons.filter((c) => c.current && c.result === "unknown"),
+    superseded: comparisons.filter((c) => !c.current && c.result !== "same"),
     files: stems.length,
     rows: rows.length,
   };
@@ -400,7 +409,7 @@ export function driftSummary(d) {
     "",
   ];
   const ok = !d.unrecorded.length && !d.failures.length && !d.ahead.length && !d.differs.length && !d.unknown.length;
-  if (ok) lines.push(`**No drift:** staging has recorded every file on ${where}, and every stored statement matches its file.`, "");
+  if (ok) lines.push(`**No drift:** staging has recorded every file on ${where}, and each file's newest stored statements match it.`, "");
   if (d.pullRequest && d.unrecorded.length) lines.push("**Not on staging yet** (the merge applies them; see the plan above):", "", list(d.unrecorded), "");
   if (d.failures.length) lines.push("**Failure: staging is behind dev**", "", ...d.failures.map((f) => `- ${f}`), "");
   if (d.ahead.length) {
@@ -419,12 +428,20 @@ export function driftSummary(d) {
       "",
       "The file changed after staging applied it (the apply job never re-runs a recorded name), or staging was given different SQL. A change to an applied file needs a new migration to reach staging and live.",
       "",
-      ...d.differs.map((c) => `- \`${c.stem}\` (version ${c.version})`),
+      ...d.differs.map((c) => `- \`${c.stem}\` (newest row: \`${c.name}\`, version ${c.version})`),
       "",
     );
   }
   if (d.unknown.length) {
-    lines.push("**Warning: no statements stored, so not compared**", "", ...d.unknown.map((c) => `- \`${c.stem}\` (version ${c.version})`), "");
+    lines.push("**Warning: no statements stored, so not compared**", "", ...d.unknown.map((c) => `- \`${c.stem}\` (newest row: \`${c.name}\`, version ${c.version})`), "");
+  }
+  if (d.superseded.length) {
+    lines.push(
+      "**Superseded rows** (they differ from the file, but a newer row for the same file comes after them; listed only):",
+      "",
+      ...d.superseded.map((c) => `- \`${c.name}\` (version ${c.version})`),
+      "",
+    );
   }
   if (d.reruns.length) lines.push("**Re-runs recorded on staging** (their names extend a file's name; listed only):", "", list(d.reruns), "");
   if (d.comparisons.length) {
@@ -432,11 +449,11 @@ export function driftSummary(d) {
     lines.push(
       "**Comparison used per recorded row:**",
       "",
-      "| File | Version | Result | Comparison |",
-      "|---|---|---|---|",
-      ...d.comparisons.map((c) => `| \`${c.stem}\` | ${c.version} | ${c.result} | ${word[c.method]} |`),
+      "| File | Row | Version | Result | Comparison |",
+      "|---|---|---|---|---|",
+      ...d.comparisons.map((c) => `| \`${c.stem}\` | \`${c.name}\`${c.current ? " (newest)" : ""} | ${c.version} | ${c.result} | ${word[c.method]} |`),
       "",
-      "md5 means the stored text is byte for byte the file (how the apply job records it). Where it isn't (older rows came from the Supabase connector, which may store the SQL split or reformatted), comments, semicolons and whitespace outside quoted strings are ignored and the rest compared.",
+      "Each file is judged by its newest row, re-runs included. md5 means the stored text is byte for byte the file (how the apply job records it). Where it isn't (older rows came from the Supabase connector, which may store the SQL split or reformatted), comments, semicolons and whitespace outside quoted strings are ignored and the rest compared.",
       "",
     );
   }

@@ -7,7 +7,8 @@ name: Staging drift check
 # - FAILURE: files on dev staging hasn't recorded (the Staging migrations apply job should have run).
 # - warning: recorded names with no file on dev (applied ahead of its pull request, like 0012 until
 #            #189 merges, or applied by hand).
-# - warning: recorded statements that differ from the file on dev, compared by md5 of the raw text
+# - warning: a file whose newest recorded row (its own name or a re-run) differs from the file on
+#            dev (older, superseded rows are listed only), compared by md5 of the raw text
 #            and, where that differs (older rows came from the Supabase connector), by normalised
 #            text. The summary says which comparison was used for each row.
 #

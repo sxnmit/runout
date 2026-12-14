@@ -286,22 +286,23 @@ test("drift: no drift when every file is recorded with its own text; 0012 ahead 
   const rows = [
     { version: "20261210120000", name: "0001_tournaments", statements: ["create table t (x int)"] },
     { version: "20261210120100", name: "0002_signups", statements: ["create table s (y int);\n"] },
-    { version: "20261213100000", name: "0001_tournaments_rerun_156", statements: ["something else"] },
+    { version: "20261213100000", name: "0001_tournaments_rerun_156", statements: ["create table t (x int);"] },
     { version: "20261214052500", name: "0012_server_role", statements: ["create role runout_server"] },
   ];
   const d = drift(files, rows);
   assert.deepEqual(d.failures, []);
   assert.deepEqual(d.ahead, ["0012_server_role"]);
   assert.deepEqual(d.reruns, ["0001_tournaments_rerun_156"]);
+  // The re-run is the newest row for 0001 and holds the same SQL, so the older row is not drift either.
   assert.deepEqual(d.differs, []);
   assert.deepEqual(
-    d.comparisons.map((c) => [c.stem, c.method]),
-    [["0001_tournaments", "normalised"], ["0002_signups", "md5"]],
+    d.comparisons.map((c) => [c.name, c.method, c.current]),
+    [["0001_tournaments", "normalised", false], ["0001_tournaments_rerun_156", "normalised", true], ["0002_signups", "md5", true]],
   );
   const text = driftSummary(d);
   assert.match(text, /Warning: recorded on staging with no file on dev[^]*`0012_server_role`/);
-  assert.match(text, /\| `0001_tournaments` \| 20261210120000 \| same \| normalised text \(md5 differed\) \|/);
-  assert.match(text, /\| `0002_signups` \| 20261210120100 \| same \| md5 of the raw text \|/);
+  assert.match(text, /\| `0001_tournaments` \| `0001_tournaments` \| 20261210120000 \| same \| normalised text \(md5 differed\) \|/);
+  assert.match(text, /\| `0002_signups` \| `0002_signups` \(newest\) \| 20261210120100 \| same \| md5 of the raw text \|/);
   assert.doesNotMatch(text, /Failure/);
 });
 
@@ -321,11 +322,37 @@ test("drift: a changed applied file (like #131 editing 0001) warns, naming the r
     ],
   );
   assert.deepEqual(d.failures, []);
-  assert.deepEqual(d.differs.map((c) => c.version), ["20261210120000"]);
+  // The newest row stored nothing, so it can't be compared; the older differing row is superseded.
   assert.deepEqual(d.unknown.map((c) => c.version), ["20261210120001"]);
+  assert.deepEqual(d.differs, []);
+  assert.deepEqual(d.superseded.map((c) => c.version), ["20261210120000"]);
   const text = driftSummary(d);
-  assert.match(text, /stored statements differ from the file on dev[^]*`0001_tournaments` \(version 20261210120000\)/);
-  assert.match(text, /no statements stored[^]*20261210120001/);
+  assert.match(text, /no statements stored[^]*`0001_tournaments` \(newest row: `0001_tournaments`, version 20261210120001\)/);
+  assert.match(text, /Superseded rows[^]*`0001_tournaments` \(version 20261210120000\)/);
+  // With only the old row, the edit is a warning.
+  const one = drift(filesOf({ "0001_tournaments": "create table t (x int);\nalter table t add column status text;\n" }), [
+    { version: "20261210120000", name: "0001_tournaments", statements: ["create table t (x int);\n"] },
+  ]);
+  assert.deepEqual(one.differs.map((c) => c.version), ["20261210120000"]);
+  assert.match(driftSummary(one), /stored statements differ from the file on dev[^]*`0001_tournaments` \(newest row: `0001_tournaments`, version 20261210120000\)/);
+});
+
+test("drift: staging's Dec 13 shape: 0001 and 0002 changed by #176 after they were applied, then re-run", () => {
+  const before = "create function save() as $$ select 1 $$;\n";
+  const after = "create function save() as $$ select 1 where key is not null $$;\n";
+  const rows = [
+    { version: "20261213151344", name: "0001_tournaments", statements: [before] },
+    { version: "20261213161205", name: "0002_signups", statements: [before] },
+    { version: "20261213213046", name: "0002_signups", statements: [before] },
+    { version: "20261214001000", name: "0001_tournaments_rerun_156", statements: [after] },
+    { version: "20261214001100", name: "0002_signups_rerun_156", statements: [after] },
+  ];
+  const d = drift(filesOf({ "0001_tournaments": after, "0002_signups": after }), rows);
+  assert.deepEqual(d.differs, []);
+  assert.deepEqual(d.superseded.map((c) => c.version), ["20261213151344", "20261213161205", "20261213213046"]);
+  // Had the re-run stored something else (only the fix, say), the newest row would differ and warn.
+  const partial = rows.map((r) => (r.name === "0001_tournaments_rerun_156" ? { ...r, statements: ["create function save() ..."] } : r));
+  assert.deepEqual(drift(filesOf({ "0001_tournaments": after, "0002_signups": after }), partial).differs.map((c) => c.name), ["0001_tournaments_rerun_156"]);
 });
 
 test("drift: a nameless row is a failure, and an empty history is all failures", () => {
