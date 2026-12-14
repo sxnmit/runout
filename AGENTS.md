@@ -50,6 +50,15 @@ The full process is in [`docs/process/`](docs/process/workflow.md). In short:
 - **Small, medium, major.** Sunny's rule (Dec 13), in his words: "For smaller decisions you can follow that and document it, for medium decisions you can assume and inform me and continue, for major decisions that require urgent answers and not getting one might mean going down the wrong path and require a lot of rebuilding you can stop and ask me to answer." So: small, decide and document; medium, assume, document (`size: medium`) and keep building, and the Coordinator sends Sunny the batch each round; major, stop that piece only, record it (`size: major`), label `needs-sunny` and tell the Coordinator at once. Sunny corrected this the same day, in his words: "the questions like what pool formats does it support is actually a very big question that is a breaking change and you should stop to ask me. But even more important than this is your ability to be blocked from one front, but recognize other areas (UI audits, bug fixes, other big features and roadmap items that dont' conflict with the current issue) and still be autonomous." A question that shapes the data model or would be a breaking change (for example which pool formats to support) is **major**, even when it sounds like business logic: stop that piece and ask. Other business-logic questions are assume-and-document. Being blocked on one piece never stops the team: park only that piece and keep the rest of the board moving (UI audits, bug fixes, audit gaps, other roadmap features and infra that don't conflict with the open question). Nobody sits idle waiting on an answer. ([details](docs/process/workflow.md#decisions-small-medium-major)).
 - **Sunny's rules:** agents merge into `dev` only on a green gate; only Sunny merges `dev` into `main`; Stripe stays in test mode; nothing texts, emails or charges a person; pull requests that change what someone sees carry screenshots.
 
+## Models
+
+Which model writes what (Sunny's rule, Dec 14):
+
+- **Small fixes, tests, test scaffolding and routine QA:** the smaller model (Sonnet) where the tool lets you pick. In a session where only Opus is available, use Opus.
+- **Architecture, major decisions, and large features or services:** Opus.
+- **Fable:** only when Sunny gives explicit permission for a specific piece of work. Never by default, and never on an agent's own judgment. So far the one exception is the Dec 14 move of business logic out of the database.
+- **Every pull request description has a `Model:` line** naming the model that wrote the change, so the weekly retro can flag work done on the wrong model.
+
 ## Phases keep going on `dev`
 
 Phases run one after another on `dev` without waiting for Sunny (his call, Dec 13). Several agents work at once, one ticket each. The real-event gate for each phase (its milestone's description and the plan) now applies only before Sunny merges `dev` into `main`.
