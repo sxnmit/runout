@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The Ignored Build Step for the Vercel previews (scripts/vercel-ignore.sh). A path
-// missing from its include list skips a preview that needed building, so the list
-// is checked against the workspace packages @runout/events is built from, and the
-// script is run on small fixture repos for each case it decides.
+// The Ignored Build Step for the Vercel projects (scripts/vercel-ignore.sh): runout-dev
+// builds only dev, live (`runout`) only main. A path missing from its include list
+// skips a dev build that was needed, so the list is checked against the workspace
+// packages @runout/events is built from, and the script is run on small fixture
+// repos for each case it decides.
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const scriptPath = join(root, "apps/events/scripts/vercel-ignore.sh");
@@ -143,7 +144,7 @@ function run({ change, env = {} }: Case): Run {
     }
     const vars: Record<string, string> = {
       VERCEL_PROJECT_NAME: "runout-dev",
-      VERCEL_GIT_COMMIT_REF: "agent/fixture",
+      VERCEL_GIT_COMMIT_REF: "dev",
       VERCEL_GIT_PREVIOUS_SHA: base,
     };
     for (const [k, v] of Object.entries(env)) {
@@ -169,6 +170,61 @@ const expect = (c: Case, want: number) => {
   return r.out;
 };
 
+// Branches. Each case changes the app, so only the branch rule can skip it.
+const appChange = { "apps/events/app/page.tsx": "export default 2;\n" };
+
+test("runout-dev builds dev when the app changed", () => {
+  const out = expect({ change: appChange, env: { VERCEL_GIT_COMMIT_REF: "dev" } }, BUILD);
+  assert.match(out, /Vercel project: runout-dev, branch: dev\./);
+});
+
+test("runout-dev skips main, which is the live project's", () => {
+  expect({ change: appChange, env: { VERCEL_GIT_COMMIT_REF: "main" } }, SKIP);
+});
+
+test("runout-dev skips a pull request branch, even when the app changed", () => {
+  for (const ref of ["agent/123-qa-in-actions", "feature", "dev-old", "main2", "screenshots"]) {
+    expect({ change: appChange, env: { VERCEL_GIT_COMMIT_REF: ref } }, SKIP);
+  }
+  // A redeploy or a branch's first deployment is skipped too: the branch is checked first.
+  expect({ change: appChange, env: { VERCEL_GIT_COMMIT_REF: "agent/1-x", VERCEL_GIT_PREVIOUS_SHA: undefined } }, SKIP);
+  expect({ env: { VERCEL_GIT_COMMIT_REF: "agent/1-x" } }, SKIP);
+});
+
+test("a missing or empty branch is skipped, whatever the project", () => {
+  for (const project of ["runout-dev", "runout", undefined]) {
+    expect({ change: appChange, env: { VERCEL_PROJECT_NAME: project, VERCEL_GIT_COMMIT_REF: undefined } }, SKIP);
+    expect({ change: appChange, env: { VERCEL_PROJECT_NAME: project, VERCEL_GIT_COMMIT_REF: "" } }, SKIP);
+  }
+});
+
+test("live builds main: with the app changed, with docs only, on a first deployment and on a redeploy", () => {
+  const live = { VERCEL_PROJECT_NAME: "runout", VERCEL_GIT_COMMIT_REF: "main" };
+  const out = expect({ change: appChange, env: live }, BUILD);
+  assert.match(out, /Vercel project: runout, branch: main\./);
+  assert.match(out, /Live project on main: building\./);
+  expect({ change: { "README.md": "# Changed\n" }, env: live }, BUILD);
+  expect({ change: { "README.md": "# Changed\n" }, env: { ...live, VERCEL_GIT_PREVIOUS_SHA: undefined } }, BUILD);
+  expect({ env: live }, BUILD);
+});
+
+test("main builds when the project name does not reach the step, so live never stops building main", () => {
+  expect({ change: { "README.md": "# Changed\n" }, env: { VERCEL_PROJECT_NAME: undefined, VERCEL_GIT_COMMIT_REF: "main" } }, BUILD);
+  expect({ change: { "README.md": "# Changed\n" }, env: { VERCEL_PROJECT_NAME: "", VERCEL_GIT_COMMIT_REF: "main" } }, BUILD);
+  expect({ change: appChange, env: { VERCEL_PROJECT_NAME: "something-else", VERCEL_GIT_COMMIT_REF: "main" } }, BUILD);
+});
+
+test("vercel.json deploys only dev and main, so pull request branches spend no deployment", () => {
+  const config = JSON.parse(readFileSync(join(root, "apps/events/vercel.json"), "utf8")) as {
+    ignoreCommand?: string;
+    git?: { deploymentEnabled?: Record<string, boolean> };
+  };
+  assert.equal(config.ignoreCommand, "bash scripts/vercel-ignore.sh");
+  // Vercel deploys a branch when any rule matching it is true, so the only true rules are the two exact names.
+  assert.deepEqual(config.git?.deploymentEnabled, { "**": false, dev: true, main: true });
+});
+
+// Paths, on dev.
 test("a docs-only push is skipped", () => {
   expect({ change: { "README.md": "# Changed\n", "docs/notes.md": "more\n", "apps/events/NOTES.md": "x\n" } }, SKIP);
 });
@@ -212,16 +268,13 @@ test("a missing or unknown base builds", () => {
 });
 
 test("the live project skips every branch but main, even when the app changed", () => {
-  const change = { "apps/events/app/page.tsx": "export default 2;\n" };
-  expect({ change, env: { VERCEL_PROJECT_NAME: "runout", VERCEL_GIT_COMMIT_REF: "dev" } }, SKIP);
-  expect({ change, env: { VERCEL_PROJECT_NAME: "runout", VERCEL_GIT_PREVIOUS_SHA: undefined } }, SKIP);
+  for (const ref of ["dev", "agent/123-qa-in-actions", "screenshots"]) {
+    expect({ change: appChange, env: { VERCEL_PROJECT_NAME: "runout", VERCEL_GIT_COMMIT_REF: ref } }, SKIP);
+  }
+  expect({ change: appChange, env: { VERCEL_PROJECT_NAME: "runout", VERCEL_GIT_COMMIT_REF: "dev", VERCEL_GIT_PREVIOUS_SHA: undefined } }, SKIP);
 });
 
-test("the live project builds main, even for a docs-only push", () => {
-  expect({ change: { "README.md": "# Changed\n" }, env: { VERCEL_PROJECT_NAME: "runout", VERCEL_GIT_COMMIT_REF: "main" } }, BUILD);
-});
-
-test("an unknown or missing project name falls through to the path check", () => {
+test("an unknown or missing project name on dev falls through to the path check", () => {
   expect({ change: { "README.md": "# Changed\n" }, env: { VERCEL_PROJECT_NAME: undefined } }, SKIP);
-  expect({ change: { "apps/events/app/page.tsx": "export default 2;\n" }, env: { VERCEL_PROJECT_NAME: "something-else" } }, BUILD);
+  expect({ change: appChange, env: { VERCEL_PROJECT_NAME: "something-else" } }, BUILD);
 });
