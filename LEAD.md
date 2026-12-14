@@ -43,7 +43,7 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 | [#178](https://github.com/sxnmit/runout/pull/178) | dev | Typed spots survive open, money typos refused, paid amounts recorded (#161 to #163). In review, needs UI and Backend QA |
 | [#177](https://github.com/sxnmit/runout/pull/177) | main | Refuse a missing director key (#156). Sunny's to merge |
 | [#151](https://github.com/sxnmit/runout/pull/151) | main | Agent workflow fixes and the Sonnet/Opus rule. Sunny's to merge |
-| This PR | dev | Project lead role, LEAD.md, decision 0008 |
+| [#200](https://github.com/sxnmit/runout/pull/200) | dev | Project lead role, LEAD.md, decision 0008. In review |
 
 Older open PRs into `dev` still in review: #79, #76, #80, #130, #131, #137, #142. See the Roadmap's "Open" table.
 
@@ -78,7 +78,7 @@ Older open PRs into `dev` still in review: #79, #76, #80, #130, #131, #137, #142
 ## Next steps
 
 1. Get #189's fixes re-reviewed (Reviewer and Backend QA on the new head) and merged to `dev`; then slice 2.
-2. Get #199 and this PR reviewed and merged; then add the lead's step to #199's end-of-round checklist if it isn't there.
+2. Get #199 and #200 reviewed and merged; then add the lead's step to #199's end-of-round checklist if it isn't there.
 3. Move #178 through UI and Backend QA.
 4. When the freeze lifts and slice 1 is on `dev`: start #197 (end a tournament) on the server path.
 5. Ticket the player app shell (bottom tabs) once the shell's phase is close; confirm the Practice tab placement with the CV lead through the Coordinator.
