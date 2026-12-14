@@ -38,6 +38,8 @@ A Reviewer who did not write the issue reads it before anyone builds. The questi
 
 A Reviewer who is not the Engineer reads the whole diff against AGENTS.md, the issue's journey and acceptance criteria, and the decision records. Every pull request is reviewed, docs and one-line fixes included. Findings are PR comments. When done, the Reviewer posts a sign-off comment (format below).
 
+**Docs ship with the change.** If the pull request changes setup, structure, commands, env vars or architecture, the Reviewer checks that `README.md` or the relevant docs (AGENTS.md, `docs/process/`, an app's `.env.example`) are updated in the same pull request, and requests changes if not. The template's checklist line asks the Engineer to confirm it or write N/A (#186).
+
 ### 5. QA (Backend QA, UI QA)
 
 The process gate labels the pull request `needs-ui-qa` and/or `needs-backend-qa` from the files it changes. Each labelled role runs its part of [qa-strategy.md](qa-strategy.md) on the pull request's head commit and its Vercel preview, then signs off. QA tests the journey, not just the diff: if the issue says a player can unregister, QA tries to unregister, twice, after the event started, and from a second phone.
@@ -148,8 +150,8 @@ See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 | Rule | Files | Needs |
 |---|---|---|
 | Test only | `tests/`, `test/`, `e2e/`, `__tests__/` at a package root (`apps/<app>/e2e/...`, `packages/<pkg>/tests/...`), `playwright.config.*` at a package root, any `*.test.*` or `*.spec.*` | Reviewer only |
-| No behaviour | `docs/`, `.github/`, any `*.md`, `.gitignore`, `.gitattributes`, `.env.example`, `eslint.config.*`, `tsconfig*.json` | Reviewer only |
-| Shared | any `package.json`, `package-lock.json`, `turbo.json`, `apps/*/next.config.*`, `apps/*/middleware.*` or `proxy.*`, `apps/*/lib/` (the director's store and cloud saves, the sign-up calls), server actions (`apps/*/app/**/actions.ts`), `apps/mobile/app.json` | UI QA and Backend QA |
+| No behaviour | `docs/`, `.github/`, any `*.md`, `.gitignore`, `.gitattributes`, `.env.example`, `eslint.config.*`, `tsconfig*.json`, `apps/*/scripts/vercel-ignore.sh` (Vercel's Ignored Build Step) | Reviewer only |
+| Shared | any `package.json`, `package-lock.json`, `turbo.json`, `apps/*/next.config.*`, `apps/*/vercel.json`, `apps/*/middleware.*` or `proxy.*`, `apps/*/lib/` (the director's store and cloud saves, the sign-up calls), server actions (`apps/*/app/**/actions.ts`), `apps/mobile/app.json` | UI QA and Backend QA |
 | User-facing | `apps/*/app/` (not route handlers), `apps/*/components/`, `apps/*/public/`, `apps/mobile/App.tsx` and `index.ts`, `packages/ui/`, any `.css` | UI QA |
 | Backend | `packages/db`, `packages/api`, `packages/mcp`, `packages/domain`, any `migrations/` folder, route handlers (`route.ts`, `app/api/`), `instrumentation*`, `sentry.*` | Backend QA |
 | Anything else | a file no rule names, for example a new `packages/<name>/` | UI QA and Backend QA, and the summary names the file so someone adds a rule |

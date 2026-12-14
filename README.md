@@ -1,158 +1,156 @@
 # Runout
 
-Run pool tournaments from your phone. It runs lives tournaments on the night and handles registration for team events.
+Runout is a pool tournament and venue app. A director runs a tournament from their phone, and it keeps working with no signal: the director's device is the source of truth and changes publish when the connection comes back. Players sign up through a shared link, everyone follows a public live view on their phone, and a big-screen board shows the tables on the bar TV. A back office for pool halls (table time and bar tabs) is in progress.
 
-- Add players with a Fargo rating and the lives come from the chart (600+ 1, U600 2, U530 3, U460 4, U400 5). For a player with no rating, the director sets the lives on a counter. Lives can be changed by hand afterwards.
-- A fresh random draw every round: everyone still alive is shuffled and paired off. With an odd number, the bye goes to someone with the fewest byes so far. When every match of the round is played, the survivors are shuffled again.
-- The draw is shown as a deck of cards. Every name is laid out face up, the cards are turned over and shuffled, then dealt into the matches one by one. Anyone on the live link watches it happen, and every round's draw stays in a history they can open or replay.
-- A draw cannot be re-rolled. Each tournament has a private seed fixed when it is created, and every round's shuffle is worked out from it. Undoing a result and entering it again deals the same draw.
-- Matches are called to tables automatically. Tap the winner, confirm, and the loser drops a life.
-- Undo for mis-taps, plus manual life changes for corrections, rebuys and withdrawals.
-- A player who arrives after Start can still be added. They sit out the round in play and are in the next draw. Nobody can be removed once the first round is drawn.
-- Payouts: pot, your cut per player, and the 1st and 2nd split.
-- A read-only live view at `/live/<id>` for players' phones.
-- A big-screen board at `/live/<id>/board` for the bar TV or a hall: every table's match and the next calls, sized to be read from across the room. It follows the tournament on its own and has nothing to tap. Share it from Payouts, or open it from the link on the live view.
+What is built, what is next and what waits on a decision is in [Runout HQ](https://app.notion.com/p/43547b3291098183a303f438c32f38bf) in Notion.
 
-What is built, what is next and what is blocked is on the board: the `roadmap.md` doc in the Pool Tournament Hosting Project on claude.ai.
+## What it does today
 
-## Team events
+**Lives tournaments** (`/t/<id>` for the director)
 
-Choose "Team event" on the start screen. So far this covers registration, not match play.
+- Lives come from the Fargo chart (600+ 1, U600 2, U530 3, U460 4, U400 5), or the director sets them for a player with no rating. Lives can be changed by hand for corrections, rebuys and withdrawals.
+- A fresh random draw every round, shown as a deck of cards being shuffled and dealt. Each tournament has a private seed fixed at creation, so a draw can't be re-rolled: undoing a result and entering it again deals the same draw.
+- Matches are called to tables automatically. Tap the winner, confirm, and the loser drops a life. Undo covers mis-taps.
+- Late players can join after the start; they sit out the round in play.
+- Payouts: pot, house cut per player, and the 1st and 2nd split.
 
-- Teams with a fixed roster size and a combined skill level cap, both checked as you type.
-- Deposits and balances. A team holds a spot once its deposit is in, and the team cap is enforced.
-- A Money tab: collected, owed, break-even team count, and what is left after prizes and costs.
-- A public sign-up board at `/live/<id>` showing spots left, prizes and the teams that are in.
-- Captains, contacts, notes, payments and the budget never reach the public page. They are stored separately and can only be read with the director link.
+**Team events** (`/team/<id>` for the director): registration only so far. Roster size and a combined skill cap checked as you type, deposits and balances, a Money tab, and a public sign-up board. Captains, contacts, notes, payments and the budget never reach the public copy.
+
+**For players**
+
+- `/join/<id>`: player sign-up through a shared link, with a cap and a waitlist.
+- `/live/<id>`: read-only live view.
+- `/live/<id>/board`: the big-screen board for a bar TV, sized to read from across the room, with nothing to tap.
+
+**Venue back office** (`apps/venue`): Floor, Tabs, Menu, Revenue and Admin pages exist as placeholders. The database side is further along: migration 0005 adds venues, staff and their access rules, 0006 adds table sessions and tabs, and the billing rules (table time, peak hours, business day, tax) are in `packages/domain/src/venue.ts`. The pages don't read that data yet.
+
+## Repo layout
+
+An npm workspaces monorepo run with Turborepo.
+
+| Path | What it is |
+|---|---|
+| `apps/events` | The live Runout web app (Next.js): director screens, sign-up, live view and board. Local-first storage with an optional push to Supabase (`lib/store.ts`), shared event hooks (`lib/use-event.ts`, `lib/use-public-event.ts`), a service worker for offline reloads, Sentry, and the server routes (`app/api/v1/[...path]/route.ts`, today only saving an event). |
+| `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section in Runout's look. Runs on port 3001. |
+| `apps/mobile` | Native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
+| `packages/domain` | Pure rules with no UI, storage or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up checks, phone matching), `sync.ts` (following an event another device changes), `random.ts` (draws from a cryptographic source), `venue.ts` (table time, peak hours, tax, checkout totals), `save.ts` and `access.ts` (when a save is accepted, and the director key). |
+| `packages/db` | The one Supabase migrations folder (`supabase/migrations`), `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and the database tests. `src/server.ts` is the server's connection (`@runout/db/server`, server only), `src/store.ts` the locked read and write behind a save, and `src/cluster.ts` a throwaway real Postgres for the race tests. |
+| `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read, create, load and save an event, sign-ups, start, report a result. Each takes a small `Db` client and answers in plain words. Used by the sign-up calls in `apps/events` and by the MCP server. `@runout/api/server` holds the server routes' use cases (server only), `@runout/api/contract` the request and reply shapes, and `@runout/api/client` the browser's caller. |
+| `packages/mcp` | The `packages/api` actions as an MCP server over stdio, so an assistant can run a tournament for a director. Refuses any Supabase project but staging or a local one, and any key but a publishable one. |
+| `packages/ui` | Runout's look for both web apps: the paper theme, its fonts, `Logo`, `ThemeToggle` and `ThemeInit`. |
+
+## Stack, and why
+
+- **Next.js 16 and React 19** for the web apps. This Next.js has breaking changes from older versions; read the guide in `node_modules/next/dist/docs/` before writing code (see AGENTS.md).
+- **Supabase Postgres** for the shared copy of each event, sign-ups and the venue schema. The app reaches it with the publishable key through database functions and row-level security.
+- **npm workspaces and Turborepo** so the apps share `packages/domain`, `packages/api` and `packages/ui`, and lint, type-check and tests run across all of them in one command.
+- **PGlite** to run the real migrations on an in-process Postgres in tests, so nothing touches a hosted database.
+- **Playwright** for browser tests of every flow, and for the screenshots CI puts in pull requests.
+- **Expo** for the native app, sharing rules with the web through `packages/domain`.
+- **Sentry** for errors, traces and logs in `apps/events`, off until a DSN is set, with player names, phones and director keys kept out.
+- **Vercel** for hosting. The `runout-dev` project builds a preview for each pull request against the staging Supabase project; the live `runout` project builds only `main`.
 
 ## Run it locally
 
-```bash
-npm install
-npm run dev
-```
-
-Run both from the repo root. Open http://localhost:3000. To connect a database, put the variables from `apps/events/.env.example` in `apps/events/.env.local`. With no database connected it still works. Everything is saved on the device, and the live view only works in the same browser.
-
-## The venue back office (early)
-
-`apps/venue` is the back office for a pool hall: Floor, Tabs, Menu, Revenue, and Admin (Tables, Rates, Staff, Settings). So far every page is a placeholder, with no data and no database. It shares Runout's look with the events app through `packages/ui`.
+Node 22.18 or newer (`engines` in `package.json`; CI uses Node 22). From the repo root:
 
 ```bash
-npm install
-npm run dev:venue
+npm ci
+npm run dev          # apps/events on http://localhost:3000
+npm run dev:venue    # apps/venue on http://localhost:3001
 ```
 
-Run both from the repo root. Open http://localhost:3001 (the events app keeps port 3000, so both can run at once). On a phone the sections are tabs at the bottom; from tablet width they move to a sidebar.
-
-## The native app (early)
-
-`apps/mobile` is an Expo app that shows an event's live standings. It reads only the public copy of an event, and it shares its rules with the web app through `packages/domain`.
+The mobile app:
 
 ```bash
 cd apps/mobile
-cp .env.example .env   # the staging project's URL and publishable key, never the live one
-npx expo start
+cp .env.example .env
+npx expo start       # scan the QR code with Expo Go
 ```
 
-Scan the QR code with Expo Go on a phone, then type an event id or paste its live link.
-
-## The MCP server (early)
-
-`packages/mcp` serves the actions in `packages/api` as MCP tools over stdio, so an assistant on your computer can run a tournament for a director: create an event, take sign-ups, add players, start, and report results. It has the same access as the web app. Tools that change an event or read its sign-ups need the event's director key; without it a caller can only read the public copy, sign players up as anyone with the register link can, or create a new event of its own.
-
-Point it at the staging project (or a local Supabase on `localhost`) with its URL and publishable key. It refuses every other project, and any key that is not a publishable or legacy anon key.
+The MCP server:
 
 ```bash
 RUNOUT_SUPABASE_URL=... RUNOUT_SUPABASE_ANON_KEY=... node packages/mcp/src/main.ts
 ```
 
-In an MCP client's config, the command is `node` with the absolute path to `packages/mcp/src/main.ts`, and the two variables go in its `env`.
+With no database settings, `apps/events` still works: everything is saved on the device, and the live view only works in the same browser.
 
-## Put it on your phone (about 15 minutes)
+### Environment variables
 
-1. **Database.** Create a project at supabase.com. In the SQL editor, paste and run every file in `packages/db/supabase/migrations`, in number order: `0001_tournaments.sql`, `0002_signups.sql` (player sign-up), `0003_save_rows.sql` (player rows on each save), and any newer ones. Whenever any of them changes, run all of them again, in the same order, not only the one that changed: each is safe to re-run, and the app keeps working in the meantime without the newer protections. Until 0002 has been run, the Sign-ups tab tells the director what is missing.
-2. **Hosting.** Import this repo at vercel.com and set the Root Directory to `apps/events`. Add two environment variables from Supabase's API settings:
-   - `NEXT_PUBLIC_SUPABASE_URL`
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-3. **Install.** Open the Vercel URL on your phone and use Add to Home Screen.
+Names only; never commit values. `apps/events` reads `apps/events/.env.local` (copy `apps/events/.env.example`), the mobile app reads `apps/mobile/.env`. Point every Supabase setting at staging (`runout_local`) or a local Supabase, never the live project.
 
-The header shows "Live" when changes are reaching the database, and "Saved offline" when they are not. The director's phone is always the source of truth, so a dropped connection never loses the tournament. Changes made offline are published when the connection returns.
-
-## Error monitoring (Sentry)
-
-Sentry is wired into `apps/events` for errors, tracing (10% of requests) and logs. It stays off until a DSN is set: with no Sentry variables at all, nothing is sent and local runs, tests and builds behave as before. Player names, phone numbers and the director key are kept out of what is sent (see `apps/events/sentry.shared.ts`).
-
-| Variable | Where it is used | Needed for |
+| Variable | Used by | What it is for |
 |---|---|---|
-| `NEXT_PUBLIC_SENTRY_DSN` | Browser, and server and edge unless `SENTRY_DSN` is set | Turning Sentry on |
-| `SENTRY_DSN` | Server and edge only | Optional, a separate DSN for the server |
-| `SENTRY_ORG` | Build only | Source map upload |
-| `SENTRY_PROJECT` | Build only | Source map upload |
-| `SENTRY_AUTH_TOKEN` | Build only, secret | Source map upload |
+| `NEXT_PUBLIC_SUPABASE_URL` | `apps/events` | Supabase project URL. Optional: without it the app runs on the device only. |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `apps/events` | Supabase publishable key, paired with the URL. |
+| `NEXT_PUBLIC_SENTRY_DSN` | `apps/events` | Turns Sentry on, in the browser and on the server unless `SENTRY_DSN` is set. |
+| `SENTRY_DSN` | `apps/events` | Optional separate DSN for the server and edge. |
+| `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN` | `apps/events` build | Source map upload, only when all three are set. The token is a secret. |
+| `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `apps/mobile` | Same project URL and publishable key as the events app. |
+| `RUNOUT_SUPABASE_URL`, `RUNOUT_SUPABASE_ANON_KEY` | `packages/mcp` | Project URL and publishable key for the MCP server. |
+| `RUNOUT_DATABASE_URL` | `apps/events` server | Optional, secret, never `NEXT_PUBLIC_`. The server's own database login; turns on saving through the server (see below). |
+| `RUNOUT_PG_BIN` | `packages/db` and `packages/api` tests | Optional. A Postgres 16 bin folder to run the real lock races in `races.test.ts`; skipped otherwise. CI's `races` job sets it. |
 
-Source maps upload only when `SENTRY_ORG`, `SENTRY_PROJECT` and `SENTRY_AUTH_TOKEN` are all set.
-
-To turn it on for the previews, open the `runout-dev` project on vercel.com, go to Settings, then Environment Variables, and add `NEXT_PUBLIC_SENTRY_DSN` (from the Sentry project's Client Keys page) for the Preview and Development environments. Add the three build variables there too if you want readable stack traces; mark `SENTRY_AUTH_TOKEN` as sensitive. Then redeploy, because `NEXT_PUBLIC_` values are baked in at build time. The environment Sentry shows comes from Vercel's `VERCEL_ENV` (`preview`, `production`), or `NODE_ENV` locally. Never commit any of these values; locally they go in `apps/events/.env.local`.
+Vercel sets `VERCEL_ENV` and `VERCEL_PROJECT_NAME` itself. The app reads the first to tag Sentry events, and `apps/events/scripts/vercel-ignore.sh` reads the second so the live project builds only `main`.
 
 ## Saving through the server (logic migration, slice 1)
 
-Rules are moving out of the database into the repo, one slice at a time ([decision 0006](docs/decisions/0006-logic-in-repo.md)). Slice 1 moves saving an event. The app saves with `PUT /api/v1/events/<id>`, sending the director key as `Authorization: Bearer <key>`, an `Idempotency-Key` header and `{event, baseRev}`. The route checks the same rules `save_tournament` does and answers `{data:{rev}}` or `{error:{code,message,requestId,fields}}`.
+Rules are moving out of the database into the repo, one slice at a time ([decision 0006](docs/decisions/0006-logic-in-repo.md)). Slice 1 moves saving an event. The app saves with `PUT /api/v1/events/<id>`, sending the director key as `Authorization: Bearer <key>`, an `Idempotency-Key` header and `{event, baseRev}` as `application/json`. The route checks the same rules `save_tournament` does and answers `{data:{rev}}` or `{error:{code,message,requestId,fields}}`.
 
-The route is on only when the server has its own database login:
+The route is on only when the server has `RUNOUT_DATABASE_URL`. Without it, or when the value is not a valid connection string, the route answers 503 `use-legacy`, logs once why (never the value), and the app saves through `save_tournament` as before. Local runs, tests and e2e builds need nothing new.
 
-| Variable | Where it is used | Needed for |
-|---|---|---|
-| `RUNOUT_DATABASE_URL` | Server only, secret. Never `NEXT_PUBLIC_` | Turning on saves through the server |
+**The server's database login.** Migration `0012_server_role.sql` adds the role `runout_server` with no login. It can read `tournaments` and `tournament_keys`, insert rows, and update only the columns a save writes, and nothing else. To turn it on in a Supabase project:
 
-Without it the route answers 503 `use-legacy`, logs once that the variable is missing (never its value), and the app saves through `save_tournament` as before. Nothing else changes, so local runs, tests and e2e builds need nothing new.
+1. Apply migration 0012. It depends on none of 0007 to 0011, so it can go before or after them.
+2. Generate a long password of letters and digits only (for example `openssl rand -hex 32`). Any other character has to be URL-encoded in the connection string (`#` as `%23`, `@` as `%40`, `%` as `%25`, a space as `%20`), or the string is not valid and the route stays on `use-legacy`.
+3. In that project's SQL editor run `alter role runout_server login password '<the password>';`. Then clear the SQL editor's history for that query (delete the saved snippet or query from the editor's history list), so the password lives only in the role and in the variable.
+4. Build the connection string from the project's pooled connection (transaction mode, port 6543), with the user written as `runout_server.<project ref>`.
+5. Put it in `RUNOUT_DATABASE_URL` on the Vercel project (Preview scope for `runout-dev`), mark it sensitive, and redeploy.
 
-**The server's database login.** Migration `0012_server_role.sql` adds the role `runout_server` with no login. It can read, insert and update `tournaments` and `tournament_keys` and nothing else. To turn it on in a Supabase project:
+Whether a custom role can connect through the pooler is not checked yet. If it can't (the route answers 503 `unavailable` and Sentry shows `28P01`, `28000` or `XX000`), use the session pooler or the direct connection with the same role (see decision 0006). To turn the route off, remove the variable and redeploy.
 
-1. Apply the migrations up to 0012.
-2. In that project's SQL editor run `alter role runout_server login password '<a long generated password>';`. The password lives only there and in the variable.
-3. Build the connection string from the project's pooled connection (transaction mode, port 6543), with the user written as `runout_server.<project ref>`.
-4. Put it in `RUNOUT_DATABASE_URL` on the Vercel project (Preview scope for `runout-dev`), mark it sensitive, and redeploy.
+## Branches
 
-Whether a custom role can connect through the pooler is not checked yet. If it can't, use the session pooler or the direct connection with the same role (see decision 0006). To turn the route off, remove the variable and redeploy.
+- `main` is production. Only Sunny merges `dev` into `main`.
+- `dev` is where work lands. Agents branch from `dev` as `agent/<issue>-<short-name>` and merge back into `dev` after review and QA sign off and the checks are green.
+- Nobody else pushes to `main` or opens a pull request into it.
 
-## How it is put together
-
-The repo is an npm workspaces monorepo run with Turborepo.
-
-| Path | What it is |
-|---|---|
-| `apps/events` | Today's Runout app: director screens, live view, big-screen board. |
-| `apps/events/lib/store.ts` | Local-first storage, plus the optional push to Supabase. |
-| `apps/events/lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
-| `apps/events/lib/use-public-event.ts` | Follow the public copy of one event. Shared by the live view and the board. |
-| `apps/events/lib/signup-api.ts` | The database calls behind player sign-up. The public sign-up page is `/join/<event id>`. |
-| `apps/events/app/api/v1/[...path]/route.ts` | The server routes. Today only saving an event. |
-| `apps/events/components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
-| `apps/events/e2e/` | Browser tests for every flow. |
-| `apps/events/public/sw.js` | Service worker for offline reloads. |
-| `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section, with their browser tests in `apps/venue/e2e/`. |
-| `apps/mobile` | The native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
-| `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up form checks, phone matching, turning registrations into players), `save.ts` and `access.ts` (when a save is accepted, and the director key), with their unit tests. |
-| `packages/db` | The one Supabase migrations folder, `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and `tests/db.test.ts`, which checks its rules there. `src/server.ts` is the server's connection (`@runout/db/server`, server only), `src/store.ts` the locked read and write behind a save, and `src/cluster.ts` a throwaway real Postgres for the race tests. |
-| `packages/ui` | Runout's look for both web apps: the paper theme and its fonts (`@runout/ui/theme`), `Logo`, `ThemeToggle` and `ThemeInit`. |
-| `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read an event, create, load and save it, sign-ups, start, report a result. Each takes a small `Db` client, checks its input and answers in plain words. Tested on the local Postgres. The register page reads its summary through it. `@runout/api/server` holds the server's use cases (server only), `@runout/api/contract` the request and reply shapes, and `@runout/api/client` the browser's caller. |
-
-## Checks
+## Tests and QA
 
 ```bash
-npm run check      # everything below, in order
-npm run lint
-npm run typecheck
-npm test           # unit and database tests in every package, including 300 simulated tournaments
-npm run test:e2e   # builds, then drives the real screens in Chrome
+npx turbo run lint typecheck test       # lint, types, unit tests and PGlite database tests in every package
+npm run test:e2e                        # builds, then drives the real screens with Playwright (needs Chromium)
+node --test .github/scripts/*.test.mjs  # the process gate's own tests
+npm run check                           # lint, typecheck, test, then e2e
 ```
 
-The browser tests cover a full lives tournament, the big-screen board, team registration, an offline reload, and syncing between devices against a stand-in database. `packages/db/tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request, plus a `races` job that runs concurrent saves against a real Postgres 16 (`packages/db/tests/races.test.ts` and `packages/api/tests/races.test.ts`; locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder, or they skip).
+The unit tests include 300 simulated tournaments. `npm run screens` in `apps/events` or `apps/venue` makes the same screenshots CI puts in pull requests. CI runs all of the above on every pull request, plus a `races` job that runs concurrent saves against a real Postgres 16 (`packages/db/tests/races.test.ts` and `packages/api/tests/races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
+
+```bash
+RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts
+```
+
+Every pull request into `dev` uses the template in `.github/pull_request_template.md`, gets a Reviewer sign-off, and gets UI QA and Backend QA sign-offs when the files it changes call for them. The `Process gate` check enforces this. The rules are in [AGENTS.md](AGENTS.md) and [docs/process](docs/process/workflow.md), including the [QA strategy](docs/process/qa-strategy.md) and the [definition of done](docs/process/definition-of-done.md).
+
+## The agent team
+
+Runout is built by a team of agents, each in its own role: PM, Engineer, Reviewer, Backend QA, UI QA and Coordinator. Nobody reviews or tests their own work.
+
+- [AGENTS.md](AGENTS.md): the quality bar and the rules every role follows. `CLAUDE.md` loads it.
+- [docs/process](docs/process/workflow.md): how a ticket moves, [roles](docs/process/roles.md), the [user journey template](docs/process/journey-template.md), QA strategy and definition of done.
+- `.claude/`: role definitions and per-role lessons, arriving with PR #142. Until then, [roles.md](docs/process/roles.md) is the role reference.
+- [docs/decisions](docs/decisions/README.md): a record for every non-obvious decision, assumption, question and process miss, each sized small, medium or major. GitHub issues and pull request comments are the channel; the Coordinator mirrors decision records into the Notion "Agent decision log".
+
+## Docs and direction
+
+- [Runout HQ](https://app.notion.com/p/43547b3291098183a303f438c32f38bf) in Notion: the project's roadmap, decisions and changelog.
+- Current direction: business logic is moving out of Postgres functions and into `packages/domain`, behind server routes, one slice at a time. See the [Logic migration plan](https://app.notion.com/p/43647b32910981b88956f914a85e0aa7) and [ADR 0006: Business logic lives in the repo](https://app.notion.com/p/43647b32910981cf980bd88a52c7ba42).
+- Any pull request that changes setup, structure, commands, env vars or architecture updates this README or the relevant docs in the same pull request.
 
 ## Known limits
 
-- **Two directors at once.** A second device can open the event with the director link, and each follows the other within a few seconds. Every save says which version it was based on, and the database refuses one based on an old version, so no device overwrites another. The device that was behind shows the newer version and a message, and its own unsent changes are dropped: redo them. Undo takes back the last change to the event, whichever device made it, as far back as that device has been open on the event. A device that joined later cannot undo what happened before it joined. A device that was offline for a while loses everything it changed while offline if another device changed the event in that time.
 - **No accounts.** Whoever has the director link can edit, so keep it private.
-- **Open sign-up to the database.** Anyone could create junk events in your database by calling it directly. They cannot read or change yours.
-- **Offline.** An installed app reloads and keeps working with no signal, or on a connection that stalls, on pages you have opened before. The public live view needs a connection.
+- **Two directors at once.** A second device can open the event with the director link and each follows the other within seconds. The database refuses a save based on an old version, so no device overwrites another; the device that was behind shows the newer version and drops its own unsent changes.
+- **Offline.** An installed app reloads and keeps working with no signal on pages opened before. The public live view needs a connection.
+- **Open sign-up to the database.** Anyone could create junk events by calling the database directly. They can't read or change yours.
