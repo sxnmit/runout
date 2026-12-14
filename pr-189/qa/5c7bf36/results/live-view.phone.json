@@ -1,0 +1,43 @@
+{
+  "journey": "live-view",
+  "title": "Live view (public)",
+  "device": "phone",
+  "size": "390x844",
+  "status": "passed",
+  "error": null,
+  "steps": [
+    {
+      "n": 1,
+      "title": "Live view: round in play",
+      "who": "viewer",
+      "path": "/live/cnw4zg9n",
+      "file": "live-view.phone.01-live-view-round-in-play.png",
+      "consoleErrors": [
+        "director: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "axe": []
+    },
+    {
+      "n": 2,
+      "title": "Live view: after a result",
+      "who": "viewer",
+      "path": "/live/cnw4zg9n",
+      "file": "live-view.phone.02-live-view-after-a-result.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 3,
+      "title": "Live view: final result",
+      "who": "viewer",
+      "path": "/live/cnw4zg9n",
+      "file": "live-view.phone.03-live-view-final-result.png",
+      "consoleErrors": [],
+      "axe": []
+    }
+  ],
+  "pageErrors": [],
+  "standInErrors": 5,
+  "notes": [],
+  "ms": 22678
+}
