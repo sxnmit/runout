@@ -40,6 +40,7 @@ Required: Reviewer on every pull request; UI QA when the `needs-ui-qa` label is 
 
 ### Merge checklist
 
+- [ ] README/docs updated for any setup, structure, command, env var or architecture change, or N/A
 - [ ] Migration applied to staging after merge (coordinator), or no migration
 
 <!-- screenshots:start -->

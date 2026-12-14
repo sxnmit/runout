@@ -38,6 +38,8 @@ A Reviewer who did not write the issue reads it before anyone builds. The questi
 
 A Reviewer who is not the Engineer reads the whole diff against AGENTS.md, the issue's journey and acceptance criteria, and the decision records. Every pull request is reviewed, docs and one-line fixes included. Findings are PR comments. When done, the Reviewer posts a sign-off comment (format below).
 
+**Docs ship with the change.** If the pull request changes setup, structure, commands, env vars or architecture, the Reviewer checks that `README.md` or the relevant docs (AGENTS.md, `docs/process/`, an app's `.env.example`) are updated in the same pull request, and requests changes if not. The template's checklist line asks the Engineer to confirm it or write N/A (#186).
+
 ### 5. QA (Backend QA, UI QA)
 
 The process gate labels the pull request `needs-ui-qa` and/or `needs-backend-qa` from the files it changes. Each labelled role runs its part of [qa-strategy.md](qa-strategy.md) on the pull request's head commit and its Vercel preview, then signs off. QA tests the journey, not just the diff: if the issue says a player can unregister, QA tries to unregister, twice, after the event started, and from a second phone.
