@@ -388,6 +388,7 @@ function PayoutsTab({
           money
           max={MAX_ENTRY}
           disabled={finished}
+          describedBy={finished ? "money-locked-note" : undefined}
           onCommit={(n) => apply((x) => updateSettings(x, { entryFee: n }))}
         />
         <NumberField
@@ -396,6 +397,7 @@ function PayoutsTab({
           money
           max={MAX_ENTRY}
           disabled={finished}
+          describedBy={finished ? "money-locked-note" : undefined}
           onCommit={(n) => apply((x) => updateSettings(x, { houseFee: n }))}
         />
         <NumberField
@@ -404,10 +406,15 @@ function PayoutsTab({
           min={50}
           max={100}
           disabled={finished}
+          describedBy={finished ? "money-locked-note" : undefined}
           onCommit={(n) => apply((x) => updateSettings(x, { firstPct: n }))}
         />
       </div>
-      {finished && <p className="small muted">The event is finished, so the entry, your cut and the split are locked. Undo the last result to change them.</p>}
+      {finished && (
+        <p id="money-locked-note" className="small muted">
+          The event is finished, so the entry, your cut and the split are locked. Undo the last result to change them.
+        </p>
+      )}
       {!finished && p.paidCount > 0 && (
         <p className="small muted">A new entry applies to players who pay from now on. Anyone already paid stays at what they paid.</p>
       )}

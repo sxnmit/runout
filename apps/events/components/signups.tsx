@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { NumberField } from "@/components/fields";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { NumberField, type FieldHandle } from "@/components/fields";
 import type { Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
 import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
-import { capFromSpots, settingsSender, type SignupSettings } from "@/lib/signup-settings";
+import { capFromSpots, settingsSender, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
 
@@ -33,6 +33,9 @@ export function SignupsTab({
   const [sender] = useState(settingsSender);
   // Spots typed but not saved yet, so tapping open straight after typing keeps them.
   const [typedSpots, setTypedSpots] = useState<Typed | null>(null);
+  const spotsField = useRef<FieldHandle>(null);
+  // While an open or close tap is being saved, another tap does nothing.
+  const [toggling, setToggling] = useState(false);
 
   const refresh = useCallback(async () => {
     const result = await fetchRegistrations(id, directorKey);
@@ -88,14 +91,27 @@ export function SignupsTab({
   const locked = t.status !== "setup";
   const toAdd = registrationsToAdd(t, registrations);
 
-  const configure = async (fn: (s: SignupSettings) => SignupSettings) => {
+  const configure = async (fn: (s: SignupSettings) => SignupSettings, { spotsChanged }: { spotsChanged: boolean }) => {
     const result = await sender.change(fn, { save: (s) => saveSignup(id, directorKey, s.open, s.cap), reload: refresh });
-    if (!result.ok) say(result.error);
+    if (result.ok) return;
+    say(result.error);
+    // Back to the field, so the spots can be typed again.
+    if (spotsChanged) spotsField.current?.showProblem();
   };
 
-  const toggle = () => {
-    if (typedSpots && !typedSpots.ok) return say(`Spots: ${typedSpots.error}`);
-    void configure((s) => ({ open: !s.open, cap: typedSpots ? capFromSpots(typedSpots.value) : s.cap }));
+  const toggle = async () => {
+    if (toggling) return;
+    if (typedSpots && !typedSpots.ok) {
+      say(`Spots: ${typedSpots.error}`);
+      spotsField.current?.showProblem();
+      return;
+    }
+    setToggling(true);
+    try {
+      await configure(toggleOpen(open, typedSpots ? typedSpots.value : null), { spotsChanged: typedSpots != null });
+    } finally {
+      setToggling(false);
+    }
   };
 
   const move = async (registration: Registration, status: RegistrationStatus) => {
@@ -147,16 +163,20 @@ export function SignupsTab({
           className={`btn${open ? " primary" : ""}`}
           aria-pressed={open}
           disabled={locked}
-          onClick={toggle}
+          // Not the disabled attribute, which would drop the keyboard focus mid-save.
+          aria-disabled={toggling || undefined}
+          aria-busy={toggling || undefined}
+          onClick={() => void toggle()}
         >
           {locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
         </button>
         <NumberField
+          ref={spotsField}
           label="Spots (0 for no limit)"
           value={cap ?? 0}
           max={999}
           onDraft={setTypedSpots}
-          onCommit={(n) => void configure((s) => ({ ...s, cap: capFromSpots(n) }))}
+          onCommit={(n) => void configure((s) => ({ ...s, cap: capFromSpots(n) }), { spotsChanged: true })}
         />
         <button className="btn" onClick={() => share("register")}>
           Share the register link

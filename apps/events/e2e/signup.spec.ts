@@ -426,6 +426,8 @@ test("spots with a typo are refused, and sign-ups do not open without them", asy
   await expect(director.locator(".card [role=alert]")).toHaveText("Enter a whole number, like 2");
   await expect(director.locator(".toast")).toHaveText("Spots: Enter a whole number, like 2");
   await expect(spots).toHaveValue("2O");
+  // Back to the field, so the director can fix it.
+  await expect(spots).toBeFocused();
   await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
   expect(sent).toEqual([]);
   expect(db.get(id)?.signup).toBeUndefined();
@@ -434,4 +436,56 @@ test("spots with a typo are refused, and sign-ups do not open without them", asy
   await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
   await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
   await expect.poll(() => db.get(id)?.signup?.cap).toBe(12);
+});
+
+test("spots with a typo and a tap that never leaves the field: the field shows why and takes the focus", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignupsTab(director);
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("2O");
+  // Some phones do not take the focus off a field when a button is tapped.
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).dispatchEvent("click");
+  await expect(director.locator(".toast")).toHaveText("Spots: Enter a whole number, like 2");
+  await expect(director.locator(".card [role=alert]")).toHaveText("Enter a whole number, like 2");
+  await expect(spots).toHaveAttribute("aria-invalid", "true");
+  await expect(spots).toBeFocused();
+  expect(db.get(id)?.signup).toBeUndefined();
+});
+
+// A double tap on slow venue wifi: the second tap lands while the first save is on its way.
+test("a double tap on open leaves sign-ups open", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignupsTab(director);
+  await expect(director.getByLabel("Spots (0 for no limit)")).toHaveValue("0");
+
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await director.route("**/rest/v1/rpc/set_signup", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const sent: unknown[] = [];
+  director.on("request", (r) => {
+    if (r.url().endsWith("/rpc/set_signup")) sent.push(r.postDataJSON());
+  });
+
+  const button = director.getByRole("button", { name: "Sign-ups are closed. Tap to open" });
+  await button.click();
+  // While the save is on its way the button says it is busy, and a second tap does nothing.
+  await expect(button).toHaveAttribute("aria-busy", "true");
+  await expect(button).toBeDisabled();
+  await button.dispatchEvent("click");
+  release();
+
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).not.toHaveAttribute("aria-busy", "true");
+  await expect.poll(() => db.get(id)?.signup?.open).toBe(true);
+  expect(sent).toEqual([{ p_id: id, p_key: expect.any(String), p_open: true, p_cap: null }]);
+
+  // The next tap closes them, as it should.
+  await director.getByRole("button", { name: "Sign-ups are open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup?.open).toBe(false);
 });

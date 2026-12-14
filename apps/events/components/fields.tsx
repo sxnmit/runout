@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { parseWhole, type Typed, type WholeRule } from "@runout/domain/money";
 
 /**
@@ -12,6 +12,8 @@ import { parseWhole, type Typed, type WholeRule } from "@runout/domain/money";
  * A button that acts on this value can be tapped before the field is left, so
  * `onDraft` reports what is typed as it changes (null once nothing is waiting
  * to be saved), and anything still waiting is saved if the field goes away.
+ * When that button refuses the value, `ref.showProblem()` takes the director
+ * back to the field with its reason showing.
  */
 export function NumberField({
   label,
@@ -22,18 +24,32 @@ export function NumberField({
   min,
   max,
   disabled,
+  describedBy,
+  ref,
 }: {
   label: string;
   value: number;
   onCommit: (n: number) => void;
   onDraft?: (typed: Typed | null) => void;
   disabled?: boolean;
+  /** The id of a note that explains the field, such as why it is locked. */
+  describedBy?: string;
+  ref?: Ref<FieldHandle>;
 } & WholeRule) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputId = useId();
   const errorId = useId();
+  const input = useRef<HTMLInputElement>(null);
   const rule = { money, min, max };
+
+  useImperativeHandle(ref, () => ({
+    showProblem() {
+      input.current?.focus();
+      const typed = draft == null || draft.trim() === "" ? null : parseWhole(draft, rule);
+      if (typed && !typed.ok) setError(typed.error);
+    },
+  }));
 
   const change = (text: string) => {
     setDraft(text);
@@ -72,12 +88,13 @@ export function NumberField({
       <label htmlFor={inputId}>{label}</label>
       <input
         id={inputId}
+        ref={input}
         className="input"
         inputMode="numeric"
         value={draft ?? String(value)}
         disabled={disabled}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={[error && errorId, describedBy].filter(Boolean).join(" ") || undefined}
         onChange={(e) => change(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
@@ -92,6 +109,11 @@ export function NumberField({
     </div>
   );
 }
+
+export type FieldHandle = {
+  /** Moves the focus to the field and shows why what is typed there is refused, if it is. */
+  showProblem: () => void;
+};
 
 /** A text input that saves when you leave the field. */
 export function TextField({

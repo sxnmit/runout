@@ -18,7 +18,7 @@ export const MAX_DOLLARS = 100_000;
 
 const DIGITS = /^\d+$/;
 const GROUPED = /^\d{1,3}(,\d{3})+$/;
-const CENTS = /^(\d+)\.(\d{1,2})$/;
+const CENTS = /^(\d+|\d{1,3}(?:,\d{3})+)\.(\d{1,2})$/;
 
 const grouped = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
@@ -33,7 +33,7 @@ export function parseWhole(text: string, rule: WholeRule = {}): Typed {
     const cents = CENTS.exec(s);
     if (cents) {
       if (Number(cents[2]) !== 0) return { ok: false, error: "Whole dollars only, like 20" };
-      s = cents[1];
+      s = cents[1].replaceAll(",", "");
     } else if (GROUPED.test(s)) {
       s = s.replaceAll(",", "");
     }

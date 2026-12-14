@@ -20,7 +20,8 @@ export type Player = {
    * marked paid. A later change to the entry fee applies to new payments only,
    * so money already taken stays as it was recorded. Missing on unpaid
    * players, and on players marked paid before it was kept, who count at the
-   * current entry fee. Private: never published.
+   * current entry fee until the fee changes; then the fee before the change is
+   * recorded for them. Private: never published.
    */
   paidAmount?: number;
   byes: number;
@@ -405,7 +406,7 @@ export type Payouts = {
   unpaid: Player[];
 };
 
-/** What a paid player paid. One marked paid before amounts were kept counts at the current fee, as it always did. */
+/** What a paid player paid. One marked paid before amounts were kept counts at the current fee, which `updateSettings` records before it changes. */
 const amountPaid = (t: Tournament, p: Player) => p.paidAmount ?? t.entryFee;
 
 export function payouts(t: Tournament): Payouts {
@@ -444,7 +445,14 @@ export function updateSettings(
   const t = { ...clone(t0), ...patch };
   if ("depositToHold" in patch) t.depositToHold = patch.depositToHold === true;
   // Only what changed is checked, so a deposit or tables change never trips on an old save.
-  if ("entryFee" in patch) t.entryFee = checkFee(t.entryFee, "entry fee");
+  if ("entryFee" in patch) {
+    t.entryFee = checkFee(t.entryFee, "entry fee");
+    // A player marked paid before amounts were kept paid the fee as it stood
+    // until now, so that is recorded before the new fee takes over.
+    if (t.entryFee !== t0.entryFee && isWholeDollars(t0.entryFee)) {
+      for (const p of t.players) if (p.paid) p.paidAmount ??= t0.entryFee;
+    }
+  }
   if ("houseFee" in patch) t.houseFee = checkFee(t.houseFee, "cut");
   t.firstPct = Math.min(100, Math.max(50, Math.round(t.firstPct) || 70));
   t.tables = Math.max(1, Math.round(t.tables) || 1);

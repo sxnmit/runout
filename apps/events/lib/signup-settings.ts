@@ -13,6 +13,19 @@ type Saved = { ok: true } | { ok: false; error: string };
 /** What the spots field means: 0 is no limit. */
 export const capFromSpots = (spots: number): number | null => (spots === 0 ? null : spots);
 
+/**
+ * The open/close tap. It flips what the director sees, not the newest change
+ * asked for: a second tap before the first save comes back would otherwise
+ * flip it back and close what was just opened. The spots are the ones typed,
+ * or else the newest asked for, so a spots save still on its way is kept.
+ */
+export const toggleOpen =
+  (shownOpen: boolean, typedSpots: number | null) =>
+  (s: SignupSettings): SignupSettings => ({
+    open: !shownOpen,
+    cap: typedSpots == null ? s.cap : capFromSpots(typedSpots),
+  });
+
 export type SaveIo = {
   save: (s: SignupSettings) => Promise<Saved>;
   /** Loads the settings again, and reports them with `loaded`. Runs after each save, before the next change builds on them. */
@@ -36,12 +49,15 @@ export function settingsSender() {
       const next = fn(base);
       wanted = next;
       const done = queue.then(async () => {
-        const result = await io.save(next);
-        await io.reload();
-        // Nothing newer was asked for, so what is loaded now is the truth again,
-        // including after a refused save.
-        if (wanted === next) wanted = null;
-        return result;
+        try {
+          const result = await io.save(next);
+          await io.reload();
+          return result;
+        } finally {
+          // Nothing newer was asked for, so what is loaded now is the truth again,
+          // including after a refused or failed save.
+          if (wanted === next) wanted = null;
+        }
       });
       queue = done.catch(() => undefined);
       return done;

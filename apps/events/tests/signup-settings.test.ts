@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { capFromSpots, settingsSender, type SignupSettings } from "../lib/signup-settings.ts";
+import { capFromSpots, settingsSender, toggleOpen, type SignupSettings } from "../lib/signup-settings.ts";
 
 // #161: typing the spots and tapping open straight away must keep the spots.
 // A stand-in database that answers each save after a delay, so the director's
@@ -66,6 +66,58 @@ test("after a refused save, the next change builds on what the database holds", 
   assert.equal(refused.ok, false);
   await db.change(toggle);
   assert.deepEqual(db.stored(), { open: false, cap: 4 });
+});
+
+// A double tap on "Tap to open" on slow wifi: the screen still shows closed
+// when the second tap lands, because the first save has not come back.
+test("two open taps before the first save comes back leave sign-ups open", async () => {
+  const db = database(closed, [30, 5]);
+  const shownOpen = false;
+  const first = db.change(toggleOpen(shownOpen, null));
+  const second = db.change(toggleOpen(shownOpen, null));
+  await Promise.all([first, second]);
+  assert.deepEqual(db.saves, [
+    { open: true, cap: null },
+    { open: true, cap: null },
+  ]);
+  assert.deepEqual(db.stored(), { open: true, cap: null });
+});
+
+test("a double tap after typing the spots keeps them and leaves sign-ups open", async () => {
+  const db = database(closed, [30, 30, 5]);
+  // The field's save as it loses focus, then two taps while it is on its way.
+  const typed = db.change((s) => ({ ...s, cap: capFromSpots(2) }));
+  const taps = [db.change(toggleOpen(false, null)), db.change(toggleOpen(false, null))];
+  await Promise.all([typed, ...taps]);
+  assert.deepEqual(db.stored(), { open: true, cap: 2 });
+  assert.equal(db.mostAtOnce(), 1);
+});
+
+test("once the screen shows open, the next tap closes and keeps the spots", async () => {
+  const db = database({ open: true, cap: 4 });
+  await db.change(toggleOpen(true, null));
+  assert.deepEqual(db.stored(), { open: false, cap: 4 });
+  await db.change(toggleOpen(false, 6));
+  assert.deepEqual(db.stored(), { open: true, cap: 6 });
+});
+
+test("a save that throws does not leave its settings behind for the next change", async () => {
+  const sender = settingsSender();
+  sender.loaded({ open: false, cap: 4 });
+  const saves: SignupSettings[] = [];
+  let fail = true;
+  const io = {
+    save: async (s: SignupSettings) => {
+      saves.push(s);
+      if (fail) throw new Error("network gone");
+      return { ok: true as const };
+    },
+    reload: async () => {},
+  };
+  await assert.rejects(sender.change((s) => ({ ...s, cap: 9 }), io));
+  fail = false;
+  await sender.change(toggleOpen(false, null), io);
+  assert.deepEqual(saves.at(-1), { open: true, cap: 4 });
 });
 
 test("nothing is sent while the settings are still loading", async () => {

@@ -93,12 +93,41 @@ test("an event saved before amounts were kept counts its paid players at the cur
   assert.ok(old.players.every((p) => !("paidAmount" in p)));
   assert.equal(payouts(old).collected, 60);
   assert.equal(payouts(old).paidOtherFee, 0);
-  // With nothing recorded there is nothing better to go on, so the old sum stands.
-  assert.equal(payouts(updateSettings(old, { entryFee: 50 })).collected, 150);
+  // Until the fee changes, they count at the current fee, which is what they paid.
+  assert.equal(payouts(updateSettings(old, { tables: 3 })).collected, 60);
+  assert.ok(updateSettings(old, { entryFee: 20 }).players.every((p) => !("paidAmount" in p)), "saving the same fee records nothing");
   // A player marked paid from now on gets an amount, and the save reads back the same.
   const next = setPaid(old, old.players[4].id, true);
   assert.equal(next.players[4].paidAmount, 20);
   assert.deepEqual(JSON.parse(JSON.stringify(next)), next);
+});
+
+test("changing the fee on an event saved before amounts were kept records the old fee for those already paid", () => {
+  // An event that is live while this version is deployed: three paid at $20, no amounts kept.
+  const old: Tournament = JSON.parse(JSON.stringify(night()));
+  for (const p of old.players) delete p.paidAmount;
+
+  const raised = updateSettings(old, { entryFee: 50 });
+  assert.deepEqual(
+    raised.players.map((p) => p.paidAmount),
+    [20, 20, 20, undefined, undefined, undefined],
+  );
+  const p = payouts(raised);
+  assert.equal(p.collected, 60, "the $60 already taken stays $60");
+  assert.equal(p.expected, 60 + 3 * 50);
+  assert.equal(p.paidOtherFee, 3);
+  assert.ok(!("paidAmount" in old.players[0]), "the event passed in is not changed");
+
+  // An amount already recorded is kept, not overwritten with the fee before this change.
+  const mixed: Tournament = JSON.parse(JSON.stringify(old));
+  mixed.players[0].paidAmount = 15;
+  assert.deepEqual(
+    updateSettings(mixed, { entryFee: 50 }).players.map((x) => x.paidAmount),
+    [15, 20, 20, undefined, undefined, undefined],
+  );
+  // A refused fee records nothing.
+  assert.throws(() => updateSettings(old, { entryFee: Number.NaN }));
+  assert.ok(old.players.every((x) => !("paidAmount" in x)));
 });
 
 test("a finished event's entry, cut and split are locked", () => {

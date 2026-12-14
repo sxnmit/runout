@@ -138,6 +138,10 @@ test("changing the entry keeps what was collected, and a finished event's money 
   await expect(page.getByLabel("Your cut each ($)")).toBeDisabled();
   await expect(page.getByLabel("1st gets (%)")).toBeDisabled();
   await expect(page.getByText("The event is finished, so the entry, your cut and the split are locked.")).toBeVisible();
+  // A screen reader hears why each one is locked.
+  for (const label of ["Entry ($)", "Your cut each ($)", "1st gets (%)"]) {
+    await expect(page.getByLabel(label)).toHaveAccessibleDescription(/The event is finished, so the entry, your cut and the split are locked/);
+  }
 
   // After a reload it is still the record of the night.
   await page.reload();

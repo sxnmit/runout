@@ -31,6 +31,7 @@ test("dollar amounts typed the usual ways are read as whole dollars", () => {
   assert.equal(ok("20.00", money), 20);
   assert.equal(ok("20.0", money), 20);
   assert.equal(ok("1,500", money), 1500);
+  assert.equal(ok("1,500.00", money), 1500);
   assert.equal(ok("0", money), 0);
   assert.equal(ok("007", money), 7);
 });
@@ -38,6 +39,7 @@ test("dollar amounts typed the usual ways are read as whole dollars", () => {
 test("cents, negatives, empty and out-of-range amounts each say why", () => {
   const money = { money: true, max: MAX_ENTRY };
   assert.equal(refused("20.50", money), "Whole dollars only, like 20");
+  assert.equal(refused("1,500.50", { money: true }), "Whole dollars only, like 20");
   assert.equal(refused("-5", money), "An amount can't be negative");
   assert.equal(refused("-$5", money), "An amount can't be negative");
   assert.equal(refused("", money), "Enter an amount in dollars");
