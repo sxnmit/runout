@@ -31,7 +31,32 @@ export interface LockedEventWriter {
   create(write: EventWrite & { keyHash: string }): Promise<void>;
   /** Stores both copies as revision `rev`, which must be the locked revision plus one. */
   update(write: EventWrite & { rev: number }): Promise<void>;
+  /**
+   * Adds one to each counter in api_limits, in this transaction, and returns
+   * each count after, in the counters' order. A counter's row stays locked
+   * until the transaction ends, so two requests on one counter are counted
+   * one after the other and never lose an update.
+   */
+  count(counters: Counter[]): Promise<number[]>;
 }
+
+/** One request counter in api_limits: `bucket` counted in the fixed window from `windowStart` to `windowEnd`. */
+export type Counter = { bucket: string; windowStart: Date; windowEnd: Date };
+
+/** What a limited request asks of api_limits before its own work, in one statement. */
+export type LimitCheck = {
+  /** Counters to add one to. Each bucket at most once. */
+  counters: Counter[];
+  /** Buckets whose rows are blocks: the answer says until when the latest one still runs. */
+  blocks: string[];
+  now: Date;
+  /** Rows whose window ended before this are deleted, at most `sweepBatch` of them. */
+  sweepBefore: Date;
+  sweepBatch: number;
+};
+
+/** The counts after `counters` were added to, in their order, and the end of the latest running block, if any. */
+export type LimitState = { counts: number[]; blockedUntil: Date | null };
 
 /** An event as a director loads it: both copies and the revision they belong to, read in one statement. */
 export type LoadedEvent = { priv: unknown; pub: unknown; rev: number };
@@ -64,6 +89,14 @@ export interface Store {
     fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>,
     beforeLock?: (row: LockedEvent | null) => T | undefined,
   ): Promise<T>;
+  /**
+   * One transaction on api_limits, with the same time limits as a save:
+   * deletes up to `sweepBatch` rows whose window ended before `sweepBefore`
+   * (rows another request is deleting are skipped, never waited on), adds one
+   * to each counter, and reads the end of the latest block among `blocks`
+   * that runs past `now`.
+   */
+  limit(check: LimitCheck): Promise<LimitState>;
 }
 
 /** The database could not be reached or gave up waiting (timeouts, a full pool). Answered as 503 unavailable. */
@@ -157,6 +190,61 @@ const READ_COPIES = `
 
 const READ_REV = "select rev from public.tournaments where id = $1::text";
 
+/**
+ * Adds one to each counter given as `{"counters": [{bucket, window_start, window_end}]}`.
+ * The counters come as one jsonb parameter, which both drivers send the same
+ * way. The answer maps each bucket to its count after.
+ */
+const COUNT = `
+  insert into public.api_limits as l (bucket, window_start, window_end, count)
+  select c.bucket, c.window_start, c.window_end, 1
+    from jsonb_to_recordset($1::jsonb -> 'counters') as c(bucket text, window_start timestamptz, window_end timestamptz)
+  on conflict (bucket, window_start) do update set count = l.count + 1
+  returning l.bucket, l.count`;
+
+/**
+ * A limit check in one statement, so one round trip: the clean-up of ended
+ * windows (skip locked, so two requests never wait on each other's
+ * clean-up), the counters, and the latest running block. The block is read
+ * from the statement's snapshot, so a block this statement's counters would
+ * start is not seen (the caller starts blocks itself, in a later statement).
+ */
+const LIMIT = `
+  with swept as (
+    delete from public.api_limits
+     where (bucket, window_start) in (
+       select bucket, window_start from public.api_limits
+        where window_end < ($1::jsonb ->> 'sweepBefore')::timestamptz
+        order by window_end
+        limit ($1::jsonb ->> 'sweepBatch')::int
+        for update skip locked)
+  ), counted as (${COUNT})
+  select coalesce((select jsonb_object_agg(bucket, count) from counted), '{}'::jsonb) as counts,
+         (select max(window_end) from public.api_limits
+           where bucket in (select jsonb_array_elements_text($1::jsonb -> 'blocks'))
+             and window_end > ($1::jsonb ->> 'now')::timestamptz) as blocked_until`;
+
+/** The counters as the jsonb parameter COUNT and LIMIT read. Refuses a bucket given twice: one statement cannot add to one row twice. */
+function counterParam(counters: Counter[]) {
+  if (new Set(counters.map((c) => c.bucket)).size !== counters.length) throw new Error("a bucket is counted twice in one request");
+  return counters.map((c) => ({ bucket: c.bucket, window_start: c.windowStart.toISOString(), window_end: c.windowEnd.toISOString() }));
+}
+
+/** Each counter's count from a bucket-to-count map, in the counters' order. */
+function countsOf(counters: Counter[], byBucket: Record<string, unknown>): number[] {
+  return counters.map((c) => {
+    const count = Number(byBucket[c.bucket]);
+    if (!Number.isInteger(count)) throw new Error("a counter was not counted");
+    return count;
+  });
+}
+
+async function count(sql: Sql, counters: Counter[]): Promise<number[]> {
+  if (counters.length === 0) return [];
+  const { rows } = await sql.query<{ bucket: string; count: number }>(COUNT, [{ counters: counterParam(counters) }]);
+  return countsOf(counters, Object.fromEntries(rows.map((r) => [r.bucket, r.count])));
+}
+
 function writer(sql: Sql, id: string, locked: LockedEvent | null): LockedEventWriter {
   return {
     async create({ keyHash, state, priv, saveId, saveHash }) {
@@ -185,6 +273,7 @@ function writer(sql: Sql, id: string, locked: LockedEvent | null): LockedEventWr
       ]);
       if (k.count !== 1) throw new Error("the event has no key row");
     },
+    count: (counters) => count(sql, counters),
   };
 }
 
@@ -245,6 +334,21 @@ export function storeOver(connection: Connection): Store {
       return guarded(connection, async (sql) => {
         const { rows } = await sql.query<{ rev: number }>(READ_REV, [id]);
         return rows[0] ? Number(rows[0].rev) : null;
+      });
+    },
+    limit(check) {
+      return guarded(connection, async (sql) => {
+        const param = {
+          counters: counterParam(check.counters),
+          blocks: check.blocks,
+          now: check.now.toISOString(),
+          sweepBefore: check.sweepBefore.toISOString(),
+          sweepBatch: check.sweepBatch,
+        };
+        const { rows } = await sql.query<{ counts: Record<string, unknown> | null; blocked_until: Date | string | null }>(LIMIT, [param]);
+        const row = rows[0];
+        const until = row?.blocked_until ?? null;
+        return { counts: countsOf(check.counters, row?.counts ?? {}), blockedUntil: until === null ? null : new Date(until) };
       });
     },
     async withEventLocked(id, fn, beforeLock) {

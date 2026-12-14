@@ -18,6 +18,7 @@ import { handle } from "../src/server/index.ts";
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real races";
 
+const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
 const KEY = "k".repeat(24);
 const OTHER_KEY = "x".repeat(24);
 
@@ -39,17 +40,20 @@ const rng = () => ((n = (n * 1664525 + 1013904223) % 4294967296) / 4294967296);
 const tournament = (): Tournament => addPlayer(createTournament({ name: "Race night" }, rng), { name: "Ann", rating: 600 }, rng);
 
 /** A fresh database, `count` callers each with their own server connection, and an admin connection. */
-function arena(count: number, { timeLimitMs }: { timeLimitMs?: number } = {}) {
+function arena(count: number, { timeLimitMs, now }: { timeLimitMs?: number; now?: () => number } = {}) {
   const { dir, port } = cluster as Cluster;
   const database = `api_race_${++databases}`;
   cluster?.createDatabase(database, "base");
   const admin = postgres({ host: dir, port, user: "postgres", database, max: 4, onnotice: () => {} });
   const stores = Array.from({ length: count }, () => postgresStore({ host: dir, port, user: "runout_server", database }, { timeLimitMs }));
   const put = async (caller: number, id: string, body: unknown, opts: { key?: string; saveId?: string } = {}) => {
-    const headers: Record<string, string> = { authorization: `Bearer ${opts.key ?? KEY}`, "content-type": "application/json" };
+    // Each caller is its own device, with its own address (TEST-NET-1), so the request limits count them apart.
+    const headers: Record<string, string> = { authorization: `Bearer ${opts.key ?? KEY}`, "content-type": "application/json", "x-real-ip": `192.0.2.${caller + 1}` };
     if (opts.saveId) headers["idempotency-key"] = opts.saveId;
     const response = await handle(new Request(`http://localhost/api/v1/events/${id}`, { method: "PUT", headers, body: JSON.stringify(body) }), {
       store: stores[caller],
+      limits: { secret: LIMITS_SECRET },
+      now,
     });
     return { status: response.status, body: (await response.json()) as { data?: { rev: number }; error?: { code: string; rev?: number } } };
   };
@@ -88,14 +92,14 @@ function arena(count: number, { timeLimitMs }: { timeLimitMs?: number } = {}) {
     await admin.end();
   };
   const get = async (caller: number, path: string, key: string | null = KEY) => {
-    const headers: Record<string, string> = key === null ? {} : { authorization: `Bearer ${key}` };
-    const response = await handle(new Request(`http://localhost${path}`, { method: "GET", headers }), { store: stores[caller] });
+    const headers: Record<string, string> = { "x-real-ip": `192.0.2.${caller + 1}`, ...(key === null ? {} : { authorization: `Bearer ${key}` }) };
+    const response = await handle(new Request(`http://localhost${path}`, { method: "GET", headers }), { store: stores[caller], limits: { secret: LIMITS_SECRET }, now });
     return {
       status: response.status,
       body: (await response.json()) as { data?: { event?: { name?: string } | null; rev: number | null }; error?: { code: string } },
     };
   };
-  return { admin, put, get, blocked, hold, row, shapes, waitingPids, close };
+  return { admin, stores, put, get, blocked, hold, row, shapes, waitingPids, close };
 }
 
 test("race: two saves from the same revision at once, one is saved and the other is told it is stale", { skip }, async () => {
@@ -358,5 +362,42 @@ test("race: a load and a revision read while a save holds the event's lock answe
   } finally {
     await release();
   }
+  await close();
+});
+
+// ---------------------------------------------------------------------------
+// Request limits (slice 3A)
+// ---------------------------------------------------------------------------
+
+test("race: 20 connections counting one bucket 10 times each at once lose no update: the counts are exactly 1 to 200", { skip }, async () => {
+  const { admin, stores, close } = arena(20);
+  const now = new Date("2026-12-14T21:37:30Z");
+  const counter = { bucket: "save:busy", windowStart: new Date("2026-12-14T21:37:00Z"), windowEnd: new Date("2026-12-14T21:38:00Z") };
+  const check = { counters: [counter], blocks: [], now, sweepBefore: new Date(now.getTime() - 3_600_000), sweepBatch: 100 };
+  const results = await Promise.all(stores.flatMap((store) => Array.from({ length: 10 }, () => store.limit(check))));
+  assert.deepEqual(
+    results.map((r) => r.counts[0]).sort((a, b) => a - b),
+    Array.from({ length: 200 }, (_, i) => i + 1),
+  );
+  const [{ count }] = await admin<{ count: number }[]>`select count from public.api_limits where bucket = 'save:busy'`;
+  assert.equal(count, 200);
+  await close();
+});
+
+test("race: 130 saves of one event from 20 connections at once: 119 are judged, 11 are refused 429, and the counter says 120", { skip }, async () => {
+  const clock = Date.parse("2026-12-14T21:37:10Z");
+  const { admin, put, row, close } = arena(20, { now: () => clock });
+  const t = tournament();
+  assert.equal((await put(0, t.id, { event: t, baseRev: 0 })).status, 200);
+  const results = await Promise.all(Array.from({ length: 130 }, (_, i) => put(i % 20, t.id, { event: { ...t, name: `Burst ${i}` }, baseRev: 1 })));
+  const statuses = results.map((r) => r.status);
+  assert.deepEqual(
+    [statuses.filter((s) => s === 200).length, statuses.filter((s) => s === 409).length, statuses.filter((s) => s === 429).length],
+    [1, 118, 11],
+    JSON.stringify(results.filter((r) => ![200, 409, 429].includes(r.status))),
+  );
+  const [{ count }] = await admin<{ count: number }[]>`select count from public.api_limits where bucket like 'save:%'`;
+  assert.equal(count, 120);
+  assert.equal((await row(t.id)).rev, 2);
   await close();
 });

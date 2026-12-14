@@ -21,6 +21,8 @@ import {
   type LoadEventReply,
 } from "../contract.ts";
 import { loadEvent } from "./load-event.ts";
+import { blockedRefusal, callerOf, check, keyBlock, keyBlockBucket, overLimit, saveLimits, startsBlock, wrongKeyCounter, type LimitsConfig, type RateLimited } from "./limits.ts";
+import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
@@ -37,6 +39,14 @@ export type ErrorReport = { requestId: string; route: string; kind: "unavailable
 export type Deps = {
   /** Null when the server has no database here (RUNOUT_DATABASE_URL unset): every route answers use-legacy. */
   store: Store | null;
+  /**
+   * The request limits' secret (RUNOUT_LIMITS_SECRET). Null when it is not
+   * set: every route answers use-legacy, so the server path is never open
+   * without its limits.
+   */
+  limits: LimitsConfig | null;
+  /** The clock, in milliseconds since the epoch. Tests pass their own. */
+  now?: () => number;
   log?: (line: RequestLog) => void;
   report?: (error: ErrorReport) => void;
   requestId?: () => string;
@@ -69,7 +79,7 @@ const READ_MESSAGES: Partial<Record<ErrorCode, string>> = {
   internal: "Something went wrong on the server.",
 };
 
-type Failure = { code: ErrorCode; message?: string; fields?: ApiError["fields"]; rev?: number };
+type Failure = { code: ErrorCode; message?: string; fields?: ApiError["fields"]; rev?: number; retryAfter?: number };
 
 class Refused extends Error {
   readonly failure: Failure;
@@ -117,7 +127,32 @@ function eventId(rawId: string): string {
   return id.data;
 }
 
-async function save(request: Request, rawId: string, store: Store) {
+/** What every limited route needs: the store, the clock, and the caller, hashed only when first asked for. */
+type Context = { store: Store; now: () => number; caller: () => string; memo: RevMemo };
+
+const rateLimited = (refused: RateLimited): never => refuse({ code: "rate-limited", message: refused.message, retryAfter: refused.retryAfter });
+
+/**
+ * Before a director route reads the event: refuses a caller whose block for
+ * this event is still running (too many wrong keys), whatever key it sends now.
+ * A right key during the block would otherwise answer differently from a
+ * wrong one, and the block would stop nothing. Also deletes a few ended
+ * counter rows (the clean-up rides on this check).
+ */
+async function refuseIfBlocked(ctx: Context, id: string, saving: boolean) {
+  const now = ctx.now();
+  const { blockedUntil } = await ctx.store.limit(check(now, [], [keyBlockBucket(id, ctx.caller())]));
+  if (blockedUntil) rateLimited(blockedRefusal(blockedUntil, now, saving));
+}
+
+/** Counts a wrong key from this caller for this event; the one that reaches the limit starts the block, from the next request on. */
+async function countWrongKey(ctx: Context, id: string) {
+  const now = ctx.now();
+  const { counts } = await ctx.store.limit(check(now, [wrongKeyCounter(id, ctx.caller(), now)], []));
+  if (startsBlock(counts[0])) await ctx.store.limit(check(now, [keyBlock(id, ctx.caller(), now)], []));
+}
+
+async function save(request: Request, rawId: string, ctx: Context) {
   const id = eventId(rawId);
   // The key is checked before anything is read or looked up (#156).
   const key = parseDirectorKey(request.headers.get("authorization"));
@@ -138,20 +173,36 @@ async function save(request: Request, rawId: string, store: Store) {
   const body = SaveEventBody.safeParse(json);
   if (!body.success) refuse({ code: "invalid", message: "The save is not in the expected shape. Nothing was saved.", fields: issues(body.error) });
 
-  const outcome = await saveEvent(store, { id, key, body: body.data, saveId: saveId?.success ? saveId.data : null, bodyHash: hashBody(text) });
-  if (!outcome.ok) {
-    refuse({ code: outcome.code, message: outcome.message, rev: outcome.rev, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] });
+  await refuseIfBlocked(ctx, id, true);
+  const now = ctx.now();
+  const outcome = await saveEvent(ctx.store, {
+    id,
+    key,
+    body: body.data,
+    saveId: saveId?.success ? saveId.data : null,
+    bodyHash: hashBody(text),
+    limits: { limits: (creating) => saveLimits(id, ctx.caller(), now, creating), judge: (limits, counts) => overLimit(limits, counts, now) },
+  });
+  if (outcome.ok) {
+    ctx.memo.forget(id);
+    return { rev: outcome.rev };
   }
-  return { rev: outcome.rev };
+  if (outcome.code === "rate-limited") return rateLimited(outcome);
+  if (outcome.code === "wrong-key") await countWrongKey(ctx, id);
+  return refuse({ code: outcome.code, message: outcome.message, rev: outcome.rev, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] });
 }
 
-async function load(request: Request, rawId: string, store: Store): Promise<LoadEventReply> {
+async function load(request: Request, rawId: string, ctx: Context): Promise<LoadEventReply> {
   const id = eventId(rawId);
   // As for a save: no usable key ends the request before any database call.
   const key = parseDirectorKey(request.headers.get("authorization"));
   if (!key) refuse({ code: "no-key" });
-  const outcome = await loadEvent(store, { id, key });
-  if (!outcome.ok) refuse({ code: outcome.code, message: outcome.message });
+  await refuseIfBlocked(ctx, id, false);
+  const outcome = await loadEvent(ctx.store, { id, key });
+  if (!outcome.ok) {
+    await countWrongKey(ctx, id);
+    refuse({ code: outcome.code, message: outcome.message });
+  }
   return outcome.reply;
 }
 
@@ -160,23 +211,41 @@ async function load(request: Request, rawId: string, store: Store): Promise<Load
  * from tournaments today, and this answer may be cached at the edge, where no
  * key could be checked. Any Authorization header is ignored.
  */
-async function rev(request: Request, rawId: string, store: Store): Promise<EventRevReply> {
-  // The edge caches by the full address, so a query string (even a bare "?")
-  // would skip its copy and make every request a database call on the
-  // server's one connection. The app never sends one; refuse it before any
-  // database call. The refusal, like every refusal, is no-store.
+async function rev(request: Request, rawId: string, ctx: Context): Promise<EventRevReply> {
+  // The edge caches by the full address, so a query string would skip its
+  // copy. The app never sends one, and any query string that reaches here is
+  // refused before any database call (no-store, like every refusal). Next.js
+  // drops an empty query before the handler sees it, though: "/rev?",
+  // "/rev?&" and "/rev?&&" arrive as the plain address and are answered, even
+  // if the edge keys its cache on them as different addresses (#213). Their
+  // database reads are bounded anyway: each server instance reuses an event's
+  // revision for a second and shares a running read (rev-memo.ts), so the
+  // number of reads does not depend on the address.
   if (request.url.split("#")[0].includes("?")) {
     refuse({ code: "invalid", message: "The revision address takes no query string.", fields: [{ path: "query", message: "none allowed" }] });
   }
-  return { rev: await store.readRev(eventId(rawId)) };
+  return { rev: await ctx.memo.read(eventId(rawId), ctx.now) };
 }
 
-const reply = (status: number, body: unknown, requestId: string, cacheControl = "no-store") =>
+const reply = (status: number, body: unknown, requestId: string, cacheControl = "no-store", retryAfter?: number) =>
   new Response(JSON.stringify(body), {
     status,
     // No CORS headers: a page on another origin cannot call the API. No cookies are read or set.
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": cacheControl, [REQUEST_ID_HEADER]: requestId },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": cacheControl,
+      [REQUEST_ID_HEADER]: requestId,
+      ...(retryAfter === undefined ? {} : { "retry-after": String(retryAfter) }),
+    },
   });
+
+/** One memo per store, so per server instance in production and per test database in tests. */
+const memos = new WeakMap<Store, RevMemo>();
+const memoFor = (store: Store) => {
+  let memo = memos.get(store);
+  if (!memo) memos.set(store, (memo = revMemo(store)));
+  return memo;
+};
 
 export async function handle(request: Request, deps: Deps): Promise<Response> {
   const started = Date.now();
@@ -191,14 +260,23 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
   let status: number;
   let body: unknown;
   let cacheControl: string | undefined;
+  let retryAfter: number | undefined;
   try {
     if (!found || !match) refuse({ code: "not-found" });
-    if (!deps.store) refuse({ code: "use-legacy" });
-    const store = deps.store;
-    if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], store) };
-    else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], store) };
+    // No database, or no secret for the limits: the server path stays off and the app uses the old one.
+    if (!deps.store || !deps.limits) refuse({ code: "use-legacy" });
+    const { store, limits } = deps;
+    let caller: string | undefined;
+    const ctx: Context = {
+      store,
+      now: deps.now ?? Date.now,
+      caller: () => (caller ??= callerOf(request.headers, limits.secret)),
+      memo: memoFor(store),
+    };
+    if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], ctx) };
+    else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], ctx) };
     else {
-      body = { data: await rev(request, match[1], store) };
+      body = { data: await rev(request, match[1], ctx) };
       cacheControl = REV_CACHE_CONTROL;
     }
     status = 200;
@@ -210,6 +288,7 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
       deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: typeof code === "string" ? code : "" });
     }
     status = ERROR_STATUS[failure.code];
+    retryAfter = failure.retryAfter;
     const error: ApiError = {
       code: failure.code,
       message: failure.message ?? messages[failure.code] ?? "That was refused.",
@@ -220,5 +299,5 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     body = { error };
   }
   deps.log?.({ method: request.method, route, status, ms: Date.now() - started, requestId, eventId: loggedId });
-  return reply(status, body, requestId, cacheControl);
+  return reply(status, body, requestId, cacheControl, retryAfter);
 }

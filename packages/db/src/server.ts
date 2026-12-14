@@ -13,7 +13,18 @@ import "server-only";
 import postgres from "postgres";
 import { StoreUnavailable, storeOver, type Connection, type Sql, type Store } from "./store.ts";
 
-export { StoreUnavailable, unavailableCode, type LoadedEvent, type LockedEvent, type LockedEventWriter, type EventWrite, type Store } from "./store.ts";
+export {
+  StoreUnavailable,
+  unavailableCode,
+  type Counter,
+  type LimitCheck,
+  type LimitState,
+  type LoadedEvent,
+  type LockedEvent,
+  type LockedEventWriter,
+  type EventWrite,
+  type Store,
+} from "./store.ts";
 
 /** The server's only database setting. Server-only: never NEXT_PUBLIC_, never in the repo. */
 export const DATABASE_URL_VARIABLE = "RUNOUT_DATABASE_URL";

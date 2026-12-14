@@ -93,13 +93,14 @@ Names only; never commit values. `apps/events` reads `apps/events/.env.local` (c
 | `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN` | `apps/events` build | Source map upload, only when all three are set. The token is a secret. |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `apps/mobile` | Same project URL and publishable key as the events app. |
 | `RUNOUT_SUPABASE_URL`, `RUNOUT_SUPABASE_ANON_KEY` | `packages/mcp` | Project URL and publishable key for the MCP server. |
-| `RUNOUT_DATABASE_URL` | `apps/events` server | Optional, secret, never `NEXT_PUBLIC_`. The server's own database login; turns on saving through the server (see below). |
+| `RUNOUT_DATABASE_URL` | `apps/events` server | Optional, secret, never `NEXT_PUBLIC_`. The server's own database login; with `RUNOUT_LIMITS_SECRET`, turns on saving and loading through the server (see below). |
+| `RUNOUT_LIMITS_SECRET` | `apps/events` server | Optional, secret, never `NEXT_PUBLIC_`, at least 32 characters. The key the request limits hash callers' addresses with. Without it the server routes stay off, even with `RUNOUT_DATABASE_URL` (see "Request limits" below). |
 | `STAGING_DATABASE_URL` | GitHub Actions secret, `Staging migrations` and `Staging drift check` workflows | Postgres connection string for staging (`runout_local`) through Supabase's session pooler. Never live: the workflows refuse a URL that names the live project or doesn't name staging. Set by Sunny in the repository's Actions secrets. |
 | `RUNOUT_PG_BIN` | `packages/db` and `packages/api` tests | Optional. A Postgres 16 bin folder to run the real lock races in `races.test.ts`; skipped otherwise. CI's `races` job sets it. |
 
 Vercel sets `VERCEL_ENV`, `NEXT_PUBLIC_VERCEL_ENV`, `VERCEL_PROJECT_NAME` and `VERCEL_GIT_COMMIT_REF` itself. The app tags Sentry events with `NEXT_PUBLIC_VERCEL_ENV` in the browser and `VERCEL_ENV` on the server, and `apps/events/scripts/vercel-ignore.sh` reads the project name and branch so `runout-dev` builds only `dev` and live only `main`.
 
-## Saving and loading through the server (logic migration, slices 1 and 2)
+## Saving and loading through the server (logic migration, slices 1, 2 and 3A)
 
 Rules are moving out of the database into the repo, one slice at a time ([decision 0006](docs/decisions/0006-logic-in-repo.md)). Slice 1 moved saving an event, slice 2 loading it. Every answer is `{data: ...}` or `{error:{code,message,requestId,fields}}`, with an `x-request-id` header, no CORS headers and no cookies.
 
@@ -111,7 +112,7 @@ Rules are moving out of the database into the repo, one slice at a time ([decisi
 
 Every answer is `Cache-Control: no-store` except a successful `/rev`, which is `public, max-age=0, s-maxage=2`: Vercel's edge may answer it for up to 2 seconds, so the director screen's 5-second follow loop costs almost no function calls. The service worker never caches anything under `/api/`.
 
-The routes are on only when the server has `RUNOUT_DATABASE_URL`. Without it, or when the value is not a valid connection string, they answer 503 `use-legacy`, the server logs once why (never the value), and the app saves and loads through the old functions as before (for 10 minutes before asking the server again). A load also falls back to `load_event` when the server gives no clear answer, since a read changes nothing; a save never does. Local runs, tests and e2e builds need nothing new.
+The routes are on only when the server has both `RUNOUT_DATABASE_URL` and `RUNOUT_LIMITS_SECRET` (slice 3A: the server path never runs without its request limits). Without either, or when the database value is not a valid connection string or the secret is shorter than 32 characters, they answer 503 `use-legacy`, the server logs once why (never the value), and the app saves and loads through the old functions as before (for 10 minutes before asking the server again). A load also falls back to `load_event` when the server gives no clear answer, since a read changes nothing; a save never does. Local runs, tests and e2e builds need nothing new.
 
 **The server's database login.** Migration `0012_server_role.sql` adds the role `runout_server` with no login. It can read `tournaments` and `tournament_keys` (all slice 2's loads need), insert rows, and update only the columns a save writes, and nothing else. To turn it on in a Supabase project:
 
@@ -125,6 +126,17 @@ The routes are on only when the server has `RUNOUT_DATABASE_URL`. Without it, or
 **The `runout-dev` scope.** `runout-dev` builds only `dev`, and `dev` deployments get the Preview environment's variables only because `dev` is not that project's Production Branch. If `runout-dev`'s Production Branch is ever set to `dev`, its `dev` deployments read the Production scope instead, the Preview-scoped `RUNOUT_DATABASE_URL` is no longer there, and the route quietly goes back to `use-legacy` (the log says the variable "is not set"). Move the variable to the Production scope in the same change.
 
 **Limits on the connection.** Each save's or load's transaction sets `statement_timeout` 3 s, `lock_timeout` 2 s and `idle_in_transaction_session_timeout` 10 s (with one `set_config(..., true)` call, the same as `set local`, because through the transaction pooler a connection setting would reach a backend other than ours), and the server ends any save past 6 s itself. After a failed connection attempt the driver waits at most about 1 s before trying again.
+
+**Request limits (slice 3A).** Counted in the `api_limits` table (migration `0013_api_limits.sql`), which only `runout_server` can read or write. Every number is in `packages/api/src/server/limit-numbers.ts`; the reasons are in [decision 0006](docs/decisions/0006-logic-in-repo.md), "Slice 3A notes".
+
+| What | Counted per | Limit |
+| --- | --- | --- |
+| New events (the first save of a new id) | Caller | 10 an hour and 30 a day (UTC); a refused try is not counted |
+| Saves | Event | 120 a minute |
+| Wrong director key on `GET` or `PUT /api/v1/events/<id>` | Event and caller | 10 a minute; then every request from that caller on that event, any key, is refused for 5 minutes |
+| `GET /api/v1/events/<id>/rev` | Event, per server instance | Not refused: each instance reuses an event's revision for 1 second and shares a read already running, so odd addresses (`/rev?&`) cost no extra reads |
+
+A refusal is 429 `rate-limited` with a `Retry-After` header (seconds) and a plain message; other callers are not affected. The web app treats a 429 like any answer it cannot use yet: it keeps the change on the device and tries again later (a load falls back to `load_event`). The caller is the client address Vercel reports (`x-real-ip`, else the first `x-forwarded-for` entry; an IPv6 address by its /64), turned into an HMAC-SHA-256 with `RUNOUT_LIMITS_SECRET` before it is counted: the table and the logs never hold an address. Rows are deleted an hour after their window ends, a few on each request; nothing is scheduled. To set the secret on a Vercel project: make a random value of at least 32 characters (for example `openssl rand -base64 48`), put it straight into `RUNOUT_LIMITS_SECRET` (Preview scope for `runout-dev`, like `RUNOUT_DATABASE_URL`), mark it sensitive, and redeploy. Never paste it anywhere else. Changing it starts every caller's counts again. The old database path (`save_tournament`, `load_event`) has no limits until each slice's close-out revokes it.
 
 Whether a custom role can connect through the pooler is not checked yet. If it can't (the route answers 503 `unavailable` and Sentry shows `28P01`, `28000` or `XX000`), use the session pooler or the direct connection with the same role (see decision 0006). To turn the route off, remove the variable and redeploy.
 

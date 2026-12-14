@@ -22,6 +22,8 @@ export const ERROR_STATUS = {
   "too-large": 413,
   /** The body is not sent as application/json. */
   "unsupported-media-type": 415,
+  /** Too many requests (slice 3A limits). The `Retry-After` header gives the seconds to wait; nothing was done. */
+  "rate-limited": 429,
   /** This route is switched off here (no database set up); the client may use the old path. Gone at the slice's close-out. */
   "use-legacy": 503,
   /** The database could not be reached. Try again later; nothing was saved. */
