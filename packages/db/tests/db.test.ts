@@ -4,12 +4,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { addPlayer, createTournament, currentMatches, removePlayer, reportWinner, start, toPublic, type Tournament } from "@runout/domain/engine";
+import { addPlayer, createTournament, currentMatches, matchesOnTables, removePlayer, reportWinner, standings, start, toPublic, type Tournament } from "@runout/domain/engine";
 import { addRegistrations, type Registration as SignupRegistration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, toPublic as toPublicTeams } from "@runout/domain/teams";
-import { MIGRATION, freshDatabase, migrationOrder } from "../src/local.ts";
+import { MIGRATION, SUPABASE_STAND_IN, freshDatabase, migrationOrder } from "../src/local.ts";
 
 const script = (file: string) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
 const KEY = "k".repeat(24);
@@ -1381,25 +1381,505 @@ test("the public views show the name typed for this event, and a deleted event t
   await db.close();
 });
 
-test("running the scripts again keeps matches and games, and saving an event writes none yet", async () => {
+test("running the scripts again keeps matches and games", async () => {
   const db = await freshDatabase();
   const { t, id } = await eventWithPlayers(db, 67);
   const match = await addMatch(db, t.id, "m1", id("Jo L."), id("Alex W."), { table: 1 });
   await addGame(db, match, 1, { winner: id("Jo L."), breaker: id("Alex W.") });
   const before = (await db.query("select * from public.public_games")).rows;
+  const beforeMatches = (await db.query("select * from public.public_matches")).rows;
 
   await db.exec(MIGRATION);
   assert.deepEqual((await db.query("select * from public.public_games")).rows, before);
+  assert.deepEqual((await db.query("select * from public.public_matches")).rows, beforeMatches);
   assert.deepEqual([await count(db, "matches"), await count(db, "games")], [1, 1]);
   await db.exec("set role anon");
   await refuses(() => db.query("select * from public.matches"), /permission denied/);
   assert.equal((await db.query("select * from public.public_matches")).rows.length, 1);
+  await db.close();
+});
 
-  // Writing match rows on save is P2-2. Until then a running event's save leaves these tables alone.
-  const running = start(t, seeded(71));
-  assert.ok(running.matches.length > 0);
-  assert.equal((await saveEvent(db, running, 1)).status, "saved");
+// ---------------------------------------------------------------------------
+// Match and game rows written on each save
+// ---------------------------------------------------------------------------
+
+/** The players the main browser test types in (apps/events/e2e/lives.spec.ts), with the lives it gives them. */
+const E2E_PLAYERS: { name: string; rating: number | null; lives: number; paid: boolean }[] = [
+  { name: "Marcus T.", rating: 650, lives: 1, paid: true },
+  { name: "Priya S.", rating: 560, lives: 2, paid: true },
+  { name: "Dev K.", rating: 500, lives: 3, paid: true },
+  { name: "Jo L.", rating: 420, lives: 4, paid: false },
+  { name: "Sam R.", rating: 380, lives: 5, paid: true },
+  { name: "Alex W.", rating: null, lives: 3, paid: true },
+  { name: "Nina P.", rating: 530, lives: 2, paid: true },
+  { name: "Chris D.", rating: 459, lives: 4, paid: true },
+  { name: "Omar H.", rating: 600, lives: 1, paid: true },
+];
+
+type MatchRow = {
+  json_id: string;
+  round: number;
+  race: number | null;
+  table_number: number | null;
+  a_entry: string;
+  b_entry: string;
+  winner_entry: string | null;
+  started_at: Date | null;
+  finished_at: Date | null;
+  games: { number: number; winner_entry: string | null; breaker: string | null }[];
+};
+
+/** One event's matches and their games, with players given by their id in the JSON, read as the owner. */
+async function matchRows(db: PGlite, eventId: string): Promise<MatchRow[]> {
   await db.exec("reset role");
-  assert.deepEqual([await count(db, "matches"), await count(db, "games")], [1, 1]);
+  const entry = (col: string) => `(select r.entry_id from public.registrations r where r.event_id = m.event_id and r.player_id = ${col})`;
+  const { rows } = await db.query<MatchRow>(
+    `select m.json_id, m.round, m.race, m.table_number,
+            ${entry("m.player_a")} as a_entry, ${entry("m.player_b")} as b_entry, ${entry("m.winner")} as winner_entry,
+            m.started_at, m.finished_at,
+            coalesce((select json_agg(json_build_object('number', g.number, 'winner_entry', ${entry("g.winner")}, 'breaker', g.breaker) order by g.number)
+                        from public.games g where g.match_id = m.id), '[]') as games
+       from public.matches m where m.event_id = $1 order by m.json_id`,
+    [eventId],
+  );
+  await db.exec("set role anon");
+  return rows;
+}
+
+const at = (ms: number | undefined) => (ms == null ? null : new Date(ms));
+
+/** Every match in the JSON has one row that says the same, and a match with a result has one rack won by its winner. */
+async function assertMatchesMatch(db: PGlite, t: Tournament) {
+  const expected = [...t.matches]
+    .sort((x, y) => (x.id < y.id ? -1 : 1))
+    .map((m) => ({
+      json_id: m.id,
+      round: m.round,
+      race: null,
+      table_number: m.table,
+      a_entry: m.a,
+      b_entry: m.b,
+      winner_entry: m.winner,
+      started_at: at(m.startedAt),
+      finished_at: at(m.finishedAt),
+      games: m.winner ? [{ number: 1, winner_entry: m.winner, breaker: null }] : [],
+    }));
+  assert.deepEqual(await matchRows(db, t.id), expected);
+}
+
+/**
+ * The standings of a finished lives event, worked out from the public views
+ * alone: the last result's winner is the only player left, and everyone else
+ * went out on their last loss, latest out placed highest.
+ */
+async function standingsFromRows(db: PGlite, eventId: string) {
+  const { rows } = await db.query<{ a: string; b: string; winner: string; finished_at: Date | null; game_winner: string | null }>(
+    `select m.player_a_name as a, m.player_b_name as b, m.winner, m.finished_at, g.winner as game_winner
+       from public.public_matches m left join public.public_games g on g.match_id = m.id and g.number = 1
+      where m.event_id = $1 and m.winner is not null order by m.finished_at`,
+    [eventId],
+  );
+  assert.ok(rows.length > 0);
+  for (const r of rows) {
+    assert.ok(r.finished_at, "every result has the time it came in");
+    assert.equal(r.game_winner, r.winner, "the rack's winner is the match's winner");
+  }
+  const winnerOf = (r: (typeof rows)[number]) => (r.game_winner === "a" ? r.a : r.b);
+  const loserOf = (r: (typeof rows)[number]) => (r.game_winner === "a" ? r.b : r.a);
+  const champion = winnerOf(rows[rows.length - 1]);
+  const lastLoss = new Map<string, number>();
+  rows.forEach((r, i) => lastLoss.set(loserOf(r), i));
+  lastLoss.delete(champion);
+  const out = [...lastLoss.entries()].sort((x, y) => y[1] - x[1]).map(([name]) => name);
+  return [champion, ...out].map((name, i) => ({ name, place: i + 1 }));
+}
+
+test("game rows rebuild a finished event's results exactly: the browser test's night, replayed from the public views", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const rng = seeded(101);
+  let t = E2E_PLAYERS.reduce(
+    (acc, p) => addPlayer(acc, { name: p.name, rating: p.rating, lives: p.lives, paid: p.paid }, rng),
+    createTournament({ name: "Thursday 9-Ball" }, rng),
+  );
+  let rev = 0;
+  const keep = async (next: Tournament) => {
+    t = next;
+    const r = await saveEvent(db, t, rev);
+    assert.equal(r.status, "saved");
+    rev = r.rev;
+    assert.deepEqual(await rowsState(db, t.id), { rows_rev: rev, rows_error: null });
+    await assertMatchesMatch(db, t);
+  };
+  await keep(t);
+  await keep(start(t, rng));
+
+  // As in the browser test: a random table, a random winner, and an undo of the sixth result.
+  const pick = seeded(11);
+  let results = 0;
+  let undone = false;
+  for (let i = 0; t.status === "running" && i < 200; i++) {
+    const onTables = matchesOnTables(t);
+    const m = onTables[Math.floor(pick() * onTables.length)];
+    const before = t;
+    await keep(reportWinner(t, m.id, pick() < 0.5 ? m.a : m.b, rng));
+    results++;
+    if (results === 6 && !undone) {
+      await keep(before);
+      undone = true;
+      results--;
+    }
+  }
+  assert.equal(t.status, "done");
+  assert.ok(undone);
+
+  // Nine players, one match row per match and one rack per result.
+  assert.equal((await matchRows(db, t.id)).length, t.matches.length);
+  assert.equal((await matchRows(db, t.id)).filter((m) => m.games.length === 1).length, results);
+
+  const expected = standings(t).map((s) => ({ name: s.player.name, place: s.place }));
+  assert.deepEqual(await standingsFromRows(db, t.id), expected);
+  await db.close();
+});
+
+test("an undone result clears the match's winner and its rack, and an undone draw removes its matches", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const rng = seeded(103);
+  const setup = typedIn(rng, TYPED.slice(0, 4));
+  await saveEvent(db, setup, 0);
+  const running = start(setup, rng);
+  await saveEvent(db, running, 1);
+  await assertMatchesMatch(db, running);
+  const [first, second] = currentMatches(running);
+  const oneResult = reportWinner(running, first.id, first.a, rng);
+  await saveEvent(db, oneResult, 2);
+  await assertMatchesMatch(db, oneResult);
+  // The round's last result draws round 2.
+  const nextRound = reportWinner(oneResult, second.id, second.b, rng);
+  assert.equal(nextRound.round, 2);
+  await saveEvent(db, nextRound, 3);
+  await assertMatchesMatch(db, nextRound);
+
+  // Undo twice: round 2's matches go, and the first match is back to no result.
+  await saveEvent(db, oneResult, 4);
+  await assertMatchesMatch(db, oneResult);
+  await saveEvent(db, running, 5);
+  await assertMatchesMatch(db, running);
+  await db.exec("reset role");
+  assert.deepEqual([await count(db, "matches"), await count(db, "games")], [2, 0]);
+  // Back to setup: no matches at all.
+  await db.exec("set role anon");
+  await saveEvent(db, setup, 6);
+  assert.deepEqual(await matchRows(db, setup.id), []);
+  await db.close();
+});
+
+test("a director's rename reaches the public view, also for a player who came from a sign-up", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const rng = seeded(107);
+  let t = typedIn(rng, TYPED.slice(0, 1));
+  await saveEvent(db, t, 0);
+  await db.query("select public.set_signup($1, $2, true, null)", [t.id, KEY]);
+  await join(db, t.id, "sam r", "416-555-0105");
+  t = addRegistrations(t, await signupList(db, t.id));
+  t = start(t, rng);
+  await saveEvent(db, t, 1);
+  const names = async () =>
+    (await db.query<{ a: string; b: string }>("select player_a_name as a, player_b_name as b from public.public_matches where event_id = $1", [t.id])).rows.map(
+      (r) => [r.a, r.b].sort(),
+    );
+  assert.deepEqual(await names(), [["Marcus T.", "sam r"]]);
+
+  // The director fixes both names. The sign-up list keeps what the player typed.
+  const renamed: Tournament = {
+    ...t,
+    players: t.players.map((p) => ({ ...p, name: p.registrationId ? "Sam R." : "Marcus Tran" })),
+  };
+  await saveEvent(db, renamed, 2);
+  assert.deepEqual(await names(), [["Marcus Tran", "Sam R."]]);
+  assert.deepEqual((await signupList(db, t.id)).map((r) => r.name), ["sam r"]);
+  // The view's columns are the ones 0004 made, in the same order.
+  const columns = (await db.query("select * from public.public_matches where event_id = $1", [t.id])).fields.map((f) => f.name);
+  assert.deepEqual(columns, ["id", "event_id", "json_id", "round", "race", "table_number", "player_a_name", "player_b_name", "winner", "started_at", "finished_at"]);
+  await db.close();
+});
+
+test("a failure writing match rows keeps the player rows and the save, and the next save catches up", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const rng = seeded(109);
+  const setup = typedIn(rng);
+  await saveEvent(db, setup, 0);
+  const running = start(setup, rng);
+
+  await db.exec("reset role");
+  await db.exec("alter table public.matches add constraint test_refuses check (round <> 1)");
+  await db.exec("set role anon");
+  assert.deepEqual(await saveEvent(db, running, 1), { status: "saved", rev: 2 });
+  await assertRowsMatch(db, running);
+  assert.deepEqual(await matchRows(db, running.id), []);
+  assert.match((await rowsState(db, running.id)).rows_error ?? "", /^23514 matches: .*test_refuses/);
+
+  await db.exec("reset role");
+  await db.exec("alter table public.matches drop constraint test_refuses");
+  await db.exec("set role anon");
+  assert.equal((await saveEvent(db, running, 2)).status, "saved");
+  await assertMatchesMatch(db, running);
+  assert.deepEqual(await rowsState(db, running.id), { rows_rev: 3, rows_error: null });
+  await db.close();
+});
+
+test("a match naming someone with no registration writes no matches and says who", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const t = start(typedIn(seeded(113)), seeded(114));
+  const [m] = t.matches;
+  const broken: Tournament = { ...t, matches: [{ ...m, b: "nobody" }, ...t.matches.slice(1)] };
+  assert.equal((await saveEvent(db, broken, 0)).status, "saved");
+  assert.deepEqual(await matchRows(db, t.id), []);
+  assert.match((await rowsState(db, t.id)).rows_error ?? "", new RegExp(`matches: match ${m.id} names nobody, who has no registration`));
+  assert.equal((await saveEvent(db, t, 1)).status, "saved");
+  await assertMatchesMatch(db, t);
+  await db.close();
+});
+
+test("matches saved by older app versions, team events and oversized lists", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  // An older app saves the whole event as the public copy, with no times on its matches.
+  const t = start(typedIn(seeded(127)), seeded(128));
+  const older: Tournament = {
+    ...t,
+    matches: t.matches.map((m) => {
+      const copy = { ...m };
+      delete copy.startedAt;
+      delete copy.finishedAt;
+      return copy;
+    }),
+  };
+  await db.query("select public.save_tournament($1, $2, $3, $4)", [t.id, KEY, JSON.stringify(older), null]);
+  await assertMatchesMatch(db, older);
+  assert.ok((await matchRows(db, t.id)).every((m) => m.started_at === null && m.finished_at === null));
+
+  // Writing the rows twice for the same JSON changes nothing.
+  await db.exec("reset role");
+  const before = (await db.query("select * from public.matches order by json_id")).rows;
+  await db.query("select public.write_event_matches($1, $2)", [t.id, JSON.stringify(older)]);
+  assert.deepEqual((await db.query("select * from public.matches order by json_id")).rows, before);
+  await db.exec("set role anon");
+
+  // A team event and a list over 400 players write no matches, and the save goes through.
+  let e = createTeamEvent({ name: "Teams" }, seeded(131));
+  e = addTeam(e, { name: "Break Masters", captain: "Kim", contact: "416-555-0120", players: [{ name: "Kim", sl: 5 }, { name: "Lee", sl: 5 }, { name: "Max", sl: 4 }] });
+  assert.equal((await save(db, e.id, KEY, toPublicTeams(e), e, 0)).status, "saved");
+  assert.deepEqual(await matchRows(db, e.id), []);
+  const id = "big00002";
+  const players = Array.from({ length: 401 }, (_, i) => ({ id: `p${i}`, name: `Player ${i}` }));
+  const doc = { id, players, matches: [{ id: "m1", round: 1, a: "p0", b: "p1", table: 1, winner: null }] };
+  assert.equal((await save(db, id, KEY, { id }, doc, 0)).status, "saved");
+  assert.deepEqual(await matchRows(db, id), []);
+  assert.deepEqual(await rowsState(db, id), { rows_rev: 1, rows_error: null });
+  await db.close();
+});
+
+test("a 400-player night saves quickly, reading its matches from the JSON once per save", async () => {
+  // A save that runs past the anon role's 3-second statement timeout is
+  // cancelled whole, and the trigger cannot catch a cancel, so the match rows
+  // must stay far below that on the biggest event a save writes rows for.
+  const rng = seeded(149);
+  let t = createTournament({ name: "Big night", tables: 40 }, rng);
+  for (let i = 0; i < 400; i++) t = addPlayer(t, { name: `Player ${i}`, rating: 350 + Math.floor(rng() * 300) }, rng);
+  t = start(t, rng);
+  while (t.status === "running") {
+    const [m] = matchesOnTables(t);
+    t = reportWinner(t, m.id, rng() < 0.5 ? m.a : m.b, rng);
+  }
+  assert.ok(t.matches.length > 1000, `${t.matches.length} matches`);
+
+  const db = await freshDatabase();
+  await db.exec("set track_functions = 'all'");
+  await db.exec("set role anon");
+  assert.equal((await saveEvent(db, t, 0)).status, "saved");
+  await assertMatchesMatch(db, t);
+
+  // The parsing function runs once per save, not once per statement or per match.
+  // The counts are the session's calls not yet sent to the statistics, so
+  // compare them before and after, inside one transaction so none are sent
+  // in between.
+  const calls = async () =>
+    (
+      await db.query<{ calls: number }>(
+        "select coalesce(pg_stat_get_xact_function_calls('public.event_matches_in_json(text, jsonb)'::regprocedure), 0)::int as calls",
+      )
+    ).rows[0].calls;
+  await db.exec("reset role");
+  await db.exec("begin");
+  const before = await calls();
+  await db.exec("set local role anon");
+  const started = performance.now();
+  assert.equal((await saveEvent(db, { ...t, updatedAt: t.updatedAt + 1 }, 1)).status, "saved");
+  const ms = performance.now() - started;
+  await db.exec("reset role");
+  const after = await calls();
+  await db.exec("commit");
+  await db.exec("set role anon");
+  assert.equal(after - before, 1);
+  // About 0.1 s here; the bound only guards the timeout, with room for a slow machine.
+  assert.ok(ms < 2000, `a save of ${t.matches.length} matches took ${Math.round(ms)} ms`);
+  assert.deepEqual(await rowsState(db, t.id), { rows_rev: 2, rows_error: null });
+  await db.close();
+});
+
+test("the match writer cannot be called by the public, and gives up waiting on a lock without failing the save", async () => {
+  const db = await freshDatabase();
+  const { rows } = await db.query<{ config: string[] | null }>("select proconfig as config from pg_proc where proname = 'write_event_matches'");
+  assert.deepEqual(rows[0].config, ['search_path=""', "lock_timeout=300ms"]);
+  // Like 0005, the new functions name every table by its schema and search nothing else.
+  const others = await db.query<{ name: string; config: string[] | null }>(
+    "select proname as name, proconfig as config from pg_proc where proname in ('event_matches_in_json', 'write_event_rows_on_save') order by proname",
+  );
+  assert.deepEqual(others.rows, [
+    { name: "event_matches_in_json", config: ['search_path=""'] },
+    { name: "write_event_rows_on_save", config: ['search_path=""'] },
+  ]);
+  await db.exec("set role anon");
+  const t = start(typedIn(seeded(137)), seeded(138));
+  await saveEvent(db, t, 0);
+  await refuses(() => db.query("select public.write_event_matches($1, $2)", [t.id, JSON.stringify(t)]), /permission denied/);
+  await refuses(() => db.query("select * from public.event_matches_in_json($1, $2)", [t.id, JSON.stringify(t)]), /permission denied/);
+
+  await db.exec("reset role");
+  await db.exec(`
+    create or replace function public.write_event_matches(p_event_id text, p_doc jsonb) returns void
+    language plpgsql as $$
+    begin
+      raise exception 'canceling statement due to lock timeout' using errcode = 'lock_not_available';
+    end;
+    $$;
+  `);
+  await db.exec("set role anon");
+  const next = reportWinner(t, matchesOnTables(t)[0].id, matchesOnTables(t)[0].a, seeded(139));
+  assert.deepEqual(await saveEvent(db, next, 1), { status: "saved", rev: 2 });
+  await assertMatchesMatch(db, t);
+  assert.match((await rowsState(db, t.id)).rows_error ?? "", /^55P03 matches: /);
+
+  await db.exec("reset role");
+  await db.exec(MIGRATION);
+  await db.exec("set role anon");
+  assert.equal((await saveEvent(db, next, 2)).status, "saved");
+  await assertMatchesMatch(db, next);
+  await db.close();
+});
+
+// ---------------------------------------------------------------------------
+// Upgrading a database that already has events, as staging and the live
+// project do: every script up to 0007 has run, with data in it, then all of
+// them run again with 0007.
+// ---------------------------------------------------------------------------
+
+/** Every row of every table in public and venue, as JSON, sorted. */
+async function everyRow(db: PGlite) {
+  const tables = (
+    await db.query<{ name: string }>(
+      `select format('%I.%I', table_schema, table_name) as name from information_schema.tables
+        where table_schema in ('public', 'venue') and table_type = 'BASE TABLE' order by 1`,
+    )
+  ).rows.map((r) => r.name);
+  const out: Record<string, string[]> = {};
+  for (const table of tables) {
+    out[table] = (await db.query<{ r: string }>(`select to_jsonb(t)::text as r from ${table} t order by 1`)).rows.map((r) => r.r);
+  }
+  return out;
+}
+
+/** What the scripts define in public and venue: functions with their settings and grants, views, tables, constraints, indexes, triggers and policies. */
+async function catalog(db: PGlite) {
+  const { rows } = await db.query<{ line: string }>(`
+    select 'function ' || p.oid::regprocedure::text || ' ' || md5(pg_get_functiondef(p.oid)) || ' '
+           || coalesce(array_to_string(p.proconfig, ','), '') || ' ' || coalesce(p.proacl::text, '') as line
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'venue')
+    union all
+    select 'relation ' || c.oid::regclass::text || ' ' || c.relkind::text || ' ' || coalesce(c.relacl::text, '') || ' rls=' || c.relrowsecurity
+           || coalesce(' view=' || md5(pg_get_viewdef(c.oid)), '')
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname in ('public', 'venue') and c.relkind in ('r', 'v', 'm', 'p', 'i', 'S')
+    union all
+    select 'column ' || a.attrelid::regclass::text || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+           || ' notnull=' || a.attnotnull || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), '') || ' ' || coalesce(a.attacl::text, '')
+      from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+      left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+     where n.nspname in ('public', 'venue') and c.relkind in ('r', 'v') and a.attnum > 0 and not a.attisdropped
+    union all
+    select 'constraint ' || conrelid::regclass::text || ' ' || conname || ' ' || pg_get_constraintdef(oid)
+      from pg_constraint where connamespace in ('public'::regnamespace, 'venue'::regnamespace)
+    union all
+    select 'index ' || pg_get_indexdef(indexrelid) from pg_index i join pg_class c on c.oid = i.indexrelid
+     where c.relnamespace in ('public'::regnamespace, 'venue'::regnamespace)
+    union all
+    select 'trigger ' || pg_get_triggerdef(t.oid) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+     where not t.tgisinternal and c.relnamespace in ('public'::regnamespace, 'venue'::regnamespace)
+    union all
+    select 'policy ' || schemaname || '.' || tablename || ' ' || policyname || ' ' || cmd || ' ' || roles::text || ' '
+           || coalesce(qual, '') || ' ' || coalesce(with_check, '')
+      from pg_policies where schemaname in ('public', 'venue')
+    order by 1`);
+  return rows.map((r) => r.line);
+}
+
+test("upgrading a database with events in it to 0007 changes no row, and running every script again changes nothing", async () => {
+  // Supabase's setup, then every script before 0007, one at a time, as staging has them.
+  const files = migrationOrder(readdirSync(new URL("../supabase/migrations/", import.meta.url)));
+  const upgrade = files.indexOf("0007_save_matches.sql");
+  assert.ok(upgrade > 0, "0007_save_matches.sql is in the migrations folder");
+  const db = new PGlite();
+  await db.exec(SUPABASE_STAND_IN);
+  for (const file of files.slice(0, upgrade)) await db.exec(script(file));
+
+  // Data as the app makes it before 0007: a night saved part way (player rows from
+  // 0003), a finished one, an event with sign-ups, and match and game rows
+  // already in 0004's tables, written by hand.
+  await db.exec("set role anon");
+  const rng = seeded(201);
+  let night = start(typedIn(rng), rng);
+  assert.equal((await saveEvent(db, typedIn(seeded(201)), 0)).status, "saved");
+  assert.equal((await saveEvent(db, night, 1)).status, "saved");
+  const first = matchesOnTables(night)[0];
+  night = reportWinner(night, first.id, first.a, rng);
+  assert.equal((await saveEvent(db, night, 2)).status, "saved");
+  let done = start(typedIn(seeded(203)), seeded(204));
+  for (let guard = 0; guard < 100 && matchesOnTables(done).length; guard++) {
+    const m = matchesOnTables(done)[0];
+    done = reportWinner(done, m.id, m.b, seeded(205 + guard));
+  }
+  assert.equal((await saveEvent(db, done, 0)).status, "saved");
+  const signups = typedIn(seeded(207));
+  await saveEvent(db, signups, 0);
+  await db.query("select public.set_signup($1, $2, true, 3)", [signups.id, KEY]);
+  for (const [i, name] of ["Ann", "Ben", "Cy", "Di"].entries()) await join(db, signups.id, name, `416-555-010${i}`);
+  const [a, b] = (await eventRows(db, done.id)).map((r) => r.player_id);
+  await db.exec("reset role");
+  const hand = await addMatch(db, done.id, "hand1", a, b, { race: 5, table: 3, winner: a });
+  await addGame(db, hand, 1, { winner: a, breaker: a, breakAndRun: true });
+
+  const before = await everyRow(db);
+  assert.ok(before["public.registrations"].length > 10 && before["public.matches"].length === 1, "the database has data in it");
+
+  // The upgrade: every script again, in order, now with 0007.
+  await db.exec(MIGRATION);
+  assert.deepEqual(await everyRow(db), before, "running the scripts with 0007 changed a row");
+  const upgraded = await catalog(db);
+
+  // A second run changes nothing, in the rows or in what the scripts define.
+  await db.exec(MIGRATION);
+  assert.deepEqual(await everyRow(db), before, "running the scripts again changed a row");
+  assert.deepEqual(await catalog(db), upgraded, "running the scripts again changed the catalog");
+
+  // The next save of the night writes its match rows.
+  await db.exec("set role anon");
+  assert.equal((await saveEvent(db, night, 3)).status, "saved");
+  await assertMatchesMatch(db, night);
+  assert.deepEqual(await rowsState(db, night.id), { rows_rev: 4, rows_error: null });
   await db.close();
 });

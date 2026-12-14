@@ -28,6 +28,15 @@ export type Match = {
   /** Table number while playing or after finishing, null while queued. */
   table: number | null;
   winner: string | null;
+  /** When it was called to a table, in milliseconds since 1970. Missing on matches from before this was kept. */
+  startedAt?: number;
+  /**
+   * When its result was entered, in milliseconds since 1970. Each result is
+   * later than the one before, even within one millisecond or if the clock
+   * steps back, so these keep the order results came in (and with it who went
+   * out first). Missing on matches from before this was kept.
+   */
+  finishedAt?: number;
 };
 
 /** The record of one round's draw, kept so anyone can see how it was made. */
@@ -126,15 +135,33 @@ const touch = (t: Tournament): Tournament => {
 /** A player as the public sees them. No rating, no paid flag. */
 type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
 
+/** A match as the public sees it. Its times are public because the public_matches view shows them too. */
+type PublicMatch = Pick<Match, "id" | "round" | "a" | "b" | "table" | "winner" | "startedAt" | "finishedAt">;
+
 /**
  * What anyone with the live link may see. Like `toPublic` for teams, this is
  * a list of what is public, not of what to hide: a new field stays private
  * until it is added here. The cut, the split, who has paid and the seed are
  * never in it.
  */
-export type PublicTournament = Pick<Tournament, "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "round" | "matches" | "draws" | "updatedAt"> & {
+export type PublicTournament = Pick<Tournament, "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "round" | "draws" | "updatedAt"> & {
   players: PublicPlayer[];
+  matches: PublicMatch[];
 };
+
+function publicMatch(m: Match): PublicMatch {
+  return {
+    id: m.id,
+    round: m.round,
+    a: m.a,
+    b: m.b,
+    table: m.table,
+    winner: m.winner,
+    // Matches from before these were kept have neither, so the copy leaves them out too.
+    ...(m.startedAt === undefined ? {} : { startedAt: m.startedAt }),
+    ...(m.finishedAt === undefined ? {} : { finishedAt: m.finishedAt }),
+  };
+}
 
 export function toPublic(t: Tournament): PublicTournament {
   return {
@@ -147,7 +174,7 @@ export function toPublic(t: Tournament): PublicTournament {
     status: t.status,
     round: t.round,
     players: t.players.map((p) => ({ id: p.id, name: p.name, lives: p.lives, out: p.out })),
-    matches: t.matches,
+    matches: t.matches.map(publicMatch),
     draws: t.draws,
     updatedAt: t.updatedAt,
   };
@@ -289,6 +316,7 @@ function assignTables(t: Tournament): void {
     const next = cur.find((m) => !m.winner && m.table == null);
     if (!next) break;
     next.table = table;
+    next.startedAt = Date.now();
   }
 }
 
@@ -348,6 +376,8 @@ export function reportWinner(t0: Tournament, matchId: string, winnerId: string, 
   const loser = playerById(t, winnerId === m.a ? m.b : m.a);
   if (!loser) throw new Error("Match refers to a player who is not in the tournament");
   m.winner = winnerId;
+  const lastResult = Math.max(0, ...t.matches.map((x) => x.finishedAt ?? 0));
+  m.finishedAt = Math.max(Date.now(), m.startedAt ?? 0, lastResult + 1);
   loser.lives -= 1;
   if (loser.lives === 0) loser.out = ++t.outSeq;
   assignTables(t);

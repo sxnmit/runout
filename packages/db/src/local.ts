@@ -41,32 +41,38 @@ export const MIGRATION = migrationOrder(readdirSync(folder))
   .join("\n");
 
 /**
- * A database set up the way Supabase sets one up: the roles, the realtime
+ * What Supabase sets up before any script runs: the roles, the realtime
  * publication, its default grants, which give anon and authenticated every
  * new table and function in public unless a script takes them back by name,
  * and a stand-in for its auth schema. auth.uid() reads the signed-in user from
  * the request settings as Supabase's does, so a test signs someone in with
  * `select set_config('request.jwt.claim.sub', '<user id>', false)`.
- * `before` runs first, to stand in for a database an older script made.
+ */
+export const SUPABASE_STAND_IN = `
+  create role anon nologin;
+  create role authenticated nologin;
+  create publication supabase_realtime;
+  alter default privileges in schema public grant all on tables to anon, authenticated;
+  alter default privileges in schema public grant all on functions to anon, authenticated;
+  create schema auth;
+  create table auth.users (id uuid primary key);
+  create function auth.uid() returns uuid language sql stable as $$
+    select coalesce(
+      nullif(current_setting('request.jwt.claim.sub', true), ''),
+      nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+    )::uuid
+  $$;
+  grant usage on schema auth to anon, authenticated;
+`;
+
+/**
+ * A database set up the way Supabase sets one up (SUPABASE_STAND_IN), with
+ * every script run. `before` runs first, to stand in for a database an older
+ * script made.
  */
 export async function freshDatabase(before = ""): Promise<PGlite> {
   const db = new PGlite();
-  await db.exec(`
-    create role anon nologin;
-    create role authenticated nologin;
-    create publication supabase_realtime;
-    alter default privileges in schema public grant all on tables to anon, authenticated;
-    alter default privileges in schema public grant all on functions to anon, authenticated;
-    create schema auth;
-    create table auth.users (id uuid primary key);
-    create function auth.uid() returns uuid language sql stable as $$
-      select coalesce(
-        nullif(current_setting('request.jwt.claim.sub', true), ''),
-        nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
-      )::uuid
-    $$;
-    grant usage on schema auth to anon, authenticated;
-  `);
+  await db.exec(SUPABASE_STAND_IN);
   try {
     if (before) await db.exec(before);
     await db.exec(MIGRATION);
