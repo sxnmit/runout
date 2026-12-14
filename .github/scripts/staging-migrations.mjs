@@ -30,7 +30,8 @@
 // higher number. Staging may run a migration ahead of its pull request (0012_server_role went on
 // Dec 14 while 0007 to 0011 were still in open pull requests); the push job then skips it by name.
 // It stops only on a real clash: an unrecorded file whose number staging already records under a
-// different name (re-runs like 0001_tournaments_rerun_156, which extend the file's name, aside).
+// different name (re-runs named `<file>_rerun_<n>`, like 0001_tournaments_rerun_156, aside), or an
+// unrecorded file with top-level BEGIN/COMMIT/ROLLBACK/END/START TRANSACTION.
 //
 // Everything above main() is pure and tested in staging-migrations.test.mjs.
 
@@ -91,6 +92,8 @@ alter table supabase_migrations.schema_migrations add column if not exists name 
 /** Same rule as migrationOrder in packages/db/src/local.ts: four digits, lower case. */
 const FILE = /^(\d{4})_[a-z0-9_]+\.sql$/;
 const SAFE_SSL = new Set(["require", "verify-ca", "verify-full"]);
+/** libpq URL parameters that choose where to connect (or where a password comes from), refused outright. */
+const REFUSED_PARAMS = new Set(["host", "hostaddr", "service", "passfile"]);
 
 /**
  * Whether a connection string may be used. Returns { ok: true } or { ok: false, reason }.
@@ -100,11 +103,31 @@ export function checkUrl(url) {
   if (typeof url !== "string" || url.trim() === "") {
     return { ok: false, reason: "STAGING_DATABASE_URL is empty or not set." };
   }
-  if (url.toLowerCase().includes(LIVE_REF)) {
+  // libpq decodes percent-encoding in every part of the URL, so the ref checks run on the decoded
+  // text too: %62joxy... is still live.
+  let decoded;
+  try {
+    decoded = decodeURIComponent(url);
+  } catch {
+    return { ok: false, reason: "The URL has a broken percent-encoding, so it can't be checked." };
+  }
+  if (url.toLowerCase().includes(LIVE_REF) || decoded.toLowerCase().includes(LIVE_REF)) {
     return { ok: false, reason: `The URL names the live Supabase project (${LIVE_REF}). This workflow only ever touches staging.` };
   }
-  if (!url.toLowerCase().includes(STAGING_REF)) {
+  if (!decoded.toLowerCase().includes(STAGING_REF)) {
     return { ok: false, reason: `The URL does not name the staging Supabase project (${STAGING_REF}), so it can't be shown to be staging.` };
+  }
+  // libpq takes a comma-separated host list (host1,host2) and tries each: only one host may be named.
+  const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(url)?.[1] ?? "";
+  const hostPart = authority.slice(authority.lastIndexOf("@") + 1);
+  let hostDecoded = hostPart;
+  try {
+    hostDecoded = decodeURIComponent(hostPart);
+  } catch {
+    /* refused above already */
+  }
+  if (hostPart.includes(",") || hostDecoded.includes(",")) {
+    return { ok: false, reason: "The URL lists more than one host. Name the one staging host only." };
   }
   let parsed;
   try {
@@ -115,9 +138,14 @@ export function checkUrl(url) {
   if (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:") {
     return { ok: false, reason: "The URL must start with postgresql:// or postgres://." };
   }
+  // Query parameters that would point the connection somewhere other than the host checked below.
+  const overrides = [...parsed.searchParams.keys()].filter((k) => REFUSED_PARAMS.has(k.trim().toLowerCase()));
+  if (overrides.length) {
+    return { ok: false, reason: `The URL sets ${[...new Set(overrides.map((k) => k.trim().toLowerCase()))].join(", ")} as a parameter, which could connect somewhere other than its host. Remove it.` };
+  }
   // The project id has to be in the parts that pick the database, not only in the password or a
   // query parameter: the session pooler's user is postgres.<ref>, a direct host is db.<ref>.supabase.co.
-  const where = `${decodeURIComponent(parsed.username)}@${parsed.hostname}`.toLowerCase();
+  const where = `${decodeURIComponent(parsed.username)}@${hostDecoded}`.toLowerCase();
   if (!where.includes(STAGING_REF)) {
     return { ok: false, reason: `Neither the user nor the host names the staging project (${STAGING_REF}).` };
   }
@@ -158,8 +186,15 @@ const numberOf = (name) => {
   return m ? Number(m[1]) : null;
 };
 
-/** Whether a recorded name is a re-run of a file: it extends the file's stem, e.g. 0001_tournaments_rerun_156. */
-export const isRerunOf = (name, stem) => typeof name === "string" && name.startsWith(`${stem}_`);
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether a recorded name is a re-run of a file: exactly the file's stem, then `_rerun_` and a
+ * number, e.g. 0001_tournaments_rerun_156 for 0001_tournaments. Nothing looser: a recorded
+ * 0004_matches_games beside a file 0004_matches is a clash (renamed after applying), not a re-run.
+ */
+export const isRerunOf = (name, stem) =>
+  typeof name === "string" && typeof stem === "string" && new RegExp(`^${escapeRegExp(stem)}_rerun_\\d+$`).test(name);
 
 const pad = (n) => String(n).padStart(4, "0");
 const named = (n) => typeof n === "string" && n !== "";
@@ -168,23 +203,28 @@ const named = (n) => typeof n === "string" && n !== "";
  * Decides what to apply. `stems` are the files (from migrationStems, which already refuses two
  * files with one number); `rows` are staging's schema_migrations rows as { version, name }.
  *
- * - A file whose name is recorded is applied, whatever its version.
+ * - A file whose name is recorded is applied, whatever its version. So is a file whose only
+ *   recorded row is a re-run of it (`<file>_rerun_<n>`): staging ran it, under that name.
  * - A file whose name is not recorded is pending, in number order, even when its number is below
  *   the highest recorded (a migration applied to staging ahead of its pull request is allowed).
  * - It fails closed on a real clash: an unrecorded file whose number staging already records under
  *   a different name. That is an old migration renamed after it was applied, or something applied
- *   by hand under the same number; running the file would be a guess. A recorded name that extends
- *   the file's stem (0001_tournaments_rerun_156 beside 0001_tournaments) is a known re-run, not a clash.
+ *   by hand under the same number; running the file would be a guess. A recorded name of the form
+ *   `<file>_rerun_<n>` (0001_tournaments_rerun_156 beside 0001_tournaments) is a known re-run, not a clash.
  * - A row with no name fails closed: there's no telling which migration it is.
  * - Recorded names with no file are listed, not a failure: re-runs, or applied ahead of a pull request.
+ * - `texts` ({ stem: file text }, optional) lets it refuse an unrecorded file with top-level
+ *   transaction control (transactionControl): the apply job's `--single-transaction` must hold.
+ *   Recorded files are never run again, so they aren't checked.
  */
-export function plan(stems, rows) {
+export function plan(stems, rows, { texts = {} } = {}) {
   const names = rows.map((r) => r.name);
   const recorded = new Set(names.filter(named));
   const nameless = names.length - names.filter(named).length;
   const highest = Math.max(0, ...[...recorded].map(numberOf).filter((n) => n !== null));
-  const applied = stems.filter((s) => recorded.has(s));
-  const missing = stems.filter((s) => !recorded.has(s));
+  const ran = (s) => recorded.has(s) || [...recorded].some((n) => isRerunOf(n, s));
+  const applied = stems.filter(ran);
+  const missing = stems.filter((s) => !ran(s));
   const clashes = missing
     .map((s) => ({ stem: s, with: [...recorded].filter((n) => numberOf(n) === numberOf(s) && !isRerunOf(n, s)).sort() }))
     .filter((c) => c.with.length);
@@ -201,6 +241,16 @@ export function plan(stems, rows) {
         "It may be an old migration renamed after it was applied, or a clash with one applied by hand. " +
         "Nothing was applied. Check staging by hand, then rename the file or fix staging's history before re-running.",
     );
+  }
+  for (const s of missing) {
+    const found = typeof texts[s] === "string" ? transactionControl(texts[s]) : [];
+    if (found.length) {
+      errors.push(
+        `${s} has top-level transaction control (${[...new Set(found)].map((w) => `\`${w}\``).join(", ")}). ` +
+          "The apply job runs each file in one transaction with its history row, and a COMMIT or ROLLBACK in the file would break that. " +
+          "Nothing was applied. Remove those statements from the file (a function's or DO block's begin ... end is fine).",
+      );
+    }
   }
   return { applied, pending: errors.length ? [] : missing, wouldApply: missing, extra, reruns, ahead, highest, errors };
 }
@@ -279,29 +329,30 @@ export function summary(result, { dryRun }) {
   if (result.ahead.length) {
     lines.push("**Recorded on staging with no file on this branch** (applied ahead of its pull request, or by hand; not a failure):", "", list(result.ahead), "");
   }
-  if (result.reruns.length) lines.push("**Re-runs recorded on staging** (their names extend a file's name; not a failure):", "", list(result.reruns), "");
+  if (result.reruns.length) lines.push("**Re-runs recorded on staging** (named `<file>_rerun_<n>`; not a failure):", "", list(result.reruns), "");
   return lines.join("\n");
 }
 
 const md5 = (text) => createHash("md5").update(text, "utf8").digest("hex");
 
 /**
- * SQL text reduced for comparison: outside quoted text, comments, semicolons and all whitespace are
- * dropped. Quoted strings and quoted identifiers are kept as they are, so a changed literal still
- * shows; a dollar-quoted body (a function) is reduced the same way inside its quotes, so a changed
- * body still shows but a body split at its semicolons (as a statement splitter may store it)
- * doesn't. Lenient on purpose: it is for a warning, never for deciding what to apply.
+ * Walks SQL text and hands each piece to `emit(kind, text, extra)`: "code" (one character outside
+ * quotes and comments), "comment" (a line comment or a nested block comment), "quoted" (a '...' string, E'...'
+ * included, or a "..." identifier, quotes kept) and "dollar" (a dollar-quoted body; text is the
+ * body, extra the tag). Shared by normaliseSql and transactionControl so both read SQL the same way.
  */
-export function normaliseSql(text) {
-  let out = "";
+function scanSql(text, emit) {
   let i = 0;
   const n = text.length;
   while (i < n) {
     const c = text[i];
     const next = text[i + 1];
     if (c === "-" && next === "-") {
+      const start = i;
       while (i < n && text[i] !== "\n") i++;
+      emit("comment", text.slice(start, i));
     } else if (c === "/" && next === "*") {
+      const start = i;
       let depth = 1;
       i += 2;
       while (i < n && depth > 0) {
@@ -309,6 +360,7 @@ export function normaliseSql(text) {
         else if (text[i] === "*" && text[i + 1] === "/") (depth--, (i += 2));
         else i++;
       }
+      emit("comment", text.slice(start, i));
     } else if (c === "'" || c === '"') {
       // E'...' strings take backslash escapes; '' (or "") is an escaped quote either way.
       const backslash = c === "'" && /(^|[^A-Za-z0-9_])[eE]$/.test(text.slice(Math.max(0, i - 2), i));
@@ -319,20 +371,56 @@ export function normaliseSql(text) {
         else if (text[j] === c) break;
         else j++;
       }
-      out += text.slice(i, j + 1);
+      emit("quoted", text.slice(i, j + 1));
       i = j + 1;
     } else if (c === "$" && /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.test(text.slice(i, i + 64))) {
       const tag = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(text.slice(i, i + 64))[0];
       const end = text.indexOf(tag, i + tag.length);
-      const body = text.slice(i + tag.length, end === -1 ? n : end);
-      out += tag + normaliseSql(body) + tag;
+      emit("dollar", text.slice(i + tag.length, end === -1 ? n : end), tag);
       i = end === -1 ? n : end + tag.length;
     } else {
-      if (c !== ";" && !/\s/.test(c)) out += c;
+      emit("code", c);
       i++;
     }
   }
+}
+
+/**
+ * SQL text reduced for comparison: outside quoted text, comments, semicolons and all whitespace are
+ * dropped. Quoted strings and quoted identifiers are kept as they are, so a changed literal still
+ * shows; a dollar-quoted body (a function) is reduced the same way inside its quotes, so a changed
+ * body still shows but a body split at its semicolons (as a statement splitter may store it)
+ * doesn't. Lenient on purpose: it is for a warning, never for deciding what to apply.
+ */
+export function normaliseSql(text) {
+  let out = "";
+  scanSql(text, (kind, chunk, tag) => {
+    if (kind === "quoted") out += chunk;
+    else if (kind === "dollar") out += tag + normaliseSql(chunk) + tag;
+    else if (kind === "code" && chunk !== ";" && !/\s/.test(chunk)) out += chunk;
+  });
   return out;
+}
+
+/**
+ * Top-level transaction control in a migration file: statements that start with BEGIN, COMMIT,
+ * ROLLBACK, ABORT, END or START TRANSACTION outside comments, quoted text and dollar-quoted bodies
+ * (so a plpgsql function's or DO block's begin ... end is fine). The apply job runs each file with
+ * `psql --single-transaction`; a COMMIT in the file would end that transaction early and leave the
+ * rest, and the history row, outside it. Returns the offending statements' first words, in order.
+ */
+export function transactionControl(text) {
+  let code = "";
+  scanSql(text, (kind, chunk) => {
+    if (kind === "code") code += chunk;
+    else code += kind === "comment" ? " " : " x "; // a string or body is never a statement keyword
+  });
+  return code
+    .split(";")
+    .map((st) => st.trim())
+    .map((st) => /^(?:start\s+transaction|begin|commit|rollback|abort|end)\b/i.exec(st)?.[0])
+    .filter(Boolean)
+    .map((w) => w.toLowerCase().replace(/\s+/g, " "));
 }
 
 /**
@@ -356,7 +444,7 @@ export function compareStatements(statements, fileText) {
  * history rows ({ version, name, statements }). Returns:
  * - failures: files on dev staging hasn't recorded (the apply job should have run), rows with no name.
  * - ahead: recorded names with no file on dev and no file they re-run (applied ahead of a pull request, or by hand). Warning.
- * - reruns: recorded names that extend a file's name. Listed only.
+ * - reruns: recorded names of the form `<file>_rerun_<n>`. Listed only.
  * - comparisons: one per recorded row of a file on dev or of its re-runs, from compareStatements;
  *   `current` marks each file's newest such row, the one staging ran last.
  * - differs / unknown: newest rows that differ, or that couldn't be compared. Warnings.
@@ -443,7 +531,7 @@ export function driftSummary(d) {
       "",
     );
   }
-  if (d.reruns.length) lines.push("**Re-runs recorded on staging** (their names extend a file's name; listed only):", "", list(d.reruns), "");
+  if (d.reruns.length) lines.push("**Re-runs recorded on staging** (named `<file>_rerun_<n>`; listed only):", "", list(d.reruns), "");
   if (d.comparisons.length) {
     const word = { md5: "md5 of the raw text", normalised: "normalised text (md5 differed)", none: "none" };
     lines.push(
@@ -484,7 +572,8 @@ function main(argv) {
     const dryRun = args.includes("--dry-run");
     const rows = JSON.parse(readFileSync(recordedPath, "utf8"));
     const stems = migrationStems(readdirSync(dir));
-    const result = plan(stems, rows);
+    const texts = Object.fromEntries(stems.map((s) => [s, readFileSync(join(dir, `${s}.sql`), "utf8")]));
+    const result = plan(stems, rows, { texts });
     const text = summary(result, { dryRun });
     console.log(text);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + "\n");

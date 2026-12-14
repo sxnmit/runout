@@ -16,11 +16,13 @@ name: Staging migrations
 #
 # Order: every migration staging hasn't recorded is applied in number order, even below the highest
 # number staging records, because staging may run a migration ahead of its pull request (0012 went on
-# Dec 14 before 0007 to 0011 merged). It stops only on a real clash (an unrecorded file whose number
-# staging records under another name) or a history row with no name.
+# Dec 14 before 0007 to 0011 merged). A file counts as recorded under its own name or a re-run named
+# <file>_rerun_<n>. It stops only on a real clash (an unrecorded file whose number staging records
+# under another name), a history row with no name, or an unrecorded file with top-level
+# BEGIN/COMMIT/ROLLBACK/END/START TRANSACTION (it would break --single-transaction).
 #
-# The daily read-only drift check is .github/workflows/staging-drift.yml; it shares this file's
-# concurrency group so the two never touch staging at the same time.
+# The daily read-only drift check is .github/workflows/staging-drift.yml. It has its own concurrency
+# group so a queued drift check can never replace a queued apply here.
 #
 # The decisions (what counts as applied, when to stop) are in .github/scripts/staging-migrations.mjs.
 
@@ -119,10 +121,9 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # One apply at a time, never cancelled halfway, and never beside the drift check (same group in
-    # staging-drift.yml). A queued run that GitHub replaces with a newer apply loses nothing: each run
-    # applies everything staging is missing. If a drift check replaces a queued apply, the drift
-    # check reports the missing files as a failure; re-run this workflow on dev.
+    # One apply at a time, never cancelled halfway. Only applies share this group (the drift check has
+    # its own), so a queued run is only ever replaced by a newer apply, which loses nothing: each run
+    # applies everything staging is missing.
     concurrency:
       group: staging-migrations-apply
       cancel-in-progress: false

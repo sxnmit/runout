@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import {
   DRIFT_SQL,
@@ -19,6 +19,7 @@ import {
   secretParts,
   stamp,
   summary,
+  transactionControl,
   wrapperSql,
 } from "./staging-migrations.mjs";
 
@@ -82,6 +83,55 @@ test("checkUrl: refuses empty, malformed, non-Postgres and weak-SSL URLs", () =>
   assert.equal(checkUrl(`mysql://postgres.${STAGING_REF}:x@host/db`).ok, false);
   assert.equal(checkUrl(pooler(`postgres.${STAGING_REF}`, undefined, "?sslmode=disable")).ok, false);
   assert.equal(checkUrl(pooler(`postgres.${STAGING_REF}`, undefined, "?sslmode=prefer")).ok, false);
+});
+
+test("checkUrl: refuses a percent-encoded live ref, in the host, the user or anywhere else", () => {
+  const enc = (s) => [...s].map((ch) => `%${ch.charCodeAt(0).toString(16)}`).join("");
+  for (const url of [
+    pooler(`postgres.${STAGING_REF}`, `db.${enc(LIVE_REF)}.supabase.co`),
+    pooler(`postgres.${enc(LIVE_REF)}`, `db.${STAGING_REF}.supabase.co`),
+    pooler(`postgres.${STAGING_REF}`, undefined, `?options=${enc(LIVE_REF)}`),
+    pooler(`postgres.${STAGING_REF}`, `db.${LIVE_REF.slice(0, 4)}%${LIVE_REF.charCodeAt(4).toString(16)}${LIVE_REF.slice(5)}.supabase.co`),
+  ]) {
+    const r = checkUrl(url);
+    assert.equal(r.ok, false, url);
+    assert.match(r.reason, /live/);
+  }
+  // Staging spelled with percent-encoding is still staging (libpq decodes it the same way).
+  assert.deepEqual(checkUrl(pooler(`postgres.${enc(STAGING_REF)}`)), { ok: true });
+  assert.equal(checkUrl(pooler(`postgres.${STAGING_REF}`, undefined, "?application_name=%zz")).ok, false, "broken encoding is refused");
+});
+
+test("checkUrl: refuses host, hostaddr, service and passfile parameters", () => {
+  for (const extra of [
+    "?host=db.other.supabase.co",
+    "?hostaddr=10.0.0.1",
+    "?service=prod",
+    "?passfile=/tmp/pgpass",
+    "?sslmode=require&HOST=db.other.supabase.co",
+    "?h%6fst=db.other.supabase.co",
+  ]) {
+    const r = checkUrl(pooler(`postgres.${STAGING_REF}`, undefined, extra));
+    assert.equal(r.ok, false, extra);
+    assert.match(r.reason, /parameter/);
+    assert.ok(!r.reason.includes("db.other") && !r.reason.includes("10.0.0.1") && !r.reason.includes("/tmp"), r.reason);
+  }
+  assert.deepEqual(checkUrl(pooler(`postgres.${STAGING_REF}`, undefined, "?sslmode=require&application_name=x")), { ok: true });
+});
+
+test("checkUrl: refuses a comma-separated list of hosts", () => {
+  for (const host of [
+    `db.${STAGING_REF}.supabase.co:5432,db.other.supabase.co:5432`,
+    `db.other.supabase.co,db.${STAGING_REF}.supabase.co`,
+    `db.${STAGING_REF}.supabase.co%2Cdb.other.supabase.co`,
+  ]) {
+    const r = checkUrl(pooler("postgres", host));
+    assert.equal(r.ok, false, host);
+    assert.match(r.reason, /more than one host/);
+    assert.ok(!r.reason.includes("db.other"), r.reason);
+  }
+  // A comma in the password is not a host list.
+  assert.deepEqual(checkUrl(`postgresql://postgres.${STAGING_REF}:a%2Cb@aws-0-ca-central-1.pooler.supabase.com:5432/postgres`), { ok: true });
 });
 
 test("checkUrl: a refusal never repeats the URL or its password", () => {
@@ -151,15 +201,43 @@ test("plan: a new file above the highest recorded number is pending, in order", 
   assert.deepEqual(r.pending, ["0007_save_match_rows", "0008_team_signups"]);
 });
 
-test("plan: re-run rows that extend a file's name are never a clash", () => {
+test("plan: re-runs are exactly <file>_rerun_<n>, never a clash", () => {
   assert.equal(isRerunOf("0001_tournaments_rerun_156", "0001_tournaments"), true);
+  assert.equal(isRerunOf("0002_signups_rerun_1", "0002_signups"), true);
   assert.equal(isRerunOf("0001_tournaments", "0001_tournaments"), false);
   assert.equal(isRerunOf("0001_tournamentsx", "0001_tournaments"), false);
+  assert.equal(isRerunOf("0001_tournaments_rerun_", "0001_tournaments"), false);
+  assert.equal(isRerunOf("0001_tournaments_rerun_156_wip", "0001_tournaments"), false);
+  assert.equal(isRerunOf("0001_tournaments_rerun_x", "0001_tournaments"), false);
+  assert.equal(isRerunOf("0001_tournaments_v2", "0001_tournaments"), false);
+  assert.equal(isRerunOf("0004_matches_games", "0004_matches"), false);
   assert.equal(isRerunOf(null, "0001_tournaments"), false);
-  // Only the re-run is recorded: the file itself is applied, not a clash.
+  // Only the re-run is recorded: staging ran the file under that name, so it counts as applied
+  // (not pending, not a clash) and is never run a second time.
   const r = plan(migrationStems(["0001_tournaments.sql"]), [{ version: "20261213100000", name: "0001_tournaments_rerun_156" }]);
   assert.deepEqual(r.errors, []);
-  assert.deepEqual(r.pending, ["0001_tournaments"]);
+  assert.deepEqual(r.pending, []);
+  assert.deepEqual(r.wouldApply, []);
+  assert.deepEqual(r.applied, ["0001_tournaments"]);
+  assert.deepEqual(r.reruns, ["0001_tournaments_rerun_156"]);
+});
+
+test("plan: a file renamed shorter after it was applied clashes and applies nothing (0004_matches_games recorded, file 0004_matches)", () => {
+  const files = DEV_FILES.map((f) => (f === "0004_matches_games.sql" ? "0004_matches.sql" : f));
+  const r = plan(migrationStems([...files, "0007_save_matches.sql"]), STAGING_ROWS);
+  assert.deepEqual(r.pending, []);
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /0004_matches is not recorded on staging, but staging already records migration number 0004 as `0004_matches_games`/);
+  assert.deepEqual(r.reruns, ["0001_tournaments_rerun_156", "0002_signups_rerun_156"]);
+});
+
+test("plan: a hand-applied row that extends a new file's name clashes (0007_save_matches_wip recorded, file 0007_save)", () => {
+  const rows = [...STAGING_ROWS, { version: "20261215000000", name: "0007_save_matches_wip" }];
+  const r = plan(migrationStems([...DEV_FILES, "0007_save.sql"]), rows);
+  assert.deepEqual(r.pending, []);
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /0007_save is not recorded on staging, but staging already records migration number 0007 as `0007_save_matches_wip`/);
+  assert.deepEqual(r.ahead, ["0007_save_matches_wip"]);
 });
 
 test("plan: a file whose number staging records under another name fails closed (renamed after applying)", () => {
@@ -196,6 +274,47 @@ test("plan: an empty history applies every file from the start", () => {
   const r = plan(migrationStems(DEV_FILES), []);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.pending, migrationStems(DEV_FILES));
+});
+
+test("transactionControl: finds top-level transaction statements, not function bodies, strings or comments", () => {
+  assert.deepEqual(transactionControl("begin;\ncreate table t (x int);\ncommit;\n"), ["begin", "commit"]);
+  assert.deepEqual(transactionControl("create table t (x int);\nROLLBACK;"), ["rollback"]);
+  assert.deepEqual(transactionControl("Start  Transaction isolation level serializable;\nselect 1;\nend;"), ["start transaction", "end"]);
+  assert.deepEqual(transactionControl("-- header\nbegin work;\nselect 1;\nabort;"), ["begin", "abort"]);
+  assert.deepEqual(transactionControl("/* note */ commit"), ["commit"]);
+  // Inside dollar-quoted bodies, strings, identifiers and comments it is fine.
+  const fine = [
+    "create function f() returns void language plpgsql as $$\nbegin\n  perform 1;\nend;\n$$;",
+    "do $body$ begin raise notice 'x'; end $body$;",
+    "select 'begin; commit;';",
+    'create table "commit" (x int);',
+    "-- begin;\n/* commit; */\nselect 1;",
+    "create table t (x int, beginning text, ended boolean);",
+    "select case when true then 1 else 0 end;",
+  ];
+  for (const sql of fine) assert.deepEqual(transactionControl(sql), [], sql);
+});
+
+test("transactionControl: no migration file in the repo has top-level transaction control", () => {
+  const dir = new URL("../../packages/db/supabase/migrations/", import.meta.url);
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".sql"))) {
+    assert.deepEqual(transactionControl(readFileSync(new URL(f, dir), "utf8")), [], f);
+  }
+});
+
+test("plan: an unrecorded file with top-level transaction control stops everything", () => {
+  const texts = { "0007_tabs": "begin;\ncreate table tabs (x int);\ncommit;\n", "0008_more": "create table more (x int);\n" };
+  const r = plan(migrationStems([...DEV_FILES, "0007_tabs.sql", "0008_more.sql"]), STAGING_ROWS, { texts });
+  assert.deepEqual(r.pending, []);
+  assert.deepEqual(r.wouldApply, ["0007_tabs", "0008_more"]);
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /0007_tabs has top-level transaction control \(`begin`, `commit`\)/);
+  // A plpgsql body is fine, and a file already recorded isn't checked (it never runs again).
+  const ok = plan(migrationStems([...DEV_FILES, "0007_tabs.sql"]), STAGING_ROWS, {
+    texts: { "0001_tournaments": "begin; commit;", "0007_tabs": "do $$ begin perform 1; end $$;" },
+  });
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.pending, ["0007_tabs"]);
 });
 
 test("migrationStems: two repo files sharing a number stop everything, before staging is compared", () => {

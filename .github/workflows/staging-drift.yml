@@ -40,10 +40,13 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Shares the apply job's group (staging-migrations.yml), so it never reads staging halfway
-    # through an apply, and an apply never starts while it runs.
+    # Its own group, not the apply job's: GitHub keeps one queued run per group and replaces it with a
+    # newer one, so sharing a group would let a queued drift check replace (and so drop) a queued
+    # apply. The cost: this read-only check can run while an apply is part way through. If it reads
+    # staging between two migrations of that apply, it reports the not-yet-applied files as a
+    # failure once; re-run it after the apply finishes. A failure that repeats is real.
     concurrency:
-      group: staging-migrations-apply
+      group: staging-drift
       cancel-in-progress: false
     # Pinned to full commit SHAs like the apply job: this job can read the staging secret.
     steps:
