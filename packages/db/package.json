@@ -5,12 +5,14 @@
   "type": "module",
   "description": "One Supabase migrations folder for the whole system, tested on PGlite.",
   "exports": {
-    "./local": "./src/local.ts"
+    "./local": "./src/local.ts",
+    "./server": "./src/server.ts",
+    "./cluster": "./src/cluster.ts"
   },
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --conditions=react-server --test tests/*.test.ts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.16",
@@ -19,5 +21,9 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "typescript": "^5"
+  },
+  "dependencies": {
+    "postgres": "^4.3.0",
+    "server-only": "^0.0.1"
   }
 }

@@ -53,7 +53,7 @@ Keep each record short enough to read in a minute.
 | [0003](0003-migration-numbers.md) | decision | small | accepted | Migration numbers 0006 to 0009, Phase 3 from 0010 |
 | [0004](0004-process-miss-team-signup.md) | process-miss | medium | accepted | Team events showed "Sign-up open" with no way to sign up |
 | [0005](0005-team-signup-design.md) | decision | medium | proposed | Team sign-up requests live in their own table |
-| 0006 | decision | | reserved | Reserved for #189 (`0006-logic-in-repo.md`), not on `dev` yet |
+| [0006](0006-logic-in-repo.md) | decision | major | accepted (slice 1 notes proposed) | Business logic moves out of the database into the repo |
 | [0007](0007-process-miss-decisions-not-closed.md) | process-miss | medium | accepted | Decisions weren't closed after they shipped, so Sunny was asked again |
 | [0008](0008-project-leads.md) | process | medium | accepted | One persistent project lead per project |
 | [0009](0009-non-prod-autonomy.md) | decision | medium | accepted | Non-prod environments are ours; production stays Sunny's |

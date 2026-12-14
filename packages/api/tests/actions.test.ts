@@ -98,8 +98,22 @@ test("a whole night: create, take sign-ups, start, report every match, and a win
   const shown = value(await readPublicEvent(db, ref));
   assert.equal((shown.event as { status: string }).status, "done");
   assert.equal(shown.rev, value(await loadEvent(db, ref)).rev);
-  const text = JSON.stringify(shown);
-  for (const secret of [t.seed, "paid", "555", key, "registrationId"]) assert.ok(!text.includes(secret), `public copy leaks ${secret}`);
+  // Checked field by field, not as substrings of the JSON text: a random id can contain "555" or "paid" by chance.
+  const keys = new Set<string>();
+  const values = new Set<string>();
+  const walk = (x: unknown): void => {
+    if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === "object")
+      for (const [k, v] of Object.entries(x)) {
+        keys.add(k);
+        walk(v);
+      }
+    else if (x !== null && x !== undefined) values.add(String(x));
+  };
+  walk(shown);
+  for (const field of ["seed", "paid", "phone", "registrationId", "key"]) assert.ok(!keys.has(field), `public copy has a ${field} field`);
+  const phones = ["416-555-0101", "416-555-0102", "416-555-0103", "416-555-0104"].flatMap((p) => [p, p.replace(/\D/g, ""), `+1${p.replace(/\D/g, "")}`]);
+  for (const secret of [t.seed, key, ...phones]) assert.ok(![...values].some((v) => v.includes(secret)), `public copy leaks ${secret}`);
   await pg.close();
 });
 

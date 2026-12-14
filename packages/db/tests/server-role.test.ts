@@ -1,0 +1,198 @@
+// 0012_server_role.sql: the server's least-privilege role, and proof that it
+// changes nothing for the public roles while save_tournament still lives.
+// Catalogue tests here read Postgres's own records of who may do what, so a
+// later migration that hands out more shows up by name.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { PGlite } from "@electric-sql/pglite";
+import { MIGRATION, freshDatabase, migrationOrder, WAITING_FOR } from "../src/local.ts";
+
+const KEY = "k".repeat(24);
+
+async function refuses(run: () => Promise<unknown>, message: RegExp) {
+  await assert.rejects(run, (e: Error) => message.test(e.message));
+}
+
+/** Every grant `role` holds on a table or view outside Postgres's own schemas, as "schema.table: privileges". */
+async function tableGrants(db: PGlite, role: string) {
+  const { rows } = await db.query<{ grant: string }>(
+    `select n.nspname || '.' || c.relname || ': ' || string_agg(p.privilege, ', ' order by p.privilege) as grant
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) as p(privilege)
+      where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg_toast%'
+        and c.relkind in ('r', 'v', 'm', 'p', 'f')
+        and has_table_privilege($1, c.oid, p.privilege)
+      group by n.nspname, c.relname order by 1`,
+    [role],
+  );
+  return rows.map((r) => r.grant);
+}
+
+/** Columns `role` may update in our schemas, as "schema.table.column", where it has no update on the whole table. */
+async function updatableColumns(db: PGlite, role: string) {
+  const { rows } = await db.query<{ col: string }>(
+    `select n.nspname || '.' || c.relname || '.' || a.attname as col
+       from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname in ('public', 'venue') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+        and has_column_privilege($1, c.oid, a.attnum, 'UPDATE')
+      order by 1`,
+    [role],
+  );
+  return rows.map((r) => r.col);
+}
+
+/** Functions in our schemas `role` may execute (auth belongs to Supabase). */
+async function executable(db: PGlite, role: string) {
+  const { rows } = await db.query<{ name: string }>(
+    `select n.nspname || '.' || p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname in ('public', 'venue') and has_function_privilege($1, p.oid, 'execute')
+      order by 1`,
+    [role],
+  );
+  return rows.map((r) => r.name);
+}
+
+test("runout_server can read and insert the two event tables, update only what a save writes, and nothing else", async () => {
+  const db = await freshDatabase();
+  for (let run = 0; run < 2; run++) {
+    assert.deepEqual(await tableGrants(db, "runout_server"), ["public.tournament_keys: INSERT, SELECT", "public.tournaments: INSERT, SELECT"]);
+    assert.deepEqual(await updatableColumns(db, "runout_server"), [
+      "public.tournament_keys.last_save_hash",
+      "public.tournament_keys.last_save_id",
+      "public.tournament_keys.private",
+      "public.tournaments.rev",
+      "public.tournaments.state",
+      "public.tournaments.updated_at",
+    ]);
+    assert.deepEqual(await executable(db, "runout_server"), [], "it calls no function: the rules are in the server");
+    await db.exec(MIGRATION);
+  }
+  await db.close();
+});
+
+test("runout_server has no login, no special powers, and owns nothing", async () => {
+  const db = await freshDatabase();
+  const { rows } = await db.query<Record<string, boolean>>(
+    `select rolcanlogin, rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
+       from pg_roles where rolname = 'runout_server'`,
+  );
+  assert.deepEqual(rows[0], {
+    rolcanlogin: false,
+    rolsuper: false,
+    rolinherit: false,
+    rolcreaterole: false,
+    rolcreatedb: false,
+    rolreplication: false,
+    rolbypassrls: false,
+  });
+  const owned = await db.query("select c.relname from pg_class c join pg_roles r on r.oid = c.relowner where r.rolname = 'runout_server'");
+  assert.equal(owned.rows.length, 0);
+  const member = await db.query("select 1 from pg_auth_members m join pg_roles r on r.oid = m.member where r.rolname = 'runout_server'");
+  assert.equal(member.rows.length, 0, "it is in no other role, so it inherits nothing");
+  await db.close();
+});
+
+test("a login turned on by hand survives running the scripts again, and the new columns keep their values", async () => {
+  const db = await freshDatabase();
+  await db.exec("alter role runout_server login");
+  await db.exec(`
+    insert into public.tournaments (id, state) values ('rerun001', '{"id":"rerun001"}');
+    insert into public.tournament_keys (id, key_hash, last_save_id, last_save_hash) values ('rerun001', 'h', 'save-1', 'body-hash');
+  `);
+  await db.exec(MIGRATION);
+  assert.equal((await db.query<{ rolcanlogin: boolean }>("select rolcanlogin from pg_roles where rolname = 'runout_server'")).rows[0].rolcanlogin, true);
+  assert.deepEqual((await db.query("select last_save_id, last_save_hash from public.tournament_keys where id = 'rerun001'")).rows[0], { last_save_id: "save-1", last_save_hash: "body-hash" });
+  await db.close();
+});
+
+test("as runout_server: no deletes, no other tables, and the constraints still refuse a bad row", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role runout_server");
+  await db.exec(`insert into public.tournaments (id, state, rev) values ('server01', '{"id":"server01"}', 1)`);
+  // A null key hash is the #156 hole in another shape: the table refuses it even if server code had a bug.
+  await refuses(() => db.query("insert into public.tournament_keys (id, key_hash) values ('server01', null)"), /null value in column "key_hash"/);
+  await refuses(() => db.query("insert into public.tournament_keys (id, key_hash) values ('nothere1', 'h')"), /foreign key/);
+  await refuses(() => db.query("insert into public.tournaments (id, state, rev) values ('server01', '{}', 1)"), /duplicate key/);
+  await refuses(() => db.query("insert into public.tournaments (id, state) values ('server02', null)"), /null value in column "state"/);
+  await refuses(() => db.query("delete from public.tournaments where id = 'server01'"), /permission denied/);
+  await db.exec(`insert into public.tournament_keys (id, key_hash) values ('server01', 'h')`);
+  // A save never changes an id or a key: the role cannot either.
+  await refuses(() => db.query("update public.tournament_keys set key_hash = 'mine' where id = 'server01'"), /permission denied/);
+  await refuses(() => db.query("update public.tournament_keys set id = 'server09' where id = 'server01'"), /permission denied/);
+  await refuses(() => db.query("update public.tournaments set id = 'server09' where id = 'server01'"), /permission denied/);
+  const saved = await db.query(`update public.tournaments set state = '{"id":"server01","n":2}', rev = 2, updated_at = now() where id = 'server01'`);
+  assert.equal(saved.affectedRows, 1, "the columns a save writes can be updated");
+  await refuses(() => db.query("select * from public.players"), /permission denied/);
+  await refuses(() => db.query("select * from public.registrations"), /permission denied/);
+  await refuses(() => db.query("select * from public.signup_settings"), /permission denied/);
+  await refuses(() => db.query("select * from public.matches"), /permission denied/);
+  await refuses(() => db.query("select * from venue.venues"), /permission denied/);
+  await refuses(() => db.query(`select public.save_tournament('server03', '${KEY}', '{"id":"server03"}')`), /permission denied/);
+  await db.close();
+});
+
+test("the public roles can still write neither event table directly, exactly as before 0012", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await db.query(`select public.save_tournament('anonsave', '${KEY}', '{"id":"anonsave"}', '{"id":"anonsave"}', 0)`);
+  for (const role of ["anon", "authenticated"]) {
+    await db.exec(`set role ${role}`);
+    await refuses(() => db.query(`insert into public.tournaments (id, state) values ('${role}01', '{}')`), /row-level security/);
+    const update = await db.query(`update public.tournaments set state = '{"id":"anonsave","n":"taken"}' where id = 'anonsave'`);
+    assert.equal(update.affectedRows, 0, `${role}: no policy lets an update through`);
+    const del = await db.query(`delete from public.tournaments where id = 'anonsave'`);
+    assert.equal(del.affectedRows, 0, `${role}: no policy lets a delete through`);
+    await refuses(() => db.query("select * from public.tournament_keys"), /permission denied/);
+    await refuses(() => db.query(`insert into public.tournament_keys (id, key_hash) values ('anonsave', 'h')`), /permission denied/);
+    await refuses(() => db.query(`update public.tournament_keys set last_save_id = 'x'`), /permission denied/);
+  }
+  await db.exec("reset role");
+  const { rows } = await db.query<{ state: object; rev: number }>("select state, rev from public.tournaments where id = 'anonsave'");
+  assert.deepEqual(rows, [{ state: { id: "anonsave" }, rev: 1 }]);
+  await db.close();
+});
+
+test("every table has row security on, and the public roles' write policies can only shrink", async () => {
+  const db = await freshDatabase();
+  const off = await db.query<{ name: string }>(
+    `select n.nspname || '.' || c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname in ('public', 'venue') and c.relkind in ('r', 'p') and not c.relrowsecurity`,
+  );
+  assert.deepEqual(off.rows, []);
+  // Policies that let anon, authenticated or everyone write. The venue ones move to the server in slices 5 to 7.
+  const { rows } = await db.query<{ policy: string }>(
+    `select schemaname || '.' || tablename || ' ' || policyname || ' (' || cmd || ')' as policy from pg_policies
+      where cmd <> 'SELECT' and roles && array['anon', 'authenticated', 'public']::name[]
+      order by 1`,
+  );
+  assert.deepEqual(
+    rows.map((r) => r.policy),
+    [
+      "venue.invites invites_delete (DELETE)",
+      "venue.rates rates_add (INSERT)",
+      "venue.rates rates_change (UPDATE)",
+      "venue.rates rates_delete (DELETE)",
+      "venue.sessions sessions_change (UPDATE)",
+      "venue.sessions sessions_start (INSERT)",
+      "venue.staff staff_change (UPDATE)",
+      "venue.staff staff_delete (DELETE)",
+      "venue.tables tables_add (INSERT)",
+      "venue.tables tables_change (UPDATE)",
+      "venue.tables tables_delete (DELETE)",
+      "venue.venues venues_change (UPDATE)",
+      "venue.venues venues_delete (DELETE)",
+    ],
+  );
+  await db.close();
+});
+
+test("0012 may run before 0007 to 0011, which are waiting in open pull requests; any other gap still stops the run", () => {
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0011"]);
+  const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql"];
+  assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
+  assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"], "some have landed");
+  assert.throws(() => migrationOrder([...dev, "0013_next.sql"]), /0012 is missing: after 0006_f\.sql comes 0013_next\.sql/);
+  assert.throws(() => migrationOrder([...dev, "0012_a.sql", "0012_b.sql"]), /0012 is used twice/);
+  assert.throws(() => migrationOrder([...dev, "0012_server_role.sql"], []), /0007 is missing/, "with nothing waiting, the gap is refused");
+});

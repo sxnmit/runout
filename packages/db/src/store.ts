@@ -1,0 +1,200 @@
+// The database side of the server routes: plain SQL statements, no rules.
+// Written once over a small Sql interface, so the same statements run on the
+// pooled Postgres connection in production (server.ts) and on PGlite in tests
+// (local.ts). The rules that decide what to write are in packages/domain.
+
+export type Row = Record<string, unknown>;
+
+/**
+ * One statement at a time, inside a transaction the store opened. Parameters
+ * only, never string building. A jsonb parameter is passed as the value itself,
+ * not as JSON text: both drivers serialize it once from the parameter's type.
+ */
+export interface Sql {
+  query<T extends Row = Row>(text: string, params?: unknown[]): Promise<{ rows: T[]; count: number }>;
+}
+
+/** Where the store gets a transaction from: a Postgres pool or a PGlite database. */
+export interface Connection {
+  transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
+}
+
+/** An event's row as the server reads it. A missing value is null, never undefined. */
+export type LockedEvent = { keyHash: string | null; rev: number; lastSaveId: string | null; lastSaveHash: string | null };
+
+/** What a save writes. `state` is the public copy, `priv` the director's, `saveHash` the SHA-256 of the request body. */
+export type EventWrite = { state: unknown; priv: unknown; saveId: string | null; saveHash: string };
+
+/** The writes allowed while one event is locked. */
+export interface LockedEventWriter {
+  /** Makes the event at revision 1, with its key. */
+  create(write: EventWrite & { keyHash: string }): Promise<void>;
+  /** Stores both copies as revision `rev`, which must be the locked revision plus one. */
+  update(write: EventWrite & { rev: number }): Promise<void>;
+}
+
+export interface Store {
+  /**
+   * Runs `fn` in one transaction with the event's row locked (null when the
+   * event does not exist yet). Saves of one event are judged one after the
+   * other. If two first saves of a new id collide, the loser's transaction is
+   * run once more, now seeing the winner's row.
+   *
+   * `beforeLock` is asked first, with the row read without a lock. When it
+   * answers, that answer is returned and no lock is taken: a caller that can
+   * be refused from what anyone may read (a wrong key) never waits on, or
+   * holds up, the director's lock.
+   */
+  withEventLocked<T>(
+    id: string,
+    fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>,
+    beforeLock?: (row: LockedEvent | null) => T | undefined,
+  ): Promise<T>;
+}
+
+/** The database could not be reached or gave up waiting (timeouts, a full pool). Answered as 503 unavailable. */
+export class StoreUnavailable extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(`The database could not be reached (${code}).`);
+    this.name = "StoreUnavailable";
+    this.code = code;
+  }
+}
+
+// Postgres error classes and codes that mean "not now", not "this is wrong":
+// connection failures (08), too many connections (53300), shutting down (57P0x),
+// a statement or lock timeout (57014, 55P03), a transaction left idle too
+// long (25P03), a refused login (28P01 wrong password, 28000 no such role or
+// not allowed), a database that does not exist (3D000), a server that offers
+// no TLS when we require it (SSL_NOT_SUPPORTED) or whose certificate does not
+// pass verify-full (Node's TLS codes below), all setup mistakes like a refused
+// login, the driver's own network and time-limit codes (EAFNOSUPPORT: an
+// address family this machine cannot reach, such as IPv6 on an IPv4-only
+// host), and the server's own time limit (server.ts).
+const UNAVAILABLE =
+  /^(08|53|57P0|57014$|55P03$|25P03$|28P01$|28000$|3D000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAFNOSUPPORT$|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|UNABLE_TO_GET_ISSUER_CERT_LOCALLY$|UNABLE_TO_GET_ISSUER_CERT$|UNABLE_TO_VERIFY_LEAF_SIGNATURE$|ERR_TLS_CERT_ALTNAME_INVALID$|CERT_HAS_EXPIRED$|CERT_NOT_YET_VALID$|CERT_UNTRUSTED$)/;
+// Supabase's pooler (Supavisor) refuses an unknown project or user with the
+// generic internal error XX000 and this message. Only that message counts:
+// any other XX000 is a bug, not an outage.
+const POOLER_REFUSED = /tenant or user not found/i;
+const UNIQUE_VIOLATION = "23505";
+
+const codeOf = (e: unknown): string => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
+};
+
+/** The error's code when it means the database cannot be reached or used right now, otherwise null. */
+export function unavailableCode(e: unknown): string | null {
+  const code = codeOf(e);
+  if (UNAVAILABLE.test(code)) return code;
+  const message = (e as { message?: unknown } | null)?.message;
+  if (code === "XX000" && typeof message === "string" && POOLER_REFUSED.test(message)) return code;
+  return null;
+}
+
+/**
+ * Same limits as the public key's statements today: a stuck save becomes
+ * "unavailable", never a hung request. The third ends a transaction left open
+ * by a server instance that froze or vanished mid-save (it holds the event's
+ * row lock until then); our own 6-second limit (server.ts) ends healthy ones
+ * first. These are set per transaction (set_config's third argument, true, is
+ * `set local`), not as connection settings, because through Supabase's
+ * transaction pooler a connection setting reaches whichever backend the
+ * pooler hands out, not ours. One statement, so one round trip, for all three.
+ */
+const LIMITS =
+  "select set_config('statement_timeout', '3s', true), set_config('lock_timeout', '2s', true), set_config('idle_in_transaction_session_timeout', '10s', true)";
+
+/** Locks the event's row, so saves of one event are judged one after the other. */
+const LOCK = "select 1 from public.tournaments where id = $1::text for update";
+
+/**
+ * Reads the event. Once before the lock, for what can be refused without it,
+ * and again once the lock is held. The second is a separate statement on purpose: in
+ * a single `select ... join ... for update` that waited on the lock, Postgres
+ * re-reads only the locked row and keeps the joined key row from before the
+ * wait, so a retry would see the new revision beside the old last_save_id
+ * (the Postgres race test caught this; PGlite cannot wait on a lock). The left
+ * join keeps an event row that has no key row (keyHash null), which
+ * decideSave refuses rather than treating as new.
+ */
+const READ = `
+  select k.key_hash, t.rev, k.last_save_id, k.last_save_hash
+    from public.tournaments t
+    left join public.tournament_keys k on k.id = t.id
+   where t.id = $1::text`;
+
+function writer(sql: Sql, id: string, locked: LockedEvent | null): LockedEventWriter {
+  return {
+    async create({ keyHash, state, priv, saveId, saveHash }) {
+      if (locked) throw new Error("create on an event that exists");
+      await sql.query("insert into public.tournaments (id, state, rev) values ($1::text, $2::jsonb, 1)", [id, state]);
+      await sql.query(
+        "insert into public.tournament_keys (id, key_hash, private, last_save_id, last_save_hash) values ($1::text, $2::text, $3::jsonb, $4::text, $5::text)",
+        [id, keyHash, priv, saveId, saveHash],
+      );
+    },
+    async update({ rev, state, priv, saveId, saveHash }) {
+      if (!locked || rev !== locked.rev + 1) throw new Error("update out of order");
+      // The revision is checked again in SQL: even under the lock, a write never skips or repeats one.
+      const t = await sql.query("update public.tournaments set state = $2::jsonb, updated_at = now(), rev = $3::int where id = $1::text and rev = $4::int", [
+        id,
+        state,
+        rev,
+        locked.rev,
+      ]);
+      if (t.count !== 1) throw new Error("the locked revision changed");
+      const k = await sql.query("update public.tournament_keys set private = $2::jsonb, last_save_id = $3::text, last_save_hash = $4::text where id = $1::text", [
+        id,
+        priv,
+        saveId,
+        saveHash,
+      ]);
+      if (k.count !== 1) throw new Error("the event has no key row");
+    },
+  };
+}
+
+type ReadRow = { key_hash: string | null; rev: number; last_save_id: string | null; last_save_hash: string | null };
+
+async function read(sql: Sql, id: string): Promise<LockedEvent | null> {
+  const { rows } = await sql.query<ReadRow>(READ, [id]);
+  const row = rows[0];
+  return row ? { keyHash: row.key_hash ?? null, rev: Number(row.rev), lastSaveId: row.last_save_id ?? null, lastSaveHash: row.last_save_hash ?? null } : null;
+}
+
+export function storeOver(connection: Connection): Store {
+  const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
+    connection.transaction(async (sql) => {
+      await sql.query(LIMITS);
+      if (beforeLock) {
+        // A plain read never waits on a row lock, so this answers at once even while a save holds the row.
+        const early = beforeLock(await read(sql, id));
+        if (early !== undefined) return early;
+      }
+      await sql.query(LOCK, [id]);
+      const locked = await read(sql, id);
+      return fn(locked, writer(sql, id, locked));
+    });
+
+  return {
+    async withEventLocked(id, fn, beforeLock) {
+      try {
+        try {
+          return await attempt(id, fn, beforeLock);
+        } catch (e) {
+          // Two first saves of one id: the second insert waited for the first, then hit its key.
+          if (codeOf(e) !== UNIQUE_VIOLATION) throw e;
+          return await attempt(id, fn, beforeLock);
+        }
+      } catch (e) {
+        if (e instanceof StoreUnavailable) throw e;
+        const code = unavailableCode(e);
+        if (code !== null) throw new StoreUnavailable(code);
+        throw e;
+      }
+    },
+  };
+}
