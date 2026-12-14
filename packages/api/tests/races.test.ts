@@ -245,3 +245,51 @@ test("race: a database that stops answering mid-save gives 503 at the time limit
   assert.deepEqual((await put(0, t.id, { event: { ...t, name: "After" }, baseRev: (await row(t.id)).rev })).status, 200);
   await close();
 });
+
+// The three limits are one `select set_config(..., true)` per transaction (store.ts). These show the
+// database applies them: the lock wait ends at lock_timeout (2 s), well before the 6 s time limit, and a
+// transaction left idle is ended by the database at idle_in_transaction_session_timeout (10 s).
+test("race: a save that waits on another's lock past 2 s gets 503 from the lock timeout, and the next save goes through", { skip }, async () => {
+  const { put, blocked, hold, row, close } = arena(1);
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  const release = await hold(t.id);
+  const started = performance.now();
+  const inFlight = put(0, t.id, { event: { ...t, name: "Waited" }, baseRev: 1 });
+  await blocked(1);
+  const waited = await inFlight;
+  const ms = performance.now() - started;
+  await release();
+  assert.equal(waited.status, 503, JSON.stringify(waited.body));
+  assert.equal(waited.body.error?.code, "unavailable");
+  assert.ok(ms >= 1800 && ms < 4000, `answered in ${Math.round(ms)} ms: at the 2 s lock timeout, not the 6 s time limit`);
+  assert.equal((await row(t.id)).rev, 1, "the refused save wrote nothing");
+  assert.equal((await put(0, t.id, { event: { ...t, name: "After" }, baseRev: 1 })).status, 200);
+  await close();
+});
+
+test("race: a transaction left idle past 10 s is ended by the database, its lock is freed, and the save is unavailable", { skip }, async () => {
+  const { dir, port } = cluster as Cluster;
+  const { admin, put, row, close } = arena(1);
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  const [{ current_database: database }] = await admin<{ current_database: string }[]>`select current_database()`;
+  // A time limit past 10 s, so only the database's own idle timeout can end this transaction.
+  const store = postgresStore({ host: dir, port, user: "runout_server", database }, { timeLimitMs: 20000 });
+  const started = performance.now();
+  await assert.rejects(
+    store.withEventLocked(t.id, async (locked, write) => {
+      // Hold the row lock and send nothing, like a server instance that froze mid-save.
+      await new Promise((r) => setTimeout(r, 11000));
+      await write.update({ rev: (locked?.rev ?? 0) + 1, state: {}, priv: {}, saveId: null, saveHash: "s" });
+    }),
+    (e: unknown) => (e as { name?: string }).name === "StoreUnavailable",
+  );
+  assert.ok(performance.now() - started < 15000);
+  // The database ended the transaction, so the row lock it held is gone.
+  const [{ locked }] = await admin<{ locked: number }[]>`
+    select count(*)::int as locked from pg_locks l join pg_stat_activity a on a.pid = l.pid where a.usename = 'runout_server' and a.datname = ${database}`;
+  assert.equal(locked, 0, "no lock left behind");
+  assert.equal((await row(t.id)).rev, 1, "the idle save wrote nothing");
+  await close();
+});

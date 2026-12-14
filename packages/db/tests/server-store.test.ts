@@ -52,9 +52,13 @@ test("with no answer from before the lock, the row is locked and read again befo
   const { statements, store } = recording(ROW);
   const answer = await store.withEventLocked("event001", async (row) => `under lock at ${row?.rev}`, () => undefined);
   assert.equal(answer, "under lock at 3");
-  const kinds = statements.map((s) => (/^set local/.test(s) ? "limit" : /for update/.test(s) ? "lock" : /^select k\.key_hash/.test(s) ? "read" : s));
-  assert.deepEqual(kinds, ["limit", "limit", "limit", "read", "lock", "read"]);
-  assert.ok(statements.includes("set local idle_in_transaction_session_timeout = '10s'"), statements.join("\n"));
+  const kinds = statements.map((s) => (/^select set_config\(/.test(s) ? "limits" : /for update/.test(s) ? "lock" : /^select k\.key_hash/.test(s) ? "read" : s));
+  assert.deepEqual(kinds, ["limits", "read", "lock", "read"]);
+  // One round trip sets all three, each local to the transaction (the third argument, true).
+  assert.equal(
+    statements[0],
+    "select set_config('statement_timeout', '3s', true), set_config('lock_timeout', '2s', true), set_config('idle_in_transaction_session_timeout', '10s', true)",
+  );
 });
 
 test("auth and pooler refusals, timeouts and lost connections are unavailable; other errors are bugs", async () => {
@@ -62,6 +66,20 @@ test("auth and pooler refusals, timeouts and lost connections are unavailable; o
   for (const code of ["28P01", "28000", "25P03", "SSL_NOT_SUPPORTED", "57P01", "57014", "55P03", "53300", "08006", "CONNECTION_CLOSED", "CONNECTION_DESTROYED", "CONNECT_TIMEOUT", "QUERY_TIMEOUT", "ECONNREFUSED"]) {
     assert.equal(unavailableCode(err(code)), code, code);
   }
+  // Setup mistakes like a refused login: verify-full certificate failures (Node's TLS codes), no such database, an unreachable address family.
+  for (const code of [
+    "DEPTH_ZERO_SELF_SIGNED_CERT",
+    "SELF_SIGNED_CERT_IN_CHAIN",
+    "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+    "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    "ERR_TLS_CERT_ALTNAME_INVALID",
+    "CERT_HAS_EXPIRED",
+    "3D000",
+    "EAFNOSUPPORT",
+  ]) {
+    assert.equal(unavailableCode(err(code)), code, code);
+  }
+  for (const code of ["3D0001", "CERT_HAS_EXPIRED_X", "42P01"]) assert.equal(unavailableCode(err(code)), null, `${code} is not unavailable`);
   assert.equal(unavailableCode(err("XX000", "Tenant or user not found")), "XX000", "Supavisor: unknown project or user");
   assert.equal(unavailableCode(err("XX000", "unexpected internal error")), null, "any other XX000 is a bug");
   for (const code of ["23505", "23514", "42501", ""]) assert.equal(unavailableCode(err(code)), null, code || "no code");
@@ -69,6 +87,7 @@ test("auth and pooler refusals, timeouts and lost connections are unavailable; o
   const failing = (e: Error) => storeOver({ transaction: async () => Promise.reject(e) });
   await assert.rejects(failing(err("28P01", "password authentication failed for user")).withEventLocked("event001", async () => 1), (e: unknown) => e instanceof StoreUnavailable && e.code === "28P01");
   await assert.rejects(failing(err("23514")).withEventLocked("event001", async () => 1), (e: unknown) => !(e instanceof StoreUnavailable));
+  await assert.rejects(failing(err("DEPTH_ZERO_SELF_SIGNED_CERT", "self-signed certificate")).withEventLocked("event001", async () => 1), (e: unknown) => e instanceof StoreUnavailable && e.code === "DEPTH_ZERO_SELF_SIGNED_CERT");
 });
 
 const HOST = "aws-0-ca-central-1.pooler.supabase.com:6543/postgres";
@@ -130,12 +149,14 @@ test("the user and password are read up to the last @ and split at the first col
     password: "pa@ss:wo:rd",
     hosts: ["aws-0-ca-central-1.pooler.supabase.com"],
     sslmode: "require",
+    sslrootcert: null,
   });
   assert.deepEqual(parseConnectionString("postgres://runout_server@[::1]:5432,LocalHost/postgres"), {
     user: "runout_server",
     password: "",
     hosts: ["::1", "localhost"],
     sslmode: null,
+    sslrootcert: null,
   });
   assert.equal(parseConnectionString(`postgres://:${SECRET}@${HOST}`), null, "no user");
   assert.equal(parseConnectionString(`postgres://%41:${SECRET}@${HOST}`)?.user, "A", "an escaped user decodes");
@@ -152,6 +173,60 @@ test("a URL connects with TLS required unless it sets sslmode, and the login is 
   assert.equal(ssl(`${url}?sslmode=verify-full`), "verify-full");
   assert.equal(ssl(`${url}?sslmode=verify-ca`), "verify-full", "postgres.js has no verify-ca; it checks the host name too");
   assert.equal(ssl(`${url}?application_name=x&sslmode=require`), "require");
+  // A root certificate with no sslmode means check the server against it, as libpq does.
+  assert.equal(ssl(`${url}?sslrootcert=/etc/ssl/supabase.crt`), "verify-full");
+  assert.equal(ssl(`${url}?sslrootcert=system`), "verify-full");
+  assert.equal(ssl(`${url}?sslrootcert=`), "require", "an empty sslrootcert is no certificate");
+  assert.equal(ssl(`${url}?sslmode=require&sslrootcert=/etc/ssl/supabase.crt`), "require", "an explicit sslmode wins");
+  assert.equal(ssl(`${url}?sslmode=verify-full&sslrootcert=/etc/ssl/supabase.crt`), "verify-full");
+});
+
+test("a query that sets the host, port, login or database is not valid: the driver would read it before the authority", () => {
+  const read = (u: string) => {
+    const r = connectionOptions(u);
+    return r.ok ? r.options.ssl : r.reason;
+  };
+  // The Reviewer's case: every check saw localhost, the driver would reach db.example.com in plain text.
+  assert.equal(parseConnectionString("postgres://u:p@localhost:5432/postgres?sslmode=disable&host=db.example.com"), null);
+  assert.equal(read("postgres://u:p@localhost:5432/postgres?sslmode=disable&host=db.example.com"), "invalid");
+  // An empty password in the authority falls through to ?password= in the driver.
+  assert.equal(parseConnectionString(`postgres://runout_server.ref@${HOST}?password=${SECRET}`), null);
+  assert.equal(parseConnectionString(`postgres://runout_server.ref:@${HOST}?sslmode=require&password=${SECRET}`), null);
+  for (const key of ["host", "hostaddr", "port", "user", "password", "dbname"]) {
+    for (const url of [
+      `postgres://runout_server.ref:${SECRET}@${HOST}?${key}=x`,
+      `postgres://runout_server.ref:${SECRET}@${HOST}?sslmode=require&${key}=x`,
+      `postgres://runout_server@127.0.0.1:5432/postgres?sslmode=disable&${key}=`,
+      `postgresql://runout_server@localhost?${key}=10.0.0.5`,
+    ]) {
+      assert.equal(parseConnectionString(url), null, url);
+      assert.equal(isConnectionString(url), false, url);
+      assert.equal(read(url), "invalid", url);
+    }
+  }
+  // Decoded before matching, as the driver decodes it.
+  assert.equal(parseConnectionString("postgres://u:p@localhost/postgres?sslmode=disable&h%6Fst=db.example.com"), null);
+  // Other parameters, and the TLS ones, still parse.
+  for (const good of [
+    `postgres://runout_server.ref:${SECRET}@${HOST}?sslmode=require`,
+    `postgres://runout_server.ref:${SECRET}@${HOST}?sslmode=verify-full&sslrootcert=/etc/ssl/supabase.crt`,
+    `postgres://runout_server.ref:${SECRET}@${HOST}?sslrootcert=system`,
+    `postgres://runout_server.ref:${SECRET}@${HOST}?application_name=runout&sslmode=require`,
+    "postgres://runout_server@localhost:5432/postgres?sslmode=disable",
+  ]) {
+    assert.notEqual(parseConnectionString(good), null, good);
+  }
+  // A refused string never puts the password in the log.
+  const warnings: unknown[][] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args);
+  try {
+    assert.equal(storeFromEnv({ RUNOUT_DATABASE_URL: `postgres://runout_server.ref:${SECRET}@localhost:5432/postgres?sslmode=disable&host=db.example.com` }), null);
+  } finally {
+    console.warn = original;
+  }
+  assert.ok(!JSON.stringify(warnings).includes(SECRET));
+  assert.throws(() => postgresStore(`postgres://runout_server.ref:${SECRET}@localhost:5432/postgres?sslmode=disable&host=db.example.com`), (e: unknown) => !String(e).includes(SECRET));
 });
 
 test("sslmode disable, allow or prefer is honoured only for this machine; elsewhere the URL is refused", () => {

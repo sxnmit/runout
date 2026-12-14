@@ -100,14 +100,27 @@ const USER = /^(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})+$/;
 const PASSWORD = /^(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*$/;
 
 /** A connection string as the driver will read it. */
-export type ConnectionString = { user: string; password: string; hosts: string[]; sslmode: string | null };
+export type ConnectionString = { user: string; password: string; hosts: string[]; sslmode: string | null; sslrootcert: string | null };
+
+/**
+ * Query parameters that would replace part of the login or the address the
+ * authority gives. postgres.js 4.3 reads a query host, port, user, password
+ * and dbname before the authority (and libpq reads hostaddr), so
+ * `postgres://u:p@localhost/postgres?sslmode=disable&host=db.example.com`
+ * would reach db.example.com in plain text while every check here saw
+ * localhost. Names as both drivers read them: lower case, after the query is
+ * decoded (so `h%6Fst` counts as host).
+ */
+const OVERRIDES = ["host", "hostaddr", "port", "user", "password", "dbname"];
 
 /**
  * Reads `url` the way postgres.js does: the user and password are everything
  * before the last "@" of the part between "//" and the first "/" or "?", split
  * at the first ":". Null when the driver would read it as something else or
  * with the wrong login: no user, an unescaped #, space, [, ], @ or stray % in
- * the user or password, an escape that does not decode, or no host. Never throws.
+ * the user or password, an escape that does not decode, no host, or a query
+ * parameter that replaces the host, port, login or database (OVERRIDES).
+ * Never throws.
  */
 export function parseConnectionString(url: string): ConnectionString | null {
   if (!/^postgres(ql)?:\/\/[^\s#]+$/.test(url)) return null;
@@ -133,7 +146,8 @@ export function parseConnectionString(url: string): ConnectionString | null {
     const user = decodeURIComponent(rawUser);
     const password = decodeURIComponent(rawPassword);
     const query = new URL(`postgres://x${end === -1 ? "" : rest.slice(end)}`).searchParams;
-    return { user, password, hosts, sslmode: query.get("sslmode") };
+    if (OVERRIDES.some((key) => query.has(key))) return null;
+    return { user, password, hosts, sslmode: query.get("sslmode"), sslrootcert: query.get("sslrootcert") };
   } catch {
     return null;
   }
@@ -158,7 +172,9 @@ export type UrlOptions = { ok: true; options: Options } | { ok: false; reason: "
  * The driver options a connection string needs on top of the defaults. TLS is
  * "require" unless the string sets sslmode: postgres.js's own default is no
  * TLS at all, so a string copied without "?sslmode=require" would send the
- * login and every save in plain text. An explicit require, verify-ca or
+ * login and every save in plain text. With no sslmode but an sslrootcert, it
+ * is "verify-full", as libpq does: a root certificate is given to check the
+ * server against. An explicit require, verify-ca or
  * verify-full is passed on (verify-ca as verify-full). disable, allow or prefer are honoured only when
  * every host is this machine (localhost, 127.0.0.1, ::1); for any other host
  * the string is refused ("unencrypted") rather than quietly upgraded, so the
@@ -170,7 +186,7 @@ export function connectionOptions(url: string): UrlOptions {
   if (!parsed) return { ok: false, reason: "invalid" };
   const mode = parsed.sslmode;
   const auth = { user: parsed.user, pass: parsed.password };
-  if (mode === null) return { ok: true, options: { ...auth, ssl: "require" } };
+  if (mode === null) return { ok: true, options: { ...auth, ssl: parsed.sslrootcert ? "verify-full" : "require" } };
   // postgres.js has no verify-ca: it checks the certificate and the host name for both.
   if (ENCRYPTED.has(mode)) return { ok: true, options: { ...auth, ssl: mode === "require" ? "require" : "verify-full" } };
   if (!MAY_BE_PLAIN.has(mode)) return { ok: false, reason: "invalid" };

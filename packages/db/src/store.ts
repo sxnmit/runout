@@ -66,11 +66,14 @@ export class StoreUnavailable extends Error {
 // connection failures (08), too many connections (53300), shutting down (57P0x),
 // a statement or lock timeout (57014, 55P03), a transaction left idle too
 // long (25P03), a refused login (28P01 wrong password, 28000 no such role or
-// not allowed), a server that offers no TLS when we require it
-// (SSL_NOT_SUPPORTED, a setup mistake like a refused login), the driver's own
-// network and time-limit codes, and the server's own time limit (server.ts).
+// not allowed), a database that does not exist (3D000), a server that offers
+// no TLS when we require it (SSL_NOT_SUPPORTED) or whose certificate does not
+// pass verify-full (Node's TLS codes below), all setup mistakes like a refused
+// login, the driver's own network and time-limit codes (EAFNOSUPPORT: an
+// address family this machine cannot reach, such as IPv6 on an IPv4-only
+// host), and the server's own time limit (server.ts).
 const UNAVAILABLE =
-  /^(08|53|57P0|57014$|55P03$|25P03$|28P01$|28000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$)/;
+  /^(08|53|57P0|57014$|55P03$|25P03$|28P01$|28000$|3D000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAFNOSUPPORT$|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|UNABLE_TO_GET_ISSUER_CERT_LOCALLY$|UNABLE_TO_GET_ISSUER_CERT$|UNABLE_TO_VERIFY_LEAF_SIGNATURE$|ERR_TLS_CERT_ALTNAME_INVALID$|CERT_HAS_EXPIRED$|CERT_NOT_YET_VALID$|CERT_UNTRUSTED$)/;
 // Supabase's pooler (Supavisor) refuses an unknown project or user with the
 // generic internal error XX000 and this message. Only that message counts:
 // any other XX000 is a bug, not an outage.
@@ -96,11 +99,13 @@ export function unavailableCode(e: unknown): string | null {
  * "unavailable", never a hung request. The third ends a transaction left open
  * by a server instance that froze or vanished mid-save (it holds the event's
  * row lock until then); our own 6-second limit (server.ts) ends healthy ones
- * first. These are set per transaction with `set local`, not as connection
- * settings, because through Supabase's transaction pooler a connection
- * setting reaches whichever backend the pooler hands out, not ours.
+ * first. These are set per transaction (set_config's third argument, true, is
+ * `set local`), not as connection settings, because through Supabase's
+ * transaction pooler a connection setting reaches whichever backend the
+ * pooler hands out, not ours. One statement, so one round trip, for all three.
  */
-const LIMITS = ["set local statement_timeout = '3s'", "set local lock_timeout = '2s'", "set local idle_in_transaction_session_timeout = '10s'"];
+const LIMITS =
+  "select set_config('statement_timeout', '3s', true), set_config('lock_timeout', '2s', true), set_config('idle_in_transaction_session_timeout', '10s', true)";
 
 /** Locks the event's row, so saves of one event are judged one after the other. */
 const LOCK = "select 1 from public.tournaments where id = $1::text for update";
@@ -163,7 +168,7 @@ async function read(sql: Sql, id: string): Promise<LockedEvent | null> {
 export function storeOver(connection: Connection): Store {
   const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
     connection.transaction(async (sql) => {
-      for (const limit of LIMITS) await sql.query(limit);
+      await sql.query(LIMITS);
       if (beforeLock) {
         // A plain read never waits on a row lock, so this answers at once even while a save holds the row.
         const early = beforeLock(await read(sql, id));
