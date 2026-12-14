@@ -46,9 +46,10 @@ function arena(count: number, { timeLimitMs, now }: { timeLimitMs?: number; now?
   cluster?.createDatabase(database, "base");
   const admin = postgres({ host: dir, port, user: "postgres", database, max: 4, onnotice: () => {} });
   const stores = Array.from({ length: count }, () => postgresStore({ host: dir, port, user: "runout_server", database }, { timeLimitMs }));
-  const put = async (caller: number, id: string, body: unknown, opts: { key?: string; saveId?: string } = {}) => {
+  const put = async (caller: number, id: string, body: unknown, opts: { key?: string; saveId?: string; from?: number } = {}) => {
     // Each caller is its own device, with its own address (TEST-NET-1), so the request limits count them apart.
-    const headers: Record<string, string> = { authorization: `Bearer ${opts.key ?? KEY}`, "content-type": "application/json", "x-real-ip": `192.0.2.${caller + 1}` };
+    // `from` sends from another caller's address over this caller's connection (one venue wifi, many connections).
+    const headers: Record<string, string> = { authorization: `Bearer ${opts.key ?? KEY}`, "content-type": "application/json", "x-real-ip": `192.0.2.${(opts.from ?? caller) + 1}` };
     if (opts.saveId) headers["idempotency-key"] = opts.saveId;
     const response = await handle(new Request(`http://localhost/api/v1/events/${id}`, { method: "PUT", headers, body: JSON.stringify(body) }), {
       store: stores[caller],
@@ -409,5 +410,34 @@ test("race: 130 saves of one event from 20 connections at once: 119 are judged, 
   const [{ count }] = await admin<{ count: number }[]>`select count from public.api_limits where bucket like 'save:%'`;
   assert.equal(count, 120);
   assert.equal((await row(t.id)).rev, 2);
+  await close();
+});
+
+test("race: 50 wrong keys from one caller at once over 25 connections: exactly 10 are 403 and 40 are 429, in every round", { skip }, async () => {
+  const clock = Date.parse("2026-12-14T21:37:10Z");
+  const { admin, put, close } = arena(25, { now: () => clock });
+  for (let round = 0; round < 3; round++) {
+    const t = tournament();
+    assert.equal((await put(0, t.id, { event: t, baseRev: 0 })).status, 200);
+    const results = await Promise.all(Array.from({ length: 50 }, (_, i) => put(i % 25, t.id, { event: { ...t, name: "Taken" }, baseRev: 1 }, { key: OTHER_KEY, from: 0 })));
+    const statuses = results.map((r) => r.status);
+    assert.deepEqual(
+      [statuses.filter((s) => s === 403).length, statuses.filter((s) => s === 429).length],
+      [10, 40],
+      `round ${round}: ${JSON.stringify(results.filter((r) => ![403, 429].includes(r.status)))}`,
+    );
+    const rows = await admin<{ bucket: string; count: number }[]>`
+      select bucket, count from public.api_limits where bucket like ${`wrong-key:${t.id}:%`} or bucket like ${`key-block:${t.id}:%`} order by bucket`;
+    assert.deepEqual(
+      rows.map((r) => [r.bucket.split(":")[0], r.count]),
+      [
+        ["key-block", 1],
+        ["wrong-key", 50],
+      ],
+      `round ${round}: every wrong key counted, one block row`,
+    );
+    const next = await put(3, t.id, { event: { ...t, name: "Taken" }, baseRev: 1 }, { key: OTHER_KEY, from: 0 });
+    assert.equal(next.status, 429, "the next wrong key meets the block");
+  }
   await close();
 });

@@ -36,14 +36,15 @@ export type Limit = Counter & { max: number; message: (wait: string) => string }
 let warned = false;
 
 /**
- * The limits' settings from RUNOUT_LIMITS_SECRET, or null when it is missing
- * or shorter than MIN_SECRET_LENGTH. Null means every route answers
+ * The limits' settings from RUNOUT_LIMITS_SECRET, trimmed, or null when it is
+ * missing or shorter than MIN_SECRET_LENGTH once spaces and line breaks at
+ * either end are left out (a pasted blank value does not count). Null means every route answers
  * use-legacy, as without the database login: the server path is never open
  * without its limits, and the app keeps saving and loading the old way. The
  * reason is logged once, as a fixed sentence, never the value. Never throws.
  */
 export function limitsFromEnv(env: Record<string, string | undefined> = process.env): LimitsConfig | null {
-  const secret = env[LIMITS_SECRET_VARIABLE];
+  const secret = env[LIMITS_SECRET_VARIABLE]?.trim();
   if (secret && secret.length >= MIN_SECRET_LENGTH) return { secret };
   if (!warned) {
     const problem = secret ? `is shorter than ${MIN_SECRET_LENGTH} characters` : "is not set";
@@ -163,8 +164,21 @@ export const keyBlockBucket = (id: string, caller: string) => `key-block:${id}:$
 /** One wrong key from `caller` for event `id`, counted per minute. */
 export const wrongKeyCounter = (id: string, caller: string, now: number): Counter => ({ bucket: `wrong-key:${id}:${caller}`, ...windowAt(now, MINUTE_MS) });
 
-/** True when a wrong key's count means the caller is blocked from the next request on. */
-export const startsBlock = (wrongKeys: number) => wrongKeys >= WRONG_KEYS_PER_MINUTE;
+/**
+ * True for the wrong key whose count reaches the limit (the 10th): it is
+ * still answered 403, and it writes the block that answers this caller's
+ * later wrong keys 429. Counts come from one row, so exactly one request a
+ * minute gets this count, and one block row is written.
+ */
+export const startsBlock = (wrongKeys: number) => wrongKeys === WRONG_KEYS_PER_MINUTE;
+
+/**
+ * True when a wrong key's own count is past the limit (the 11th on). Those
+ * are answered 429 even if the block was not there yet when the request
+ * started, so a burst of wrong keys in flight at once gets 10 answers of 403,
+ * not one per request it can keep going (handle.ts, wrongKeyAnswer).
+ */
+export const pastWrongKeyLimit = (wrongKeys: number) => wrongKeys > WRONG_KEYS_PER_MINUTE;
 
 /** The block itself: a row from now until WRONG_KEY_BLOCK_MS later. */
 export const keyBlock = (id: string, caller: string, now: number): Counter => ({

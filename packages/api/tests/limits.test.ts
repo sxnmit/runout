@@ -15,6 +15,7 @@ import {
   keyBlock,
   limitsFromEnv,
   overLimit,
+  pastWrongKeyLimit,
   saveLimits,
   secondsUntil,
   startsBlock,
@@ -137,10 +138,11 @@ test("a count over its limit refuses until the window ends; with several over, t
   assert.match(day?.message ?? "", /new events.*in 3 hours/);
 });
 
-test("wrong keys are counted per event and caller each minute; the 10th starts a 5-minute block on wrong keys", () => {
+test("wrong keys are counted per event and caller each minute; the 10th starts a 5-minute block on wrong keys, and the 11th on are refused", () => {
   const counter = wrongKeyCounter("event001", "caller", AT);
   assert.deepEqual([counter.bucket, iso(counter.windowStart), iso(counter.windowEnd)], ["wrong-key:event001:caller", "2026-12-14T21:37:00.000Z", "2026-12-14T21:38:00.000Z"]);
-  assert.deepEqual([1, 9, 10, 11].map(startsBlock), [false, false, true, true]);
+  assert.deepEqual([1, 9, 10, 11, 50].map(startsBlock), [false, false, true, false, false], "only the 10th writes the block: one row");
+  assert.deepEqual([1, 9, 10, 11, 50].map(pastWrongKeyLimit), [false, false, false, true, true], "the 10th is still 403; the 11th on are 429");
   const block = keyBlock("event001", "caller", AT);
   assert.deepEqual([block.bucket, iso(block.windowStart), iso(block.windowEnd)], ["key-block:event001:caller", "2026-12-14T21:37:42.500Z", "2026-12-14T21:42:42.500Z"]);
   assert.deepEqual(blockedRefusal(block.windowEnd, AT, false), {
@@ -170,6 +172,20 @@ test("the secret: missing or short turns the routes off with one fixed log line 
   assert.deepEqual(warnings, [["RUNOUT_LIMITS_SECRET is not set: the /api/v1 routes answer use-legacy and reach no database."]], "once per process");
   assert.ok(!JSON.stringify(warnings).includes(short));
   assert.deepEqual(limitsFromEnv({ RUNOUT_LIMITS_SECRET: SECRET }), { secret: SECRET });
+});
+
+test("the secret is trimmed before its length is checked: spaces and line breaks at the ends do not count", () => {
+  const original = console.warn;
+  console.warn = () => {};
+  try {
+    assert.equal(limitsFromEnv({ RUNOUT_LIMITS_SECRET: " ".repeat(MIN_SECRET_LENGTH) }), null, "32 spaces is not a secret");
+    assert.equal(limitsFromEnv({ RUNOUT_LIMITS_SECRET: "\n\t ".repeat(20) }), null, "nor are line breaks and tabs");
+    const short = "s".repeat(MIN_SECRET_LENGTH - 1);
+    assert.equal(limitsFromEnv({ RUNOUT_LIMITS_SECRET: `  ${short}  \n` }), null, "31 characters padded to 36 is still short");
+  } finally {
+    console.warn = original;
+  }
+  assert.deepEqual(limitsFromEnv({ RUNOUT_LIMITS_SECRET: ` ${SECRET}\n` }), { secret: SECRET }, "a pasted value's surrounding spaces and line break are dropped");
 });
 
 /** A store whose readRev is counted and answered by `answer`; nothing else is called. */

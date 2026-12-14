@@ -217,6 +217,31 @@ test("after 10 wrong keys in a minute, that caller's wrong keys on that event ar
   await pg.close();
 });
 
+test("50 wrong keys from one caller at once: exactly 10 are 403 and 40 are 429, even though all 50 started before the block", async () => {
+  const { put, get, counters, pg } = await setup("2026-12-14T21:37:00Z");
+  const t = tournament();
+  assert.equal((await put(t, 0)).status, 200);
+  // Started together, every one passes the block check before any wrong key is counted.
+  const sent = await Promise.all(Array.from({ length: 50 }, (_, i) => (i % 2 ? get(t.id, { key: WRONG }) : put({ ...t, name: "Taken" }, 1, { key: WRONG }))));
+  assert.equal(sent.filter((s) => s.status === 403 && s.body.error?.code === "wrong-key").length, 10);
+  const refused = sent.filter((s) => s.status === 429);
+  assert.equal(refused.length, 40);
+  for (const s of refused) limited(s, 300);
+  const rows = (await counters()).filter((c) => /^(wrong-key|key-block):/.test(c.bucket));
+  assert.deepEqual(
+    rows.map((c) => [c.bucket.split(":")[0], c.count]),
+    [
+      ["key-block", 1],
+      ["wrong-key", 50],
+    ],
+    "all 50 counted, one block row (from the 10th)",
+  );
+  limited(await get(t.id, { key: WRONG }), 300);
+  assert.equal((await counters()).find((c) => c.bucket.startsWith("wrong-key:"))?.count, 50, "the next wrong key meets the block and is not counted");
+  assert.equal((await get(t.id)).status, 200, "the right key still loads");
+  await pg.close();
+});
+
 test("a wrong key whose count fails (the database dropped after the key check) is still 403 wrong-key, and the failure is reported", async () => {
   const flaky = (pg: PGlite): Store => {
     const inner = pgliteStore(pg);

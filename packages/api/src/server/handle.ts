@@ -21,7 +21,8 @@ import {
   type LoadEventReply,
 } from "../contract.ts";
 import { loadEvent } from "./load-event.ts";
-import { blockedRefusal, callerOf, check, keyBlock, keyBlockBucket, overLimit, saveLimits, startsBlock, wrongKeyCounter, type LimitsConfig, type RateLimited } from "./limits.ts";
+import { blockedRefusal, callerOf, check, keyBlock, keyBlockBucket, overLimit, pastWrongKeyLimit, saveLimits, startsBlock, wrongKeyCounter, type LimitsConfig, type RateLimited } from "./limits.ts";
+import { WRONG_KEY_BLOCK_MS } from "./limit-numbers.ts";
 import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
 
@@ -148,30 +149,45 @@ async function blockOn(ctx: Context, id: string): Promise<Date | null> {
 }
 
 /**
- * Counts a wrong key from this caller for this event; the one that reaches the
- * limit starts the block, from the next request on. The key was already found
- * wrong, so a database that fails here does not change the answer: the error
- * is reported and the caller still gets its 403 (that one wrong key goes
- * uncounted).
+ * Counts a wrong key from this caller for this event and returns its count,
+ * or null when the count could not be made. The one that reaches the limit
+ * (the 10th) writes the block. The key was already found wrong, so a database
+ * that fails here does not change the answer: the error is reported and the
+ * caller still gets its 403 (that one wrong key goes uncounted). A block that
+ * fails to be written is reported too; the count still decides this answer.
  */
-async function countWrongKey(ctx: Context, id: string) {
+async function countWrongKey(ctx: Context, id: string, now: number): Promise<number | null> {
+  let count: number;
   try {
-    const now = ctx.now();
-    const { counts } = await ctx.store.limit(check(now, [wrongKeyCounter(id, ctx.caller(), now)], []));
-    if (startsBlock(counts[0])) await ctx.store.limit(check(now, [keyBlock(id, ctx.caller(), now)], []));
+    [count] = (await ctx.store.limit(check(now, [wrongKeyCounter(id, ctx.caller(), now)], []))).counts;
   } catch (e) {
     ctx.report(e);
+    return null;
   }
+  if (startsBlock(count)) {
+    try {
+      await ctx.store.limit(check(now, [keyBlock(id, ctx.caller(), now)], []));
+    } catch (e) {
+      ctx.report(e);
+    }
+  }
+  return count;
 }
 
 /**
- * The answer to a wrong key (or an unknown id on a load): during a block,
- * 429 with Retry-After and nothing counted; otherwise counted, and `failure`
- * (403 wrong-key).
+ * The answer to a wrong key (or an unknown id on a load). During a block:
+ * 429 with Retry-After, nothing counted. Otherwise the wrong key is counted,
+ * and its own count decides: up to the limit (the 10th included) `failure`
+ * (403 wrong-key); past it, 429 as in a block, from now until the block ends.
+ * The count, not the block check at the start of the request, decides,
+ * because many wrong keys sent at once all pass that check before the 10th
+ * one's block is written. A count that failed keeps the 403.
  */
 async function wrongKeyAnswer(ctx: Context, id: string, blockedUntil: Date | null, saving: boolean, failure: Failure): Promise<never> {
   if (blockedUntil) rateLimited(blockedRefusal(blockedUntil, ctx.now(), saving));
-  await countWrongKey(ctx, id);
+  const now = ctx.now();
+  const count = await countWrongKey(ctx, id, now);
+  if (count !== null && pastWrongKeyLimit(count)) rateLimited(blockedRefusal(new Date(now + WRONG_KEY_BLOCK_MS), now, saving));
   return refuse(failure);
 }
 
