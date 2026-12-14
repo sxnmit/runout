@@ -3,6 +3,8 @@
   "director-setup": "Director: players before the start",
   "director-running": "Director: round in play",
   "director-signups": "Director: Sign-ups tab",
+  "director-signups-removed": "Director: Sign-ups tab with a removed player to restore",
+  "director-signups-only-removed": "Director: Sign-ups tab when the only sign-up was removed",
   "director-signups-not-set-up": "Director: Sign-ups tab before the migrations are run",
   "director-payouts-deposit-off": "Director: Payouts tab, deposit note off",
   "director-payouts-deposit-on": "Director: Payouts tab, deposit note on",
