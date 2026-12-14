@@ -17,7 +17,7 @@ export async function GET() {
   const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !anon) return reply({ ok: false, reason: "not configured" });
   try {
-    const res = await fetch(`${url}/rest/v1/rpc/load_event`, {
+    const res = await fetch(new URL("/rest/v1/rpc/load_event", url), {
       method: "POST",
       headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
       body: JSON.stringify(PROBE),

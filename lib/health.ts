@@ -2,7 +2,10 @@
 // key that can never match. load_event looks it up and refuses with "wrong key".
 // That refusal can only come from Postgres itself, so it proves the database
 // answered. It reads one row at most and changes nothing.
-export const PROBE = { p_id: "healthcheck0", p_key: "uptime-check-not-a-key" } as const;
+// The id and key are both ones save_tournament refuses (the hyphen fails its id
+// pattern, the key is under 16 characters), so nobody can register the probe
+// event and make the check report down for good.
+export const PROBE = { p_id: "health-check", p_key: "health" } as const;
 
 export type Health = { ok: true } | { ok: false; reason: "not configured" | "database" | "unreachable" };
 
