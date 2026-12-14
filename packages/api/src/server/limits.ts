@@ -148,7 +148,10 @@ export function saveLimits(id: string, caller: string, now: number, creating: bo
   return limits;
 }
 
-const SIGNUP_MESSAGE = (wait: string) => `Too many sign-ups were sent from this connection. Nobody was signed up. Try again ${wait}.`;
+// A venue's wifi is one caller, so the player who sees this may have sent
+// nothing wrong: the words say what happened to the network, not to them.
+const SIGNUP_MESSAGE = (wait: string) =>
+  `Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again ${wait}.`;
 
 /**
  * The counters every sign-up adds to: this caller's sign-ups for this event

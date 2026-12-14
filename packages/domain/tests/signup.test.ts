@@ -7,8 +7,10 @@ import {
   cleanName,
   cleanSignup,
   decideSignup,
+  hasHiddenCharacter,
   hasHiddenCharacters,
   hasStarted,
+  HIDDEN_CHARACTER_MESSAGE,
   MAX_SIGNUP_ROWS,
   refusalMessage,
   SIGNUP_REFUSALS,
@@ -16,6 +18,7 @@ import {
   isEmail,
   isPhone,
   phoneKey,
+  problemsMessage,
   registrationsToAdd,
   spotsLeft,
   trimPhone,
@@ -174,16 +177,49 @@ test("a name with a hidden character is refused: controls, direction overrides, 
   for (const c of hidden) {
     const name = `Ann${c}Lee`;
     assert.ok(hasHiddenCharacters(name), `U+${c.charCodeAt(0).toString(16)}`);
-    assert.deepEqual(checkSignup(input({ name })), ["That name has a character that can't be shown"], `U+${c.charCodeAt(0).toString(16)}`);
+    assert.deepEqual(checkSignup(input({ name })), ["That name has a hidden character. Try typing it instead of pasting it."], `U+${c.charCodeAt(0).toString(16)}`);
   }
   // A right-to-left override makes "Ann" read as "nnA" on the page.
-  assert.deepEqual(checkSignup(input({ name: "\u202eAnn" })), ["That name has a character that can't be shown"]);
+  assert.deepEqual(checkSignup(input({ name: "\u202eAnn" })), ["That name has a hidden character. Try typing it instead of pasting it."]);
   // Not hidden: accents, other scripts, emoji, including those joined with a zero-width joiner.
   for (const name of ["Ren\u00e9e", "\u738b\u5c0f\u660e", "\u0639\u0644\u064a", "\u{1F3B1} Ace", "\u{1F468}\u200d\u{1F469}\u200d\u{1F467} Fam"]) {
     assert.ok(!hasHiddenCharacters(name), name);
     assert.deepEqual(checkSignup(input({ name })), [], name);
   }
-  assert.deepEqual(checkSignup(input({ name: "\u200b" })), ["That name has a character that can't be shown"], "a name of only a hidden character");
+  assert.deepEqual(checkSignup(input({ name: "\u200b" })), ["That name has a hidden character. Try typing it instead of pasting it."], "a name of only a hidden character");
+});
+
+test("an email or phone with a control or hidden character is refused in the form's own words (#221: a NUL in the email was a 500)", () => {
+  // C0 (NUL, BEL, ESC), DEL, C1 (U+0080, U+0085, U+009F), and the name's hidden-character list, anywhere in the address.
+  const controls = ["\u0000", "\u0007", "\u001b", "\u007f", "\u0080", "\u0085", "\u009f", "\u061c", "\u200b", "\u200e", "\u202e", "\u2066", "\ufeff", "\ud800", "\udc00"];
+  for (const c of controls) {
+    const hex = `U+${c.charCodeAt(0).toString(16)}`;
+    assert.ok(hasHiddenCharacter(`a${c}b`), hex);
+    // A byte-order mark at either end is trimmed off (JavaScript's trim, as the stored email is), so only inside it counts.
+    const ends = c === "\ufeff" ? [] : [`${c}ann@b.co`, `ann@b.co${c}`];
+    for (const email of [`a${c}@b.co`, `ann@b${c}.co`, ...ends]) {
+      assert.ok(!isEmail(email), `${hex} in ${JSON.stringify(email)}`);
+      assert.deepEqual(checkSignup(input({ email })), ["That does not look like an email address"], `${hex} in ${JSON.stringify(email)}`);
+    }
+    for (const phone of [`416-555-0101${c}`, `416${c}555-0101`, `${c}416-555-0101`]) {
+      assert.deepEqual(checkSignup(input({ phone })), ["That does not look like a phone number"], `${hex} in ${JSON.stringify(phone)}`);
+    }
+  }
+  assert.ok(isEmail("ann.lee+pool@example.co.uk"), "a plain address still passes");
+  assert.ok(isEmail("ren\u00e9e@example.com"), "an accent is not hidden");
+  assert.ok(isEmail("  ann@example.com\ufeff"), "a byte-order mark at the end is trimmed off, as the stored email is");
+  assert.equal(cleanSignup(input({ email: "  ann@example.com\ufeff" })).email, "ann@example.com");
+});
+
+test("the hidden-character message is the same words and punctuation on the form and the server", () => {
+  assert.equal(HIDDEN_CHARACTER_MESSAGE, "That name has a hidden character. Try typing it instead of pasting it.");
+  // The form shows the first problem as written; the server joins every problem as sentences.
+  assert.equal(problemsMessage([HIDDEN_CHARACTER_MESSAGE]), HIDDEN_CHARACTER_MESSAGE);
+  assert.equal(
+    problemsMessage([HIDDEN_CHARACTER_MESSAGE, "That does not look like a phone number"]),
+    "That name has a hidden character. Try typing it instead of pasting it. That does not look like a phone number.",
+  );
+  assert.equal(problemsMessage(["Enter your name", "A Fargo ID is made of digits only"]), "Enter your name. A Fargo ID is made of digits only.", "as the old action joined them");
 });
 
 test("what a sign-up stores: the cleaned name, the trimmed phone and its key, blanks as null", () => {

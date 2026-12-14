@@ -4,7 +4,7 @@
 // here (handle.ts maps the outcome to a response) and no rule here
 // (packages/domain/src/signup.ts: checkSignup, cleanSignup, decideSignup).
 
-import { checkSignup, cleanSignup, decideSignup, hasStarted, refusalMessage } from "@runout/domain/signup";
+import { checkSignup, cleanSignup, decideSignup, hasStarted, problemsMessage, refusalMessage } from "@runout/domain/signup";
 import type { LimitCheck, Store } from "@runout/db/server";
 import type { SignupBody, SignupReply, SignupSummary } from "../contract.ts";
 import { OverLimit, type RateLimited } from "./limits.ts";
@@ -42,9 +42,6 @@ export async function signupSummary(store: Store, id: string): Promise<SignupSum
     waitlisted: row.waitlisted,
   };
 }
-
-/** The words a sign-up refused by its own checks is answered with: every problem, as @runout/api's action has always joined them. */
-export const problemsMessage = (problems: string[]) => `${problems.join(". ")}.`;
 
 export async function signUp(store: Store, input: SignupInput): Promise<SignupOutcome> {
   const problems = checkSignup(input.player);

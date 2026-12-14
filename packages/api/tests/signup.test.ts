@@ -268,9 +268,9 @@ test("the input checks are checkSignup's: each problem in the form's words; hidd
   const { pg, join } = await setup();
   await signupEvent(pg, "input001", null);
   refused(await join("input001", player("", "call me", { email: "nope" })), 400, "invalid", "Enter your name. That does not look like a phone number. That does not look like an email address.");
-  refused(await join("input001", player("Ann‮eeL", "416-555-0101")), 400, "invalid", "That name has a character that can't be shown.");
-  refused(await join("input001", player("Ann​Lee", "416-555-0101")), 400, "invalid", "That name has a character that can't be shown.");
-  refused(await join("input001", player("Ann\u0000", "416-555-0101")), 400, "invalid", "That name has a character that can't be shown.");
+  refused(await join("input001", player("Ann‮eeL", "416-555-0101")), 400, "invalid", "That name has a hidden character. Try typing it instead of pasting it.");
+  refused(await join("input001", player("Ann​Lee", "416-555-0101")), 400, "invalid", "That name has a hidden character. Try typing it instead of pasting it.");
+  refused(await join("input001", player("Ann\u0000", "416-555-0101")), 400, "invalid", "That name has a hidden character. Try typing it instead of pasting it.");
   refused(await join("input001", player("Ann", "416-555-0101", { fargoRating: 540.5 })), 400, "invalid", "A Fargo rating is a number from 100 to 999.");
   refused(await join("input001", player("Ann", "416-555-0101", { skill: 4.5 })), 400, "invalid", "A league skill level is a number from 1 to 9.");
   refused(await join("input001", player("x".repeat(61), "416-555-0101")), 400, "invalid", "That name is too long.");
@@ -281,6 +281,43 @@ test("the input checks are checkSignup's: each problem in the form's words; hidd
   ]);
   assert.equal((await pg.query("select 1 from public.registrations")).rows.length, 0);
   await pg.close();
+});
+
+test("a control or hidden character in the email or phone is 400 invalid in the form's words: nothing written, nothing counted, no error report", async () => {
+  const reports: unknown[] = [];
+  const { pg, join, counters, deps } = await setup();
+  deps.report = (r) => reports.push(r);
+  await signupEvent(pg, "ctrl0001", null);
+  // A NUL can't be stored in text at all (Postgres 22021): before this check it was a 500 that rolled back the caller's count.
+  for (const email of ["a\u0000@b.co", "\u0000ann@example.com", "ann@example.com\u0000", "a\u0007@b.co", "a\u007f@b.co", "a\u0085@b.co", "a\u200b@b.co", "a\u202e@b.co", "a\ufeff@b.co", "a\ud800@b.co"]) {
+    refused(await join("ctrl0001", player("Ann Lee", "416-555-0101", { email })), 400, "invalid", "That does not look like an email address.");
+  }
+  for (const phone of ["416-555-0101\u0000", "416\u0000555\u00000101", "416-555-0101\u200b", "\u202e416-555-0101", "416\u0085555\u00850101"]) {
+    refused(await join("ctrl0001", player("Ann Lee", phone)), 400, "invalid", "That does not look like a phone number.");
+  }
+  assert.equal(statusOf(await join("ctrl0001", player("Ann Lee", "416-555-0101", { email: "ann@example.com" }))), "confirmed", "the same sign-up without the character goes through");
+  assert.equal((await registrations(pg, "ctrl0001")).length, 1);
+  assert.deepEqual((await counters()).map((r) => r.count), [1, 1], "only the sign-up that reached the database was counted");
+  assert.deepEqual(reports, [], "a refused input is not an error");
+  await pg.close();
+});
+
+test("text Postgres can't store (22021, 22P05) that gets past the checks is 400 invalid, not 500, and is not reported as an error", async () => {
+  for (const code of ["22021", "22P05"]) {
+    const reports: unknown[] = [];
+    const { pg, join, deps } = await setup(undefined, {
+      store: (db) => {
+        const real = pgliteStore(db);
+        return { ...real, withSignupLocked: () => Promise.reject(Object.assign(new Error("invalid byte sequence"), { code })) };
+      },
+    });
+    deps.report = (r) => reports.push(r);
+    await signupEvent(pg, "ctrl0002", null);
+    refused(await join("ctrl0002", player("Ann Lee", "416-555-0101")), 400, "invalid", "That sign-up has a character that can't be saved. Nobody was signed up.");
+    assert.deepEqual(reports, [], code);
+    assert.equal((await registrations(pg, "ctrl0002")).length, 0);
+    await pg.close();
+  }
 });
 
 test("a sign-up that is not the expected shape is refused before the database: missing or unknown fields, wrong types, not JSON, not sent as JSON, too big", async () => {
@@ -325,7 +362,7 @@ test("the 6th sign-up from one caller for one event in 10 minutes is 429 with Re
   for (let i = 0; i < 5; i++) assert.equal((await join("limit001", player(`P${i}`, `416-555-010${i}`))).status, 200, `sign-up ${i + 1}`);
   tick(3 * 60_000); // 23:05; the 10-minute window ends at 23:10
   const sixth = await join("limit001", player("P5", "416-555-0105"));
-  refused(sixth, 429, "rate-limited", "Too many sign-ups were sent from this connection. Nobody was signed up. Try again in 5 minutes.");
+  refused(sixth, 429, "rate-limited", "Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in 5 minutes.");
   assert.equal(sixth.headers.get("retry-after"), "300");
   assert.equal((await registrations(pg, "limit001")).length, 5, "nobody was signed up");
   assert.equal(statusOf(await join("limit001", player("P5", "416-555-0105"), BO)), "confirmed", "a different caller is unaffected");
@@ -337,7 +374,9 @@ test("the 6th sign-up from one caller for one event in 10 minutes is 429 with Re
     assert.match(bucket, /^(signup:limit001|signup-hour):[A-Za-z0-9_-]{43}$/, bucket);
     for (const address of [ANN, BO]) assert.ok(!bucket.includes(address));
   }
-  tick(5 * 60_000); // 23:10, a new window
+  tick(4 * 60_000 + 30_000); // 23:09:30: under a minute left, said as one minute
+  refused(await join("limit001", player("P5", "416-555-0105")), 429, "rate-limited", "Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in a minute.");
+  tick(30_000); // 23:10, a new window
   assert.equal(statusOf(await join("limit001", player("P6", "416-555-0106"))), "confirmed", "the next window takes sign-ups again");
   await pg.close();
 });
@@ -374,7 +413,7 @@ test("the 31st sign-up from one caller across events in an hour is 429; the hour
   }
   // 23:05; 30 sent. The 31st, to a seventh event, passes its event's limit but not the hour's (ends at 24:00).
   const message = await join("hour0006", player("One more", "416-555-0999"));
-  refused(message, 429, "rate-limited", "Too many sign-ups were sent from this connection. Nobody was signed up. Try again in 55 minutes.");
+  refused(message, 429, "rate-limited", "Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in 55 minutes.");
   assert.equal(message.headers.get("retry-after"), String(55 * 60));
   assert.equal(statusOf(await join("hour0006", player("One more", "416-555-0999"), BO)), "confirmed", "another caller is unaffected");
   await pg.close();

@@ -106,6 +106,12 @@ test("the form says what is wrong and sends nothing until it is right", async ({
   await submit.click();
   await expect(player.locator("form [role=alert]")).toHaveText("That does not look like an email address");
 
+  // A name pasted with a zero-width space in it.
+  await player.getByLabel("Name", { exact: true }).fill("Cat\u200bLee");
+  await submit.click();
+  await expect(player.locator("form [role=alert]")).toHaveText("That name has a hidden character. Try typing it instead of pasting it.");
+  await player.getByLabel("Name", { exact: true }).fill("Cat");
+
   await player.getByLabel("Email", { exact: true }).fill("");
   await player.getByLabel("League skill level (1 to 9)").fill("0");
   await submit.click();
@@ -357,7 +363,8 @@ test("with the server on, a sign-up past the request limit shows the server's me
   await signUp(page, id, "Ann", "416-555-0101");
   await expect(page.getByRole("status")).toContainText("You're in");
   await signUp(page, id, "Ben", "416-555-0102");
-  await expect(page.getByRole("alert")).toHaveText("Too many sign-ups were sent from this connection. Nobody was signed up. Try again in 7 minutes.");
+  // The form's own alert: Next's route announcer is also role="alert".
+  await expect(page.locator("form [role=alert]")).toHaveText("Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in 7 minutes.");
   expect(db.get(id)?.signup?.registrations.map((r) => r.name)).toEqual(["Ann"]);
   await context.close();
 });

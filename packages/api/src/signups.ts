@@ -2,7 +2,7 @@
 // packages/db/supabase/migrations/0002_signups.sql, which checks everything
 // again; these actions check first so a mistake comes back in plain words.
 
-import { checkSignup, trimPhone, type Registration, type RegistrationStatus, type SignupInput } from "@runout/domain/signup";
+import { checkSignup, problemsMessage, trimPhone, type Registration, type RegistrationStatus, type SignupInput } from "@runout/domain/signup";
 import { call, fail, ok, type Db, type Result } from "./db.ts";
 import { checkRef, isId, isWholeOrNone, type EventRef } from "./check.ts";
 import type { SignupReply as ServerSignupReply, SignupSummary } from "./contract.ts";
@@ -44,7 +44,7 @@ export async function registerPlayer(db: Db, input: { id: string; player: Signup
     (p.skill === null || typeof p.skill === "number");
   if (!shaped) return fail("invalid", "A sign-up needs a name, phone, email, Fargo ID, Fargo rating and skill level (blank or null when not given).");
   const problems = checkSignup(p);
-  if (problems.length) return fail("invalid", `${problems.join(". ")}.`);
+  if (problems.length) return fail("invalid", problemsMessage(problems));
   return (await call(db, "register_player", {
     p_event_id: input.id,
     p_name: p.name,

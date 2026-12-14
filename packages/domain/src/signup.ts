@@ -51,9 +51,14 @@ const digitsIn = (s: string) => s.replace(/\D/g, "");
  */
 export const trimPhone = (s: string) => s.replace(/^ +| +$/g, "");
 
+/**
+ * A plain email address. One with a control or hidden character (the same
+ * list as a name's, below) is refused: Postgres cannot store a NUL at all, and
+ * the director's list would show the others as nothing.
+ */
 export const isEmail = (s: string) => {
   const t = s.trim();
-  return EMAIL.test(t) && t.length <= 120;
+  return EMAIL.test(t) && t.length <= 120 && !hasHiddenCharacter(t);
 };
 export const isPhone = (s: string) => {
   const t = trimPhone(s);
@@ -103,14 +108,32 @@ const isHidden = (c: number) =>
 // stored as U+FFFD (the replacement character) if it ever reached the database.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-/** True when a name, once cleaned, holds a character the public page should never show. */
-export function hasHiddenCharacters(s: string): boolean {
-  const t = cleanName(s);
+/**
+ * True when text, exactly as given, holds a control character (C0, DEL, C1),
+ * a mark that reorders or hides text, or a lone surrogate. For any free text
+ * a sign-up stores; a name is checked once cleaned (hasHiddenCharacters).
+ */
+export function hasHiddenCharacter(t: string): boolean {
   if (LONE_SURROGATE.test(t)) return true;
   // Every character on the list is a single UTF-16 unit, so char codes are enough.
   for (let i = 0; i < t.length; i++) if (isHidden(t.charCodeAt(i))) return true;
   return false;
 }
+
+/** True when a name, once cleaned, holds a character the public page should never show. */
+export const hasHiddenCharacters = (s: string): boolean => hasHiddenCharacter(cleanName(s));
+
+/** What the form and the server say about a name with a hidden character: it most often comes from pasting. */
+export const HIDDEN_CHARACTER_MESSAGE = "That name has a hidden character. Try typing it instead of pasting it.";
+
+/**
+ * Problems as one message, each a sentence: the server's 400 and the old
+ * action join them this way. A problem that is already a sentence keeps its
+ * own full stop, so the form (which shows the first problem as written) and
+ * the server say a one-sentence problem the same way and a two-sentence one
+ * with the same punctuation.
+ */
+export const problemsMessage = (problems: string[]) => problems.map((p) => (/[.!?]$/.test(p) ? p : `${p}.`)).join(" ");
 
 /** The longest name, in characters (code points, as Postgres's length() counts them, so an emoji is one). */
 export const MAX_NAME_LENGTH = 60;
@@ -121,7 +144,10 @@ export function checkSignup(input: SignupInput): string[] {
   const name = cleanName(input.name);
   if (!name) problems.push("Enter your name");
   else if ([...name].length > MAX_NAME_LENGTH) problems.push("That name is too long");
-  else if (hasHiddenCharacters(name)) problems.push("That name has a character that can't be shown");
+  else if (hasHiddenCharacters(name)) problems.push(HIDDEN_CHARACTER_MESSAGE);
+  // A phone is digits, plain spaces and ( ) + . - only (isPhone), so no
+  // control or hidden character gets through; an email is checked for them
+  // (isEmail). Both in the form's own words.
   const phone = trimPhone(input.phone);
   if (!phone) problems.push("Enter your phone number so the host can reach you");
   else if (!isPhone(phone)) problems.push("That does not look like a phone number");

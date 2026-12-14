@@ -193,6 +193,35 @@ test("0014, as runout_server: a sign-up's rows can be written, and the tables st
   await db.close();
 });
 
+test("0014, as runout_server: the sign-up settings row can be locked but never written, also after a re-run", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await db.query(`select public.save_tournament('signup01', '${KEY}', '{"id":"signup01","status":"setup"}', '{"id":"signup01"}', 0)`);
+  await db.query(`select public.set_signup('signup01', '${KEY}', true, 16)`);
+  await db.exec("reset role");
+  for (let run = 0; run < 2; run++) {
+    await db.exec("set role runout_server");
+    await db.exec("begin");
+    const locked = await db.query("select open, cap from public.signup_settings where event_id = 'signup01' for update");
+    assert.deepEqual(locked.rows, [{ open: true, cap: 16 }], `run ${run + 1}: the sign-up can lock the event's settings row`);
+    await db.exec("commit");
+    // The grant allows `open` (the lock needs it), and row security refuses every row an update would write.
+    await refuses(() => db.query("update public.signup_settings set open = false where event_id = 'signup01'"), /row-level security/);
+    await refuses(() => db.query("update public.signup_settings set open = open"), /row-level security/);
+    await db.exec("reset role");
+    assert.deepEqual((await db.query("select open, cap from public.signup_settings")).rows, [{ open: true, cap: 16 }], "nothing changed");
+    await db.exec(MIGRATION);
+  }
+  const { rows } = await db.query<{ policyname: string; cmd: string; roles: string[]; qual: string | null; with_check: string | null }>(
+    "select policyname, cmd, roles::text[] as roles, qual, with_check from pg_policies where schemaname = 'public' and tablename = 'signup_settings' order by policyname",
+  );
+  assert.deepEqual(rows, [
+    { policyname: "server locks sign-up settings", cmd: "UPDATE", roles: ["runout_server"], qual: "true", with_check: "false" },
+    { policyname: "server reads sign-up settings", cmd: "SELECT", roles: ["runout_server"], qual: "true", with_check: null },
+  ]);
+  await db.close();
+});
+
 test("0014 changes nothing for the public roles: they still read no contact details and write the sign-up tables only through register_player", async () => {
   const db = await freshDatabase();
   for (const role of ["anon", "authenticated"]) {

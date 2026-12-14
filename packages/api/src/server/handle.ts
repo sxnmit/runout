@@ -43,7 +43,7 @@ import {
 import { WRONG_KEY_BLOCK_MS } from "./limit-numbers.ts";
 import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
-import { signUp, signupSummary } from "./signup.ts";
+import { signUp, signupSummary, type SignupOutcome } from "./signup.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
 export type RequestLog = { method: string; route: string; status: number; ms: number; requestId: string; eventId: string | null };
@@ -118,6 +118,18 @@ const SIGNUP_MESSAGES: Partial<Record<ErrorCode, string>> = {
 const SUMMARY_MESSAGES: Partial<Record<ErrorCode, string>> = {
   ...READ_MESSAGES,
   "use-legacy": "The server cannot show sign-ups here yet. Read them the old way.",
+};
+
+/**
+ * Postgres's codes for text it can't store: 22021 (a byte sequence that is not
+ * valid in the encoding, such as a NUL in text) and 22P05 (a character that
+ * can't be translated, such as \u0000 in jsonb).
+ */
+const UNSTORABLE_TEXT = new Set(["22021", "22P05"]);
+const UNSTORABLE_SIGNUP = "That sign-up has a character that can't be saved. Nobody was signed up.";
+const codeOf = (e: unknown) => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
 };
 
 /** What a sign-up says when it is not the shape the route takes: the words @runout/api's action has always used. */
@@ -319,7 +331,18 @@ async function signup(request: Request, rawId: string, ctx: Context): Promise<Si
   if (!body.success) refuse({ code: "invalid", message: SIGNUP_SHAPE, fields: issues(body.error) });
   const now = ctx.now();
   const limits = signupLimits(id, ctx.caller(), now);
-  const outcome = await signUp(ctx.store, { id, player: body.data, limits: { check: check(now, limits, []), judge: (counts) => overLimit(limits, counts, now) } });
+  let outcome: SignupOutcome;
+  try {
+    outcome = await signUp(ctx.store, { id, player: body.data, limits: { check: check(now, limits, []), judge: (counts) => overLimit(limits, counts, now) } });
+  } catch (e) {
+    // Defence in depth: checkSignup refuses control and hidden characters, so
+    // text Postgres can't store should never get this far. If some does, it is
+    // the caller's input, not a server fault: a 400 rather than a 500 and an
+    // error report per request (the transaction, and the caller's count with
+    // it, is rolled back either way).
+    if (UNSTORABLE_TEXT.has(codeOf(e))) refuse({ code: "invalid", message: UNSTORABLE_SIGNUP, fields: [{ path: "", message: UNSTORABLE_SIGNUP }] });
+    throw e;
+  }
   if (outcome.ok) return outcome.reply;
   if (outcome.code === "rate-limited") return rateLimited(outcome);
   if (outcome.code === "invalid") return refuse({ code: "invalid", message: outcome.message, fields: outcome.problems.map((message) => ({ path: "", message })) });
@@ -386,8 +409,7 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
 
   /** Reports an error that is not a refusal: its kind and code only (ErrorReport). */
   const report = (e: unknown) => {
-    const code = (e as { code?: unknown } | null)?.code;
-    deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: typeof code === "string" ? code : "" });
+    deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: codeOf(e) });
   };
 
   let status: number;

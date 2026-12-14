@@ -209,7 +209,7 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
         return json(429, {
           error: {
             code: "rate-limited",
-            message: "Too many sign-ups were sent from this connection. Nobody was signed up. Try again in 7 minutes.",
+            message: "Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in 7 minutes.",
             requestId: "req_e2e",
             fields: [],
           },

@@ -177,7 +177,6 @@ test("race: sign-ups racing the director closing sign-ups: each is either in bef
   for (const a of refused) assert.deepEqual([a.status, a.body.error?.code, a.body.error?.message], [422, "refused", "Sign-ups are closed."]);
   const rows = await line("race0005");
   assert.equal(rows.length, signedUp.length, "a row for every sign-up that was told it was in, and none for one that was refused");
-  assert.ok(rows.length >= 0 && rows.length <= 30);
   assert.deepEqual(
     rows.map((r) => r.status),
     rows.map((_, i) => (i < 10 ? "confirmed" : "waitlisted")),
