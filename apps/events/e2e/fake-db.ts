@@ -1,5 +1,7 @@
 import type { BrowserContext } from "@playwright/test";
+import { toPublic as toPublicTournament, type Tournament } from "@runout/domain/engine";
 import { phoneKey, trimPhone, type Registration } from "@runout/domain/signup";
+import { toPublic as toPublicTeamEvent, type TeamEvent } from "@runout/domain/teams";
 
 // The suite is built against a database address nothing listens on (see the
 // test:e2e script). Here the database is replaced by an in-memory stand-in that
@@ -20,6 +22,18 @@ export type Options = {
   down?: () => boolean;
   /** Behave like a database where the script has not been re-run since revisions were added. */
   beforeRevisions?: boolean;
+  /**
+   * Answer the server's /api/v1 event routes (save, load, revision) from the
+   * same map, the way the real route handlers answer with a database behind
+   * them, instead of the built app's handlers, which have none here and
+   * answer use-legacy. The rules themselves are tested on the real handlers
+   * in packages/api/tests; this checks what the browser sends and does.
+   */
+  server?: boolean;
+  /** With `server`, the director load route answers 503 `unavailable`, as when the server cannot reach the database. */
+  loadUnavailable?: boolean;
+  /** Every database and API call this device makes, as "METHOD path", for tests that check which path was taken. */
+  calls?: string[];
 };
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
@@ -27,11 +41,13 @@ const NO_SUCH_FUNCTION = { code: "PGRST202", message: "Could not find the functi
 const NO_SUCH_COLUMN = { code: "42703", message: "column tournaments.rev does not exist" };
 
 export async function connect(context: BrowserContext, db: Db, opts: Options = {}) {
+  if (opts.server) await serve(context, db, opts);
   await context.route("**/rest/v1/**", async (route) => {
     const request = route.request();
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
     if (opts.down?.()) return route.abort("connectionfailed");
     const url = new URL(request.url());
+    opts.calls?.push(`${request.method()} ${url.pathname}${url.searchParams.get("select") ? `?select=${url.searchParams.get("select")}` : ""}`);
     const json = (status: number, body: unknown) =>
       route.fulfill({ status, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify(body) });
 
@@ -145,3 +161,37 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
   });
 }
 
+/** The /api/v1 event routes, answered as the server answers them (packages/api/src/server/handle.ts). */
+async function serve(context: BrowserContext, db: Db, opts: Options) {
+  await context.route(/\/api\/v1\/events\//, async (route) => {
+    const request = route.request();
+    if (opts.down?.()) return route.abort("connectionfailed");
+    const url = new URL(request.url());
+    opts.calls?.push(`${request.method()} ${url.pathname}`);
+    const [, id, rest] = /^\/api\/v1\/events\/([^/]+)(\/rev)?$/.exec(url.pathname) ?? [];
+    const json = (status: number, body: unknown, cache = "no-store") =>
+      route.fulfill({ status, headers: { "content-type": "application/json", "cache-control": cache }, body: JSON.stringify(body) });
+    const error = (status: number, code: string, extra: object = {}) => json(status, { error: { code, message: `the ${code} message`, requestId: "req_e2e", fields: [], ...extra } });
+    const key = /^bearer (.+)$/i.exec(request.headers()["authorization"] ?? "")?.[1] ?? null;
+    const row = id ? db.get(id) : undefined;
+
+    if (request.method() === "GET" && rest === "/rev") return json(200, { data: { rev: row?.rev ?? null } }, "public, max-age=0, s-maxage=2");
+    if (request.method() === "GET" && id) {
+      if (opts.loadUnavailable) return error(503, "unavailable");
+      if (!key || key.length < 16) return error(401, "no-key");
+      if (!row || row.key !== key) return error(403, "wrong-key");
+      return json(200, row.priv ? { data: { event: row.priv, rev: row.rev } } : { data: { event: null, rev: row.rev, unusable: "no-director-copy" } });
+    }
+    if (request.method() === "PUT" && id) {
+      if (!key || key.length < 16) return error(401, "no-key");
+      const { event, baseRev } = request.postDataJSON() as { event: Tournament | TeamEvent; baseRev: number };
+      if (row && row.key !== key) return error(403, "wrong-key");
+      if (row && baseRev !== row.rev) return error(409, "stale", { rev: row.rev });
+      const state = ("kind" in event && event.kind === "team" ? toPublicTeamEvent(event as TeamEvent) : toPublicTournament(event as Tournament)) as unknown as Row["state"];
+      const rev = (row?.rev ?? 0) + 1;
+      db.set(id, { ...row, key, state, priv: event, rev });
+      return json(200, { data: { rev } });
+    }
+    return error(404, "not-found");
+  });
+}

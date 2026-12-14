@@ -1,7 +1,7 @@
 // A typed client for the /api/v1 routes, for the web app now and the mobile
 // app and MCP server later. Browser-safe: it imports only the contract.
 
-import { SAVE_ID_HEADER, type ApiReply, type SaveEventReply } from "./contract.ts";
+import { SAVE_ID_HEADER, type ApiReply, type EventRevReply, type LoadEventReply, type SaveEventReply } from "./contract.ts";
 
 /**
  * How a save through the server ended.
@@ -52,5 +52,81 @@ export async function saveEventOnServer(request: SaveRequest, opts: { origin?: s
   if (response.status === 503 && error?.code === "use-legacy") return { status: "use-legacy" };
   if (response.status === 409) return { status: "stale", rev: Number.isInteger(error?.rev) ? (error?.rev as number) : null };
   if ([400, 401, 403, 413, 415, 422].includes(response.status) && error) return { status: "refused", code: error.code, message: error.message };
+  return { status: "error" };
+}
+
+/**
+ * How a load through the server ended.
+ * - loaded: the director's copy (null when the server holds none a director can work from) and its revision.
+ * - refused: no usable key, a wrong key or an unknown event (400, 401, 403). The old functions would refuse it too.
+ * - use-legacy: the route is not available here (404, 405, 501, or 503 use-legacy).
+ * - error: no clear answer (offline, timeout, 503 unavailable, 5xx, an answer it cannot read).
+ *
+ * A load changes nothing, so unlike a save the caller may try the old path
+ * after "error" as well as after "use-legacy".
+ */
+export type ServerLoad =
+  | { status: "loaded"; event: Record<string, unknown> | null; rev: number }
+  | { status: "refused"; code: string; message: string }
+  | { status: "use-legacy" }
+  | { status: "error" };
+
+/** How a revision read through the server ended. `rev` is null for an event never saved. */
+export type ServerRev = { status: "rev"; rev: number | null } | { status: "use-legacy" } | { status: "error" };
+
+type Options = { origin?: string; timeoutMs?: number; fetch?: typeof fetch };
+
+const isRev = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0;
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+
+/** Sends a GET and reads the reply. Null when nothing came back. */
+async function getJson<T>(path: string, init: RequestInit, opts: Options): Promise<{ response: Response; reply: ApiReply<T> | null } | null> {
+  const send = opts.fetch ?? fetch;
+  let response: Response;
+  try {
+    response = await send(`${opts.origin ?? ""}${path}`, { ...init, method: "GET", signal: AbortSignal.timeout(opts.timeoutMs ?? 8000) });
+  } catch {
+    return null;
+  }
+  try {
+    return { response, reply: (await response.json()) as ApiReply<T> };
+  } catch {
+    return { response, reply: null };
+  }
+}
+
+const isUseLegacy = (response: Response, reply: ApiReply<unknown> | null) =>
+  LEGACY_STATUSES.has(response.status) || (response.status === 503 && reply !== null && "error" in reply && reply.error?.code === "use-legacy");
+
+/** GET /api/v1/events/:id with the director key in the Authorization header. Never throws. */
+export async function loadEventFromServer(request: { id: string; key: string }, opts: Options = {}): Promise<ServerLoad> {
+  const got = await getJson<LoadEventReply>(`/api/v1/events/${encodeURIComponent(request.id)}`, {
+    headers: { authorization: `Bearer ${request.key}` },
+    cache: "no-store",
+  }, opts);
+  if (!got) return { status: "error" };
+  const { response, reply } = got;
+  if (isUseLegacy(response, reply)) return { status: "use-legacy" };
+  if (response.ok && reply && "data" in reply && reply.data && isRev(reply.data.rev) && (reply.data.event === null || isObject(reply.data.event))) {
+    return { status: "loaded", event: reply.data.event, rev: reply.data.rev };
+  }
+  const error = reply && "error" in reply ? reply.error : null;
+  if ([400, 401, 403].includes(response.status) && error) return { status: "refused", code: error.code, message: error.message };
+  return { status: "error" };
+}
+
+/**
+ * GET /api/v1/events/:id/rev. No key: the number is public, and the answer
+ * may come from Vercel's edge, up to 2 seconds old. The browser's own cache
+ * is left to the answer's Cache-Control (max-age=0, so it always asks again);
+ * "no-store" here would add request headers that could make the edge skip
+ * its copy. Never throws.
+ */
+export async function revFromServer(id: string, opts: Options = {}): Promise<ServerRev> {
+  const got = await getJson<EventRevReply>(`/api/v1/events/${encodeURIComponent(id)}/rev`, {}, opts);
+  if (!got) return { status: "error" };
+  const { response, reply } = got;
+  if (isUseLegacy(response, reply)) return { status: "use-legacy" };
+  if (response.ok && reply && "data" in reply && reply.data && (reply.data.rev === null || isRev(reply.data.rev))) return { status: "rev", rev: reply.data.rev };
   return { status: "error" };
 }

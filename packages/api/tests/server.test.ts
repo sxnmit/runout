@@ -66,6 +66,9 @@ async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> 
   return { pg, put, row, logs, reports };
 }
 
+/** A store whose every method does `fn`. */
+const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn });
+
 const errorOf = (sent: Sent) => {
   assert.ok(sent.body.error, `expected an error, got ${JSON.stringify(sent.body)}`);
   return sent.body.error;
@@ -138,11 +141,9 @@ test("no key, an unusable key, or a wrong key is refused before anything is writ
 });
 
 test("a missing key is refused without touching the database (#156)", async () => {
-  const untouchable: Store = {
-    withEventLocked: () => {
-      throw new Error("the database was reached");
-    },
-  };
+  const untouchable = everyMethod(() => {
+    throw new Error("the database was reached");
+  });
   const { put, pg } = await setup(() => untouchable);
   const t = tournament();
   const sent = await put(t.id, { event: t, baseRev: 0 }, { key: null });
@@ -371,11 +372,9 @@ test("a database that cannot be reached is 503 unavailable, with nothing reporte
 
 test("a login the database or its pooler refuses is 503 unavailable, reported by its code", async () => {
   for (const code of ["28P01", "28000", "XX000"]) {
-    const refusing: Store = {
-      withEventLocked: async () => {
-        throw new StoreUnavailable(code);
-      },
-    };
+    const refusing = everyMethod(async () => {
+      throw new StoreUnavailable(code);
+    });
     const { put, reports, pg } = await setup(() => refusing);
     const t = tournament();
     const sent = await put(t.id, { event: t, baseRev: 0 });
@@ -387,11 +386,9 @@ test("a login the database or its pooler refuses is 503 unavailable, reported by
 });
 
 test("a bug is a 500 with a generic message, and the report gives a fixed kind and the error's code only", async () => {
-  const broken: Store = {
-    withEventLocked: async () => {
-      throw Object.assign(new Error('new row violates check constraint, failing row contains ("Ann", 416-555-0101)'), { code: "23514" });
-    },
-  };
+  const broken = everyMethod(async () => {
+    throw Object.assign(new Error('new row violates check constraint, failing row contains ("Ann", 416-555-0101)'), { code: "23514" });
+  });
   const { put, reports, pg } = await setup(() => broken);
   const t = tournament();
   const sent = await put(t.id, { event: t, baseRev: 0 });
@@ -406,8 +403,9 @@ test("a bug is a 500 with a generic message, and the report gives a fixed kind a
 test("unknown addresses and methods are 404, so a client knows to use the old path", async () => {
   const { put, pg } = await setup();
   const t = tournament();
-  assert.equal((await put(t.id, null, { method: "GET" })).status, 404);
+  assert.equal((await put(t.id, null, { method: "DELETE" })).status, 404);
   assert.equal((await put(t.id, { event: t, baseRev: 0 }, { method: "POST" })).status, 404);
+  assert.equal((await put(t.id, { event: t, baseRev: 0 }, { path: `/api/v1/events/${t.id}/rev` })).status, 404, "the revision is read, never written");
   assert.equal((await put(t.id, { event: t, baseRev: 0 }, { path: "/api/v1/nothing" })).status, 404);
   assert.equal((await put(t.id, { event: t, baseRev: 0 }, { path: `/api/v1/events/${t.id}/extra` })).status, 404);
   await pg.close();

@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
-import { MIGRATION, freshDatabase, migrationOrder, WAITING_FOR } from "../src/local.ts";
+import { MIGRATION, freshDatabase, migrationOrder, pgliteStore, WAITING_FOR } from "../src/local.ts";
 
 const KEY = "k".repeat(24);
 
@@ -67,6 +67,20 @@ test("runout_server can read and insert the two event tables, update only what a
     ]);
     assert.deepEqual(await executable(db, "runout_server"), [], "it calls no function: the rules are in the server");
     await db.exec(MIGRATION);
+  }
+  await db.close();
+});
+
+test("runout_server can load an event and read its revision with 0012's grants alone; the public roles cannot read the private copy", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  await db.query("select public.save_tournament($1, $2, $3, $4, 0)", ["load0001", KEY, JSON.stringify({ id: "load0001" }), JSON.stringify({ id: "load0001", secret: 1 })]);
+  await db.exec("reset role");
+  const server = pgliteStore(db);
+  assert.deepEqual(await server.loadEvent("load0001", () => true), { priv: { id: "load0001", secret: 1 }, pub: { id: "load0001" }, rev: 1 });
+  assert.equal(await server.readRev("load0001"), 1);
+  for (const role of ["anon", "authenticated"] as const) {
+    await refuses(() => pgliteStore(db, role).loadEvent("load0001", () => true), /permission denied/);
   }
   await db.close();
 });
