@@ -29,6 +29,8 @@ jobs:
           key: turbo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'turbo.json') }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'turbo.json') }}-
       - run: npm ci
+      # The process gate's own tests (no packages; they also classify every tracked file).
+      - run: node --test .github/scripts/*.test.mjs
       # Lint, type-check, unit tests and the database tests on PGlite, in every package.
       - run: npx turbo run lint typecheck test --cache-dir=.turbo/cache
       - run: npx playwright install --with-deps chromium
