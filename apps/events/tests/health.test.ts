@@ -16,7 +16,7 @@ test("anything else means the database is not answering", () => {
   assert.deepEqual(judgeProbe(502, "Bad gateway"), { ok: false, reason: "database" });
 });
 
-test("the probe id is a valid id shape but its key can never match", () => {
-  assert.match(PROBE.p_id, /^[a-z0-9]{6,16}$/);
-  assert.ok(PROBE.p_key.length >= 16);
+test("the probe can never be registered: save_tournament refuses both its id and its key", () => {
+  assert.doesNotMatch(PROBE.p_id, /^[a-z0-9]{6,16}$/);
+  assert.ok(PROBE.p_key.length < 16);
 });
