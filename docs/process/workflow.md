@@ -233,6 +233,10 @@ Each project has one persistent project lead (Sunny, Dec 13; [roles](roles.md#pr
 
 The Coordinator's own end-of-round steps (decision log sync, the medium batch to Sunny, staging migrations) start from the leads' reports: step 1 of the Coordinator's [End of each round](#end-of-each-round) checks that every project lead has updated `LEAD.md` and the Lead handoff page, passed the Reviewer's handoff check, and sent its report. The lead never sends Sunny anything directly unless he writes in the lead's own thread.
 
+## When the build queue is empty
+
+Sunny (Dec 14, [decision 0011](../decisions/0011-empty-queue-work.md)): every decision waiting on him lives on the Notion Waiting on Sunny page, and he works through it in one weekly sitting or on a call with the Coordinator; only urgent (major) decisions interrupt him. When nothing is buildable (the queue is empty, or everything left waits on his decisions), the project lead doesn't idle: within the pace rules it walks every user journey on `dev` and writes findings, with a screenshot and a severity, on the Notion page "Runout improvement findings", and keeps the Notion page "Fresh ideas", where each new idea gets an answer box for Sunny (accept into the roadmap, build a proof of concept, reject). The Coordinator brings the best ideas to him in a weekly or monthly sit-down. Details, links and limits: [LEAD.md](../../LEAD.md#when-the-build-queue-is-empty).
+
 ## Weekly cleanup
 
 Sunny handed his weekly "remove slop code" routine to the team on Dec 14 ([decision 0010](../decisions/0010-weekly-cleanup.md)). His old routine targeted `main` and is paused; this one goes into `dev` through the normal gates.

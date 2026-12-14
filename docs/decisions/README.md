@@ -58,3 +58,4 @@ Keep each record short enough to read in a minute.
 | [0008](0008-project-leads.md) | process | medium | accepted | One persistent project lead per project |
 | [0009](0009-non-prod-autonomy.md) | decision | medium | accepted | Non-prod environments are ours; production stays Sunny's |
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
+| [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |

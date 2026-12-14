@@ -2,7 +2,7 @@
 
 Read this first if you're picking up as the Runout project lead. It says the same as the Notion [Lead handoff](https://app.notion.com/p/43647b3291098162919ac708f070674b) page. The lead updates both at the end of every round, and the Reviewer blocks the round report if either is stale ([AGENTS.md](AGENTS.md#project-lead), [decision 0008](docs/decisions/0008-project-leads.md)). A round runs from one end-of-round report to the next.
 
-**Last updated:** 2026-12-14, 05:30 UTC (12:30 AM Dec 14 Toronto). Round of Dec 13 to 14.
+**Last updated:** 2026-12-14, 05:50 UTC (12:50 AM Dec 14 Toronto). Round of Dec 13 to 14.
 
 ## Your role
 
@@ -42,6 +42,23 @@ Sunny is studying for exams and chose a steady pace for this week.
 - **Weekly cleanup** ([decision 0010](docs/decisions/0010-weekly-cleanup.md), [workflow](docs/process/workflow.md#weekly-cleanup)): every Wednesday at about 03:00 UTC, right after the weekly usage reset, one Sonnet builder opens an issue and one pull request into `dev` from `agent/cleanup-YYYY-MM-DD` that removes slop as AGENTS.md defines it. No behaviour change, about 200 changed lines at most, no weakened or deleted real tests, no lint or type suppressions, no migrations, no package bumps. Normal Reviewer and QA gates, then merged into `dev`. Skipped that week if usage is past the pace limits above. The Coordinator sets the weekly trigger; Sunny's old routine (into `main`) is paused. First run: Wednesday Dec 16.
 - **Daily report** to the Coordinator this week (see Pace).
 - **End-of-round report** to the Coordinator, after updating this file and the Notion page ([workflow](docs/process/workflow.md#project-lead-end-of-round)).
+
+## Weekly review sitting
+
+Sunny (Dec 14): "ideally we keep all decisions waiting for me somewhere in Notion for me to do myself or I'll call you and we can discuss them together" ([decision 0011](docs/decisions/0011-empty-queue-work.md)).
+
+- **Every decision waiting on Sunny lives on [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051)**, in its answer box. Nowhere else: not in a chat, a report or a pull request alone.
+- **He works through it in one weekly sitting**, by himself or by calling the Coordinator to go through it together. Keep the page current before each week so the sitting starts from the truth.
+- **Only urgent decisions interrupt him:** the major ones (urgent, and a wrong guess means heavy rebuilding), which the Coordinator asks at once. This week's pace still holds: nothing goes to him before exams end (see Pace).
+
+## When the build queue is empty
+
+If nothing is buildable (the queue is empty, or everything left waits on Sunny's decisions), don't idle. Within the pace rules above (one agent at a time, Sonnet by default, no new work past the usage limits), do two things ([decision 0011](docs/decisions/0011-empty-queue-work.md), [workflow](docs/process/workflow.md#when-the-build-queue-is-empty)):
+
+1. **Walk every user journey** on `dev` (the `runout-dev` site against staging, or the QA walk-through's screenshots; never live): the director, the player, venue staff and the public viewer, at phone and desktop width. Write each finding as a row on [Runout improvement findings](https://app.notion.com/p/43647b32910981b99b85f90ba3202faa) with a screenshot (test data only) and a severity: blocker, high, medium or low. Bugs become GitHub issues through the defect flow ([workflow](docs/process/workflow.md#defects-and-process-misses)), and the row gets the link.
+2. **Keep [Fresh ideas](https://app.notion.com/p/43647b32910981359979c26c7487e29c):** bold new ideas never discussed, from using the app and from research on other pool apps, other builders and other software products. Each idea gets an answer box (accept into the roadmap, build a proof of concept, reject) in the same format as the Waiting on Sunny answer boxes: a highlighted box with the choices to tick and space for his own response below. The Coordinator brings the best ones to Sunny in a weekly or monthly sit-down. Nothing is built from an idea until he ticks accept or proof of concept.
+
+Research reads public pages only: no sign-ups, trials or paid accounts on other products. Agents never contact Vish, venues, players or anyone outside the team.
 
 ## Environments (Sunny's audit setup, done Dec 14)
 
@@ -85,6 +102,7 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 - **Staging setup for slice 1:** migration `0012_server_role` is on staging (see above). Still to check and log: the login for that role on staging and its connection string on `runout-dev` as `RUNOUT_DATABASE_URL` (ours under decision 0009).
 - **Live hasn't deployed Sunny's two merges into `main`** (the missing director key fix and the agent workflow fixes, Dec 14 03:43 UTC) or the health check route, because the Vercel free-plan daily build limit was hit. Sunny redeploys; expected Monday Dec 14 evening Toronto.
 - Steady pace this week (see Pace this week).
+- **Added to the Roadmap Dec 14 (Sunny's answers):** a pilot venue (Vish at Shy Lounge, with a feedback channel the Runout team watches) once the venue side is pilot-ready; setting it up and contacting Vish are Sunny's. Product usage tracking on live (PostHog free tier or similar) after the production cutover (#25), with its privacy work; the account is Sunny's to create.
 
 ## Merged since the last report
 
