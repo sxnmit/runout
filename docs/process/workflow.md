@@ -102,7 +102,7 @@ On `dev` that live doesn't have (as of Dec 14):
 | `0005_venue` | The venue schema: venues, staff, invites, tables and rates, each behind row level security |
 | `0006_venue_sessions` | Table sessions and bar tabs for venues |
 | `0012_server_role` | The server's database role for logic migration slice 1 (no login until Sunny gives it one on live) |
-| `0013_api_limits` | The request limits' counter table for logic migration slice 3A, readable and writable only by the server's role (once its pull request merges into `dev`) |
+| `0013_api_limits` | The request limits' counter table for logic migration slice 3A, readable and writable only by the server's role |
 
 Joining later:
 
