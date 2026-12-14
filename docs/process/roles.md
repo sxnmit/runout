@@ -21,7 +21,7 @@ Session agents post through the same GitHub account. The automated roles in PR #
 | Reviewer | Issue review before build; code review of every pull request | `Issue review: approved / changes requested` on the issue; `Sign-off: Reviewer: ...` on the PR | Reviews work it wrote or specified |
 | Backend QA | Data, API, MCP and rules: contract, concurrency, load, migrations, Sentry | `Sign-off: Backend QA: ...` when the PR has `needs-backend-qa` | Fixes the code it is testing (it files a defect instead) |
 | UI QA | What people see: E2E, the QA walk-through's screenshots and report from GitHub Actions, accessibility, visual and UX critique | `Sign-off: UI QA: ...` when the PR has `needs-ui-qa` | Fixes the code it is testing |
-| Coordinator | Hands out tickets and migration numbers, runs the rounds, merges to `dev` on a green gate, applies merged migrations to staging, mirrors decision records to Notion, writes process-miss records, sends Sunny the medium decisions in a batch and the major ones at once | Nothing on its own work | Merges `dev` into `main`; skips a stage to save time |
+| Coordinator | Hands out tickets and migration numbers, runs the rounds, merges to `dev` on a green gate, checks merged migrations reached staging (the `Staging migrations` workflow applies them), mirrors decision records to Notion, writes process-miss records, sends Sunny the medium decisions in a batch and the major ones at once | Nothing on its own work | Merges `dev` into `main`; skips a stage to save time |
 
 ## Decisions, for every role
 
@@ -75,7 +75,7 @@ Runs the UI half of [qa-strategy.md](qa-strategy.md): Playwright E2E for the jou
 
 - Picks the next tickets from the current milestones, hands out migration numbers, and starts one agent per role per ticket.
 - Merges into `dev` only when the Process gate is green, CI is green and nothing raised is still open.
-- Right after a pull request that adds or changes a migration merges, applies it to staging (`runout_local`) only, after the approval note Sunny asked for, checks its md5 against the file, runs the advisors and comments the result on the pull request ([workflow](workflow.md#6-merge-to-dev), #149).
+- Right after a pull request that adds or changes a migration merges, checks that the `Staging migrations` workflow applied it to staging (`runout_local`), runs the advisors and comments the result on the pull request ([workflow](workflow.md#6-merge-to-dev), #149).
 - After each round, mirrors new records from `docs/decisions/` into the Notion "Agent decision log", and checks that no pull request merged without its sign-offs. A miss becomes a `process-miss` record.
 - Each round, collects every new `size: medium` record and sends them to Sunny in one batch (what was assumed, how to check it, what changes if he disagrees). Sends a `size: major` question to him as soon as it is raised, and starts other work meanwhile.
 - Before asking Sunny any decision, checks the Notion Waiting on Sunny page and the Agent decision log first; if it is answered there, acts on the answer instead of asking again (#194).

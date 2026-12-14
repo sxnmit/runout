@@ -58,14 +58,15 @@ Merge into `dev` only when all of these are true on the latest commit:
 
 Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits for Sunny before `main`; `needs-sunny` never merges until Sunny says so.
 
-**A migration isn't done at merge.** Staging fell behind `dev` on Dec 13 because nothing applied merged migrations to it (#149). When a pull request adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the Coordinator:
+**A migration isn't done at merge.** Staging fell behind `dev` on Dec 13 because nothing applied merged migrations to it (#149). Since the `Staging migrations` workflow (`.github/workflows/staging-migrations.yml`), staging migrations apply automatically when a migration merges into `dev`: GitHub Actions applies each migration staging hasn't recorded (`runout_local` only, never live), one transaction each, and records it with the file's exact text. The Supabase connector is no longer the route for applying them; staging is ours to change ([decision 0009](../decisions/0009-non-prod-autonomy.md), from PR #200), so no approval note is needed. A pull request that touches migrations gets a dry run that lists what its merge would apply. When a pull request adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the Coordinator:
 
-1. Posts the approval note from [AGENTS.md](../../AGENTS.md#asking-sunny-to-approve-something) (which project, what the migration touches, why now, whether it can be undone, what waits if he declines), then applies each new migration to staging (`runout_local`) only. Never the live `runout` project.
-2. Checks that the SQL staging recorded for each migration matches the file in the repo (md5 of both).
-3. Runs the Supabase advisors on staging.
-4. Comments on the merged pull request with the migrations now on staging and any advisor findings.
+1. Checks that the `Staging migrations` run for the merge commit is green and its summary lists the new migrations as applied. If it failed, its summary says which migration failed (rolled back, nothing after it applied) or why it stopped before applying anything (a file staging doesn't know at or below its highest recorded number, or a history row with no name); fix that in a new pull request or by hand on staging, then re-run it.
+2. Runs the Supabase advisors on staging.
+3. Comments on the merged pull request with the migrations now on staging (link the run) and any advisor findings.
 
-Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). A CI check that fails when staging's applied migrations are behind `dev` is planned in #150; it needs a read-only staging credential that Sunny creates.
+The workflow decides "applied" by name (the file name without `.sql`), so changing a file that staging already has doesn't re-apply it: a fix goes in a new numbered migration.
+
+Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). The `Staging migrations` workflow is that check (#150): it fails loudly when it can't bring staging up to `dev`. It needs the `STAGING_DATABASE_URL` repository secret, which Sunny sets; until it is set, the apply job fails with "STAGING_DATABASE_URL is empty or not set" and the dry run lists files only.
 
 ### 7. dev to main
 
@@ -76,7 +77,7 @@ Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull r
 The Coordinator closes every round with these steps, in order, before starting the next round or sending Sunny the round's medium batch:
 
 1. Check that no pull request merged this round without its sign-offs; a miss becomes a `process-miss` record.
-2. Confirm every migration merged this round is on staging, md5 checked and advisors run ([Merge to dev](#6-merge-to-dev)).
+2. Confirm every migration merged this round is on staging (its `Staging migrations` run is green) and advisors were run ([Merge to dev](#6-merge-to-dev)).
 3. Mirror new records from `docs/decisions/` into the Notion "Agent decision log".
 4. The Coordinator or project lead syncs the Notion Waiting on Sunny page, the Agent decision log and the Roadmap with what merged and what was decided this round, including decisions made in chat or on a call: flip each entry still marked "answered, in #N" whose pull request merged to shipped, mark the Waiting entry and decision log for every decision carried out, and update the Roadmap where a phase's scope or order changed or a decision changed the plan. A merged pull request whose `Docs closed:` line was `N/A` but did carry out a decision is closed here and logged as a `process-miss`.
 5. Send Sunny the batch of new `size: medium` records, leaving out anything the Waiting on Sunny page or the decision log already shows as answered.

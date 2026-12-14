@@ -93,6 +93,7 @@ Names only; never commit values. `apps/events` reads `apps/events/.env.local` (c
 | `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN` | `apps/events` build | Source map upload, only when all three are set. The token is a secret. |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `apps/mobile` | Same project URL and publishable key as the events app. |
 | `RUNOUT_SUPABASE_URL`, `RUNOUT_SUPABASE_ANON_KEY` | `packages/mcp` | Project URL and publishable key for the MCP server. |
+| `STAGING_DATABASE_URL` | GitHub Actions secret, `Staging migrations` workflow | Postgres connection string for staging (`runout_local`) through Supabase's session pooler. Never live: the workflow refuses a URL that names the live project or doesn't name staging. Set by Sunny in the repository's Actions secrets. |
 | `RUNOUT_PG_BIN` | `packages/db` tests | Optional. A Postgres 16 bin folder to run the real lock races in `races.test.ts`; skipped otherwise, and CI doesn't set it. |
 
 Vercel sets `VERCEL_ENV`, `NEXT_PUBLIC_VERCEL_ENV`, `VERCEL_PROJECT_NAME` and `VERCEL_GIT_COMMIT_REF` itself. The app tags Sentry events with `NEXT_PUBLIC_VERCEL_ENV` in the browser and `VERCEL_ENV` on the server, and `apps/events/scripts/vercel-ignore.sh` reads the project name and branch so `runout-dev` builds only `dev` and live only `main`.
@@ -108,12 +109,14 @@ Vercel sets `VERCEL_ENV`, `NEXT_PUBLIC_VERCEL_ENV`, `VERCEL_PROJECT_NAME` and `V
 ```bash
 npx turbo run lint typecheck test       # lint, types, unit tests and PGlite database tests in every package
 npm run test:e2e                        # builds, then drives the real screens with Playwright (needs Chromium)
-node --test .github/scripts/*.test.mjs  # the process gate's own tests
+node --test .github/scripts/*.test.mjs  # the process gate's and staging migrations' own tests
 npm run check                           # lint, typecheck, test, then e2e
 npm run qa && npm run qa:report         # in apps/events: the QA walk-through, into apps/events/qa-report (needs Chromium)
 ```
 
 The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests, the gate's tests and `test:e2e` on every pull request. Two more workflows run on pull requests into `dev` that change app code: `Screenshots` runs `npm run screens` in `apps/events` and `apps/venue` and puts the changed screens in the pull request's description, and `QA walk-through` runs `npm run qa`, which builds `apps/events` in production mode and walks the main journeys (director runs an event, player sign-up through the shared link, live view, bar TV board) at phone and desktop width on test data, with a full-page screenshot, an axe accessibility scan and console errors for every step. Its pictures and report are the run's `qa-walkthrough` artifact and are copied to `pr-<number>/qa/<commit>/` on the `screenshots` branch; UI QA signs off from them.
+
+`Staging migrations` (`.github/workflows/staging-migrations.yml`) keeps the staging database in step with `dev`: when a migration merges into `dev`, it applies every migration staging hasn't recorded, in order, one transaction each, and records it in `supabase_migrations.schema_migrations` with the file's exact text. On a pull request that touches migrations it only does a dry run: it reads staging's history in a read-only session and lists what the merge would apply. It stops without applying anything when the files and staging's history don't line up. It never reaches the live project. Its logic and tests are in `.github/scripts/staging-migrations.mjs`.
 
 Every pull request into `dev` uses the template in `.github/pull_request_template.md`, gets a Reviewer sign-off, and gets UI QA and Backend QA sign-offs when the files it changes call for them. The `Process gate` check enforces this. The rules are in [AGENTS.md](AGENTS.md) and [docs/process](docs/process/workflow.md), including the [QA strategy](docs/process/qa-strategy.md) and the [definition of done](docs/process/definition-of-done.md).
 

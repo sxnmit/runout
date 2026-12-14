@@ -106,13 +106,12 @@ Checklist when `dev` goes to `main`:
 - **Never read from or write to the live Supabase project** (`runout`) by any route: SQL, the Supabase MCP, the CLI or a key in an env file. It holds real tournaments. If you cannot tell which project a URL or key points to, stop and ask.
 - **Build your own local database** from `packages/db/supabase/migrations`. The PGlite tests in `packages/db/tests` do this for you; use the same approach for anything new.
 - **Staging** (`runout_local` on Supabase) is shared and backs the `runout-dev` deployment of `dev`. Put only made-up data there. It is on the free plan and pauses after a quiet week, so a `runout-dev` deployment that cannot reach it may only need it woken.
-- **A migration pull request is not finished when it merges.** Staging fell behind `dev` on Dec 13 because no step applied merged migrations to it (#149). So for any pull request that adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the coordinator:
-  1. Posts the approval note that "Asking Sunny to approve something" requires, then applies each new migration to staging (`runout_local`) only, never live.
-  2. Checks that the SQL staging recorded for each one matches the file (compare the md5 of the two).
-  3. Runs the Supabase advisors (security and performance) on staging.
-  4. Comments on the merged pull request with the list of migrations now on staging and any advisor findings.
+- **A migration pull request is not finished when it merges.** Staging fell behind `dev` on Dec 13 because no step applied merged migrations to it (#149). Now the `Staging migrations` workflow applies them: when a migration merges into `dev`, GitHub Actions applies each migration staging (`runout_local`) hasn't recorded, in order, one transaction each, and records it with the file's exact text. It refuses any URL that names live or doesn't name staging. Don't apply migrations through the Supabase connector. So for any pull request that adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the coordinator:
+  1. Checks the `Staging migrations` run for the merge commit is green and lists the new migrations as applied; if it failed, fixes the cause (its summary says what) and re-runs it ([workflow](docs/process/workflow.md#6-merge-to-dev)).
+  2. Runs the Supabase advisors (security and performance) on staging.
+  3. Comments on the merged pull request with the list of migrations now on staging (link the run) and any advisor findings.
 - **Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema.** Sign-offs on pull requests don't depend on it (UI QA works from the QA walk-through on the fake database, Backend QA from PGlite); a check that needs real Postgres on staging says so in the sign-off, naming the missing migration, and waits for staging.
-- A CI check that fails when staging's applied migrations are behind `dev` is planned in [#150](https://github.com/sxnmit/runout/issues/150). It needs a read-only staging credential from Sunny; until it runs, the merge checklist in the pull request template is the reminder.
+- The `Staging migrations` workflow is also the check that staging isn't behind `dev` ([#150](https://github.com/sxnmit/runout/issues/150)): it fails loudly when it can't apply. It needs the `STAGING_DATABASE_URL` repository secret from Sunny; until that is set its apply job fails, and the merge checklist in the pull request template is the reminder.
 
 ## Error monitoring
 
