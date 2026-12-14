@@ -44,7 +44,7 @@ A Reviewer who is not the Engineer reads the whole diff against AGENTS.md, the i
 
 ### 5. QA (Backend QA, UI QA)
 
-The process gate labels the pull request `needs-ui-qa` and/or `needs-backend-qa` from the files it changes. Each labelled role runs its part of [qa-strategy.md](qa-strategy.md) on the pull request's head commit and its Vercel preview, then signs off. QA tests the journey, not just the diff: if the issue says a player can unregister, QA tries to unregister, twice, after the event started, and from a second phone.
+The process gate labels the pull request `needs-ui-qa` and/or `needs-backend-qa` from the files it changes. Each labelled role runs its part of [qa-strategy.md](qa-strategy.md) on the pull request's head commit, then signs off. UI QA works from the `QA walk-through` run on that commit in GitHub Actions (its screenshots and report, read from `pr-<N>/qa/<sha7>/` on the `screenshots` branch or the run's `qa-walkthrough` artifact) plus its own judgment of looks, layout and flows; there are no Vercel previews of pull requests since Dec 14. QA tests the journey, not just the diff: if the issue says a player can unregister, QA tries to unregister, twice, after the event started, and from a second phone.
 
 Defects QA finds are filed as their own issues from [`.github/ISSUE_TEMPLATE/defect.md`](../../.github/ISSUE_TEMPLATE/defect.md) (label `defect` plus a severity) and linked from the sign-off. A `severity:high` defect in the pull request's own scope means `changes requested`.
 
@@ -52,7 +52,7 @@ Defects QA finds are filed as their own issues from [`.github/ISSUE_TEMPLATE/def
 
 Merge into `dev` only when all of these are true on the latest commit:
 
-- CI (`check`) is green, and the `Vercel – runout-dev` preview built.
+- CI (`check`) is green, and the `QA walk-through` passed where it ran (pull requests that change app code). The `Vercel – runout-dev` status is no longer required: `runout-dev` builds only `dev`.
 - The **Process gate** check is green (it checks the template and sign-offs, see below).
 - Nothing raised in review or QA is still open, unless it was moved to its own issue and the reviewer agreed in a comment.
 
@@ -65,7 +65,7 @@ Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits fo
 3. Runs the Supabase advisors on staging.
 4. Comments on the merged pull request with the migrations now on staging and any advisor findings.
 
-Until staging matches `dev`, a `runout-dev` preview that needs the new schema can't be used for a UI QA or Backend QA sign-off. QA says so in the sign-off, naming the missing migration, and either waits for staging or covers the criterion on the PGlite database. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). A CI check that fails when staging's applied migrations are behind `dev` is planned in #150; it needs a read-only staging credential that Sunny creates.
+Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). A CI check that fails when staging's applied migrations are behind `dev` is planned in #150; it needs a read-only staging credential that Sunny creates.
 
 ### 7. dev to main
 

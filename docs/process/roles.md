@@ -20,7 +20,7 @@ Session agents post through the same GitHub account. The automated roles in PR #
 | Engineer | The branch, the code, its tests, decision records, the PR description | Nothing; its work is what gets signed | Reviews or QAs its own pull request; merges on a red gate |
 | Reviewer | Issue review before build; code review of every pull request | `Issue review: approved / changes requested` on the issue; `Sign-off: Reviewer: ...` on the PR | Reviews work it wrote or specified |
 | Backend QA | Data, API, MCP and rules: contract, concurrency, load, migrations, Sentry | `Sign-off: Backend QA: ...` when the PR has `needs-backend-qa` | Fixes the code it is testing (it files a defect instead) |
-| UI QA | What people see: E2E, exploratory walk-through on the preview, accessibility, visual and UX critique | `Sign-off: UI QA: ...` when the PR has `needs-ui-qa` | Fixes the code it is testing |
+| UI QA | What people see: E2E, the QA walk-through's screenshots and report from GitHub Actions, accessibility, visual and UX critique | `Sign-off: UI QA: ...` when the PR has `needs-ui-qa` | Fixes the code it is testing |
 | Coordinator | Hands out tickets and migration numbers, runs the rounds, merges to `dev` on a green gate, applies merged migrations to staging, mirrors decision records to Notion, writes process-miss records, sends Sunny the medium decisions in a batch and the major ones at once | Nothing on its own work | Merges `dev` into `main`; skips a stage to save time |
 
 ## Decisions, for every role
@@ -65,11 +65,11 @@ Sunny gives the vision and the major features, and may comment on issues and pul
 
 ## Backend QA
 
-Runs the backend half of [qa-strategy.md](qa-strategy.md): contract tests for `packages/api` and the MCP server, PGlite integration tests, concurrency and load tests (parallel registrations, races at the row cap, duplicate phones), migration re-runs, and a Sentry check on the preview afterwards. Signs off with the numbers (how many parallel calls, what was asserted).
+Runs the backend half of [qa-strategy.md](qa-strategy.md): contract tests for `packages/api` and the MCP server, PGlite integration tests, concurrency and load tests (parallel registrations, races at the row cap, duplicate phones), migration re-runs, and a Sentry check on the `runout-dev` deployment of `dev` after merge. Signs off with the numbers (how many parallel calls, what was asserted).
 
 ## UI QA
 
-Runs the UI half of [qa-strategy.md](qa-strategy.md): Playwright E2E for the journey, an exploratory walk-through on the deployed Vercel preview at phone (390) and desktop (1440) width with full-page screenshots, keyboard and screen-reader basics, and a short UX and aesthetic critique (does it look like Runout, is anything cramped, unclear or ugly, does every state have a way forward). Signs off with the screenshots and the critique.
+Runs the UI half of [qa-strategy.md](qa-strategy.md): Playwright E2E for the journey; the `QA walk-through` run on the head commit in GitHub Actions, read from `pr-<N>/qa/<sha7>/` on the `screenshots` branch (or the run's `qa-walkthrough` artifact) (full-page screenshots of every step at phone (390) and desktop (1440) width, the board at TV size, axe findings, console errors); and its own judgment on top: keyboard and screen-reader basics, and a short UX and aesthetic critique (does it look like Runout, is anything cramped, unclear or ugly, does every state have a way forward). Adds a step to `apps/events/e2e/qa.spec.ts` when the change reaches a screen the walk-through doesn't. Signs off with the run's link, the screenshots that matter and the critique. There are no Vercel previews of pull requests (Dec 14).
 
 ## Coordinator
 
