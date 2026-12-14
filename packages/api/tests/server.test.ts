@@ -10,7 +10,7 @@ import { addPlayer, createTournament, toPublic, type Tournament } from "@runout/
 import { addTeam, createTeamEvent, toPublic as toPublicTeams, type TeamEvent } from "@runout/domain/teams";
 import { MAX_SAVE_BYTES } from "@runout/domain/save";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
-import { postgresStore, type Store } from "@runout/db/server";
+import { postgresStore, StoreUnavailable, type Store } from "@runout/db/server";
 import { handle, type Deps, type ErrorReport, type RequestLog } from "../src/server/index.ts";
 import type { ApiError } from "../src/contract.ts";
 
@@ -35,10 +35,16 @@ async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> 
   const logs: RequestLog[] = [];
   const reports: ErrorReport[] = [];
   const deps: Deps = { store: store ? store(pg) : pgliteStore(pg), log: (l) => logs.push(l), report: (r) => reports.push(r), ...extra };
-  const put = async (id: string, body: unknown, opts: { key?: string | null; saveId?: string; raw?: string; method?: string; path?: string } = {}): Promise<Sent> => {
-    const headers: Record<string, string> = { "content-type": "application/json" };
+  const put = async (
+    id: string,
+    body: unknown,
+    opts: { key?: string | null; saveId?: string; raw?: string; method?: string; path?: string; contentType?: string | null; scheme?: string } = {},
+  ): Promise<Sent> => {
+    const headers: Record<string, string> = {};
+    const contentType = opts.contentType === undefined ? "application/json" : opts.contentType;
+    if (contentType !== null) headers["content-type"] = contentType;
     const key = opts.key === undefined ? KEY : opts.key;
-    if (key !== null) headers.authorization = `Bearer ${key}`;
+    if (key !== null) headers.authorization = `${opts.scheme ?? "Bearer"} ${key}`;
     if (opts.saveId) headers["idempotency-key"] = opts.saveId;
     const method = opts.method ?? "PUT";
     const request = new Request(`http://localhost${opts.path ?? `/api/v1/events/${id}`}`, {
@@ -191,7 +197,7 @@ test("a bad id, bad JSON, an unknown field or a bad base revision is refused wit
   await pg.close();
 });
 
-test("a body of 400,000 bytes is taken, one byte more is 413", async () => {
+test("a body at the limit (275,000 bytes, under save_tournament's own cap) is taken, one byte more is 413", async () => {
   const { put, pg } = await setup();
   const t = tournament();
   const sized = (bytes: number) => {
@@ -203,6 +209,18 @@ test("a body of 400,000 bytes is taken, one byte more is 413", async () => {
   const over = await put(t.id, null, { raw: sized(MAX_SAVE_BYTES + 1) });
   assert.equal(over.status, 413);
   assert.equal(errorOf(over).code, "too-large");
+  // The old function takes what the route took, so turning the route off never strands an event.
+  await pg.exec("set role anon");
+  const atLimit = JSON.parse(sized(MAX_SAVE_BYTES)).event;
+  const { rows } = await pg.query<{ r: { status: string } }>("select public.save_tournament($1, $2, $3, $4, $5) as r", [
+    t.id,
+    KEY,
+    JSON.stringify(toPublic(atLimit)),
+    JSON.stringify(atLimit),
+    1,
+  ]);
+  assert.equal(rows[0].r.status, "saved");
+  await pg.exec("reset role");
   await pg.close();
 });
 
@@ -221,6 +239,39 @@ test("a retry of a save whose reply was lost is answered again and writes nothin
   assert.deepEqual(await row(t.id), before, "not written again: same revision, same time");
   // Without a save id the same retry is a conflict, as with the old function.
   assert.equal((await put(t.id, { event: next, baseRev: 1 })).status, 409);
+  await pg.close();
+});
+
+test("the last save id sent again with a different body is refused with 422, never answered as saved", async () => {
+  const { put, row, pg } = await setup();
+  const t = tournament();
+  await put(t.id, { event: t, baseRev: 0 }, { saveId: "first-save" });
+  const before = await row(t.id);
+  const sent = await put(t.id, { event: { ...t, name: "Changed since" }, baseRev: 0 }, { saveId: "first-save" });
+  assert.equal(sent.status, 422);
+  assert.equal(errorOf(sent).code, "save-id-reused");
+  assert.equal(errorOf(sent).rev, 1);
+  assert.match(errorOf(sent).message, /Nothing was saved/);
+  assert.deepEqual(await row(t.id), before, "nothing written");
+  // The same body under that id is still a replay.
+  assert.deepEqual((await put(t.id, { event: t, baseRev: 0 }, { saveId: "first-save" })).body, { data: { rev: 1 } });
+  await pg.close();
+});
+
+test("a body not sent as JSON is 415 and nothing is read or saved; the Bearer scheme is matched in any case", async () => {
+  const { put, row, pg } = await setup();
+  const t = tournament();
+  const raw = JSON.stringify({ event: t, baseRev: 0 });
+  for (const type of [null, "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "application/jsonx"]) {
+    const sent = await put(t.id, null, { raw, contentType: type });
+    assert.equal(sent.status, 415, String(type));
+    assert.equal(errorOf(sent).code, "unsupported-media-type");
+  }
+  assert.equal(await row(t.id), undefined, "nothing saved");
+  // A missing key is still answered first.
+  assert.equal((await put(t.id, null, { raw, contentType: "text/plain", key: null })).status, 401);
+  assert.equal((await put(t.id, null, { raw, contentType: "Application/JSON; charset=UTF-8", scheme: "bearer" })).status, 200);
+  assert.equal((await put(t.id, { event: t, baseRev: 1 }, { scheme: "BEARER" })).status, 200);
   await pg.close();
 });
 
@@ -313,11 +364,29 @@ test("a database that cannot be reached is 503 unavailable, with nothing reporte
   assert.equal(errorOf(sent).code, "unavailable");
   assert.match(errorOf(sent).message, /Nothing was saved/);
   assert.equal(reports.length, 1);
-  assert.equal(reports[0].name, "StoreUnavailable");
+  assert.equal(reports[0].kind, "unavailable");
+  assert.match(reports[0].code, /^ECONNREFUSED$/);
   await pg.close();
 });
 
-test("a bug is a 500 with a generic message, and the report names the error's kind only", async () => {
+test("a login the database or its pooler refuses is 503 unavailable, reported by its code", async () => {
+  for (const code of ["28P01", "28000", "XX000"]) {
+    const refusing: Store = {
+      withEventLocked: async () => {
+        throw new StoreUnavailable(code);
+      },
+    };
+    const { put, reports, pg } = await setup(() => refusing);
+    const t = tournament();
+    const sent = await put(t.id, { event: t, baseRev: 0 });
+    assert.equal(sent.status, 503, code);
+    assert.equal(errorOf(sent).code, "unavailable");
+    assert.deepEqual(reports, [{ requestId: errorOf(sent).requestId, route: "PUT /api/v1/events/:id", kind: "unavailable", code }]);
+    await pg.close();
+  }
+});
+
+test("a bug is a 500 with a generic message, and the report gives a fixed kind and the error's code only", async () => {
   const broken: Store = {
     withEventLocked: async () => {
       throw Object.assign(new Error('new row violates check constraint, failing row contains ("Ann", 416-555-0101)'), { code: "23514" });
@@ -329,7 +398,7 @@ test("a bug is a 500 with a generic message, and the report names the error's ki
   assert.equal(sent.status, 500);
   assert.equal(errorOf(sent).code, "internal");
   assert.ok(!JSON.stringify(sent.body).includes("416-555-0101"), "no stored data in the reply");
-  assert.deepEqual(reports, [{ requestId: errorOf(sent).requestId, route: "PUT /api/v1/events/:id", name: "Error", code: "23514" }]);
+  assert.deepEqual(reports, [{ requestId: errorOf(sent).requestId, route: "PUT /api/v1/events/:id", kind: "internal", code: "23514" }]);
   assert.ok(!JSON.stringify(reports).includes("Ann"), "no stored data in the report");
   await pg.close();
 });
@@ -357,7 +426,7 @@ test("every reply has a request id, is never cached, sends no CORS headers, and 
   }
   assert.equal(errorOf(bad).requestId, bad.headers.get("x-request-id"));
   assert.deepEqual(
-    logs.map(({ ms: _ms, requestId: _r, ...rest }) => rest),
+    logs.map(({ method, route, status, eventId }) => ({ method, route, status, eventId })),
     [
       { method: "PUT", route: "PUT /api/v1/events/:id", status: 200, eventId: t.id },
       { method: "PUT", route: "PUT /api/v1/events/:id", status: 403, eventId: t.id },

@@ -8,13 +8,18 @@ import { parseDirectorKey } from "@runout/domain/access";
 import { MAX_SAVE_BYTES } from "@runout/domain/save";
 import { StoreUnavailable, type Store } from "@runout/db/server";
 import { ERROR_STATUS, EventId, REQUEST_ID_HEADER, SAVE_ID_HEADER, SaveEventBody, SaveId, type ApiError, type ErrorCode } from "../contract.ts";
-import { saveEvent } from "./save-event.ts";
+import { hashBody, saveEvent } from "./save-event.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
 export type RequestLog = { method: string; route: string; status: number; ms: number; requestId: string; eventId: string | null };
 
-/** What a failed request reports for the error monitor: the error's kind only, never its message, which may quote stored data. */
-export type ErrorReport = { requestId: string; route: string; name: string; code: string };
+/**
+ * What a failed request reports for the error monitor: a fixed kind and the
+ * error's code (a Postgres or driver code such as 57P01, or "" for a bug),
+ * never its message, which may quote stored data, and never its class name,
+ * which minifying turns into a single letter.
+ */
+export type ErrorReport = { requestId: string; route: string; kind: "unavailable" | "internal"; code: string };
 
 export type Deps = {
   /** Null when the server has no database here (RUNOUT_DATABASE_URL unset): every route answers use-legacy. */
@@ -31,6 +36,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   "no-key": "This needs the event's director key.",
   "not-found": "There is no such address in the Runout API.",
   "too-large": "That event is too big to save. Nothing was saved.",
+  "unsupported-media-type": "A save has to be sent as JSON. Nothing was saved.",
   "use-legacy": "The server cannot save here yet. Save the old way.",
   unavailable: "Could not reach the database. Nothing was saved. Try again in a moment.",
   internal: "Something went wrong on the server. Nothing was saved.",
@@ -71,6 +77,9 @@ async function readLimited(request: Request, limit: number): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** application/json, in any case, with or without parameters such as charset. */
+const isJson = (header: string | null) => header !== null && header.split(";")[0].trim().toLowerCase() === "application/json";
+
 const issues = (error: { issues: { path: PropertyKey[]; message: string }[] }, prefix = "") =>
   error.issues.map((i) => ({ path: [prefix, ...i.path.map(String)].filter(Boolean).join("."), message: i.message }));
 
@@ -84,6 +93,8 @@ async function save(request: Request, rawId: string, store: Store) {
   const saveId = saveIdHeader === null ? null : SaveId.safeParse(saveIdHeader);
   if (saveId && !saveId.success) refuse({ code: "invalid", message: "The save id is not valid.", fields: [{ path: "Idempotency-Key", message: "8 to 100 letters, digits, - or _" }] });
 
+  if (!isJson(request.headers.get("content-type"))) refuse({ code: "unsupported-media-type" });
+
   const text = await readLimited(request, MAX_SAVE_BYTES);
   let json: unknown;
   try {
@@ -94,7 +105,7 @@ async function save(request: Request, rawId: string, store: Store) {
   const body = SaveEventBody.safeParse(json);
   if (!body.success) refuse({ code: "invalid", message: "The save is not in the expected shape. Nothing was saved.", fields: issues(body.error) });
 
-  const outcome = await saveEvent(store, { id: id.data, key, body: body.data, saveId: saveId?.success ? saveId.data : null });
+  const outcome = await saveEvent(store, { id: id.data, key, body: body.data, saveId: saveId?.success ? saveId.data : null, bodyHash: hashBody(text) });
   if (!outcome.ok) {
     refuse({ code: outcome.code, message: outcome.message, rev: outcome.rev, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] });
   }
@@ -129,8 +140,8 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     const failure: Failure =
       e instanceof Refused ? e.failure : e instanceof StoreUnavailable ? { code: "unavailable" } : { code: "internal" };
     if (!(e instanceof Refused)) {
-      const err = e as { name?: unknown; code?: unknown } | null;
-      deps.report?.({ requestId, route, name: typeof err?.name === "string" ? err.name : "Error", code: typeof err?.code === "string" ? err.code : "" });
+      const code = (e as { code?: unknown } | null)?.code;
+      deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: typeof code === "string" ? code : "" });
     }
     status = ERROR_STATUS[failure.code];
     const error: ApiError = {

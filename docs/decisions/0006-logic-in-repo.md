@@ -34,12 +34,20 @@ Rules can be read and tested like the rest of the app, and the anon key can lose
 
 The plan assumes `runout_server` can connect through Supabase's pooled connection (Supavisor, transaction mode, user written as `runout_server.<project ref>`). That is not checked yet. The connection lives in one small module, `packages/db/src/server.ts`. If the pooler refuses it, the fallbacks in order are: the session pooler or the direct connection with the same role (one connection per function instance, `max: 1`), or a thin compare-and-swap function that the server calls with the anon key.
 
+How a refusal shows: every save answers 503 `unavailable` (the browser keeps the change and retries; it never falls back on a 503), and Sentry gets `api PUT /api/v1/events/:id: unavailable <code>` with one of these codes:
+
+- `28P01`: wrong password for `runout_server` (or the role has no login yet).
+- `28000`: the role may not log in this way (for example `pg_hba` or the pooler's own rules).
+- `XX000` with "Tenant or user not found": Supavisor does not know the user. Usually the user is not written as `runout_server.<project ref>`, or the pooler does not accept custom roles: this is the case for the fallbacks above.
+
+A malformed `RUNOUT_DATABASE_URL` (for example an unescaped `#`, space, `[`, `@` or a stray `%` in the password) is not a refusal: the server logs once that the variable "is not a valid connection string" and answers `use-legacy`, so the app saves the old way until the value is fixed.
+
 ### Choices (small unless marked)
 
-- `postgres` 3.4.11 (the 3.x API the plan was written against), with `prepare: false` for the transaction pooler.
+- `postgres` ^4.3, with `prepare: false` for the transaction pooler (was 3.4.11; changed after Backend QA, see "Changes after review" below).
 - The key check (`sameKey`) is a plain constant-time compare in `packages/domain`, so the domain package stays free of Node APIs.
-- Server-only imports are guarded by an ESLint rule rather than the `server-only` package.
-- The size limit counts the request body's UTF-8 bytes (400,000), not `pg_column_size`.
+- Server-only imports are guarded by the `server-only` package in `packages/db/src/server.ts` (Next.js refuses a client bundle that reaches it, even through another module) and by an ESLint rule for direct imports. Node runs the package tests with `--conditions=react-server` for it.
+- The size limit counts the request body's UTF-8 bytes, now 275,000 (see "Changes after review").
 - A malformed event id is 400 `invalid`, not 404, so the browser does not mistake it for "no route" and fall back.
 - A first save ignores `baseRev`, like `save_tournament`. An event row with no key row is answered 403 `wrong-key`.
 - A lives event's `seed` must be a non-empty string.
@@ -50,6 +58,22 @@ The plan assumes `runout_server` can connect through Supabase's pooled connectio
 - **medium:** a retried save counts as a replay only when its `Idempotency-Key` matches the stored one and the stored revision is exactly `baseRev + 1`. Anything else is judged as a new save, so a save through the old function in between is never hidden.
 - **medium:** the route is on when `RUNOUT_DATABASE_URL` is set. Without it the route answers 503 `use-legacy` and the app saves through `save_tournament` as before.
 - **medium:** a 403 from the server now shows the server's message once instead of retrying silently.
+
+## Changes after review (PR #189)
+
+The Reviewer and Backend QA asked for these on the first head. Small unless marked.
+
+- **Wrong key before the lock.** The store reads the key hash without a lock first and answers a wrong key at once; the check runs again under the lock. A caller without the key can no longer queue on, or hold up, the director's row lock. Parity with `save_tournament`, which also compares the key before locking.
+- **medium: postgres 4.3.** With 3.4.11 and `max: 1`, a connection that dropped mid-save left the instance's only slot dead until restart. 4.3 reconnects on the next save. What changed in 4.x that could touch us: parameter types are decided by the server (we cast every parameter in SQL, so nothing changes), the package is ESM only (fine on Node 22 and in Next), `sql.array()` is gone (unused), and transactions are stricter (we use only `sql.begin`). All tests and the Postgres 16 races pass unchanged.
+- **medium: a 6-second time limit on each save's transaction.** The database's statement and lock timeouts cannot fire when the database or the network goes silent. Past 6 seconds the server ends that connection, answers 503 `unavailable`, and the next save opens a new connection. A legitimate save ends well inside it: the lock wait is capped at 2 seconds. This is our own timer rather than postgres.js's `query_timeout`: that one first sends a cancel through the database and waits up to `cancel_timeout` for it, and starts its clock per statement, so the total is longer and harder to bound. Ours bounds the whole transaction, including the wait for the instance's one connection.
+- **medium: the same `Idempotency-Key` with a different body is refused with 422 `save-id-reused`, never answered 200.** Chosen over only clearing the save id on the client, because it holds for every client (the mobile app and the MCP server come later). The server stores the SHA-256 of the request body in `tournament_keys.last_save_hash` (0012, additive) and a replay must match it. The web app also gives a copy changed on load (an upgrade of an old shape) a new save id, so it never sends a reused id itself; the browser shows the 422 message once, and the next change gets a new id.
+- **medium: the size limit is now 275,000 bytes of body, to stay inside `save_tournament`'s cap.** That cap is 400,000 bytes of `pg_column_size` per copy, and jsonb is about 1.45 times the JSON text for tournaments of 32 to 512 players. So anything the route takes would also save through the old function if the route were turned off. A 512-player tournament played to the end is 213,000 bytes of body, so no real event comes near either limit.
+- `runout_server` can update only the columns a save writes: `tournaments (state, rev, updated_at)` and `tournament_keys (private, last_save_id, last_save_hash)`. It still reads and inserts whole rows and deletes nothing.
+- Auth and pooler refusals (`28P01`, `28000`, Supavisor's `XX000` "Tenant or user not found") are 503 `unavailable`, not 500 (see "Fallback" above).
+- Sentry gets a fixed kind (`unavailable` or `internal`) and the error's code, never the error's class name, which minifying turns into a letter.
+- A malformed `RUNOUT_DATABASE_URL` never throws when the route loads and is never logged: one fixed line, then `use-legacy`.
+- The `Bearer` scheme is matched in any case. A body not sent as `application/json` is 415 `unsupported-media-type`.
+- 0012 depends on none of 0007 to 0011 (the Reviewer checked), so staging can take it before or after them. `WAITING_FOR` in `migrationOrder` stays until they merge.
 
 ## Links
 

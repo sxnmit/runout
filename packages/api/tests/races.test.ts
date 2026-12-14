@@ -39,14 +39,14 @@ const rng = () => ((n = (n * 1664525 + 1013904223) % 4294967296) / 4294967296);
 const tournament = (): Tournament => addPlayer(createTournament({ name: "Race night" }, rng), { name: "Ann", rating: 600 }, rng);
 
 /** A fresh database, `count` callers each with their own server connection, and an admin connection. */
-function arena(count: number) {
+function arena(count: number, { timeLimitMs }: { timeLimitMs?: number } = {}) {
   const { dir, port } = cluster as Cluster;
   const database = `api_race_${++databases}`;
   cluster?.createDatabase(database, "base");
   const admin = postgres({ host: dir, port, user: "postgres", database, max: 4, onnotice: () => {} });
-  const stores = Array.from({ length: count }, () => postgresStore({ host: dir, port, user: "runout_server", database }));
+  const stores = Array.from({ length: count }, () => postgresStore({ host: dir, port, user: "runout_server", database }, { timeLimitMs }));
   const put = async (caller: number, id: string, body: unknown, opts: { key?: string; saveId?: string } = {}) => {
-    const headers: Record<string, string> = { authorization: `Bearer ${opts.key ?? KEY}` };
+    const headers: Record<string, string> = { authorization: `Bearer ${opts.key ?? KEY}`, "content-type": "application/json" };
     if (opts.saveId) headers["idempotency-key"] = opts.saveId;
     const response = await handle(new Request(`http://localhost/api/v1/events/${id}`, { method: "PUT", headers, body: JSON.stringify(body) }), {
       store: stores[caller],
@@ -80,10 +80,14 @@ function arena(count: number) {
   const shapes = async (id: string) =>
     (await admin<{ state: string; private: string }[]>`
       select jsonb_typeof(t.state) as state, jsonb_typeof(k.private) as private from public.tournaments t join public.tournament_keys k on k.id = t.id where t.id = ${id}`)[0];
+  /** The server-side process id of each runout_server connection waiting on a lock. */
+  const waitingPids = async () =>
+    (await admin<{ pid: number }[]>`
+      select pid from pg_stat_activity where datname = ${database} and usename = 'runout_server' and wait_event_type = 'Lock'`).map((r) => r.pid);
   const close = async () => {
     await admin.end();
   };
-  return { admin, put, blocked, hold, row, shapes, close };
+  return { admin, put, blocked, hold, row, shapes, waitingPids, close };
 }
 
 test("race: two saves from the same revision at once, one is saved and the other is told it is stale", { skip }, async () => {
@@ -169,5 +173,75 @@ test("race: the old function and the route at once on one event, one saves and t
   const outcomes = [fn.status, route.status === 200 ? "saved" : route.status === 409 ? "stale" : String(route.status)].sort();
   assert.deepEqual(outcomes, ["saved", "stale"]);
   assert.equal((await row(t.id)).rev, 2);
+  await close();
+});
+
+test("race: a wrong key against an event another save holds is refused at once, and never takes or waits on the lock", { skip }, async () => {
+  const { put, blocked, hold, row, close } = arena(2);
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  const release = await hold(t.id);
+  const started = performance.now();
+  const wrong = await put(1, t.id, { event: { ...t, name: "Not mine" }, baseRev: 1 }, { key: OTHER_KEY });
+  const ms = performance.now() - started;
+  assert.equal(wrong.status, 403);
+  assert.equal(wrong.body.error?.code, "wrong-key");
+  assert.ok(ms < 1000, `answered in ${Math.round(ms)} ms, well under the 2 s lock timeout`);
+  // The director's own save still waits its turn and goes through once the row is free.
+  const mine = put(0, t.id, { event: { ...t, name: "Mine" }, baseRev: 1 });
+  await blocked(1);
+  await release();
+  assert.deepEqual((await mine).body, { data: { rev: 2 } });
+  assert.equal((await row(t.id)).name, "Mine");
+  await close();
+});
+
+test("race: a connection ended mid-save gives 503 for that save, and the next save on the same server goes through", { skip }, async () => {
+  const { admin, put, blocked, hold, row, waitingPids, close } = arena(1);
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  for (let round = 0; round < 3; round++) {
+    const rev = (await row(t.id)).rev;
+    const release = await hold(t.id);
+    const inFlight = put(0, t.id, { event: { ...t, name: `Lost ${round}` }, baseRev: rev });
+    await blocked(1);
+    const [pid] = await waitingPids();
+    await admin`select pg_terminate_backend(${pid})`;
+    const lost = await inFlight;
+    assert.equal(lost.status, 503, JSON.stringify(lost.body));
+    assert.equal(lost.body.error?.code, "unavailable");
+    await release();
+    assert.equal((await row(t.id)).rev, rev, "the ended save wrote nothing");
+    const started = performance.now();
+    const next = await put(0, t.id, { event: { ...t, name: `Next ${round}` }, baseRev: rev });
+    assert.deepEqual(next.body, { data: { rev: rev + 1 } }, `round ${round}`);
+    assert.ok(performance.now() - started < 1000, "no wait for a dead connection");
+  }
+  await close();
+});
+
+test("race: a database that stops answering mid-save gives 503 at the time limit, and the next save opens a new connection", { skip }, async () => {
+  const { put, blocked, hold, row, waitingPids, close } = arena(1, { timeLimitMs: 1500 });
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  const release = await hold(t.id);
+  const inFlight = put(0, t.id, { event: { ...t, name: "Frozen" }, baseRev: 1 });
+  await blocked(1);
+  const [pid] = await waitingPids();
+  // Freeze that connection's server process: its own statement and lock timeouts cannot fire now.
+  process.kill(pid, "SIGSTOP");
+  const started = performance.now();
+  let frozen: Awaited<typeof inFlight>;
+  try {
+    frozen = await inFlight;
+  } finally {
+    process.kill(pid, "SIGCONT");
+  }
+  const ms = performance.now() - started;
+  assert.equal(frozen.status, 503, JSON.stringify(frozen.body));
+  assert.equal(frozen.body.error?.code, "unavailable");
+  assert.ok(ms < 3000, `answered in ${Math.round(ms)} ms, at the 1.5 s limit, not after TCP gives up`);
+  await release();
+  assert.deepEqual((await put(0, t.id, { event: { ...t, name: "After" }, baseRev: (await row(t.id)).rev })).status, 200);
   await close();
 });

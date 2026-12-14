@@ -29,6 +29,19 @@ async function tableGrants(db: PGlite, role: string) {
   return rows.map((r) => r.grant);
 }
 
+/** Columns `role` may update in our schemas, as "schema.table.column", where it has no update on the whole table. */
+async function updatableColumns(db: PGlite, role: string) {
+  const { rows } = await db.query<{ col: string }>(
+    `select n.nspname || '.' || c.relname || '.' || a.attname as col
+       from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname in ('public', 'venue') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+        and has_column_privilege($1, c.oid, a.attnum, 'UPDATE')
+      order by 1`,
+    [role],
+  );
+  return rows.map((r) => r.col);
+}
+
 /** Functions in our schemas `role` may execute (auth belongs to Supabase). */
 async function executable(db: PGlite, role: string) {
   const { rows } = await db.query<{ name: string }>(
@@ -40,12 +53,17 @@ async function executable(db: PGlite, role: string) {
   return rows.map((r) => r.name);
 }
 
-test("runout_server can read and write the two event tables and nothing else", async () => {
+test("runout_server can read and insert the two event tables, update only what a save writes, and nothing else", async () => {
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
-    assert.deepEqual(await tableGrants(db, "runout_server"), [
-      "public.tournament_keys: INSERT, SELECT, UPDATE",
-      "public.tournaments: INSERT, SELECT, UPDATE",
+    assert.deepEqual(await tableGrants(db, "runout_server"), ["public.tournament_keys: INSERT, SELECT", "public.tournaments: INSERT, SELECT"]);
+    assert.deepEqual(await updatableColumns(db, "runout_server"), [
+      "public.tournament_keys.last_save_hash",
+      "public.tournament_keys.last_save_id",
+      "public.tournament_keys.private",
+      "public.tournaments.rev",
+      "public.tournaments.state",
+      "public.tournaments.updated_at",
     ]);
     assert.deepEqual(await executable(db, "runout_server"), [], "it calls no function: the rules are in the server");
     await db.exec(MIGRATION);
@@ -75,16 +93,16 @@ test("runout_server has no login, no special powers, and owns nothing", async ()
   await db.close();
 });
 
-test("a login turned on by hand survives running the scripts again, and the new column keeps its values", async () => {
+test("a login turned on by hand survives running the scripts again, and the new columns keep their values", async () => {
   const db = await freshDatabase();
   await db.exec("alter role runout_server login");
   await db.exec(`
     insert into public.tournaments (id, state) values ('rerun001', '{"id":"rerun001"}');
-    insert into public.tournament_keys (id, key_hash, last_save_id) values ('rerun001', 'h', 'save-1');
+    insert into public.tournament_keys (id, key_hash, last_save_id, last_save_hash) values ('rerun001', 'h', 'save-1', 'body-hash');
   `);
   await db.exec(MIGRATION);
   assert.equal((await db.query<{ rolcanlogin: boolean }>("select rolcanlogin from pg_roles where rolname = 'runout_server'")).rows[0].rolcanlogin, true);
-  assert.equal((await db.query<{ last_save_id: string }>("select last_save_id from public.tournament_keys where id = 'rerun001'")).rows[0].last_save_id, "save-1");
+  assert.deepEqual((await db.query("select last_save_id, last_save_hash from public.tournament_keys where id = 'rerun001'")).rows[0], { last_save_id: "save-1", last_save_hash: "body-hash" });
   await db.close();
 });
 
@@ -98,6 +116,13 @@ test("as runout_server: no deletes, no other tables, and the constraints still r
   await refuses(() => db.query("insert into public.tournaments (id, state, rev) values ('server01', '{}', 1)"), /duplicate key/);
   await refuses(() => db.query("insert into public.tournaments (id, state) values ('server02', null)"), /null value in column "state"/);
   await refuses(() => db.query("delete from public.tournaments where id = 'server01'"), /permission denied/);
+  await db.exec(`insert into public.tournament_keys (id, key_hash) values ('server01', 'h')`);
+  // A save never changes an id or a key: the role cannot either.
+  await refuses(() => db.query("update public.tournament_keys set key_hash = 'mine' where id = 'server01'"), /permission denied/);
+  await refuses(() => db.query("update public.tournament_keys set id = 'server09' where id = 'server01'"), /permission denied/);
+  await refuses(() => db.query("update public.tournaments set id = 'server09' where id = 'server01'"), /permission denied/);
+  const saved = await db.query(`update public.tournaments set state = '{"id":"server01","n":2}', rev = 2, updated_at = now() where id = 'server01'`);
+  assert.equal(saved.affectedRows, 1, "the columns a save writes can be updated");
   await refuses(() => db.query("select * from public.players"), /permission denied/);
   await refuses(() => db.query("select * from public.registrations"), /permission denied/);
   await refuses(() => db.query("select * from public.signup_settings"), /permission denied/);

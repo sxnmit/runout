@@ -16,8 +16,12 @@ export const ERROR_STATUS = {
   "not-found": 404,
   /** Someone saved first. `rev` is the stored revision. */
   stale: 409,
+  /** The `Idempotency-Key` of the last accepted save, sent again with a different body. Nothing was saved. `rev` is the stored revision. */
+  "save-id-reused": 422,
   /** Body over the limit. */
   "too-large": 413,
+  /** The body is not sent as application/json. */
+  "unsupported-media-type": 415,
   /** This route is switched off here (no database set up); the client may use the old path. Gone at the slice's close-out. */
   "use-legacy": 503,
   /** The database could not be reached. Try again later; nothing was saved. */
@@ -34,7 +38,7 @@ export type ApiError = {
   message: string;
   requestId: string;
   fields: { path: string; message: string }[];
-  /** With `stale`: the revision to pull. */
+  /** With `stale` and `save-id-reused`: the stored revision. */
   rev?: number;
 };
 

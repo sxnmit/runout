@@ -15,11 +15,14 @@ export type PublicEvent = PublicTournament | PublicTeamEvent;
 
 /**
  * Largest save the server takes, in bytes of the request body. The old
- * function capped each copy at 400,000 bytes of Postgres's own jsonb size; the
- * body holds the director's copy, which is bigger than the public copy built
- * from it, so the public copy can never be over either.
+ * function caps each copy at 400,000 bytes of Postgres's own jsonb size, and
+ * jsonb is about 1.45 times the JSON text for a tournament (measured on 32 to
+ * 512 players). 275,000 bytes of body stays under the old cap, so any save the
+ * route takes could also go through save_tournament if the route is turned
+ * off. The body holds the director's copy, which is bigger than the public
+ * copy built from it, so the public copy is never over either.
  */
-export const MAX_SAVE_BYTES = 400_000;
+export const MAX_SAVE_BYTES = 275_000;
 
 /** The event's row as the server read it under lock. Nothing is optional; a missing value is null. */
 export type StoredSave = {
@@ -28,6 +31,8 @@ export type StoredSave = {
   rev: number;
   /** The Idempotency-Key of the last save the server accepted, or null. */
   lastSaveId: string | null;
+  /** SHA-256 of that save's request body, hex, or null. */
+  lastSaveHash: string | null;
 };
 
 /** What a save brings. */
@@ -37,6 +42,8 @@ export type PresentedSave = {
   baseRev: number;
   /** The client's id for this queued save, or null when it sent none. */
   saveId: string | null;
+  /** SHA-256 of this save's request body, hex. */
+  bodyHash: string;
 };
 
 export type SaveDecision =
@@ -48,6 +55,8 @@ export type SaveDecision =
   | { kind: "replay"; rev: number }
   /** Someone saved first. Nothing is written; the client pulls this revision. */
   | { kind: "stale"; rev: number }
+  /** The save id of the last accepted save, sent again with a different body. Nothing is written. */
+  | { kind: "save-id-reused"; rev: number }
   /** Not this event's key. */
   | { kind: "wrong-key" };
 
@@ -61,16 +70,35 @@ export type SaveDecision =
  * the old function, the retry is stale like any other, so a device never
  * believes it holds a revision it does not.
  *
+ * A replay must also carry the same body as the save it repeats. The same
+ * save id with a different body is refused, never answered as saved: the
+ * device would believe a copy was stored that never was.
+ *
  * As in save_tournament, a save for an id with no row creates it whatever its
  * base revision says, and a base revision ahead of the stored one is stale.
  */
 export function decideSave(stored: StoredSave | null, presented: PresentedSave): SaveDecision {
   if (stored === null) return { kind: "create", rev: 1 };
-  if (!sameKey(stored.keyHash, presented.keyHash)) return { kind: "wrong-key" };
+  const early = refuseBeforeLock(stored, presented);
+  if (early) return early;
   const sameSave = presented.saveId !== null && stored.lastSaveId === presented.saveId;
-  if (sameSave && stored.rev === presented.baseRev + 1) return { kind: "replay", rev: stored.rev };
+  if (sameSave && stored.rev === presented.baseRev + 1) {
+    return stored.lastSaveHash === presented.bodyHash ? { kind: "replay", rev: stored.rev } : { kind: "save-id-reused", rev: stored.rev };
+  }
   if (presented.baseRev !== stored.rev) return { kind: "stale", rev: stored.rev };
   return { kind: "update", rev: stored.rev + 1 };
+}
+
+/**
+ * What can be refused from an unlocked read, before the event's row is locked:
+ * a key that is not the stored one. The key never changes once an event
+ * exists, so this answer cannot be wrong, and a caller without the key never
+ * waits on (or holds up) the director's lock. Null means go on and lock.
+ * decideSave asks the same question again under the lock.
+ */
+export function refuseBeforeLock(stored: Pick<StoredSave, "keyHash"> | null, presented: Pick<PresentedSave, "keyHash">): { kind: "wrong-key" } | null {
+  if (stored === null) return null;
+  return sameKey(stored.keyHash, presented.keyHash) ? null : { kind: "wrong-key" };
 }
 
 export type CheckedSnapshot =

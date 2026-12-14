@@ -15,17 +15,18 @@ export const MIN_KEY_LENGTH = 16;
 /** Ours: save_tournament set no maximum, so a caller could send any amount of text as a key. */
 export const MAX_KEY_LENGTH = 200;
 
-const BEARER = "Bearer ";
+// The scheme name is case-insensitive (RFC 9110, section 11.1).
+const BEARER = /^bearer /i;
 
 /**
  * The key from an Authorization header, or null when there is no usable one:
- * missing, not a string, not "Bearer <key>", or a key shorter than 16 or
+ * missing, not a string, not "Bearer <key>" (any case), or a key shorter than 16 or
  * longer than 200 characters. Length counts characters as Postgres's
  * `length()` does (code points), so the limits match the old function's.
  */
 export function parseDirectorKey(header: unknown): DirectorKey | null {
-  if (typeof header !== "string" || !header.startsWith(BEARER)) return null;
-  const key = header.slice(BEARER.length);
+  if (typeof header !== "string" || !BEARER.test(header)) return null;
+  const key = header.slice("bearer ".length);
   const length = Array.from(key).length;
   if (length < MIN_KEY_LENGTH || length > MAX_KEY_LENGTH) return null;
   return key as DirectorKey;

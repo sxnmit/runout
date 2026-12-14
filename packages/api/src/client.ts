@@ -9,8 +9,9 @@ import { SAVE_ID_HEADER, type ApiReply, type SaveEventReply } from "./contract.t
  * - stale: another device saved first; pull the newer copy.
  * - use-legacy: the route is not available here (404, 405, 501, or 503 use-legacy). Only these
  *   definite answers send the client to the old function: anything unclear may have saved.
- * - refused: the server will not take this copy as it is (400, 401, 403, 413). The copy stays on the
- *   device; `message` is for the director.
+ * - refused: the server will not take this copy as it is (400, 401, 403, 413, 415, 422). The copy stays
+ *   on the device; `message` is for the director. A 422 (save-id-reused) clears with the next change,
+ *   which gets a new save id.
  * - error: no clear answer (offline, timeout, 503 unavailable, 5xx). Try again later.
  */
 export type ServerSave =
@@ -50,6 +51,6 @@ export async function saveEventOnServer(request: SaveRequest, opts: { origin?: s
   const error = reply && "error" in reply ? reply.error : null;
   if (response.status === 503 && error?.code === "use-legacy") return { status: "use-legacy" };
   if (response.status === 409) return { status: "stale", rev: Number.isInteger(error?.rev) ? (error?.rev as number) : null };
-  if ([400, 401, 403, 413].includes(response.status) && error) return { status: "refused", code: error.code, message: error.message };
+  if ([400, 401, 403, 413, 415, 422].includes(response.status) && error) return { status: "refused", code: error.code, message: error.message };
   return { status: "error" };
 }

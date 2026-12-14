@@ -128,7 +128,7 @@ npm run check                           # lint, typecheck, test, then e2e
 The unit tests include 300 simulated tournaments. `npm run screens` in `apps/events` or `apps/venue` makes the same screenshots CI puts in pull requests. CI runs all of the above on every pull request, plus a `races` job that runs concurrent saves against a real Postgres 16 (`packages/db/tests/races.test.ts` and `packages/api/tests/races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
 
 ```bash
-RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts
+RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts
 ```
 
 Every pull request into `dev` uses the template in `.github/pull_request_template.md`, gets a Reviewer sign-off, and gets UI QA and Backend QA sign-offs when the files it changes call for them. The `Process gate` check enforces this. The rules are in [AGENTS.md](AGENTS.md) and [docs/process](docs/process/workflow.md), including the [QA strategy](docs/process/qa-strategy.md) and the [definition of done](docs/process/definition-of-done.md).

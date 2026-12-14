@@ -26,6 +26,7 @@ test("the request carries the key in a header, the save id, and only the directo
   assert.ok(!sent.url.includes(REQUEST.key), "the key is never in the address");
   assert.equal(sent.headers.get("authorization"), `Bearer ${REQUEST.key}`);
   assert.equal(sent.headers.get("idempotency-key"), "save-0001");
+  assert.equal(sent.headers.get("content-type"), "application/json");
   assert.deepEqual(await sent.json(), { event: { id: "abc12345" }, baseRev: 3 });
 });
 
@@ -37,6 +38,9 @@ test("each answer maps to what the save loop does next", async () => {
     [401, error("no-key"), { status: "refused", code: "no-key", message: "the no-key message" }],
     [403, error("wrong-key"), { status: "refused", code: "wrong-key", message: "the wrong-key message" }],
     [413, error("too-large"), { status: "refused", code: "too-large", message: "the too-large message" }],
+    [415, error("unsupported-media-type"), { status: "refused", code: "unsupported-media-type", message: "the unsupported-media-type message" }],
+    // The save id came back with another body: shown once, and the next change gets a new id.
+    [422, error("save-id-reused", { rev: 4 }), { status: "refused", code: "save-id-reused", message: "the save-id-reused message" }],
     // Only definite "not here" answers send the client to the old function.
     [503, error("use-legacy"), { status: "use-legacy" }],
     [404, "<html>Not found</html>", { status: "use-legacy" }],

@@ -19,11 +19,11 @@ export interface Connection {
   transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
 }
 
-/** An event's row as the server reads it under lock. A missing value is null, never undefined. */
-export type LockedEvent = { keyHash: string | null; rev: number; lastSaveId: string | null };
+/** An event's row as the server reads it. A missing value is null, never undefined. */
+export type LockedEvent = { keyHash: string | null; rev: number; lastSaveId: string | null; lastSaveHash: string | null };
 
-/** What a save writes. `state` is the public copy, `priv` the director's. */
-export type EventWrite = { state: unknown; priv: unknown; saveId: string | null };
+/** What a save writes. `state` is the public copy, `priv` the director's, `saveHash` the SHA-256 of the request body. */
+export type EventWrite = { state: unknown; priv: unknown; saveId: string | null; saveHash: string };
 
 /** The writes allowed while one event is locked. */
 export interface LockedEventWriter {
@@ -39,8 +39,17 @@ export interface Store {
    * event does not exist yet). Saves of one event are judged one after the
    * other. If two first saves of a new id collide, the loser's transaction is
    * run once more, now seeing the winner's row.
+   *
+   * `beforeLock` is asked first, with the row read without a lock. When it
+   * answers, that answer is returned and no lock is taken: a caller that can
+   * be refused from what anyone may read (a wrong key) never waits on, or
+   * holds up, the director's lock.
    */
-  withEventLocked<T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>): Promise<T>;
+  withEventLocked<T>(
+    id: string,
+    fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>,
+    beforeLock?: (row: LockedEvent | null) => T | undefined,
+  ): Promise<T>;
 }
 
 /** The database could not be reached or gave up waiting (timeouts, a full pool). Answered as 503 unavailable. */
@@ -55,14 +64,30 @@ export class StoreUnavailable extends Error {
 
 // Postgres error classes and codes that mean "not now", not "this is wrong":
 // connection failures (08), too many connections (53300), shutting down (57P0x),
-// a statement or lock timeout (57014, 55P03), and the driver's own network codes.
-const UNAVAILABLE = /^(08|53|57P0|57014$|55P03$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|CONNECT_TIMEOUT|CONNECTION_)/;
+// a statement or lock timeout (57014, 55P03), a refused login (28P01 wrong
+// password, 28000 no such role or not allowed), the driver's own network and
+// time-limit codes, and the server's own time limit (server.ts).
+const UNAVAILABLE =
+  /^(08|53|57P0|57014$|55P03$|28P01$|28000$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$)/;
+// Supabase's pooler (Supavisor) refuses an unknown project or user with the
+// generic internal error XX000 and this message. Only that message counts:
+// any other XX000 is a bug, not an outage.
+const POOLER_REFUSED = /tenant or user not found/i;
 const UNIQUE_VIOLATION = "23505";
 
 const codeOf = (e: unknown): string => {
   const code = (e as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : "";
 };
+
+/** The error's code when it means the database cannot be reached or used right now, otherwise null. */
+export function unavailableCode(e: unknown): string | null {
+  const code = codeOf(e);
+  if (UNAVAILABLE.test(code)) return code;
+  const message = (e as { message?: unknown } | null)?.message;
+  if (code === "XX000" && typeof message === "string" && POOLER_REFUSED.test(message)) return code;
+  return null;
+}
 
 /** Same limits as the public key's statements today: a stuck save becomes "unavailable", never a hung request. */
 const LIMITS = ["set local statement_timeout = '3s'", "set local lock_timeout = '2s'"];
@@ -71,7 +96,8 @@ const LIMITS = ["set local statement_timeout = '3s'", "set local lock_timeout = 
 const LOCK = "select 1 from public.tournaments where id = $1::text for update";
 
 /**
- * Reads the event once the lock is held. A separate statement on purpose: in
+ * Reads the event. Once before the lock, for what can be refused without it,
+ * and again once the lock is held. The second is a separate statement on purpose: in
  * a single `select ... join ... for update` that waited on the lock, Postgres
  * re-reads only the locked row and keeps the joined key row from before the
  * wait, so a retry would see the new revision beside the old last_save_id
@@ -80,24 +106,22 @@ const LOCK = "select 1 from public.tournaments where id = $1::text for update";
  * decideSave refuses rather than treating as new.
  */
 const READ = `
-  select k.key_hash, t.rev, k.last_save_id
+  select k.key_hash, t.rev, k.last_save_id, k.last_save_hash
     from public.tournaments t
     left join public.tournament_keys k on k.id = t.id
    where t.id = $1::text`;
 
 function writer(sql: Sql, id: string, locked: LockedEvent | null): LockedEventWriter {
   return {
-    async create({ keyHash, state, priv, saveId }) {
+    async create({ keyHash, state, priv, saveId, saveHash }) {
       if (locked) throw new Error("create on an event that exists");
       await sql.query("insert into public.tournaments (id, state, rev) values ($1::text, $2::jsonb, 1)", [id, state]);
-      await sql.query("insert into public.tournament_keys (id, key_hash, private, last_save_id) values ($1::text, $2::text, $3::jsonb, $4::text)", [
-        id,
-        keyHash,
-        priv,
-        saveId,
-      ]);
+      await sql.query(
+        "insert into public.tournament_keys (id, key_hash, private, last_save_id, last_save_hash) values ($1::text, $2::text, $3::jsonb, $4::text, $5::text)",
+        [id, keyHash, priv, saveId, saveHash],
+      );
     },
-    async update({ rev, state, priv, saveId }) {
+    async update({ rev, state, priv, saveId, saveHash }) {
       if (!locked || rev !== locked.rev + 1) throw new Error("update out of order");
       // The revision is checked again in SQL: even under the lock, a write never skips or repeats one.
       const t = await sql.query("update public.tournaments set state = $2::jsonb, updated_at = now(), rev = $3::int where id = $1::text and rev = $4::int", [
@@ -107,35 +131,53 @@ function writer(sql: Sql, id: string, locked: LockedEvent | null): LockedEventWr
         locked.rev,
       ]);
       if (t.count !== 1) throw new Error("the locked revision changed");
-      const k = await sql.query("update public.tournament_keys set private = $2::jsonb, last_save_id = $3::text where id = $1::text", [id, priv, saveId]);
+      const k = await sql.query("update public.tournament_keys set private = $2::jsonb, last_save_id = $3::text, last_save_hash = $4::text where id = $1::text", [
+        id,
+        priv,
+        saveId,
+        saveHash,
+      ]);
       if (k.count !== 1) throw new Error("the event has no key row");
     },
   };
 }
 
+type ReadRow = { key_hash: string | null; rev: number; last_save_id: string | null; last_save_hash: string | null };
+
+async function read(sql: Sql, id: string): Promise<LockedEvent | null> {
+  const { rows } = await sql.query<ReadRow>(READ, [id]);
+  const row = rows[0];
+  return row ? { keyHash: row.key_hash ?? null, rev: Number(row.rev), lastSaveId: row.last_save_id ?? null, lastSaveHash: row.last_save_hash ?? null } : null;
+}
+
 export function storeOver(connection: Connection): Store {
-  const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>) =>
+  const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
     connection.transaction(async (sql) => {
       for (const limit of LIMITS) await sql.query(limit);
+      if (beforeLock) {
+        // A plain read never waits on a row lock, so this answers at once even while a save holds the row.
+        const early = beforeLock(await read(sql, id));
+        if (early !== undefined) return early;
+      }
       await sql.query(LOCK, [id]);
-      const { rows } = await sql.query<{ key_hash: string | null; rev: number; last_save_id: string | null }>(READ, [id]);
-      const locked = rows[0] ? { keyHash: rows[0].key_hash ?? null, rev: Number(rows[0].rev), lastSaveId: rows[0].last_save_id ?? null } : null;
+      const locked = await read(sql, id);
       return fn(locked, writer(sql, id, locked));
     });
 
   return {
-    async withEventLocked(id, fn) {
+    async withEventLocked(id, fn, beforeLock) {
       try {
         try {
-          return await attempt(id, fn);
+          return await attempt(id, fn, beforeLock);
         } catch (e) {
           // Two first saves of one id: the second insert waited for the first, then hit its key.
           if (codeOf(e) !== UNIQUE_VIOLATION) throw e;
-          return await attempt(id, fn);
+          return await attempt(id, fn, beforeLock);
         }
       } catch (e) {
-        const code = codeOf(e);
-        if (UNAVAILABLE.test(code)) throw new StoreUnavailable(code);
+        if (e instanceof StoreUnavailable) throw e;
+        const code = unavailableCode(e);
+        if (code !== null) throw new StoreUnavailable(code);
         throw e;
       }
     },

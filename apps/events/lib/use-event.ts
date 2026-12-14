@@ -186,8 +186,9 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       if (local) {
         if (kindOf(local.t) !== kind) return setStatus("wrong-kind");
         const current = upgrade ? upgrade(local.t) : local.t;
-        // Undo steps saved in the old shape cannot be replayed.
-        if (current !== local.t) local = { ...local, t: current, undo: [] };
+        // Undo steps saved in the old shape cannot be replayed. A copy changed here is a
+        // new change, so it gets a new save id: the server refuses an old id with another body.
+        if (current !== local.t) local = { ...local, t: current, undo: [], saveId: undefined };
         keep(local);
         setStatus("ready");
         return void reconcile();
