@@ -101,10 +101,10 @@ On `dev` that live doesn't have (as of Dec 14):
 | `0004_matches_games` | Matches and games (racks) tables, with public views that show names only |
 | `0005_venue` | The venue schema: venues, staff, invites, tables and rates, each behind row level security |
 | `0006_venue_sessions` | Table sessions and bar tabs for venues |
+| `0012_server_role` | The server's database role for logic migration slice 1 (no login until Sunny gives it one on live) |
 
 Joining later:
 
-- `0012_server_role`, the server's database role for logic migration slice 1, joins this list when #189 merges into `dev`. Today it is only in #189 and on staging (applied Dec 14 between 05:20 and 05:30 UTC through the Supabase connector).
 - `0007` to `0011` come from open pull requests: #79 (`0007`, write match and game rows on each save), #76 (`0008`, tournaments read-only for the public), #80 (`0009`, team sign-up), #131 (`0010`, event lifecycle; it also changes `0001`) and #137 (`0011`, sign-up cancel codes). Each joins as it merges into `dev`.
 
 The project lead keeps this list current in `LEAD.md` ("Live database changes Sunny runs by hand") every round, and adds each migration as it merges into `dev`.

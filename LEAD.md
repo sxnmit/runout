@@ -2,7 +2,7 @@
 
 Read this first if you're picking up as the Runout project lead. It says the same as the Notion [Lead handoff](https://app.notion.com/p/43647b3291098162919ac708f070674b) page. The lead updates both at the end of every round, and the Reviewer blocks the round report if either is stale ([AGENTS.md](AGENTS.md#project-lead), [decision 0008](docs/decisions/0008-project-leads.md)). A round runs from one end-of-round report to the next.
 
-**Last updated:** 2026-12-14, 05:50 UTC (12:50 AM Dec 14 Toronto). Round of Dec 13 to 14.
+**Last updated:** 2026-12-14, 09:20 UTC (4:20 AM Dec 14 Toronto). Round of Dec 13 to 14.
 
 ## Your role
 
@@ -81,9 +81,9 @@ Every migration on `dev` that live doesn't have. Agents can't see live, so this 
 | `0004_matches_games` | Matches and games (racks) tables, public views with names only | Yes | Most likely missing |
 | `0005_venue` | Venue schema: venues, staff, invites, tables and rates, behind row level security | Yes | Most likely missing |
 | `0006_venue_sessions` | Table sessions and bar tabs for venues | Yes | Most likely missing |
-| `0012_server_role` | The server's database role for logic migration slice 1 | Joins when #189 merges into `dev`. Already on staging: applied Dec 14 between 05:20 and 05:30 UTC through the Supabase connector (no confirmation tap needed after Sunny widened its permissions) | Not yet |
+| `0012_server_role` | The server's database role for logic migration slice 1 | Yes (merged with #189, Dec 14). Also on staging, applied Dec 14 between 05:20 and 05:30 UTC | Missing |
 
-`0007` to `0011` come from open pull requests (#79, #76, #80, #131, #137) and join this table as each merges into `dev`.
+`0007` to `0011` come from open pull requests (#79, #76, #80, #131, #137) and join this table as each merges into `dev`. They are numbered below `0012`, which is already applied; the staging apply job (#208) allows that and applies them in number order.
 
 ## Product structure
 
@@ -98,8 +98,8 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 
 - Phases 0 to 2 built on `dev`; Phase 3 (venue layer) part built and paused by the feature freeze.
 - Feature freeze: hardening only until the open pull requests are reviewed, QA'd and merged to `dev`.
-- Logic migration (ADR 0006, 16 slices) has started: slice 1 (save an event through the server) was approved by Reviewer, Backend QA and UI QA on head `5c7bf36`, but now conflicts with `dev` in `docs/decisions/README.md`.
-- **Staging setup for slice 1:** migration `0012_server_role` is on staging (see above). Still to check and log: the login for that role on staging and its connection string on `runout-dev` as `RUNOUT_DATABASE_URL` (ours under decision 0009).
+- Logic migration (ADR 0006, 16 slices): slice 1 (save an event through the server) is merged into `dev` (#189, Dec 14). Saves still go the old way until the server route has a database login (below).
+- **Staging setup for slice 1:** migration `0012_server_role` is on staging. The rest is blocked: giving that role a login on staging and putting its connection string on `runout-dev` as `RUNOUT_DATABASE_URL`. A safety check refused making the password on the team's machine (Dec 14, about 09:15 UTC), and only Sunny can allow it, so it's item 2 on [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051) with three options, for after exams. Don't retry the password step another way. Until then the route answers `use-legacy` and the app saves the old way; live is unaffected. UI QA and the load test of slice 1 on a `runout-dev` preview wait on this.
 - **Live hasn't deployed Sunny's two merges into `main`** (the missing director key fix and the agent workflow fixes, Dec 14 03:43 UTC) or the health check route, because the Vercel free-plan daily build limit was hit. Sunny redeploys; expected Monday Dec 14 evening Toronto.
 - Steady pace this week (see Pace this week).
 - **Added to the Roadmap Dec 14 (Sunny's answers):** a pilot venue (Vish at Shy Lounge, with a feedback channel the Runout team watches) once the venue side is pilot-ready; setting it up and contacting Vish are Sunny's. Product usage tracking on live (PostHog free tier or similar) after the production cutover (#25), with its privacy work; the account is Sunny's to create.
@@ -118,6 +118,9 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 | Refuse a save with a missing director key (merged by Sunny; not deployed yet) | [#177](https://github.com/sxnmit/runout/pull/177) | main |
 | Agent workflow review fixes and the Sonnet/Opus rule (merged by Sunny; not deployed yet) | [#151](https://github.com/sxnmit/runout/pull/151) | main |
 | Decisions and the Roadmap close in the same pull request; Coordinator end-of-round checklist | [#199](https://github.com/sxnmit/runout/pull/199) | dev |
+| Project lead role, LEAD.md, non-prod autonomy, weekly cleanup (decisions 0008 to 0011) | [#200](https://github.com/sxnmit/runout/pull/200) | dev |
+| Staging migrations apply from GitHub Actions on merge to `dev`, out-of-order numbers allowed, drift check | [#208](https://github.com/sxnmit/runout/pull/208) | dev |
+| Logic migration slice 1: save an event through the server (migration `0012_server_role`) | [#189](https://github.com/sxnmit/runout/pull/189) | dev |
 
 ## Open pull requests
 
@@ -125,9 +128,6 @@ Every open pull request, checked against GitHub at the time above.
 
 | What | PR | Into | State |
 |---|---|---|---|
-| Logic migration slice 1: save an event through the server | [#189](https://github.com/sxnmit/runout/pull/189) | dev | Reviewer, Backend QA and UI QA approved head `5c7bf36`, but it now conflicts with `dev` in `docs/decisions/README.md` (the decisions index). Needs that conflict fixed, then fresh sign-offs from all three on the new head. `0012_server_role` applied to staging Dec 14 05:2x UTC via the Supabase connector, verified: role exists with no login, two columns, two policies; history row `0012_server_role` |
-| Project lead role, LEAD.md, non-prod autonomy, weekly cleanup (decisions 0008, 0009, 0010) | [#200](https://github.com/sxnmit/runout/pull/200) | dev | Reviewer's findings fixed; waiting for re-review on the new head |
-| Staging migrations apply from GitHub Actions on merge to `dev` (#150) | [#208](https://github.com/sxnmit/runout/pull/208) | dev | Conflicts with #200's docs; rebases after #200 merges. Check before merge: staging now records `0012_server_role`, and #208 fails closed on any unrecorded file numbered at or below staging's highest, so the open pull requests carrying 0007 to 0011 (#79, #76, #80, #131, #137) would stop its apply job once they merge. Staging now records 0012 ahead of 0007 to 0011, so #208 must allow lower-numbered unrecorded files (fix pending in #208) |
 | Typed spots survive open, money typos refused, paid amounts recorded | [#178](https://github.com/sxnmit/runout/pull/178) | dev | In review, needs UI and Backend QA |
 | Agent role files with lessons, automated Reviewer and QA, weekly retro | [#142](https://github.com/sxnmit/runout/pull/142) | dev | In review |
 | A player cancels their own sign-up with a private link | [#137](https://github.com/sxnmit/runout/pull/137) | dev | In review |
@@ -145,8 +145,9 @@ The four pre-monorepo pull requests into `main` predate the monorepo; their work
 
 ## In-flight slices
 
-- Slice 1, save an event: approved, waiting on a docs conflict fix and fresh sign-offs (#189). Close-out ticket #198 (send unsent local events on launch).
-- Slices 2 to 16: not started. Each starts only when the one before is merged to `dev`.
+- Slice 1, save an event: merged into `dev` (#189). Turning it on for previews waits on Sunny (the server login, above). Close-out ticket #198 (send unsent local events on launch); follow-ups #201 to #204, #206, #207.
+- Slice 2: next. It can be built and tested against staging in CI before the preview login exists.
+- Slices 3 to 16: not started. Each starts only when the one before is merged to `dev`.
 - After all 16: proper tables (players, matches, results, history), ADR first.
 
 ## Tickets filed this round
@@ -179,7 +180,7 @@ This list names every open item on [Waiting on Sunny](https://app.notion.com/p/4
 
 - **Not yet raised with Sunny:** pull the Phase 7 training schema ahead of Phases 4 to 6 so CV-L1-7 can sync by early February? Changing phase order is Sunny's call (AGENTS.md, "Where to stop and ask Sunny"). Nothing waits on it: CV L1 builds and runs before syncing. The Coordinator raises it when the CV lead is ready to schedule the sync, after exams.
 - **Merges only Sunny does:** the production cutover (#25), together with the live database changes listed above, in the same sitting.
-- **Setup and approvals:** nothing waits on Sunny. Security box 1 (the read-only check of live's public copies) is done and closed; the setup items (slice 1 staging setup, #150's staging login, the venue preview setup from pool plan box 8) are closed as ours under decision 0009; Sunny's audit setup steps are done (Closed row added Dec 14).
+- **Setup and approvals:** one item, not urgent: the server route's database login on staging and `runout-dev` (Waiting on Sunny item 2, three options). Security box 1 (the read-only check of live's public copies) is done and closed; the setup items (slice 1 staging setup, #150's staging login, the venue preview setup from pool plan box 8) are closed as ours under decision 0009; Sunny's audit setup steps are done (Closed row added Dec 14).
 - **Decisions on Waiting on Sunny:** pool plan boxes 1 (how `main` is protected), 4 to 7, the last part of 8 (venue schema read directly or through functions) and 9; security boxes 2 to 7; CV boxes 2 to 9; #144 (does the sign-up cap count players added by hand); #121 (breach response plan); #124 (CASL before any text or email to players); agent team research box 4 (who approves new lessons and AGENTS.md changes; assumed: the Coordinator).
 - **For Sunny's review before `main`** (not decisions): the `sunny-review` pull requests listed on Waiting on Sunny, section 4.
 
@@ -188,10 +189,10 @@ This list names every open item on [Waiting on Sunny](https://app.notion.com/p/4
 One builder at a time this week, in this order, each checked against the usage limits first.
 
 1. **When `/api/health` is live** (expected Monday evening): check that the Coordinator repointed the Sentry uptime monitor and confirmed it works.
-2. **Slice 1 (#189):** fix the docs conflict in `docs/decisions/README.md` against `dev` (if #200 merges first, resolve once against that), then fresh Reviewer, Backend QA and UI QA sign-offs on the new head, then merge to `dev`. Check and log the rest of the slice 1 staging setup. Then slice 2.
-3. **Project lead role (#200):** re-review and merge. Then #208 rebases onto it; before #208 merges, settle how it treats the unrecorded 0007 to 0011 migrations now that staging records 0012 (medium: assume, document, continue).
+2. **Server route login (blocked):** once Sunny answers item 2 on Waiting on Sunny, set the login and `RUNOUT_DATABASE_URL` as he chose, log it in the Agent decision log, then UI QA and the load test of slice 1 on a `runout-dev` preview.
+3. **Slice 2** of the logic migration, built and tested against staging in CI; it doesn't need the preview login.
 4. Move the money fields hardening (#178) through UI and Backend QA.
 5. When the freeze lifts and slice 1 is on `dev`: start directors ending a tournament (#197) on the server path.
 6. Ticket the player app shell (bottom tabs) once the shell's phase is close; confirm the Practice tab placement with the CV lead through the Coordinator.
 7. Wednesday Dec 16, about 03:00 UTC: first weekly cleanup run, if the Coordinator has set the trigger and usage allows.
-8. **Cutover issue #25 needs the live database step added:** check live's applied migration list and run what's on `dev` that live doesn't have, in number order, in the same sitting as the merge (see "Live database changes Sunny runs by hand"). Editing #25 is a GitHub write the lead does.
+8. **Cutover issue #25** now names the live database step (added Dec 14). Keep its list in step with "Live database changes Sunny runs by hand" as migrations merge into `dev`.
