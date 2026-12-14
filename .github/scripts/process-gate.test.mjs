@@ -149,6 +149,7 @@ test("classify: which sign-offs each kind of file calls for", () => {
     "apps/venue/middleware.ts": "ui+backend",
     "apps/events/proxy.ts": "ui+backend",
     "apps/mobile/app.json": "ui+backend",
+    "apps/events/vercel.json": "ui+backend", // deploy config that can change headers, redirects and rewrites
     "apps/events/app/actions.ts": "ui+backend", // server actions: a screen calls them, the server runs them
     "apps/events/app/director/[id]/actions.ts": "ui+backend",
     "apps/venue/app/(staff)/floor/actions.tsx": "ui+backend",
@@ -173,6 +174,7 @@ test("classify: which sign-offs each kind of file calls for", () => {
     "apps/events/.env.example": "exempt",
     "apps/events/eslint.config.mjs": "exempt",
     "packages/api/tsconfig.json": "exempt",
+    "apps/events/scripts/vercel-ignore.sh": "exempt", // decides whether a deployment builds, not what it does
   };
   for (const [file, want] of Object.entries(expected)) assert.equal(kind(file), want, file);
   // A test folder deeper than the package root is not a test folder.
