@@ -83,7 +83,7 @@ Every migration on `dev` that live doesn't have. Agents can't see live, so this 
 | `0006_venue_sessions` | Table sessions and bar tabs for venues | Yes | Most likely missing |
 | `0012_server_role` | The server's database role for logic migration slice 1 | Yes (merged with #189, Dec 14). Also on staging, applied Dec 14 between 05:20 and 05:30 UTC | Missing |
 
-`0007` to `0011` come from open pull requests (#79, #76, #80, #131, #137) and join this table as each merges into `dev`. They are numbered below `0012`, which is already applied; the staging apply job (#208) allows that and applies them in number order.
+`0007` to `0011` come from open pull requests (#79, #76, #80, #131, #137) and join this table as each merges into `dev`. They are numbered below `0012`, which is already applied on staging; the staging apply job (#208) allows that and applies them in number order.
 
 ## Product structure
 
@@ -99,7 +99,7 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 - Phases 0 to 2 built on `dev`; Phase 3 (venue layer) part built and paused by the feature freeze.
 - Feature freeze: hardening only until the open pull requests are reviewed, QA'd and merged to `dev`.
 - Logic migration (ADR 0006, 16 slices): slice 1 (save an event through the server) is merged into `dev` (#189, Dec 14). Saves still go the old way until the server route has a database login (below).
-- **Staging setup for slice 1:** migration `0012_server_role` is on staging. The rest is blocked: giving that role a login on staging and putting its connection string on `runout-dev` as `RUNOUT_DATABASE_URL`. A safety check refused making the password on the team's machine (Dec 14, about 09:15 UTC), and only Sunny can allow it, so it's item 2 on [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051) with three options, for after exams. Don't retry the password step another way. Until then the route answers `use-legacy` and the app saves the old way; live is unaffected. UI QA and the load test of slice 1 on a `runout-dev` preview wait on this.
+- **Staging setup for slice 1:** migration `0012_server_role` is on staging. The rest is blocked: giving that role a login on staging and putting its connection string on `runout-dev` as `RUNOUT_DATABASE_URL`. A safety check refused making the password on the team's machine (Dec 14, about 09:15 UTC), and only Sunny can allow it, so it's item 2 on [Waiting on Sunny] (the one exception to non-prod setup staying off that page)(https://app.notion.com/p/43547b3291098182a015df3a1c274051) with three options, for after exams. Don't retry the password step another way. Until then the route answers `use-legacy` and the app saves the old way; live is unaffected. UI QA and the load test of slice 1 on a `runout-dev` preview wait on this.
 - **Live hasn't deployed Sunny's two merges into `main`** (the missing director key fix and the agent workflow fixes, Dec 14 03:43 UTC) or the health check route, because the Vercel free-plan daily build limit was hit. Sunny redeploys; expected Monday Dec 14 evening Toronto.
 - Steady pace this week (see Pace this week).
 - **Added to the Roadmap Dec 14 (Sunny's answers):** a pilot venue (Vish at Shy Lounge, with a feedback channel the Runout team watches) once the venue side is pilot-ready; setting it up and contacting Vish are Sunny's. Product usage tracking on live (PostHog free tier or similar) after the production cutover (#25), with its privacy work; the account is Sunny's to create.
@@ -180,7 +180,7 @@ This list names every open item on [Waiting on Sunny](https://app.notion.com/p/4
 
 - **Not yet raised with Sunny:** pull the Phase 7 training schema ahead of Phases 4 to 6 so CV-L1-7 can sync by early February? Changing phase order is Sunny's call (AGENTS.md, "Where to stop and ask Sunny"). Nothing waits on it: CV L1 builds and runs before syncing. The Coordinator raises it when the CV lead is ready to schedule the sync, after exams.
 - **Merges only Sunny does:** the production cutover (#25), together with the live database changes listed above, in the same sitting.
-- **Setup and approvals:** one item, not urgent: the server route's database login on staging and `runout-dev` (Waiting on Sunny item 2, three options). Security box 1 (the read-only check of live's public copies) is done and closed; the setup items (slice 1 staging setup, #150's staging login, the venue preview setup from pool plan box 8) are closed as ours under decision 0009; Sunny's audit setup steps are done (Closed row added Dec 14).
+- **Setup and approvals:** one item, not urgent: the server route's database login on staging and `runout-dev` (Waiting on Sunny item 2, three options). Security box 1 (the read-only check of live's public copies) is done and closed; the setup items (slice 1 staging setup, #150's staging login, the venue preview setup from pool plan box 8) are closed as ours under decision 0009, except the server route's login: non-prod setup never goes on Waiting on Sunny, but that one step is there because a safety check refused it and only Sunny can allow it; Sunny's audit setup steps are done (Closed row added Dec 14).
 - **Decisions on Waiting on Sunny:** pool plan boxes 1 (how `main` is protected), 4 to 7, the last part of 8 (venue schema read directly or through functions) and 9; security boxes 2 to 7; CV boxes 2 to 9; #144 (does the sign-up cap count players added by hand); #121 (breach response plan); #124 (CASL before any text or email to players); agent team research box 4 (who approves new lessons and AGENTS.md changes; assumed: the Coordinator).
 - **For Sunny's review before `main`** (not decisions): the `sunny-review` pull requests listed on Waiting on Sunny, section 4.
 
@@ -192,7 +192,7 @@ One builder at a time this week, in this order, each checked against the usage l
 2. **Server route login (blocked):** once Sunny answers item 2 on Waiting on Sunny, set the login and `RUNOUT_DATABASE_URL` as he chose, log it in the Agent decision log, then UI QA and the load test of slice 1 on a `runout-dev` preview.
 3. **Slice 2** of the logic migration, built and tested against staging in CI; it doesn't need the preview login.
 4. Move the money fields hardening (#178) through UI and Backend QA.
-5. When the freeze lifts and slice 1 is on `dev`: start directors ending a tournament (#197) on the server path.
+5. When the freeze lifts: start directors ending a tournament (#197) on the server path.
 6. Ticket the player app shell (bottom tabs) once the shell's phase is close; confirm the Practice tab placement with the CV lead through the Coordinator.
 7. Wednesday Dec 16, about 03:00 UTC: first weekly cleanup run, if the Coordinator has set the trigger and usage allows.
 8. **Cutover issue #25** now names the live database step (added Dec 14). Keep its list in step with "Live database changes Sunny runs by hand" as migrations merge into `dev`.
