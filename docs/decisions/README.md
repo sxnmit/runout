@@ -2,7 +2,7 @@
 
 Every non-obvious decision, assumption, open question, verdict, defect that changes direction, and process miss gets a short record here, in the pull request where it happens. Together with issues and pull request comments, this is the trail Sunny reads to see which part of the agent team is working and which isn't ([docs/process/workflow.md](../process/workflow.md#the-trail)).
 
-The Coordinator mirrors new records into the Notion "Agent decision log" (https://app.notion.com/p/43547b329109814b908ec4a4007d1cef) each round. The files here are the source of truth; agents don't write to Notion themselves.
+The Coordinator mirrors new records into the Notion "Agent decision log" (https://app.notion.com/p/43547b329109814b908ec4a4007d1cef) each round. The files here are the source of truth; only the Coordinator or project lead writes to Notion, including closing decisions on the Waiting on Sunny page ([0007](0007-process-miss-decisions-not-closed.md)).
 
 ## When to write one
 
@@ -54,3 +54,4 @@ Keep each record short enough to read in a minute.
 | [0004](0004-process-miss-team-signup.md) | process-miss | medium | accepted | Team events showed "Sign-up open" with no way to sign up |
 | [0005](0005-team-signup-design.md) | decision | medium | proposed | Team sign-up requests live in their own table |
 | [0008](0008-project-leads.md) | process | medium | proposed | One persistent project lead per project (0006 and 0007 arrive with #189 and #199) |
+| [0009](0009-non-prod-autonomy.md) | decision | medium | accepted | Non-prod environments are ours; production stays Sunny's |

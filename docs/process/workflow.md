@@ -48,7 +48,7 @@ Defects QA finds are filed as their own issues from [`.github/ISSUE_TEMPLATE/def
 
 ### 6. Merge to dev
 
-Merge into `dev` only when all of these are true on the latest commit:
+The Coordinator or the project lead merges, nobody else. Merge into `dev` only when all of these are true on the latest commit:
 
 - CI (`check`) is green, and the `QA walk-through` passed where it ran (pull requests that change app code). The `Vercel – runout-dev` status is no longer required: `runout-dev` builds only `dev`.
 - The **Process gate** check is green (it checks the template and sign-offs, see below).
@@ -58,12 +58,12 @@ Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits fo
 
 **A migration isn't done at merge.** Staging fell behind `dev` on Dec 13 because nothing applied merged migrations to it (#149). When a pull request adds or changes a file in `packages/db/supabase/migrations`, right after it merges to `dev` the Coordinator:
 
-1. Posts the approval note from [AGENTS.md](../../AGENTS.md#asking-sunny-to-approve-something) (which project, what the migration touches, why now, whether it can be undone, what waits if he declines), then applies each new migration to staging (`runout_local`) only. Never the live `runout` project.
+1. Applies each new migration to staging (`runout_local`) only. Never the live `runout` project. Staging needs no approval since [decision 0009](../decisions/0009-non-prod-autonomy.md); the comment in step 4 is the log.
 2. Checks that the SQL staging recorded for each migration matches the file in the repo (md5 of both).
 3. Runs the Supabase advisors on staging.
 4. Comments on the merged pull request with the migrations now on staging and any advisor findings.
 
-Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). A CI check that fails when staging's applied migrations are behind `dev` is planned in #150; it needs a read-only staging credential that Sunny creates.
+Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). A CI check that fails when staging's applied migrations are behind `dev` is planned in #150; it needs a read-only staging login, which is ours to create ([decision 0009](../decisions/0009-non-prod-autonomy.md)), stored as a GitHub repository secret, which stays Sunny's until he says otherwise.
 
 ### 7. dev to main
 
@@ -180,13 +180,14 @@ gh api -X POST repos/sxnmit/runout/actions/runs/<run id>/rerun
 
 ## Project lead: end of round
 
-Each project has one persistent project lead (Sunny, Dec 13; [roles](roles.md#project-lead), [decision 0008](../decisions/0008-project-leads.md)). The Runout lead closes every round with these steps, in order:
+Each project has one persistent project lead (Sunny, Dec 13; [roles](roles.md#project-lead), [decision 0008](../decisions/0008-project-leads.md)). A round runs from one end-of-round report to the next. The Runout lead closes every round with these steps, in order:
 
-1. Check the round's work against GitHub: what merged to `dev`, what is still open and at which stage, what is blocked and on what.
+1. Check the round's work against GitHub: what merged since the last report (into `dev`, and anything Sunny merged into `main`), what is still open and at which stage, what is blocked and on what.
 2. **Update `LEAD.md` and the Lead handoff page.** Both carry the round's date and the same content: current state, open pull requests, in-flight slices, open decisions, next steps. `LEAD.md` goes into `dev` in a pull request (docs only, so Reviewer sign-off only); the Notion page is updated directly.
 3. Check every decision it wants to raise against the Notion Waiting on Sunny page and the Agent decision log. Act on anything already answered there; give the rest a size and a record in `docs/decisions/`.
-4. **Reviewer handoff check.** A Reviewer who isn't the lead compares `LEAD.md` and the Lead handoff page with GitHub and Waiting on Sunny. If either is stale (wrong date, an open pull request missing, a merged one not moved to shipped, open decisions that don't match), the report waits until the lead fixes it.
-5. Send the Coordinator the round report: what shipped, what's blocked, decisions needing Sunny, where agents struggled ([AGENTS.md](../../AGENTS.md#project-lead)).
+4. **Close this round's decisions in Notion** (the duty #199 gives "the Coordinator or project lead"): flip each Waiting on Sunny entry still marked "answered, in #N" whose pull request merged to shipped; mark the Waiting on Sunny entry and the Agent decision log for every decision carried out this round, including ones made in chat or on a call; update the Roadmap where a phase's scope or order or the plan changed; log each non-prod change made this round ([decision 0009](../decisions/0009-non-prod-autonomy.md)); and check every pull request merged this round has its Notion links on its `Docs closed:` line.
+5. **Reviewer handoff check.** A Reviewer who isn't the lead compares `LEAD.md` and the Lead handoff page with GitHub and Waiting on Sunny. If either is stale (wrong date, an open pull request missing, a merged one not moved to shipped, open decisions that don't match), the report waits until the lead fixes it. A Reviewer without Notion access checks `LEAD.md` and cites a pull request comment in which the Coordinator or the lead confirms the Lead handoff page matches it.
+6. Send the Coordinator the round report: what shipped, what's blocked, decisions needing Sunny, where agents struggled ([AGENTS.md](../../AGENTS.md#project-lead)). Each pull request and ticket is described in plain words, a short phrase on what it does, with the number after it only when useful (Sunny, Dec 13).
 
 The Coordinator's own end-of-round steps (decision log sync, the medium batch to Sunny, staging migrations) start from the leads' reports. When the Coordinator's "End of each round" checklist from #199 is on `dev`, its first step is: every project lead has updated `LEAD.md` and the Lead handoff page, passed the Reviewer's handoff check, and sent its report. The lead never sends Sunny anything directly unless he writes in the lead's own thread.
 
