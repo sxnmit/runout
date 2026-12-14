@@ -61,6 +61,75 @@ test("with no answer from before the lock, the row is locked and read again befo
   );
 });
 
+/** A connection that records every statement and answers the key read, the copies read and the revision read. */
+function recordingReads(keyHash: string | null | undefined) {
+  const statements: string[] = [];
+  const connection: Connection = {
+    transaction: (fn) =>
+      fn({
+        async query(text) {
+          const s = text.replace(/\s+/g, " ").trim();
+          statements.push(s);
+          const exists = keyHash !== undefined;
+          const rows = !exists
+            ? []
+            : /^select k\.key_hash/.test(s)
+              ? [{ key_hash: keyHash }]
+              : /^select k\.private, t\.state, t\.rev/.test(s)
+                ? [{ private: { id: "event001" }, state: { id: "event001" }, rev: "4" }]
+                : /^select rev from/.test(s)
+                  ? [{ rev: 4 }]
+                  : [];
+          return { rows: rows as never[], count: rows.length };
+        },
+      }),
+  };
+  const kinds = () =>
+    statements.map((s) => (/^select set_config\(/.test(s) ? "limits" : /for update/.test(s) ? "lock" : /^select k\.key_hash/.test(s) ? "key" : /^select k\.private/.test(s) ? "copies" : /^select rev/.test(s) ? "rev" : s));
+  return { kinds, store: storeOver(connection) };
+}
+
+test("a load reads the key first, and both copies with their revision in one statement only when the key is allowed; it never locks", async () => {
+  const allowed = recordingReads("stored-hash");
+  const asked: (string | null)[] = [];
+  const loaded = await allowed.store.loadEvent("event001", (hash) => (asked.push(hash), hash === "stored-hash"));
+  assert.deepEqual(loaded, { priv: { id: "event001" }, pub: { id: "event001" }, rev: 4 });
+  assert.deepEqual(asked, ["stored-hash"]);
+  assert.deepEqual(allowed.kinds(), ["limits", "key", "copies"]);
+
+  const refused = recordingReads("stored-hash");
+  assert.equal(await refused.store.loadEvent("event001", () => false), "refused");
+  assert.deepEqual(refused.kinds(), ["limits", "key"], "a wrong key never reads a copy");
+
+  const noKeyRow = recordingReads(null);
+  const seen: (string | null)[] = [];
+  assert.equal(await noKeyRow.store.loadEvent("event001", (hash) => (seen.push(hash), false)), "refused");
+  assert.deepEqual(seen, [null], "an event with no key row is asked about as null");
+
+  const missing = recordingReads(undefined);
+  assert.equal(await missing.store.loadEvent("event001", () => true), null);
+  assert.deepEqual(missing.kinds(), ["limits", "key"]);
+});
+
+test("the revision read is one statement under the usual limits, and null for no such event", async () => {
+  const found = recordingReads("stored-hash");
+  assert.equal(await found.store.readRev("event001"), 4);
+  assert.deepEqual(found.kinds(), ["limits", "rev"]);
+  assert.equal(await recordingReads(undefined).store.readRev("event001"), null);
+});
+
+test("a load or revision read that cannot reach the database is unavailable; any other error is a bug", async () => {
+  const failing = (code: string) =>
+    storeOver({
+      transaction: async () => {
+        throw Object.assign(new Error("boom"), { code });
+      },
+    });
+  await assert.rejects(failing("57014").loadEvent("event001", () => true), (e) => e instanceof StoreUnavailable && e.code === "57014");
+  await assert.rejects(failing("ECONNREFUSED").readRev("event001"), (e) => e instanceof StoreUnavailable && e.code === "ECONNREFUSED");
+  await assert.rejects(failing("42501").loadEvent("event001", () => true), (e) => !(e instanceof StoreUnavailable));
+});
+
 test("auth and pooler refusals, timeouts and lost connections are unavailable; other errors are bugs", async () => {
   const err = (code: string, message = "x") => Object.assign(new Error(message), { code });
   for (const code of ["28P01", "28000", "25P03", "SSL_NOT_SUPPORTED", "57P01", "57014", "55P03", "53300", "08006", "CONNECTION_CLOSED", "CONNECTION_DESTROYED", "CONNECT_TIMEOUT", "QUERY_TIMEOUT", "ECONNREFUSED"]) {

@@ -33,7 +33,21 @@ export interface LockedEventWriter {
   update(write: EventWrite & { rev: number }): Promise<void>;
 }
 
+/** An event as a director loads it: both copies and the revision they belong to, read in one statement. */
+export type LoadedEvent = { priv: unknown; pub: unknown; rev: number };
+
 export interface Store {
+  /**
+   * A director's load. Reads the key hash first (null when the event row has
+   * no key row) and asks `mayRead`; only when it says yes are both copies and
+   * their revision read, in one statement, so a load never pairs a newer
+   * revision with an older copy. Null when there is no such event,
+   * "refused" when `mayRead` said no. Takes no lock: a load never waits on a
+   * save and never holds one up.
+   */
+  loadEvent(id: string, mayRead: (keyHash: string | null) => boolean): Promise<LoadedEvent | "refused" | null>;
+  /** The event's revision, or null when there is no such event. Nothing else is read. */
+  readRev(id: string): Promise<number | null>;
   /**
    * Runs `fn` in one transaction with the event's row locked (null when the
    * event does not exist yet). Saves of one event are judged one after the
@@ -126,6 +140,23 @@ const READ = `
     left join public.tournament_keys k on k.id = t.id
    where t.id = $1::text`;
 
+/** The key hash alone, for the check before anything else is read. */
+const READ_KEY = "select k.key_hash from public.tournaments t left join public.tournament_keys k on k.id = t.id where t.id = $1::text";
+
+/**
+ * Both copies and their revision in one statement: one snapshot, so the
+ * revision always belongs to the copies beside it (a save writes all three in
+ * one transaction). The inner join drops an event with no key row, which the
+ * key check has already refused.
+ */
+const READ_COPIES = `
+  select k.private, t.state, t.rev
+    from public.tournaments t
+    join public.tournament_keys k on k.id = t.id
+   where t.id = $1::text`;
+
+const READ_REV = "select rev from public.tournaments where id = $1::text";
+
 function writer(sql: Sql, id: string, locked: LockedEvent | null): LockedEventWriter {
   return {
     async create({ keyHash, state, priv, saveId, saveHash }) {
@@ -165,6 +196,26 @@ async function read(sql: Sql, id: string): Promise<LockedEvent | null> {
   return row ? { keyHash: row.key_hash ?? null, rev: Number(row.rev), lastSaveId: row.last_save_id ?? null, lastSaveHash: row.last_save_hash ?? null } : null;
 }
 
+/** Throws `e` again, as StoreUnavailable when it means the database cannot be reached or used right now. */
+function rethrow(e: unknown): never {
+  if (e instanceof StoreUnavailable) throw e;
+  const code = unavailableCode(e);
+  if (code !== null) throw new StoreUnavailable(code);
+  throw e;
+}
+
+/** Runs `fn` in a transaction with the same limits as a save. */
+async function guarded<T>(connection: Connection, fn: (sql: Sql) => Promise<T>): Promise<T> {
+  try {
+    return await connection.transaction(async (sql) => {
+      await sql.query(LIMITS);
+      return fn(sql);
+    });
+  } catch (e) {
+    rethrow(e);
+  }
+}
+
 export function storeOver(connection: Connection): Store {
   const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
     connection.transaction(async (sql) => {
@@ -180,6 +231,22 @@ export function storeOver(connection: Connection): Store {
     });
 
   return {
+    loadEvent(id, mayRead) {
+      return guarded(connection, async (sql) => {
+        const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);
+        if (keyed.rows.length === 0) return null;
+        if (!mayRead(keyed.rows[0].key_hash ?? null)) return "refused";
+        const { rows } = await sql.query<{ private: unknown; state: unknown; rev: number }>(READ_COPIES, [id]);
+        const row = rows[0];
+        return row ? { priv: row.private ?? null, pub: row.state ?? null, rev: Number(row.rev) } : null;
+      });
+    },
+    readRev(id) {
+      return guarded(connection, async (sql) => {
+        const { rows } = await sql.query<{ rev: number }>(READ_REV, [id]);
+        return rows[0] ? Number(rows[0].rev) : null;
+      });
+    },
     async withEventLocked(id, fn, beforeLock) {
       try {
         try {
@@ -190,10 +257,7 @@ export function storeOver(connection: Connection): Store {
           return await attempt(id, fn, beforeLock);
         }
       } catch (e) {
-        if (e instanceof StoreUnavailable) throw e;
-        const code = unavailableCode(e);
-        if (code !== null) throw new StoreUnavailable(code);
-        throw e;
+        rethrow(e);
       }
     },
   };

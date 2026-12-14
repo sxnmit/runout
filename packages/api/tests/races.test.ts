@@ -87,7 +87,15 @@ function arena(count: number, { timeLimitMs }: { timeLimitMs?: number } = {}) {
   const close = async () => {
     await admin.end();
   };
-  return { admin, put, blocked, hold, row, shapes, waitingPids, close };
+  const get = async (caller: number, path: string, key: string | null = KEY) => {
+    const headers: Record<string, string> = key === null ? {} : { authorization: `Bearer ${key}` };
+    const response = await handle(new Request(`http://localhost${path}`, { method: "GET", headers }), { store: stores[caller] });
+    return {
+      status: response.status,
+      body: (await response.json()) as { data?: { event?: { name?: string } | null; rev: number | null }; error?: { code: string } },
+    };
+  };
+  return { admin, put, get, blocked, hold, row, shapes, waitingPids, close };
 }
 
 test("race: two saves from the same revision at once, one is saved and the other is told it is stale", { skip }, async () => {
@@ -291,5 +299,64 @@ test("race: a transaction left idle past 10 s is ended by the database, its lock
     select count(*)::int as locked from pg_locks l join pg_stat_activity a on a.pid = l.pid where a.usename = 'runout_server' and a.datname = ${database}`;
   assert.equal(locked, 0, "no lock left behind");
   assert.equal((await row(t.id)).rev, 1, "the idle save wrote nothing");
+  await close();
+});
+
+test("race: 200 loads in parallel during 20 saves never pair a newer revision with an older copy", { skip }, async () => {
+  const LOADERS = 20;
+  const { put, get, row, close } = arena(1 + LOADERS);
+  const t = tournament();
+  assert.equal((await put(0, t.id, { event: { ...t, name: "Night 1" }, baseRev: 0 })).status, 200);
+  let saving = true;
+  const saves = (async () => {
+    for (let rev = 1; rev <= 20; rev++) {
+      const sent = await put(0, t.id, { event: { ...t, name: `Night ${rev + 1}`, updatedAt: t.updatedAt + rev }, baseRev: rev });
+      assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    }
+    saving = false;
+  })();
+  // Each loader has its own connection and keeps loading until the saves are
+  // done and it has made at least 10 loads: 200 or more in all.
+  const loaders = Array.from({ length: LOADERS }, async (_, i) => {
+    const answers = [];
+    while (saving || answers.length < 10) answers.push(await get(1 + i, `/api/v1/events/${t.id}`));
+    return answers;
+  });
+  const [, ...perLoader] = await Promise.all([saves, ...loaders]);
+  const answers = perLoader.flat();
+  assert.ok(answers.length >= 200, `${answers.length} loads`);
+  const seen = new Set<number>();
+  for (const sent of answers) {
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    const rev = sent.body.data?.rev as number;
+    assert.equal(sent.body.data?.event?.name, `Night ${rev}`, "the copy is the one stored as that revision");
+    seen.add(rev);
+  }
+  assert.ok(seen.size > 2, `loads saw ${seen.size} revisions while the saves ran`);
+  assert.equal((await row(t.id)).rev, 21);
+  await close();
+});
+
+test("race: a load and a revision read while a save holds the event's lock answer at once, with the last saved copy", { skip }, async () => {
+  const { put, get, hold, close } = arena(3);
+  const t = tournament();
+  await put(0, t.id, { event: { ...t, name: "Saved" }, baseRev: 0 });
+  const release = await hold(t.id);
+  try {
+    const started = Date.now();
+    const [load, rev, wrong] = await Promise.all([
+      get(1, `/api/v1/events/${t.id}`),
+      get(2, `/api/v1/events/${t.id}/rev`, null),
+      get(0, `/api/v1/events/${t.id}`, OTHER_KEY),
+    ]);
+    assert.ok(Date.now() - started < 1000, "nothing waited on the lock");
+    assert.equal(load.status, 200);
+    assert.equal(load.body.data?.event?.name, "Saved");
+    assert.equal(load.body.data?.rev, 1);
+    assert.deepEqual(rev.body, { data: { rev: 1 } });
+    assert.equal(wrong.status, 403);
+  } finally {
+    await release();
+  }
   await close();
 });

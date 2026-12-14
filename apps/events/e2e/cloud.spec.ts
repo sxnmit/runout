@@ -181,6 +181,46 @@ test("a second director device picks up the event, and the first sees its change
   for (const ctx of [phone, laptop, stranger]) await ctx.close();
 });
 
+test("with the server's routes on, a second director device opens and follows the event through them, never the old functions", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const phone = await browser.newContext();
+  const laptop = await browser.newContext();
+  const stranger = await browser.newContext();
+  await connect(phone, db, { server: true });
+  await connect(laptop, db, { server: true, calls });
+  await connect(stranger, db, { server: true });
+
+  const a = await phone.newPage();
+  const id = await newLivesEvent(a);
+  await addPlayer(a, "Ann");
+  await expect(syncStatus(a)).toHaveText("Live");
+
+  // The second device opens from the director link: a load through the server.
+  const b = await laptop.newPage();
+  await b.goto(await directorLink(a, "t", id));
+  await expect(b.locator(".person", { hasText: "Ann" })).toBeVisible();
+  await expect(syncStatus(b)).toHaveText("Live");
+
+  // A change on the phone reaches the laptop through the revision route and a load.
+  await addPlayer(a, "Ben");
+  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible({ timeout: 15_000 });
+  await expect(b.getByText("Updated from another device")).toBeVisible();
+
+  expect(calls).toContain(`GET /api/v1/events/${id}`);
+  expect(calls).toContain(`GET /api/v1/events/${id}/rev`);
+  const oldPath = calls.filter((c) => /rpc\/load_event|rpc\/load_private|select=rev|rpc\/save_tournament/.test(c));
+  expect(oldPath).toEqual([]);
+
+  // A wrong key gets nothing from the server, and the screen says so as before.
+  const c = await stranger.newPage();
+  await c.goto(`/t/${id}#k=${"x".repeat(36)}`);
+  await expect(c.getByText("This event isn't saved on this device.")).toBeVisible();
+
+  for (const ctx of [phone, laptop, stranger]) await ctx.close();
+});
+
 test("two director devices open at once both keep their changes", async ({ browser }) => {
   const db: Db = new Map();
   const phone = await browser.newContext();

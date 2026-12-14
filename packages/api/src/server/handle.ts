@@ -7,7 +7,20 @@ import { randomUUID } from "node:crypto";
 import { parseDirectorKey } from "@runout/domain/access";
 import { MAX_SAVE_BYTES } from "@runout/domain/save";
 import { StoreUnavailable, type Store } from "@runout/db/server";
-import { ERROR_STATUS, EventId, REQUEST_ID_HEADER, SAVE_ID_HEADER, SaveEventBody, SaveId, type ApiError, type ErrorCode } from "../contract.ts";
+import {
+  ERROR_STATUS,
+  EventId,
+  REQUEST_ID_HEADER,
+  REV_CACHE_CONTROL,
+  SAVE_ID_HEADER,
+  SaveEventBody,
+  SaveId,
+  type ApiError,
+  type ErrorCode,
+  type EventRevReply,
+  type LoadEventReply,
+} from "../contract.ts";
+import { loadEvent } from "./load-event.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
@@ -29,8 +42,15 @@ export type Deps = {
   requestId?: () => string;
 };
 
-const SAVE_ROUTE = "PUT /api/v1/events/:id";
-const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)$/;
+type RouteName = "PUT /api/v1/events/:id" | "GET /api/v1/events/:id" | "GET /api/v1/events/:id/rev";
+
+/** The routes, by method and the path after the event id. */
+const ROUTES: { method: string; rest: string; name: RouteName }[] = [
+  { method: "PUT", rest: "", name: "PUT /api/v1/events/:id" },
+  { method: "GET", rest: "", name: "GET /api/v1/events/:id" },
+  { method: "GET", rest: "/rev", name: "GET /api/v1/events/:id/rev" },
+];
+const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)(\/rev)?$/;
 
 const MESSAGES: Partial<Record<ErrorCode, string>> = {
   "no-key": "This needs the event's director key.",
@@ -40,6 +60,13 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   "use-legacy": "The server cannot save here yet. Save the old way.",
   unavailable: "Could not reach the database. Nothing was saved. Try again in a moment.",
   internal: "Something went wrong on the server. Nothing was saved.",
+};
+
+/** A load changes nothing, so its messages do not say "Nothing was saved". */
+const READ_MESSAGES: Partial<Record<ErrorCode, string>> = {
+  "use-legacy": "The server cannot load events here yet. Load the old way.",
+  unavailable: "Could not reach the database. Try again in a moment.",
+  internal: "Something went wrong on the server.",
 };
 
 type Failure = { code: ErrorCode; message?: string; fields?: ApiError["fields"]; rev?: number };
@@ -83,9 +110,15 @@ const isJson = (header: string | null) => header !== null && header.split(";")[0
 const issues = (error: { issues: { path: PropertyKey[]; message: string }[] }, prefix = "") =>
   error.issues.map((i) => ({ path: [prefix, ...i.path.map(String)].filter(Boolean).join("."), message: i.message }));
 
-async function save(request: Request, rawId: string, store: Store) {
+/** The event id from the address, or a 400 naming it. A malformed id is never 404, so a client does not mistake it for "no route". */
+function eventId(rawId: string): string {
   const id = EventId.safeParse(rawId);
   if (!id.success) refuse({ code: "invalid", message: "That is not an event id.", fields: [{ path: "id", message: "6 to 16 lower-case letters and digits" }] });
+  return id.data;
+}
+
+async function save(request: Request, rawId: string, store: Store) {
+  const id = eventId(rawId);
   // The key is checked before anything is read or looked up (#156).
   const key = parseDirectorKey(request.headers.get("authorization"));
   if (!key) refuse({ code: "no-key" });
@@ -105,18 +138,37 @@ async function save(request: Request, rawId: string, store: Store) {
   const body = SaveEventBody.safeParse(json);
   if (!body.success) refuse({ code: "invalid", message: "The save is not in the expected shape. Nothing was saved.", fields: issues(body.error) });
 
-  const outcome = await saveEvent(store, { id: id.data, key, body: body.data, saveId: saveId?.success ? saveId.data : null, bodyHash: hashBody(text) });
+  const outcome = await saveEvent(store, { id, key, body: body.data, saveId: saveId?.success ? saveId.data : null, bodyHash: hashBody(text) });
   if (!outcome.ok) {
     refuse({ code: outcome.code, message: outcome.message, rev: outcome.rev, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] });
   }
   return { rev: outcome.rev };
 }
 
-const reply = (status: number, body: unknown, requestId: string) =>
+async function load(request: Request, rawId: string, store: Store): Promise<LoadEventReply> {
+  const id = eventId(rawId);
+  // As for a save: no usable key ends the request before any database call.
+  const key = parseDirectorKey(request.headers.get("authorization"));
+  if (!key) refuse({ code: "no-key" });
+  const outcome = await loadEvent(store, { id, key });
+  if (!outcome.ok) refuse({ code: outcome.code, message: outcome.message });
+  return outcome.reply;
+}
+
+/**
+ * The revision alone, for anyone: it is the number the public key can read
+ * from tournaments today, and this answer may be cached at the edge, where no
+ * key could be checked. Any Authorization header is ignored.
+ */
+async function rev(rawId: string, store: Store): Promise<EventRevReply> {
+  return { rev: await store.readRev(eventId(rawId)) };
+}
+
+const reply = (status: number, body: unknown, requestId: string, cacheControl = "no-store") =>
   new Response(JSON.stringify(body), {
     status,
     // No CORS headers: a page on another origin cannot call the API. No cookies are read or set.
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", [REQUEST_ID_HEADER]: requestId },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": cacheControl, [REQUEST_ID_HEADER]: requestId },
   });
 
 export async function handle(request: Request, deps: Deps): Promise<Response> {
@@ -124,18 +176,25 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
   const requestId = deps.requestId?.() ?? `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const path = new URL(request.url).pathname.replace(/\/+$/, "");
   const match = EVENT_PATH.exec(path);
-  const isSave = Boolean(match) && request.method === "PUT";
-  const route = isSave ? SAVE_ROUTE : `${request.method} unknown`;
-  const eventId = match && EventId.safeParse(match[1]).success ? match[1] : null;
+  const found = match ? ROUTES.find((r) => r.method === request.method && r.rest === (match[2] ?? "")) : undefined;
+  const route = found?.name ?? `${request.method} unknown`;
+  const loggedId = match && EventId.safeParse(match[1]).success ? match[1] : null;
+  const messages = request.method === "GET" ? { ...MESSAGES, ...READ_MESSAGES } : MESSAGES;
 
   let status: number;
   let body: unknown;
+  let cacheControl: string | undefined;
   try {
-    if (!isSave || !match) refuse({ code: "not-found" });
+    if (!found || !match) refuse({ code: "not-found" });
     if (!deps.store) refuse({ code: "use-legacy" });
-    const data = await save(request, match[1], deps.store);
+    const store = deps.store;
+    if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], store) };
+    else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], store) };
+    else {
+      body = { data: await rev(match[1], store) };
+      cacheControl = REV_CACHE_CONTROL;
+    }
     status = 200;
-    body = { data };
   } catch (e) {
     const failure: Failure =
       e instanceof Refused ? e.failure : e instanceof StoreUnavailable ? { code: "unavailable" } : { code: "internal" };
@@ -146,13 +205,13 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     status = ERROR_STATUS[failure.code];
     const error: ApiError = {
       code: failure.code,
-      message: failure.message ?? MESSAGES[failure.code] ?? "That was refused.",
+      message: failure.message ?? messages[failure.code] ?? "That was refused.",
       requestId,
       fields: failure.fields ?? [],
       ...(failure.rev === undefined ? {} : { rev: failure.rev }),
     };
     body = { error };
   }
-  deps.log?.({ method: request.method, route, status, ms: Date.now() - started, requestId, eventId });
-  return reply(status, body, requestId);
+  deps.log?.({ method: request.method, route, status, ms: Date.now() - started, requestId, eventId: loggedId });
+  return reply(status, body, requestId, cacheControl);
 }

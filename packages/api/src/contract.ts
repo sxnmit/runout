@@ -10,7 +10,7 @@ export const ERROR_STATUS = {
   invalid: 400,
   /** No usable director key. */
   "no-key": 401,
-  /** The key is not this event's. Also the answer for an event row nobody may save. */
+  /** The key is not this event's. Also the answer for an event row nobody may save, and for a load of an event that does not exist. */
   "wrong-key": 403,
   /** No such route. A client may use the old path for this attempt. */
   "not-found": 404,
@@ -64,6 +64,28 @@ export type SaveEventBody = z.infer<typeof SaveEventBody>;
 
 /** 200 to PUT /api/v1/events/:id: the revision the copy is stored as. */
 export type SaveEventReply = { rev: number };
+
+/** Why GET /api/v1/events/:id found no director copy to give (see directorCopy in @runout/domain/load). */
+export type Unusable = "no-director-copy" | "wrong-kind" | "unreadable";
+
+/**
+ * 200 to GET /api/v1/events/:id (director key required). `event` is the
+ * director's full copy, brought up to date by the server, and `rev` the
+ * revision it was stored as, read together. `event` is null when the row
+ * holds nothing a director can work from; `unusable` says why, and `rev` is
+ * still the stored revision.
+ */
+export type LoadEventReply = { event: Record<string, unknown>; rev: number } | { event: null; rev: number; unusable: Unusable };
+
+/** 200 to GET /api/v1/events/:id/rev (no key): the stored revision, or null for an event never saved. Nothing else. */
+export type EventRevReply = { rev: number | null };
+
+/**
+ * Cache-Control for a successful GET /api/v1/events/:id/rev: shared caches
+ * (Vercel's edge) may answer it for 2 seconds, browsers must ask again. Only
+ * this answer is ever cached; every other reply is no-store.
+ */
+export const REV_CACHE_CONTROL = "public, max-age=0, s-maxage=2";
 
 /** The client's id for one queued save, sent as `Idempotency-Key`. A UUID fits. */
 export const SaveId = z.string().regex(/^[A-Za-z0-9_-]{8,100}$/);

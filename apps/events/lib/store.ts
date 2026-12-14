@@ -5,7 +5,7 @@
 // pushed to the cloud so the public live view can follow along.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { saveEventOnServer } from "@runout/api/client";
+import { loadEventFromServer, revFromServer, saveEventOnServer } from "@runout/api/client";
 import type { Tournament } from "@runout/domain/engine";
 import { isNewer } from "@runout/domain/sync";
 export { newKey } from "@runout/domain/random";
@@ -121,10 +121,15 @@ const NO_SUCH_COLUMN = "42703";
 /** A new id for one unsent change. */
 export const newSaveId = () => crypto.randomUUID();
 
-// After the server says its save route is not available here, save the old
-// way for a while instead of asking it again on every change.
+// After the server says its routes are not available here (it has no
+// database set up), save and load the old way for a while instead of asking
+// it again on every change and every follow tick.
 const LEGACY_PAUSE_MS = 10 * 60 * 1000;
 let legacyUntil = 0;
+const serverOn = () => Date.now() >= legacyUntil;
+const pauseServer = () => {
+  legacyUntil = Date.now() + LEGACY_PAUSE_MS;
+};
 
 /**
  * Saves the director's copy `priv` and publishes `state` for anyone with the
@@ -139,13 +144,13 @@ let legacyUntil = 0;
 export async function pushCloud(state: Stored, key: string, priv: Stored | undefined, baseRev: number, saveId: string): Promise<PushOutcome> {
   const c = cloud();
   if (!c) return { status: "off" };
-  if (priv && Date.now() >= legacyUntil) {
+  if (priv && serverOn()) {
     const result = await saveEventOnServer({ id: priv.id, key, event: priv, baseRev, saveId }, { timeoutMs: REQUEST_TIMEOUT_MS });
     if (result.status === "saved") return { status: "saved", rev: result.rev };
     if (result.status === "stale") return { status: "stale" };
     if (result.status === "refused") return { status: "refused", message: result.message };
     if (result.status === "error") return { status: "error" };
-    legacyUntil = Date.now() + LEGACY_PAUSE_MS;
+    pauseServer();
   }
   const args = { p_id: state.id, p_key: key, p_state: state, p_private: priv ?? null };
   try {
@@ -177,10 +182,20 @@ async function fetchCloud<T extends Stored = Tournament>(id: string): Promise<T 
  * The revision the database holds for an event. "none" if it has never been
  * saved there, "unsupported" if the database predates revisions, "error" if
  * it could not be reached.
+ *
+ * Asked of the server (GET /api/v1/events/:id/rev, no key, up to 2 seconds
+ * old from Vercel's edge). A read changes nothing, so when the server says
+ * its route is off here or gives no clear answer, the database is asked
+ * directly as before.
  */
 export async function fetchRev(id: string): Promise<number | "none" | "unsupported" | "error"> {
   const c = cloud();
   if (!c) return "error";
+  if (serverOn()) {
+    const result = await revFromServer(id, { timeoutMs: REQUEST_TIMEOUT_MS });
+    if (result.status === "rev") return result.rev ?? "none";
+    if (result.status === "use-legacy") pauseServer();
+  }
   try {
     const { data, error } = await c.from("tournaments").select("rev").eq("id", id).maybeSingle();
     if (error) return error.code === NO_SUCH_COLUMN ? "unsupported" : "error";
@@ -193,10 +208,25 @@ export async function fetchRev(id: string): Promise<number | "none" | "unsupport
 /** A director's view of what the database holds: the private copy, the public copy, and their revision. */
 export type CloudEvent = { priv: Stored | null; pub: Stored | null; rev: number };
 
-/** Needs the director key. Null if the key is wrong, the event is not there, or the database cannot be reached. */
+/**
+ * Needs the director key. Null if the key is wrong, the event is not there, or the database cannot be reached.
+ *
+ * Asked of the server (GET /api/v1/events/:id), which brings an old copy up
+ * to date itself and answers `priv` null when it holds no copy a director can
+ * work from; it never sends the public copy. A wrong key or an unknown event
+ * is final. When the server says its route is off here or gives no clear
+ * answer, load_event is asked directly as before: a load changes nothing, so
+ * trying the other path cannot do anything twice.
+ */
 export async function fetchEvent(id: string, key: string): Promise<CloudEvent | null> {
   const c = cloud();
   if (!c) return null;
+  if (serverOn()) {
+    const result = await loadEventFromServer({ id, key }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    if (result.status === "loaded") return { priv: result.event as Stored | null, pub: null, rev: result.rev };
+    if (result.status === "refused") return null;
+    if (result.status === "use-legacy") pauseServer();
+  }
   try {
     const { data, error } = await c.rpc("load_event", { p_id: id, p_key: key });
     if (error?.code === NO_SUCH_FUNCTION) {

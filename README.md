@@ -30,7 +30,7 @@ An npm workspaces monorepo run with Turborepo.
 
 | Path | What it is |
 |---|---|
-| `apps/events` | The live Runout web app (Next.js): director screens, sign-up, live view and board. Local-first storage with an optional push to Supabase (`lib/store.ts`), shared event hooks (`lib/use-event.ts`, `lib/use-public-event.ts`), a service worker for offline reloads, Sentry, and the server routes (`app/api/v1/[...path]/route.ts`, today only saving an event). |
+| `apps/events` | The live Runout web app (Next.js): director screens, sign-up, live view and board. Local-first storage with an optional push to Supabase (`lib/store.ts`), shared event hooks (`lib/use-event.ts`, `lib/use-public-event.ts`), a service worker for offline reloads, Sentry, and the server routes (`app/api/v1/[...path]/route.ts`: saving an event, and loading the director's copy and its revision). |
 | `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section in Runout's look. Runs on port 3001. |
 | `apps/mobile` | Native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
 | `packages/domain` | Pure rules with no UI, storage or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up checks, phone matching), `sync.ts` (following an event another device changes), `random.ts` (the cryptographic source for each event's seed and the director keys; the draws come from the seed), `venue.ts` (table time, peak hours, tax, checkout totals), `save.ts` and `access.ts` (when a save is accepted, and the director key). |
@@ -99,13 +99,21 @@ Names only; never commit values. `apps/events` reads `apps/events/.env.local` (c
 
 Vercel sets `VERCEL_ENV`, `NEXT_PUBLIC_VERCEL_ENV`, `VERCEL_PROJECT_NAME` and `VERCEL_GIT_COMMIT_REF` itself. The app tags Sentry events with `NEXT_PUBLIC_VERCEL_ENV` in the browser and `VERCEL_ENV` on the server, and `apps/events/scripts/vercel-ignore.sh` reads the project name and branch so `runout-dev` builds only `dev` and live only `main`.
 
-## Saving through the server (logic migration, slice 1)
+## Saving and loading through the server (logic migration, slices 1 and 2)
 
-Rules are moving out of the database into the repo, one slice at a time ([decision 0006](docs/decisions/0006-logic-in-repo.md)). Slice 1 moves saving an event. The app saves with `PUT /api/v1/events/<id>`, sending the director key as `Authorization: Bearer <key>`, an `Idempotency-Key` header and `{event, baseRev}` as `application/json`. The route checks the same rules `save_tournament` does and answers `{data:{rev}}` or `{error:{code,message,requestId,fields}}`.
+Rules are moving out of the database into the repo, one slice at a time ([decision 0006](docs/decisions/0006-logic-in-repo.md)). Slice 1 moved saving an event, slice 2 loading it. Every answer is `{data: ...}` or `{error:{code,message,requestId,fields}}`, with an `x-request-id` header, no CORS headers and no cookies.
 
-The route is on only when the server has `RUNOUT_DATABASE_URL`. Without it, or when the value is not a valid connection string, the route answers 503 `use-legacy`, logs once why (never the value), and the app saves through `save_tournament` as before. Local runs, tests and e2e builds need nothing new.
+| Route | Who | What it answers | Replaces |
+| --- | --- | --- | --- |
+| `PUT /api/v1/events/<id>` | Director: `Authorization: Bearer <key>`, an `Idempotency-Key` header, `{event, baseRev}` as `application/json` | `{data:{rev}}`. Checks the same rules `save_tournament` does. | `save_tournament` |
+| `GET /api/v1/events/<id>` | Director: `Authorization: Bearer <key>` (never in the address) | `{data:{event, rev}}`: the director's copy, brought up to date on the server, and the revision it was stored as, read together. `event` is `null` with an `unusable` reason when the row holds no copy a director can work from. 401 with no usable key, 403 for a wrong key or an unknown id alike. | `load_event`, `load_private` |
+| `GET /api/v1/events/<id>/rev` | Anyone, no key | `{data:{rev}}`, `null` for an event never saved. Nothing else. | `select rev from tournaments` |
 
-**The server's database login.** Migration `0012_server_role.sql` adds the role `runout_server` with no login. It can read `tournaments` and `tournament_keys`, insert rows, and update only the columns a save writes, and nothing else. To turn it on in a Supabase project:
+Every answer is `Cache-Control: no-store` except a successful `/rev`, which is `public, max-age=0, s-maxage=2`: Vercel's edge may answer it for up to 2 seconds, so the director screen's 5-second follow loop costs almost no function calls. The service worker never caches anything under `/api/`.
+
+The routes are on only when the server has `RUNOUT_DATABASE_URL`. Without it, or when the value is not a valid connection string, they answer 503 `use-legacy`, the server logs once why (never the value), and the app saves and loads through the old functions as before (for 10 minutes before asking the server again). A load also falls back to `load_event` when the server gives no clear answer, since a read changes nothing; a save never does. Local runs, tests and e2e builds need nothing new.
+
+**The server's database login.** Migration `0012_server_role.sql` adds the role `runout_server` with no login. It can read `tournaments` and `tournament_keys` (all slice 2's loads need), insert rows, and update only the columns a save writes, and nothing else. To turn it on in a Supabase project:
 
 1. Apply migration 0012. It depends on none of 0007 to 0011, so it can go before or after them.
 2. Give the role a login and a password with psql's `\password`, not a plain `alter role ... password '...'`: `\password` hashes the password on your machine and sends only the hash, so the password itself is never in the statement, the server's log, `pg_stat_statements` or the SQL editor's history. Connect with psql to that project as a user allowed to manage roles, then run `alter role runout_server login;` and `\password runout_server`, and type the password at the prompt. Use a long password of letters and digits only (for example `openssl rand -hex 32`). Any other character has to be URL-encoded in the connection string (`#` as `%23`, `@` as `%40`, `%` as `%25`, a space as `%20`), or the string is not valid and the route stays on `use-legacy`.
@@ -116,7 +124,7 @@ The route is on only when the server has `RUNOUT_DATABASE_URL`. Without it, or w
 
 **The `runout-dev` scope.** `runout-dev` builds only `dev`, and `dev` deployments get the Preview environment's variables only because `dev` is not that project's Production Branch. If `runout-dev`'s Production Branch is ever set to `dev`, its `dev` deployments read the Production scope instead, the Preview-scoped `RUNOUT_DATABASE_URL` is no longer there, and the route quietly goes back to `use-legacy` (the log says the variable "is not set"). Move the variable to the Production scope in the same change.
 
-**Limits on the connection.** Each save's transaction sets `statement_timeout` 3 s, `lock_timeout` 2 s and `idle_in_transaction_session_timeout` 10 s (with one `set_config(..., true)` call, the same as `set local`, because through the transaction pooler a connection setting would reach a backend other than ours), and the server ends any save past 6 s itself. After a failed connection attempt the driver waits at most about 1 s before trying again.
+**Limits on the connection.** Each save's or load's transaction sets `statement_timeout` 3 s, `lock_timeout` 2 s and `idle_in_transaction_session_timeout` 10 s (with one `set_config(..., true)` call, the same as `set local`, because through the transaction pooler a connection setting would reach a backend other than ours), and the server ends any save past 6 s itself. After a failed connection attempt the driver waits at most about 1 s before trying again.
 
 Whether a custom role can connect through the pooler is not checked yet. If it can't (the route answers 503 `unavailable` and Sentry shows `28P01`, `28000` or `XX000`), use the session pooler or the direct connection with the same role (see decision 0006). To turn the route off, remove the variable and redeploy.
 
@@ -136,7 +144,7 @@ npm run check                           # lint, typecheck, test, then e2e
 npm run qa && npm run qa:report         # in apps/events: the QA walk-through, into apps/events/qa-report (needs Chromium)
 ```
 
-The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests, the gate's tests and `test:e2e` on every pull request, plus a `races` job that runs concurrent saves against a real Postgres 16 (`packages/db/tests/races.test.ts` and `packages/api/tests/races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
+The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests, the gate's tests and `test:e2e` on every pull request, plus a `races` job that runs concurrent saves and loads against a real Postgres 16 (`packages/db/tests/races.test.ts` and `packages/api/tests/races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
 
 ```bash
 RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts
