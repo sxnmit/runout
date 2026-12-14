@@ -69,7 +69,15 @@ Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a c
 
 ### 7. dev to main
 
-Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it.
+Only Sunny merges `dev` into `main`. No agent pushes to `main` or opens a pull request into it. The checklist for that merge is in AGENTS.md ("Sunny reviews before `main`"); the live database part of it is below.
+
+#### Live database changes Sunny runs by hand
+
+Agents can't reach the live Supabase project: the Supabase connector reaches only staging since Dec 14, there is no `LIVE_DATABASE_URL`, and Sunny doesn't have live's database password (AGENTS.md, "Environments as of Dec 14"). Until he decides otherwise, every change to the live database is his to run by hand, so the release checklist lists them:
+
+- **Every migration on `dev` that live doesn't have yet,** in number order, with what it does in one line. Sunny runs them on live, in order, before or with the merge of `dev` into `main`, and the project lead moves each to done once he confirms.
+- **Today:** `0012_server_role`, the server's database role for logic migration slice 1 (#189). Applied to staging on Dec 14 between 05:20 and 05:30 UTC through the Supabase connector; not on live.
+- The project lead keeps this list current in `LEAD.md` ("Live database changes Sunny runs by hand") every round, and adds each migration as it reaches staging.
 
 ## End of each round
 
@@ -147,7 +155,7 @@ Why not yet: a bot sign-off today isn't tied to the role or the pull request it 
 - that run's commit is the pull request's head, and it ran for that pull request,
 - and any API error refuses the sign-off.
 
-Even then a bot's sign-off won't count on a pull request the bot opened, or on one that changes what it loads or runs from: `.claude/`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json`, `.github/workflows/`, `.github/actions/`. That trust also leans on an outside control: Anthropic's token exchange only gives a workflow a `claude[bot]` token when the workflow file matches the default branch ("workflow validation" in claude-code-action's `src/github/token.ts`), which is also why #142's bots skip until their workflows are on `main`.
+Even then a bot's sign-off won't count on a pull request the bot opened, or on one that changes what it loads or runs from: `.claude/`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json`, `.github/workflows/`, `.github/actions/`. That trust also leans on an outside control: Anthropic's token exchange only gives a workflow a `claude[bot]` token when the workflow file matches the default branch ("workflow validation" in claude-code-action's `src/github/token.ts`), which is also why #142's bots skip until their workflows are on the default branch (`main` until Dec 14, `dev` since).
 
 See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 
@@ -177,7 +185,7 @@ A test classifies every tracked file in the repo and fails if any falls through 
 
 **Bootstrapping.** The pull request that adds the gate (#100) has no gate run of its own, because `dev` has no gate yet. It is reviewed by hand; the gate first runs, from `dev`, on the next pull request after it merges.
 
-**Re-running after a sign-off.** When a sign-off comment is posted, edited or deleted, `process-gate-comment.yml` re-runs the latest gate run for the pull request. Its trigger ignores case and is loose on purpose; the script re-runs only if the comment parses as a sign-off. GitHub only runs comment workflows from the default branch (`main`), so until Sunny merges this into `main`, whoever posts a sign-off re-runs the gate by hand (put the pull request's number in place of `<PR>`):
+**Re-running after a sign-off.** When a sign-off comment is posted, edited or deleted, `process-gate-comment.yml` re-runs the latest gate run for the pull request. Its trigger ignores case and is loose on purpose; the script re-runs only if the comment parses as a sign-off. GitHub only runs comment workflows from the default branch. That was `main` until Dec 14, when Sunny made `dev` the default branch, so the copy of `process-gate-comment.yml` on `dev` now does the re-run. If the gate hasn't re-run a few minutes after a sign-off, whoever posted it re-runs the gate by hand (put the pull request's number in place of `<PR>`):
 
 ```
 gh api "repos/sxnmit/runout/actions/workflows/process-gate.yml/runs?event=pull_request_target&per_page=100" \
@@ -205,6 +213,18 @@ Each project has one persistent project lead (Sunny, Dec 13; [roles](roles.md#pr
 6. Send the Coordinator the round report: what shipped, what's blocked, decisions needing Sunny, where agents struggled ([AGENTS.md](../../AGENTS.md#project-lead)). Each pull request and ticket is described in plain words, a short phrase on what it does, with the number after it only when useful (Sunny, Dec 13).
 
 The Coordinator's own end-of-round steps (decision log sync, the medium batch to Sunny, staging migrations) start from the leads' reports: step 1 of the Coordinator's [End of each round](#end-of-each-round) checks that every project lead has updated `LEAD.md` and the Lead handoff page, passed the Reviewer's handoff check, and sent its report. The lead never sends Sunny anything directly unless he writes in the lead's own thread.
+
+## Weekly cleanup
+
+Sunny handed his weekly "remove slop code" routine to the team on Dec 14 ([decision 0010](../decisions/0010-weekly-cleanup.md)). His old routine targeted `main` and is paused; this one goes into `dev` through the normal gates.
+
+- **When:** once a week, Wednesday at about 03:00 UTC, right after the weekly usage reset. The Coordinator sets the weekly trigger; the project lead lists the job under recurring work in `LEAD.md`.
+- **Skipped** that week if usage is past the pace limits (no new work once a 5-hour window is 70% used or the week is 80% used). The lead says so in its round report.
+- **Who:** one Sonnet builder (AGENTS.md, "Models").
+- **What counts:** AGENTS.md's [What counts as slop here](../../AGENTS.md#what-counts-as-slop-here), held to its [Quality bar](../../AGENTS.md#quality-bar). Nothing else.
+- **Output:** an issue "Weekly cleanup YYYY-MM-DD" (the ticket the process gate needs) and one pull request into `dev` from the branch `cleanup/YYYY-MM-DD` that closes it, with what was removed, why each counts as slop, and what was left for next time. A week with nothing worth removing opens no pull request; the issue says what was checked and is closed.
+- **Limits:** no behaviour change; about 200 changed lines at most; never weaken or delete a real test; no lint or type suppressions; no migrations; no package bumps. It leaves alone files an open pull request changes, and anything touching public text, money logic or a migration goes to its own issue instead.
+- **Gates:** the normal Reviewer and QA sign-offs on the head commit (the path rules decide which QA), then the Coordinator or project lead merges it into `dev` on a green gate.
 
 ## Defects and process misses
 

@@ -5,7 +5,7 @@
 - **role:** Sunny
 - **type:** process
 - **size:** medium
-- **status:** proposed
+- **status:** accepted
 
 Numbering: 0006 is reserved for ADR 0006 (logic in the repo) in #189, and 0007 is the decisions-not-closed process miss from #199, so this record takes 0008.
 

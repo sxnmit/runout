@@ -6,7 +6,7 @@ Runout runs real pool tournaments with real money on the table. A bug on the nig
 
 This applies to every role. Sunny's words (Dec 13): "When you are asking me for my approval to do something in Supabase, you have to tell me what you're doing and why you need me to approve. I don't want to scroll through everything we have to find out what Supabase change you're making."
 
-Since Dec 13 only production needs his approval: non-prod environments (staging `runout_local`, the `runout-dev` Vercel project, Stripe test mode, `dev` and `agent/` branches) are ours without asking ([Non-prod environments](#non-prod-environments-are-ours), [decision 0009](docs/decisions/0009-non-prod-autonomy.md)). So before any step that still needs Sunny's approval (a change to the live Supabase project above all), say in the same message, in plain words:
+Since Dec 13 only production needs his approval: non-prod environments (staging `runout_local`, the `runout-dev` Vercel project, Stripe test mode, `dev` and `agent/` branches (changes reach `dev` only through pull requests on a green gate, as before)) are ours without asking ([Non-prod environments](#non-prod-environments-are-ours), [decision 0009](docs/decisions/0009-non-prod-autonomy.md)). So before any step that still needs Sunny's approval (a change to the live Supabase project above all), say in the same message, in plain words:
 
 - **Which project:** live (`runout`), and say so plainly.
 - **What the change does:** the migration's name, and the tables, policies or functions it touches.
@@ -102,7 +102,7 @@ To keep branches from colliding:
 
 Sunny (Dec 13), in his words: "I really don't care about you touching local anything, you can alter the db and change any configs or env variables in vercel or supabase or stripe and you can do everything you want in the sandbox/testing environments. The only thing you can't do is touch prod." Record: [decision 0009](docs/decisions/0009-non-prod-autonomy.md).
 
-- **Ours, without asking:** anything local; the staging Supabase project (`runout_local`, id `wqctskqgnrhqljthjxus`): schema, migrations, roles and logins, settings, data (made-up only); the `runout-dev` Vercel project: settings and env vars; Stripe in test mode: test keys, products, webhooks and settings; `dev` and `agent/` branches.
+- **Ours, without asking:** anything local; the staging Supabase project (`runout_local`, id `wqctskqgnrhqljthjxus`): schema, migrations, roles and logins, settings, data (made-up only); the `runout-dev` Vercel project: settings and env vars; Stripe in test mode: test keys, products, webhooks and settings; `dev` and `agent/` branches (changes reach `dev` only through pull requests on a green gate, as before).
 - **Still Sunny's:** the live Supabase project (`runout`, id `bjoxyyokiughtvhoiijn`), by any route; the live `runout` Vercel project; Stripe live mode and live keys; merging into `main`; anything that moves real money; contacting real people (texts, emails, calls). Also still his because they aren't environments: a new paid service or account, a paid plan upgrade (the Vercel daily build limit is a plan limit), and GitHub repository settings and secrets, until he says otherwise.
 - **Never print secrets.** Keys, connection strings and passwords go straight into the place that uses them (an env var, a secret store); never into a chat, a comment, a log, a commit or a decision record. Reading an env var's name is fine; printing its value is not.
 - **Log every non-prod change.** Each setting, env var, role, login or key created or changed gets an entry in the Notion Agent decision log (what, where, why, how to undo it), written by the Coordinator or project lead, and a line in the pull request or issue it serves. Applying a merged migration to staging is logged by its pull request comment (see Databases).
@@ -116,7 +116,8 @@ Stop, leave the pull request or issue open with a short note of what you need, a
 - Anything that reaches `main` or production. Sunny does that step, not you.
 - The live Supabase project, by any route (see Databases).
 - Anything that texts, emails or charges a real person. Stripe stays in test mode, with test keys only.
-- A new paid service, a new third-party account, or a store account.
+- A new paid service, a paid plan upgrade (for example lifting the Vercel free-plan daily build limit), a new third-party account, or a store account.
+- GitHub repository settings and secrets: branch protection, the default branch, Actions secrets. Sunny adds and changes them ([decision 0009](docs/decisions/0009-non-prod-autonomy.md)).
 - Changing a phase's order or what is in it. Work the tickets of the current milestones; don't pull in work from later phases early.
 - A major decision: urgent, and a wrong guess means heavy rebuilding. Stop only that piece. A major decision includes any question that shapes the data model or would be a breaking change, such as which pool formats to support. Small and medium decisions are never a reason to stop. While a major question waits, keep every other piece moving.
 
@@ -131,8 +132,20 @@ These merge into `dev` like any other work, with the `sunny-review` label, and S
 Checklist when `dev` goes to `main`:
 
 - **Vercel build guard.** `apps/events/vercel.json` deploys only `dev` and `main` (`git.deploymentEnabled`) and runs `apps/events/scripts/vercel-ignore.sh`, which overrides the live `runout` project's own Ignored Build Step once live builds from `apps/events`. The script builds `runout-dev` on `dev` only and live on `main` only, by reading `VERCEL_PROJECT_NAME` and `VERCEL_GIT_COMMIT_REF`. On live's first `main` deployment after the move, open the build log and check that the step printed `Vercel project: runout, branch: main.` and `Live project on main: building.` If it printed `Vercel project: not set`, the variable is not reaching the step: main still builds, but live would also build `dev` against live's environment, so fix that before anything else lands.
+- **Live database changes Sunny runs by hand.** Agents can't reach the live database (see [Environments](#environments-as-of-dec-14)), so every migration on `dev` that live doesn't have yet is listed here for Sunny to run on live, in order, before or with the merge into `main`. Today: `0012_server_role` (applied to staging Dec 14, not on live). The full list and the steps are in [workflow.md](docs/process/workflow.md#live-database-changes-sunny-runs-by-hand).
 
 ## Databases
+
+### Environments as of Dec 14
+
+Sunny finished the audit setup on Dec 14. What exists now, by name only (never print a value):
+
+- **GitHub repository secrets:** `STAGING_DATABASE_URL` (staging's session pooler, used by the staging migrations workflow in #208) and `VERCEL_AUTOMATION_BYPASS_SECRET`. Repository settings and secrets stay Sunny's.
+- **`runout-dev` Vercel project** (Preview and Development): `SENTRY_AUTH_TOKEN`, `STRIPE_SECRET_KEY` (test mode) and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`. Ours to change under [decision 0009](docs/decisions/0009-non-prod-autonomy.md), each change logged.
+- **Branches:** `dev` is the repository's default branch. The live `runout` Vercel project tracks `main`.
+- **Supabase connector:** reaches only staging (`runout_local`). Live is out of reach for agents by any route.
+- **No live database login for agents.** There is no `LIVE_DATABASE_URL`, and Sunny doesn't have live's database password. Until he decides otherwise, every live database change is his to run by hand, listed in the [release checklist](docs/process/workflow.md#live-database-changes-sunny-runs-by-hand) for `dev` to `main`.
+- **Staging migrations:** `0012_server_role` (the server's database role for logic migration slice 1, #189) was applied to staging on Dec 14 between 05:20 and 05:30 UTC through the Supabase connector. No confirmation tap was needed, because Sunny had widened the connector's permissions. Live doesn't have it yet.
 
 - **Never read from or write to the live Supabase project** (`runout`) by any route: SQL, the Supabase MCP, the CLI or a key in an env file. It holds real tournaments. If you cannot tell which project a URL or key points to, stop and ask.
 - **Build your own local database** from `packages/db/supabase/migrations`. The PGlite tests in `packages/db/tests` do this for you; use the same approach for anything new.
@@ -143,7 +156,7 @@ Checklist when `dev` goes to `main`:
   3. Runs the Supabase advisors (security and performance) on staging.
   4. Comments on the merged pull request with the list of migrations now on staging and any advisor findings.
 - **Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema.** Sign-offs on pull requests don't depend on it (UI QA works from the QA walk-through on the fake database, Backend QA from PGlite); a check that needs real Postgres on staging says so in the sign-off, naming the missing migration, and waits for staging.
-- A CI check that fails when staging's applied migrations are behind `dev` is planned in [#150](https://github.com/sxnmit/runout/issues/150). It needs a read-only staging login, which is ours to create under [decision 0009](docs/decisions/0009-non-prod-autonomy.md), stored as a GitHub repository secret, which is still Sunny's; until it runs, the merge checklist in the pull request template is the reminder.
+- Keeping staging in step with `dev` automatically is [#150](https://github.com/sxnmit/runout/issues/150): pull request [#208](https://github.com/sxnmit/runout/pull/208) applies merged migrations to staging from GitHub Actions, using the `STAGING_DATABASE_URL` secret Sunny added on Dec 14. Until it merges, the merge checklist in the pull request template is the reminder.
 
 ## Error monitoring
 
@@ -167,24 +180,28 @@ A pull request that changes what someone sees shows the changed screens in its d
 
 ## Quality bar
 
-- **Rules live in `packages/domain` as pure functions** (`engine.ts`, `teams.ts`): no UI, storage or network. Every rule change comes with a unit test.
-- **Every user-facing flow has a browser test** in `apps/events/e2e/` (or `apps/venue/e2e/` for the venue app). New screens add to them.
+The repo is an npm workspaces monorepo: shared packages (`packages/domain`, `db`, `api`, `mcp`, `ui`) and the apps that use them (`apps/events`, `apps/venue`, `apps/mobile`). Each piece of logic has one home.
+
+- **Rules live in `packages/domain` as pure functions** (`engine.ts`, `teams.ts`, `board.ts`, `signup.ts`, `sync.ts`, `venue.ts`): no UI, storage or network. Every rule change comes with a unit test in `packages/domain/tests`. The apps call these rules; they don't keep their own copy.
+- **Database actions go through `packages/api`.** Each action checks its input at run time, applies the rule from `packages/domain` and answers in plain words, with a test in `packages/api/tests`. The web apps and the MCP server (`packages/mcp`) call the same actions rather than reaching the database their own way. `packages/mcp` only ever connects to staging or a local database, with a publishable key.
+- **Runout's look lives in `packages/ui`** (theme, fonts, `Logo`, `ThemeToggle`). Both web apps import it instead of copying colours or components.
+- **Every user-facing flow has a browser test** in `apps/events/e2e/` or `apps/venue/e2e/`. New screens add to them. Logic in `apps/mobile` has unit tests in `apps/mobile/tests` until the app has a simulator.
 - **The director's device is the source of truth.** Screens open from local data first and never wait on the network.
-- **Private data never reaches the public copy.** `toPublic` lists fields one by one on purpose. A new field is private until added there, and the tests check for leaks.
+- **Private data never reaches the public copy.** `toPublic` (in `packages/domain`) lists fields one by one on purpose. A new field is private until added there, and the tests check for leaks.
 - **Money is integers, never floats.** The tournament JSON in `apps/events` stores whole dollars today. Every new table stores whole cents with a currency code (`2050` and `CAD` for $20.50); convert by multiplying by 100 once, when values move into a new table. That conversion is money logic, so it gets the `sunny-review` label like a payout or fee change.
 - **Errors a director can cause are thrown with a plain-language message** and shown as a toast. Never fail silently.
-- **Change `packages/db/supabase/migrations` only by adding statements that are safe to re-run.** `packages/db/tests/db.test.ts` runs the script on a real Postgres engine, so a change to it comes with a test there.
+- **Change `packages/db/supabase/migrations` only by adding statements that are safe to re-run.** `packages/db/tests/db.test.ts` runs the migrations on a real Postgres engine (PGlite, built by `packages/db/src/local.ts`), so a change to them comes with a test there.
 
 ## What counts as slop here
 
-Remove it when you see it, in its own small pull request with no behaviour change:
+Remove it when you see it, in its own small pull request with no behaviour change. The [weekly cleanup job](docs/process/workflow.md#weekly-cleanup) works from this list ([decision 0010](docs/decisions/0010-weekly-cleanup.md)).
 
-- Code nothing calls, exports nothing imports, and options nothing sets.
-- The same logic written twice. Shared director behaviour belongs in `apps/events/lib/use-event.ts` and `apps/events/components/shell.tsx`.
+- Code nothing calls, exports nothing imports, and options nothing sets. Search every workspace before calling something unused: an export from a package can be used only by another app or by `packages/mcp`.
+- The same logic written twice: a rule an app re-implements that `packages/domain` already has; a database call that skips `packages/api`; a colour, font or component copied instead of imported from `packages/ui`; director behaviour repeated instead of living in `apps/events/lib/use-event.ts` and `apps/events/components/shell.tsx` (the venue app's frame is `apps/venue/components/shell.tsx`).
 - Comments that restate the code. Keep comments that explain why.
 - Lint or type suppressions, `any`, and non-null assertions outside tests.
 - Abstractions with one caller and no second one in sight.
-- Tests that assert nothing a user or a rule cares about.
+- Tests that assert nothing a user or a rule cares about. Replace them with one that does; never just delete coverage of a real rule.
 
 Do not "improve" working rules code for style alone, and never merge a cleanup that changes behaviour or weakens a test.
 
