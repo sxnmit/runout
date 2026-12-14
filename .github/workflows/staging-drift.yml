@@ -1,0 +1,76 @@
+name: Staging drift check
+
+# Daily read-only check that staging (Supabase project runout_local, ref wqctskqgnrhqljthjxus) matches
+# the migrations on dev (#150). It never writes: it reads staging's history in a read-only session
+# and a read-only transaction, then reports in the job summary:
+#
+# - FAILURE: files on dev staging hasn't recorded (the Staging migrations apply job should have run).
+# - warning: recorded names with no file on dev (applied ahead of its pull request, like 0012 until
+#            #189 merges, or applied by hand).
+# - warning: a file whose newest recorded row (its own name or a re-run) differs from the file on
+#            dev (older, superseded rows are listed only), compared by md5 of the raw text
+#            and, where that differs (older rows came from the Supabase connector), by normalised
+#            text. The summary says which comparison was used for each row.
+#
+# Same guard as the apply job: it refuses any URL that names live (bjoxyyokiughtvhoiijn) or doesn't
+# name staging in its user or host, requires TLS, and never prints the URL.
+#
+# - schedule:          every day at 06:00 UTC, on dev (the repository's default branch).
+# - workflow_dispatch: run it by hand from Actions > Staging drift check > Run workflow, branch dev.
+#
+# The comparison logic is in .github/scripts/staging-migrations.mjs (drift, compareStatements).
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MIGRATIONS: packages/db/supabase/migrations
+  SCRIPT: .github/scripts/staging-migrations.mjs
+  PGSSLMODE: require
+  PGAPPNAME: runout-staging-drift
+  PGCONNECT_TIMEOUT: "20"
+
+jobs:
+  drift:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Its own group, not the apply job's: GitHub keeps one queued run per group and replaces it with a
+    # newer one, so sharing a group would let a queued drift check replace (and so drop) a queued
+    # apply. The cost: this read-only check can run while an apply is part way through. If it reads
+    # staging between two migrations of that apply, it reports the not-yet-applied files as a
+    # failure once; re-run it after the apply finishes. A failure that repeats is real.
+    concurrency:
+      group: staging-drift
+      cancel-in-progress: false
+    # Pinned to full commit SHAs like the apply job: this job can read the staging secret.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Refuse anything but staging
+        env:
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: node "$SCRIPT" guard
+      - name: psql
+        run: |
+          if ! command -v psql > /dev/null; then
+            sudo apt-get update -q && sudo apt-get install -y -q postgresql-client
+          fi
+          psql --version
+      - name: Read staging's history (read-only session and transaction)
+        env:
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          node "$SCRIPT" sql drift > "$RUNNER_TEMP/drift.sql"
+          psql -X -q -A -t -d "$STAGING_DATABASE_URL" -f "$RUNNER_TEMP/drift.sql" > "$RUNNER_TEMP/rows.json"
+      - name: Compare with the migrations on dev
+        run: node "$SCRIPT" drift "$MIGRATIONS" "$RUNNER_TEMP/rows.json"
