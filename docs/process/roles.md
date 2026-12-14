@@ -95,7 +95,7 @@ Sunny's setup (Dec 13): one persistent lead per project in his projects channel 
 - Right after a pull request that adds or changes a migration merges, applies it to staging (`runout_local`) only, without waiting for approval since [decision 0009](../decisions/0009-non-prod-autonomy.md), checks its md5 against the file, runs the advisors and comments the result on the pull request ([workflow](workflow.md#6-merge-to-dev), #149).
 - After each round, mirrors new records from `docs/decisions/` into the Notion "Agent decision log", and checks that no pull request merged without its sign-offs. A miss becomes a `process-miss` record.
 - Each round, collects every new `size: medium` record and sends them to Sunny in one batch (what was assumed, how to check it, what changes if he disagrees). Sends a `size: major` question to him as soon as it is raised, and starts other work meanwhile.
-- Reports to Sunny only what needs him, in plain words: each pull request or ticket as a short phrase on what it does, with the number after it only when useful (Sunny, Dec 13). The trail is in GitHub for when he wants to look.
+- Reports to Sunny only what needs him; the trail is in GitHub for when he wants to look.
 
 ## Sign-off format
 
