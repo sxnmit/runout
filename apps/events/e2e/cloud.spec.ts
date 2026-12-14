@@ -184,12 +184,13 @@ test("a second director device picks up the event, and the first sees its change
 test("with the server's routes on, a second director device opens and follows the event through them, never the old functions", async ({ browser }) => {
   const db: Db = new Map();
   const calls: string[] = [];
+  const strangerCalls: string[] = [];
   const phone = await browser.newContext();
   const laptop = await browser.newContext();
   const stranger = await browser.newContext();
   await connect(phone, db, { server: true });
   await connect(laptop, db, { server: true, calls });
-  await connect(stranger, db, { server: true });
+  await connect(stranger, db, { server: true, calls: strangerCalls });
 
   const a = await phone.newPage();
   const id = await newLivesEvent(a);
@@ -217,8 +218,40 @@ test("with the server's routes on, a second director device opens and follows th
   const c = await stranger.newPage();
   await c.goto(`/t/${id}#k=${"x".repeat(36)}`);
   await expect(c.getByText("This event isn't saved on this device.")).toBeVisible();
+  // The 403 is final: the old function would refuse the same key, so it is never asked.
+  expect(strangerCalls).toContain(`GET /api/v1/events/${id}`);
+  expect(strangerCalls.filter((call) => /rpc\/load_event|rpc\/load_private/.test(call))).toEqual([]);
 
   for (const ctx of [phone, laptop, stranger]) await ctx.close();
+});
+
+test("when the server cannot reach the database for a load, a second director device opens the event through load_event", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const phone = await browser.newContext();
+  const laptop = await browser.newContext();
+  await connect(phone, db, { server: true });
+  await connect(laptop, db, { server: true, loadUnavailable: true, calls });
+
+  const a = await phone.newPage();
+  const id = await newLivesEvent(a);
+  await addPlayer(a, "Ann");
+  await expect(syncStatus(a)).toHaveText("Live");
+
+  // The load route answers 503 unavailable, so the laptop asks load_event and opens as usual.
+  const b = await laptop.newPage();
+  await b.goto(await directorLink(a, "t", id));
+  await expect(b.locator(".person", { hasText: "Ann" })).toBeVisible();
+  await expect(syncStatus(b)).toHaveText("Live");
+  expect(calls).toContain(`GET /api/v1/events/${id}`);
+  expect(calls).toContain("POST /rest/v1/rpc/load_event");
+
+  // The screen works: a change made on the laptop is saved.
+  await addPlayer(b, "Cy");
+  await expect(syncStatus(b)).toHaveText("Live");
+  expect(playersInDb(db, id)).toEqual(["Ann", "Cy"]);
+
+  for (const ctx of [phone, laptop]) await ctx.close();
 });
 
 test("two director devices open at once both keep their changes", async ({ browser }) => {

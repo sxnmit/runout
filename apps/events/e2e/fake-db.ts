@@ -30,6 +30,8 @@ export type Options = {
    * in packages/api/tests; this checks what the browser sends and does.
    */
   server?: boolean;
+  /** With `server`, the director load route answers 503 `unavailable`, as when the server cannot reach the database. */
+  loadUnavailable?: boolean;
   /** Every database and API call this device makes, as "METHOD path", for tests that check which path was taken. */
   calls?: string[];
 };
@@ -175,6 +177,7 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
 
     if (request.method() === "GET" && rest === "/rev") return json(200, { data: { rev: row?.rev ?? null } }, "public, max-age=0, s-maxage=2");
     if (request.method() === "GET" && id) {
+      if (opts.loadUnavailable) return error(503, "unavailable");
       if (!key || key.length < 16) return error(401, "no-key");
       if (!row || row.key !== key) return error(403, "wrong-key");
       return json(200, row.priv ? { data: { event: row.priv, rev: row.rev } } : { data: { event: null, rev: row.rev, unusable: "no-director-copy" } });
