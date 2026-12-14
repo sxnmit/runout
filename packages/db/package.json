@@ -5,7 +5,9 @@
   "type": "module",
   "description": "One Supabase migrations folder for the whole system, tested on PGlite.",
   "exports": {
-    "./local": "./src/local.ts"
+    "./local": "./src/local.ts",
+    "./server": "./src/server.ts",
+    "./cluster": "./src/cluster.ts"
   },
   "scripts": {
     "lint": "eslint",
@@ -19,5 +21,8 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "typescript": "^5"
+  },
+  "dependencies": {
+    "postgres": "^3.4.11"
   }
 }

@@ -427,7 +427,8 @@ test("re-run: 0006 twice more keeps data, grants, policies and triggers exactly 
 
 test("re-run: 0001 to 0006 in order, one file at a time, on a fresh database, then each again", async () => {
   const files = migrationOrder(readdirSync(FOLDER));
-  assert.deepEqual(files.slice(-2), ["0005_venue.sql", "0006_venue_sessions.sql"]);
+  // Later migrations (0012 onwards) run after these two, as they do on Supabase.
+  assert.deepEqual(files.slice(4, 6), ["0005_venue.sql", "0006_venue_sessions.sql"]);
   // The same Supabase stand-in freshDatabase sets up, without its joined run.
   const db = new PGlite();
   await db.exec(`

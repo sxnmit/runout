@@ -45,3 +45,22 @@ jobs:
             apps/events/test-results
             apps/venue/test-results
           retention-days: 7
+
+  # Real parallel connections on Postgres 16, which PGlite (one connection) cannot give:
+  # the save route's races (two saves at one revision, replays, two first saves, old and new path at once)
+  # and the venue session races. Their files skip themselves in the check job, where RUNOUT_PG_BIN is unset.
+  races:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUNOUT_PG_BIN: /usr/lib/postgresql/16/bin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Postgres 16
+        run: test -x "$RUNOUT_PG_BIN/initdb" || (sudo apt-get update && sudo apt-get install -y postgresql-16)
+      - run: node --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts

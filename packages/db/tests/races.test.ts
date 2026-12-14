@@ -6,16 +6,12 @@
 //
 // Off unless RUNOUT_PG_BIN names a Postgres 16 bin folder (initdb, pg_ctl,
 // psql), for example /usr/lib/postgresql/16/bin. It makes a throwaway cluster
-// in the system's temp folder that listens on a Unix socket only, and removes
-// it afterwards. CI doesn't set it.
+// (src/cluster.ts) and removes it afterwards. CI's races job sets it.
 
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, execFileSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { chmodSync, chownSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { MIGRATION } from "../src/local.ts";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { startCluster, supabaseLike, type Cluster } from "../src/cluster.ts";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real races";
@@ -29,61 +25,24 @@ const CAL = "00000000-0000-4000-8000-00000000000c"; // staff
 const DEE = "00000000-0000-4000-8000-00000000000d"; // manager
 const EVE = "00000000-0000-4000-8000-00000000000e"; // on no staff
 
-let dir = "";
-let port = 0;
+let cluster: Cluster | null = null;
 let databases = 0;
-
-/** Runs a program as the cluster's owner: Postgres refuses to run as root. */
-function asClusterOwner(program: string, args: string[]) {
-  const root = process.getuid?.() === 0;
-  return execFileSync(root ? "runuser" : program, root ? ["-u", "nobody", "--", program, ...args] : args, { stdio: "pipe" });
-}
-
-function psqlFile(database: string, sql: string) {
-  const file = join(dir, `script-${Date.now()}-${Math.random()}.sql`);
-  writeFileSync(file, sql);
-  execFileSync(`${BIN}/psql`, ["-X", "-q", "-h", dir, "-p", String(port), "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-f", file], { stdio: "pipe" });
-}
 
 before(async () => {
   if (!BIN) return;
-  dir = mkdtempSync(join(tmpdir(), "runout-races-"));
-  if (process.getuid?.() === 0) chownSync(dir, 65534, 65534);
-  chmodSync(dir, 0o777);
-  port = 50000 + Math.floor(Math.random() * 10000);
-  asClusterOwner(`${BIN}/initdb`, ["-D", join(dir, "data"), "-U", "postgres", "-A", "trust"]);
-  asClusterOwner(`${BIN}/pg_ctl`, ["-D", join(dir, "data"), "-o", `-c listen_addresses='' -k ${dir} -p ${port}`, "-l", join(dir, "log"), "-w", "start"]);
-  execFileSync(`${BIN}/psql`, ["-X", "-q", "-h", dir, "-p", String(port), "-U", "postgres", "-d", "postgres", "-c", "create database base"]);
+  cluster = startCluster(BIN);
+  cluster.createDatabase("base");
   // The same Supabase stand-in as freshDatabase in src/local.ts, then every migration and a hall.
-  psqlFile("base", `
-    create role anon nologin;
-    create role authenticated nologin;
-    create publication supabase_realtime;
-    alter default privileges in schema public grant all on tables to anon, authenticated;
-    alter default privileges in schema public grant all on functions to anon, authenticated;
-    create schema auth;
-    create table auth.users (id uuid primary key);
-    create function auth.uid() returns uuid language sql stable as $$
-      select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
-    $$;
-    grant usage on schema auth to anon, authenticated;
-    ${MIGRATION}
+  cluster.psqlFile("base", supabaseLike(`
     insert into auth.users (id) values ('${ANN}'), ('${CAL}'), ('${DEE}'), ('${EVE}');
     insert into venue.venues (id, name, timezone) values ('${VENUE}', 'Ann''s Hall', 'America/Toronto');
     insert into venue.staff (venue_id, user_id, role) values ('${VENUE}', '${ANN}', 'owner'), ('${VENUE}', '${CAL}', 'staff'), ('${VENUE}', '${DEE}', 'manager');
     insert into venue.tables (id, venue_id, number) values ('${TABLE1}', '${VENUE}', 1), ('${TABLE2}', '${VENUE}', 2);
     insert into venue.rates (id, venue_id, label, hourly_cents) values ('${RATE}', '${VENUE}', 'Standard', 1500);
-  `);
+  `));
 });
 
-after(() => {
-  if (!BIN || !dir) return;
-  try {
-    asClusterOwner(`${BIN}/pg_ctl`, ["-D", join(dir, "data"), "-m", "immediate", "-w", "stop"]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+after(() => cluster?.stop());
 
 type Result = { ok: boolean; out: string; error: string };
 
@@ -96,7 +55,8 @@ class Connection {
   pid = 0;
 
   constructor(database: string) {
-    this.proc = spawn(`${BIN}/psql`, ["-X", "-q", "-A", "-t", "-h", dir, "-p", String(port), "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=0"]);
+    const { bin, dir, port } = cluster as Cluster;
+    this.proc = spawn(`${bin}/psql`, ["-X", "-q", "-A", "-t", "-h", dir, "-p", String(port), "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=0"]);
     this.proc.stderr.on("data", () => {});
     this.proc.stdout.on("data", (chunk: Buffer) => {
       this.buffer += chunk.toString();
@@ -140,7 +100,7 @@ class Connection {
 /** A fresh copy of the hall, and connections signed in as these users plus one watcher. */
 async function hall(...users: string[]) {
   const database = `race_${++databases}`;
-  execFileSync(`${BIN}/psql`, ["-X", "-q", "-h", dir, "-p", String(port), "-U", "postgres", "-d", "postgres", "-c", `create database ${database} template base`]);
+  cluster?.createDatabase(database, "base");
   const watcher = new Connection(database);
   const connections: Connection[] = [];
   for (const user of users) {

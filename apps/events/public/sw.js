@@ -4,7 +4,9 @@
 // - Hashed build files (/_next/static) never change, so they are cached for good.
 // - Everything else is network first, so a new deploy always wins when online,
 //   with the last good copy as the fallback when the network fails or stalls.
-// - Other origins (the database) are left alone.
+// - Other origins (the database) are left alone, and so is our own API under
+//   /api/: its answers are never cached or replayed (the server also sends
+//   Cache-Control: no-store), so a director never sees an old save result.
 
 const CACHE = "runout-v1";
 
@@ -67,5 +69,6 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return;
   event.respondWith(url.pathname.startsWith("/_next/static/") ? cacheFirst(request) : networkFirst(event));
 });

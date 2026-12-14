@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
-import { cloudEnabled, fetchEvent, fetchRev, loadLocal, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
+import { cloudEnabled, fetchEvent, fetchRev, loadLocal, newSaveId, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
 
 /** "unsaved" means the change is neither on this device nor in the database yet. */
 export type Sync = "local" | "saving" | "live" | "offline" | "unsaved";
@@ -55,6 +55,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const latest = useRef<Saved<T> | null>(null);
   // Only one conversation with the database at a time.
   const busy = useRef(false);
+  // The copy the server last refused, so its message is shown once, not on every retry.
+  const refused = useRef<T | null>(null);
 
   const say = useCallback((msg: string) => {
     setToast(msg);
@@ -134,16 +136,29 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       do {
         while (reached && latest.current.unsent) {
           setSync("saving");
+          // Copies queued before save ids existed get one now, kept with the copy for every retry.
+          if (!latest.current.saveId) keep({ ...latest.current, saveId: newSaveId() });
           const sending = latest.current;
-          const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0);
+          const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0, sending.saveId ?? newSaveId());
           if (result.status === "saved") {
-            // A change made while that save was in flight is still unsent.
+            // A change made while that save was in flight is still unsent, under its own save id.
             const now = latest.current;
             const more = now.t !== sending.t;
-            keep({ ...now, rev: result.rev, unsent: more, synced: more ? { t: sending.t, undo: sending.undo.length } : undefined });
+            keep({
+              ...now,
+              rev: result.rev,
+              unsent: more,
+              synced: more ? { t: sending.t, undo: sending.undo.length } : undefined,
+              saveId: more ? now.saveId : undefined,
+            });
           } else if (result.status === "stale") {
             reached = await takeCloudCopy(sending.key, CONFLICT);
           } else {
+            // Refused: the copy stays here, unsent, and the director is told why once.
+            if (result.status === "refused" && refused.current !== sending.t) {
+              refused.current = sending.t;
+              say(result.message);
+            }
             reached = false;
           }
         }
@@ -161,7 +176,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       busy.current = false;
     }
     setSync(reached ? "live" : "offline");
-  }, [id, publish, keep, settleLegacyCopy, takeCloudCopy]);
+  }, [id, publish, keep, say, settleLegacyCopy, takeCloudCopy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -210,7 +225,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       const base = latest.current;
       // Remember where this device and the database last agreed, in case this change is refused.
       const synced = !base || base.unsent ? base?.synced : { t: base.t, undo: base.undo.length };
-      if (!keep({ ...next, unsent: true, synced })) {
+      if (!keep({ ...next, unsent: true, synced, saveId: newSaveId() })) {
         say("This phone could not save that change. Keep the app open and free up storage.");
       }
       void reconcile();

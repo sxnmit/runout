@@ -3,10 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Typed actions over the database functions and the rules in @runout/domain, for the web app, the mobile app and the MCP server.",
+  "description": "Typed actions over the database functions and the rules in @runout/domain, for the web app, the mobile app and the MCP server, plus the /api/v1 server routes (./server), their contract (./contract) and a browser client (./client).",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./contract": "./src/contract.ts",
+    "./client": "./src/client.ts",
+    "./server": "./src/server/index.ts"
   },
   "scripts": {
     "lint": "eslint",
@@ -14,14 +17,16 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
-    "@runout/domain": "*"
+    "@runout/db": "*",
+    "@runout/domain": "*",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.16",
-    "@runout/db": "*",
     "@types/node": "^20",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "postgres": "^3.4.11",
     "typescript": "^5"
   }
 }

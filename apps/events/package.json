@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@runout/api": "*",
+    "@runout/db": "*",
     "@runout/domain": "*",
     "@runout/ui": "*",
     "@sentry/nextjs": "^11.27.0",

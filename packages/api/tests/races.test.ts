@@ -1,0 +1,173 @@
+// Real races for the save route, on a real Postgres 16 with one connection
+// per caller, connected as runout_server the way the deployed server is.
+// PGlite is a single connection, so it cannot race; these can.
+//
+// Off unless RUNOUT_PG_BIN names a Postgres 16 bin folder (CI's races job
+// sets it): see packages/db/src/cluster.ts. To make the race certain rather
+// than likely, a holder connection locks the event's row first, every save is
+// seen waiting on that lock, and then the holder lets go.
+
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import postgres from "postgres";
+import { addPlayer, createTournament, toPublic, type Tournament } from "@runout/domain/engine";
+import { startCluster, supabaseLike, type Cluster } from "@runout/db/cluster";
+import { postgresStore } from "@runout/db/server";
+import { handle } from "../src/server/index.ts";
+
+const BIN = process.env.RUNOUT_PG_BIN;
+const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real races";
+
+const KEY = "k".repeat(24);
+const OTHER_KEY = "x".repeat(24);
+
+let cluster: Cluster | null = null;
+let databases = 0;
+
+before(() => {
+  if (!BIN) return;
+  cluster = startCluster(BIN);
+  cluster.createDatabase("base");
+  // Login is turned on by hand on a real project; here, with no password, over the local socket only.
+  cluster.psqlFile("base", supabaseLike("alter role runout_server login;"));
+});
+
+after(() => cluster?.stop());
+
+let n = 7;
+const rng = () => ((n = (n * 1664525 + 1013904223) % 4294967296) / 4294967296);
+const tournament = (): Tournament => addPlayer(createTournament({ name: "Race night" }, rng), { name: "Ann", rating: 600 }, rng);
+
+/** A fresh database, `count` callers each with their own server connection, and an admin connection. */
+function arena(count: number) {
+  const { dir, port } = cluster as Cluster;
+  const database = `api_race_${++databases}`;
+  cluster?.createDatabase(database, "base");
+  const admin = postgres({ host: dir, port, user: "postgres", database, max: 4, onnotice: () => {} });
+  const stores = Array.from({ length: count }, () => postgresStore({ host: dir, port, user: "runout_server", database }));
+  const put = async (caller: number, id: string, body: unknown, opts: { key?: string; saveId?: string } = {}) => {
+    const headers: Record<string, string> = { authorization: `Bearer ${opts.key ?? KEY}` };
+    if (opts.saveId) headers["idempotency-key"] = opts.saveId;
+    const response = await handle(new Request(`http://localhost/api/v1/events/${id}`, { method: "PUT", headers, body: JSON.stringify(body) }), {
+      store: stores[caller],
+    });
+    return { status: response.status, body: (await response.json()) as { data?: { rev: number }; error?: { code: string; rev?: number } } };
+  };
+  /** Waits until `waiting` connections are blocked on a lock, or fails after 5 seconds. */
+  const blocked = async (waiting: number) => {
+    for (let i = 0; i < 100; i++) {
+      const [{ count: seen }] = await admin<{ count: number }[]>`
+        select count(*)::int as count from pg_stat_activity where datname = ${database} and wait_event_type = 'Lock'`;
+      if (seen >= waiting) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.fail(`${waiting} saves never all waited on the event's lock`);
+  };
+  /** Holds the event's row lock until the returned function is called. */
+  const hold = async (id: string) => {
+    const holder = await admin.reserve();
+    await holder`begin`;
+    await holder`select 1 from public.tournaments where id = ${id} for update`;
+    return async () => {
+      await holder`commit`;
+      holder.release();
+    };
+  };
+  const row = async (id: string) =>
+    (await admin<{ rev: number; name: string; last_save_id: string | null }[]>`
+      select t.rev, k.private ->> 'name' as name, k.last_save_id from public.tournaments t join public.tournament_keys k on k.id = t.id where t.id = ${id}`)[0];
+  /** jsonb_typeof of both copies: 'object' unless a driver encoded the JSON twice. */
+  const shapes = async (id: string) =>
+    (await admin<{ state: string; private: string }[]>`
+      select jsonb_typeof(t.state) as state, jsonb_typeof(k.private) as private from public.tournaments t join public.tournament_keys k on k.id = t.id where t.id = ${id}`)[0];
+  const close = async () => {
+    await admin.end();
+  };
+  return { admin, put, blocked, hold, row, shapes, close };
+}
+
+test("race: two saves from the same revision at once, one is saved and the other is told it is stale", { skip }, async () => {
+  const { put, blocked, hold, row, shapes, close } = arena(2);
+  const t = tournament();
+  assert.equal((await put(0, t.id, { event: t, baseRev: 0 })).status, 200);
+  assert.deepEqual(await shapes(t.id), { state: "object", private: "object" }, "stored as JSON objects, not JSON text");
+  const release = await hold(t.id);
+  const a = put(0, t.id, { event: { ...t, name: "From A" }, baseRev: 1 });
+  const b = put(1, t.id, { event: { ...t, name: "From B" }, baseRev: 1 });
+  await blocked(2);
+  await release();
+  const results = await Promise.all([a, b]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  const winner = results.findIndex((r) => r.status === 200);
+  const loser = results[1 - winner];
+  assert.deepEqual(results[winner].body, { data: { rev: 2 } });
+  assert.equal(loser.body.error?.code, "stale");
+  assert.equal(loser.body.error?.rev, 2);
+  const stored = await row(t.id);
+  assert.equal(stored.rev, 2, "up by exactly one");
+  assert.equal(stored.name, winner === 0 ? "From A" : "From B", "the stored copy is the winner's");
+  await close();
+});
+
+test("race: twenty saves from the same revision at once, exactly one wins", { skip }, async () => {
+  const { put, blocked, hold, row, close } = arena(20);
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  const release = await hold(t.id);
+  const saves = Array.from({ length: 20 }, (_, i) => put(i, t.id, { event: { ...t, name: `Device ${i}` }, baseRev: 1 }));
+  await blocked(20);
+  await release();
+  const statuses = (await Promise.all(saves)).map((r) => r.status);
+  assert.equal(statuses.filter((s) => s === 200).length, 1);
+  assert.equal(statuses.filter((s) => s === 409).length, 19);
+  assert.equal((await row(t.id)).rev, 2);
+  await close();
+});
+
+test("race: two first saves of one new id with different keys, one creates it and the other is refused, never a 500", { skip }, async () => {
+  const { put, row, close } = arena(2);
+  for (let round = 0; round < 10; round++) {
+    const t = tournament();
+    const results = await Promise.all([put(0, t.id, { event: t, baseRev: 0 }, { key: KEY }), put(1, t.id, { event: { ...t, name: "Other" }, baseRev: 0 }, { key: OTHER_KEY })]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 403], JSON.stringify(results));
+    assert.equal((await row(t.id)).rev, 1);
+  }
+  await close();
+});
+
+test("race: the same save sent ten times at once is written once, and every copy is told it was saved", { skip }, async () => {
+  const { put, blocked, hold, row, close } = arena(10);
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  const release = await hold(t.id);
+  const next = { ...t, name: "Retried" };
+  const sends = Array.from({ length: 10 }, (_, i) => put(i, t.id, { event: next, baseRev: 1 }, { saveId: "the-one-save" }));
+  await blocked(10);
+  await release();
+  const results = await Promise.all(sends);
+  assert.deepEqual(results.map((r) => r.body), Array(10).fill({ data: { rev: 2 } }));
+  assert.deepEqual(await row(t.id), { rev: 2, name: "Retried", last_save_id: "the-one-save" });
+  await close();
+});
+
+test("race: the old function and the route at once on one event, one saves and the other is stale", { skip }, async () => {
+  const { admin, put, blocked, hold, row, close } = arena(1);
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  const release = await hold(t.id);
+  const oldEvent = { ...t, name: "Old path" };
+  const viaFunction = admin.begin(async (tx) => {
+    await tx`set local role anon`;
+    const [{ r }] = await tx<{ r: { status: string; rev: number } }[]>`
+      select public.save_tournament(${t.id}, ${KEY}, ${tx.json(toPublic(oldEvent))}, ${tx.json(oldEvent)}, 1) as r`;
+    return r;
+  });
+  const viaRoute = put(0, t.id, { event: { ...t, name: "New path" }, baseRev: 1 });
+  await blocked(2);
+  await release();
+  const [fn, route] = await Promise.all([viaFunction, viaRoute]);
+  const outcomes = [fn.status, route.status === 200 ? "saved" : route.status === 409 ? "stale" : String(route.status)].sort();
+  assert.deepEqual(outcomes, ["saved", "stale"]);
+  assert.equal((await row(t.id)).rev, 2);
+  await close();
+});

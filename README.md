@@ -95,6 +95,27 @@ Source maps upload only when `SENTRY_ORG`, `SENTRY_PROJECT` and `SENTRY_AUTH_TOK
 
 To turn it on for the previews, open the `runout-dev` project on vercel.com, go to Settings, then Environment Variables, and add `NEXT_PUBLIC_SENTRY_DSN` (from the Sentry project's Client Keys page) for the Preview and Development environments. Add the three build variables there too if you want readable stack traces; mark `SENTRY_AUTH_TOKEN` as sensitive. Then redeploy, because `NEXT_PUBLIC_` values are baked in at build time. The environment Sentry shows comes from Vercel's `VERCEL_ENV` (`preview`, `production`), or `NODE_ENV` locally. Never commit any of these values; locally they go in `apps/events/.env.local`.
 
+## Saving through the server (logic migration, slice 1)
+
+Rules are moving out of the database into the repo, one slice at a time ([decision 0006](docs/decisions/0006-logic-in-repo.md)). Slice 1 moves saving an event. The app saves with `PUT /api/v1/events/<id>`, sending the director key as `Authorization: Bearer <key>`, an `Idempotency-Key` header and `{event, baseRev}`. The route checks the same rules `save_tournament` does and answers `{data:{rev}}` or `{error:{code,message,requestId,fields}}`.
+
+The route is on only when the server has its own database login:
+
+| Variable | Where it is used | Needed for |
+|---|---|---|
+| `RUNOUT_DATABASE_URL` | Server only, secret. Never `NEXT_PUBLIC_` | Turning on saves through the server |
+
+Without it the route answers 503 `use-legacy`, logs once that the variable is missing (never its value), and the app saves through `save_tournament` as before. Nothing else changes, so local runs, tests and e2e builds need nothing new.
+
+**The server's database login.** Migration `0012_server_role.sql` adds the role `runout_server` with no login. It can read, insert and update `tournaments` and `tournament_keys` and nothing else. To turn it on in a Supabase project:
+
+1. Apply the migrations up to 0012.
+2. In that project's SQL editor run `alter role runout_server login password '<a long generated password>';`. The password lives only there and in the variable.
+3. Build the connection string from the project's pooled connection (transaction mode, port 6543), with the user written as `runout_server.<project ref>`.
+4. Put it in `RUNOUT_DATABASE_URL` on the Vercel project (Preview scope for `runout-dev`), mark it sensitive, and redeploy.
+
+Whether a custom role can connect through the pooler is not checked yet. If it can't, use the session pooler or the direct connection with the same role (see decision 0006). To turn the route off, remove the variable and redeploy.
+
 ## How it is put together
 
 The repo is an npm workspaces monorepo run with Turborepo.
@@ -106,15 +127,16 @@ The repo is an npm workspaces monorepo run with Turborepo.
 | `apps/events/lib/use-event.ts` | Load, change, undo and publish one event. Shared by every director screen. |
 | `apps/events/lib/use-public-event.ts` | Follow the public copy of one event. Shared by the live view and the board. |
 | `apps/events/lib/signup-api.ts` | The database calls behind player sign-up. The public sign-up page is `/join/<event id>`. |
+| `apps/events/app/api/v1/[...path]/route.ts` | The server routes. Today only saving an event. |
 | `apps/events/components/` | Director screens, live view, shared pieces. `draw.tsx` is the card draw, written so any format can use it. |
 | `apps/events/e2e/` | Browser tests for every flow. |
 | `apps/events/public/sw.js` | Service worker for offline reloads. |
 | `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section, with their browser tests in `apps/venue/e2e/`. |
 | `apps/mobile` | The native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
-| `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up form checks, phone matching, turning registrations into players), with their unit tests. |
-| `packages/db` | The one Supabase migrations folder, `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and `tests/db.test.ts`, which checks its rules there. |
+| `packages/domain` | Pure rules, no UI or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up form checks, phone matching, turning registrations into players), `save.ts` and `access.ts` (when a save is accepted, and the director key), with their unit tests. |
+| `packages/db` | The one Supabase migrations folder, `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and `tests/db.test.ts`, which checks its rules there. `src/server.ts` is the server's connection (`@runout/db/server`, server only), `src/store.ts` the locked read and write behind a save, and `src/cluster.ts` a throwaway real Postgres for the race tests. |
 | `packages/ui` | Runout's look for both web apps: the paper theme and its fonts (`@runout/ui/theme`), `Logo`, `ThemeToggle` and `ThemeInit`. |
-| `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read an event, create, load and save it, sign-ups, start, report a result. Each takes a small `Db` client, checks its input and answers in plain words. Tested on the local Postgres. The register page reads its summary through it. |
+| `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read an event, create, load and save it, sign-ups, start, report a result. Each takes a small `Db` client, checks its input and answers in plain words. Tested on the local Postgres. The register page reads its summary through it. `@runout/api/server` holds the server's use cases (server only), `@runout/api/contract` the request and reply shapes, and `@runout/api/client` the browser's caller. |
 
 ## Checks
 
@@ -126,7 +148,7 @@ npm test           # unit and database tests in every package, including 300 sim
 npm run test:e2e   # builds, then drives the real screens in Chrome
 ```
 
-The browser tests cover a full lives tournament, the big-screen board, team registration, an offline reload, and syncing between devices against a stand-in database. `packages/db/tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request.
+The browser tests cover a full lives tournament, the big-screen board, team registration, an offline reload, and syncing between devices against a stand-in database. `packages/db/tests/db.test.ts` runs the database script on a real Postgres engine (PGlite) and checks its rules. CI runs all of it on every pull request, plus a `races` job that runs concurrent saves against a real Postgres 16 (`packages/db/tests/races.test.ts` and `packages/api/tests/races.test.ts`; locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder, or they skip).
 
 ## Known limits
 
