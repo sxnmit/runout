@@ -2,7 +2,7 @@
 
 Read this first if you're picking up as the Runout project lead. It says the same as the Notion [Lead handoff](https://app.notion.com/p/43647b3291098162919ac708f070674b) page. The lead updates both at the end of every round, and the Reviewer blocks the round report if either is stale ([AGENTS.md](AGENTS.md#project-lead), [decision 0008](docs/decisions/0008-project-leads.md)). A round runs from one end-of-round report to the next.
 
-**Last updated:** 2026-12-14, 15:20 UTC (10:20 AM Dec 14 Toronto). Round of Dec 13 to 14.
+**Last updated:** 2026-12-14, 15:16 UTC (10:16 AM Dec 14 Toronto). Round of Dec 13 to 14.
 
 ## Your role
 
@@ -23,7 +23,7 @@ Sunny (Dec 13): "I really don't care about you touching local anything, you can 
 
 - **Ours, without asking:** staging Supabase (`runout_local`, id `wqctskqgnrhqljthjxus`), the `runout-dev` Vercel project, Stripe test mode, `dev` and `agent/` branches (changes reach `dev` only through pull requests on a green gate, as before), anything local.
 - **Still his:** the live Supabase project (`runout`), the live `runout` Vercel project, Stripe live keys, merging into `main`, real money, contacting real people. Also GitHub repository settings and secrets, new paid services and paid plan upgrades (assumed, medium).
-- Never print secrets. Log each non-prod change in the Agent decision log (what, where, why, how to undo it). Non-prod setup steps don't go on Waiting on Sunny (one exception this week, the server route's login; see Current state).
+- Never print secrets. Log each non-prod change in the Agent decision log (what, where, why, how to undo it). Non-prod setup steps don't go on Waiting on Sunny (one exception this week, the server route's login and its `RUNOUT_LIMITS_SECRET`, Waiting on Sunny item 2; see Current state).
 
 ## Pace this week (Dec 14 to Dec 20)
 
@@ -177,7 +177,7 @@ The four pre-monorepo pull requests into `main` predate the monorepo; their work
 | Server database connection: the connection string accepts unknown options, including `database=` | [#207](https://github.com/sxnmit/runout/issues/207) |
 | Slice 2 follow-up: bound the revision check's database reads, finish the server-path browser walks | [#213](https://github.com/sxnmit/runout/issues/213) |
 | Logic migration slice 3A: request limits (done with #216) | [#215](https://github.com/sxnmit/runout/issues/215) |
-| Slice 3A follow-ups: block-row retry wording, route test bound, `runout-dev` header and caching checks | [#217](https://github.com/sxnmit/runout/issues/217) |
+| Slice 3A follow-ups: block-row retry wording, `runout-dev` header and caching checks (the test bound, item 2, was done in #218) | [#217](https://github.com/sxnmit/runout/issues/217) |
 
 ## Cross-project dependencies
 
