@@ -30,14 +30,33 @@ export const TIME_LIMIT_MS = 6000;
 type Options = postgres.Options<Record<string, never>>;
 
 /**
+ * Seconds to wait before reopening the connection after a failed attempt:
+ * postgres.js's own curve (0.03 s, 0.09 s, 0.27 s, 0.81 s ...) with its
+ * jitter, capped at 1 s instead of 20. A save waits at most TIME_LIMIT_MS, so
+ * a longer pause would only turn the next saves into 503s after the database
+ * is back.
+ */
+export function reconnectBackoff(retries: number, random: () => number = Math.random): number {
+  return (0.5 + random() / 2) * Math.min(3 ** retries / 100, 1);
+}
+
+/**
  * A store on `url` (postgres://runout_server:...@host:port/postgres) or on
  * driver options (tests use a Unix socket). One connection per server
  * instance: serverless instances are many, and the pool on the database side
  * is small. Prepared statements are off, as Supabase's transaction pooler needs.
+ * A URL is read by connectionOptions (TLS on unless it says otherwise for this
+ * machine) and throws when that refuses it; storeFromEnv checks first.
  */
 export function postgresStore(target: string | Options, { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {}): Store {
-  const options = { max: 1, prepare: false, idle_timeout: 20, connect_timeout: 5, onnotice: () => {} } as const;
-  const connect = () => (typeof target === "string" ? postgres(target, options) : postgres({ ...options, ...target }));
+  const options = { max: 1, prepare: false, idle_timeout: 20, connect_timeout: 5, backoff: reconnectBackoff, onnotice: () => {} } as const;
+  let fromUrl: Options | undefined;
+  if (typeof target === "string") {
+    const read = connectionOptions(target);
+    if (!read.ok) throw new Error("not a usable connection string");
+    fromUrl = read.options;
+  }
+  const connect = () => (typeof target === "string" ? postgres(target, { ...options, ...fromUrl }) : postgres({ ...options, ...target }));
   let client = connect();
 
   const run = <T>(on: postgres.Sql, fn: (sql: Sql) => Promise<T>) =>
@@ -76,29 +95,87 @@ export function postgresStore(target: string | Options, { timeLimitMs = TIME_LIM
 
 // Characters a connection string may hold unescaped in its user and password:
 // RFC 3986's unreserved and sub-delims, and % only as the start of a %XX escape.
-const USERINFO = /^(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*$/;
+// The user stops at the first ":", so a ":" can only be part of the password.
+const USER = /^(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})+$/;
+const PASSWORD = /^(?:[A-Za-z0-9._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*$/;
+
+/** A connection string as the driver will read it. */
+export type ConnectionString = { user: string; password: string; hosts: string[]; sslmode: string | null };
 
 /**
- * True when `url` is a postgres:// connection string the driver will read as
- * written. A password with an unescaped #, space, [, @ or a stray % is read as
- * something else (or throws), so it is refused here instead of reaching the
- * database with the wrong login. Never throws.
+ * Reads `url` the way postgres.js does: the user and password are everything
+ * before the last "@" of the part between "//" and the first "/" or "?", split
+ * at the first ":". Null when the driver would read it as something else or
+ * with the wrong login: no user, an unescaped #, space, [, ], @ or stray % in
+ * the user or password, an escape that does not decode, or no host. Never throws.
  */
-export function isConnectionString(url: string): boolean {
-  if (!/^postgres(ql)?:\/\/[^\s#]+$/.test(url)) return false;
-  const authority = url.slice(url.indexOf("//") + 2).split(/[/?]/)[0];
+export function parseConnectionString(url: string): ConnectionString | null {
+  if (!/^postgres(ql)?:\/\/[^\s#]+$/.test(url)) return null;
+  const rest = url.slice(url.indexOf("//") + 2);
+  const end = rest.search(/[/?]/);
+  const authority = end === -1 ? rest : rest.slice(0, end);
   const at = authority.lastIndexOf("@");
-  const userinfo = at === -1 ? "" : authority.slice(0, at);
-  if (!USERINFO.test(userinfo)) return false;
-  try {
-    const parsed = new URL(url);
-    if (!parsed.hostname) return false;
-    decodeURIComponent(parsed.username);
-    decodeURIComponent(parsed.password);
-    return true;
-  } catch {
-    return false;
+  if (at === -1) return null;
+  const userinfo = authority.slice(0, at);
+  const colon = userinfo.indexOf(":");
+  const rawUser = colon === -1 ? userinfo : userinfo.slice(0, colon);
+  const rawPassword = colon === -1 ? "" : userinfo.slice(colon + 1);
+  if (!USER.test(rawUser) || !PASSWORD.test(rawPassword)) return null;
+  const hostList = authority.slice(at + 1);
+  if (!hostList) return null;
+  const hosts: string[] = [];
+  for (const entry of hostList.split(",")) {
+    const host = /^\[([0-9A-Fa-f:.]+)\](?::\d+)?$/.exec(entry)?.[1] ?? /^([A-Za-z0-9.-]+)(?::\d+)?$/.exec(entry)?.[1];
+    if (!host) return null;
+    hosts.push(host.toLowerCase());
   }
+  try {
+    const user = decodeURIComponent(rawUser);
+    const password = decodeURIComponent(rawPassword);
+    const query = new URL(`postgres://x${end === -1 ? "" : rest.slice(end)}`).searchParams;
+    return { user, password, hosts, sslmode: query.get("sslmode") };
+  } catch {
+    return null;
+  }
+}
+
+/** True when `url` is a postgres:// connection string the driver will read as written. Never throws. */
+export function isConnectionString(url: string): boolean {
+  return parseConnectionString(url) !== null;
+}
+
+/** Hosts that are this machine. Only these may be reached without TLS (local tests and a local Postgres). */
+const THIS_MACHINE = new Set(["localhost", "127.0.0.1", "::1"]);
+
+// sslmode values. allow and prefer fall back to plain text when the server
+// offers no TLS, so for anything but this machine they count as disable.
+const ENCRYPTED = new Set(["require", "verify-ca", "verify-full"]);
+const MAY_BE_PLAIN = new Set(["disable", "allow", "prefer"]);
+
+export type UrlOptions = { ok: true; options: Options } | { ok: false; reason: "invalid" | "unencrypted" };
+
+/**
+ * The driver options a connection string needs on top of the defaults. TLS is
+ * "require" unless the string sets sslmode: postgres.js's own default is no
+ * TLS at all, so a string copied without "?sslmode=require" would send the
+ * login and every save in plain text. An explicit require, verify-ca or
+ * verify-full is passed on (verify-ca as verify-full). disable, allow or prefer are honoured only when
+ * every host is this machine (localhost, 127.0.0.1, ::1); for any other host
+ * the string is refused ("unencrypted") rather than quietly upgraded, so the
+ * mistake shows. The user and password are passed as parsed here, so the
+ * login that was checked is the one used. Never throws.
+ */
+export function connectionOptions(url: string): UrlOptions {
+  const parsed = parseConnectionString(url);
+  if (!parsed) return { ok: false, reason: "invalid" };
+  const mode = parsed.sslmode;
+  const auth = { user: parsed.user, pass: parsed.password };
+  if (mode === null) return { ok: true, options: { ...auth, ssl: "require" } };
+  // postgres.js has no verify-ca: it checks the certificate and the host name for both.
+  if (ENCRYPTED.has(mode)) return { ok: true, options: { ...auth, ssl: mode === "require" ? "require" : "verify-full" } };
+  if (!MAY_BE_PLAIN.has(mode)) return { ok: false, reason: "invalid" };
+  if (!parsed.hosts.every((h) => THIS_MACHINE.has(h))) return { ok: false, reason: "unencrypted" };
+  return { ok: true, options: { ...auth, ssl: mode === "disable" ? false : (mode as "prefer" | "allow") } };
 }
 
 let warned = false;
@@ -114,8 +191,9 @@ let warned = false;
  */
 export function storeFromEnv(env: Record<string, string | undefined> = process.env): Store | null {
   const url = env[DATABASE_URL_VARIABLE];
+  const read = url ? connectionOptions(url) : null;
   let store: Store | null = null;
-  if (url && isConnectionString(url)) {
+  if (url && read?.ok) {
     try {
       store = postgresStore(url);
     } catch {
@@ -124,7 +202,11 @@ export function storeFromEnv(env: Record<string, string | undefined> = process.e
   }
   if (store) return store;
   if (!warned) {
-    const problem = url ? "is not a valid connection string" : "is not set";
+    const problem = !url
+      ? "is not set"
+      : read && !read.ok && read.reason === "unencrypted"
+        ? "turns TLS off (sslmode disable, allow or prefer) for a host that is not this machine"
+        : "is not a valid connection string";
     console.warn(`${DATABASE_URL_VARIABLE} ${problem}: the /api/v1 routes answer use-legacy and reach no database.`);
   }
   warned = true;

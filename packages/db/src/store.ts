@@ -64,11 +64,13 @@ export class StoreUnavailable extends Error {
 
 // Postgres error classes and codes that mean "not now", not "this is wrong":
 // connection failures (08), too many connections (53300), shutting down (57P0x),
-// a statement or lock timeout (57014, 55P03), a refused login (28P01 wrong
-// password, 28000 no such role or not allowed), the driver's own network and
-// time-limit codes, and the server's own time limit (server.ts).
+// a statement or lock timeout (57014, 55P03), a transaction left idle too
+// long (25P03), a refused login (28P01 wrong password, 28000 no such role or
+// not allowed), a server that offers no TLS when we require it
+// (SSL_NOT_SUPPORTED, a setup mistake like a refused login), the driver's own
+// network and time-limit codes, and the server's own time limit (server.ts).
 const UNAVAILABLE =
-  /^(08|53|57P0|57014$|55P03$|28P01$|28000$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$)/;
+  /^(08|53|57P0|57014$|55P03$|25P03$|28P01$|28000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$)/;
 // Supabase's pooler (Supavisor) refuses an unknown project or user with the
 // generic internal error XX000 and this message. Only that message counts:
 // any other XX000 is a bug, not an outage.
@@ -89,8 +91,16 @@ export function unavailableCode(e: unknown): string | null {
   return null;
 }
 
-/** Same limits as the public key's statements today: a stuck save becomes "unavailable", never a hung request. */
-const LIMITS = ["set local statement_timeout = '3s'", "set local lock_timeout = '2s'"];
+/**
+ * Same limits as the public key's statements today: a stuck save becomes
+ * "unavailable", never a hung request. The third ends a transaction left open
+ * by a server instance that froze or vanished mid-save (it holds the event's
+ * row lock until then); our own 6-second limit (server.ts) ends healthy ones
+ * first. These are set per transaction with `set local`, not as connection
+ * settings, because through Supabase's transaction pooler a connection
+ * setting reaches whichever backend the pooler hands out, not ours.
+ */
+const LIMITS = ["set local statement_timeout = '3s'", "set local lock_timeout = '2s'", "set local idle_in_transaction_session_timeout = '10s'"];
 
 /** Locks the event's row, so saves of one event are judged one after the other. */
 const LOCK = "select 1 from public.tournaments where id = $1::text for update";

@@ -197,7 +197,7 @@ test("a bad id, bad JSON, an unknown field or a bad base revision is refused wit
   await pg.close();
 });
 
-test("a body at the limit (275,000 bytes, under save_tournament's own cap) is taken, one byte more is 413", async () => {
+test("a body at the limit (265,000 bytes, under save_tournament's own cap) is taken, one byte more is 413", async () => {
   const { put, pg } = await setup();
   const t = tournament();
   const sized = (bytes: number) => {

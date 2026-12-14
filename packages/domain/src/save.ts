@@ -17,12 +17,14 @@ export type PublicEvent = PublicTournament | PublicTeamEvent;
  * Largest save the server takes, in bytes of the request body. The old
  * function caps each copy at 400,000 bytes of Postgres's own jsonb size, and
  * jsonb is about 1.45 times the JSON text for a tournament (measured on 32 to
- * 512 players). 275,000 bytes of body stays under the old cap, so any save the
- * route takes could also go through save_tournament if the route is turned
- * off. The body holds the director's copy, which is bigger than the public
- * copy built from it, so the public copy is never over either.
+ * 512 players). 265,000 bytes of body is about 384,000 of jsonb, so any save
+ * the route takes could also go through save_tournament if the route is
+ * turned off, with about 4% to spare for a tournament whose ratio runs a
+ * little higher than the ones measured. The body holds the director's copy,
+ * which is bigger than the public copy built from it, so the public copy is
+ * never over either.
  */
-export const MAX_SAVE_BYTES = 275_000;
+export const MAX_SAVE_BYTES = 265_000;
 
 /** The event's row as the server read it under lock. Nothing is optional; a missing value is null. */
 export type StoredSave = {
