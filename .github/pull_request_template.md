@@ -42,5 +42,7 @@ Required: Reviewer on every pull request; UI QA when the `needs-ui-qa` label is 
 
 - [ ] Migration applied to staging after merge (coordinator), or no migration
 
+Model: <!-- The model that wrote this change, for example Sonnet or Opus (AGENTS.md, "Models"). -->
+
 <!-- screenshots:start -->
 <!-- screenshots:end -->
