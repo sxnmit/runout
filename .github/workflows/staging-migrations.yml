@@ -10,8 +10,16 @@ name: Staging migrations
 # - push to dev:        applies every pending migration, in order, one transaction each, and records it.
 # - pull_request (dev): DRY RUN. Reads staging's history in a read-only session and lists what the
 #                       merge would apply. It never runs a migration file from the pull request.
-# - workflow_dispatch:  re-runs the apply on dev. GitHub only offers it once this file is on the
-#                       default branch (main), so until then a push to dev is the real trigger.
+# - workflow_dispatch:  re-runs the apply on dev (Actions > Staging migrations > Run workflow, branch dev).
+#                       dev is the repository's default branch, so GitHub offers it.
+#
+# Order: every migration staging hasn't recorded is applied in number order, even below the highest
+# number staging records, because staging may run a migration ahead of its pull request (0012 went on
+# Dec 14 before 0007 to 0011 merged). It stops only on a real clash (an unrecorded file whose number
+# staging records under another name) or a history row with no name.
+#
+# The daily read-only drift check is .github/workflows/staging-drift.yml; it shares this file's
+# concurrency group so the two never touch staging at the same time.
 #
 # The decisions (what counts as applied, when to stop) are in .github/scripts/staging-migrations.mjs.
 
@@ -100,8 +108,10 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # One apply at a time, never cancelled halfway. A queued run that GitHub replaces with a newer
-    # one loses nothing: each run applies everything staging is missing.
+    # One apply at a time, never cancelled halfway, and never beside the drift check (same group in
+    # staging-drift.yml). A queued run that GitHub replaces with a newer apply loses nothing: each run
+    # applies everything staging is missing. If a drift check replaces a queued apply, the drift
+    # check reports the missing files as a failure; re-run this workflow on dev.
     concurrency:
       group: staging-migrations-apply
       cancel-in-progress: false

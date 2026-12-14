@@ -4,22 +4,35 @@
 //   node staging-migrations.mjs guard
 //       Refuses unless STAGING_DATABASE_URL is a Postgres URL for staging and never live.
 //       Prints nothing about the URL itself.
-//   node staging-migrations.mjs sql read|ensure > file.sql
-//       Prints the read-only query that lists staging's recorded migrations as JSON, or the
-//       statements that create Supabase's history table when it's missing (apply job only).
+//   node staging-migrations.mjs sql read|drift|ensure > file.sql
+//       Prints a read-only query that lists staging's recorded migrations as JSON (read: names and
+//       versions; drift: the whole rows, stored statements included), or the statements that create
+//       Supabase's history table when it's missing (apply job only).
 //   node staging-migrations.mjs plan <migrations dir> <recorded.json> <out dir> [--dry-run]
 //       Compares the migration files with the rows in supabase_migrations.schema_migrations
 //       (recorded.json, from the workflow's read-only query) and decides which files are pending.
 //       Writes the plan to the job summary. Without --dry-run, also writes one wrapper script per
 //       pending file into <out dir> (0001.sql, 0002.sql, ...) that runs the file and records it,
 //       for the workflow to run in order with `psql --single-transaction`. Exits 1 when the files
-//       and staging's history don't line up, so nothing is applied on a guess.
+//       and staging's history clash, so nothing is applied on a guess.
+//   node staging-migrations.mjs drift <migrations dir> <rows.json>
+//       The daily drift check (staging-drift.yml): writes to the job summary which files staging
+//       hasn't recorded (exit 1), which recorded names have no file, and which recorded statements
+//       differ from the file (warnings).
 //
 // "Applied" is decided by NAME (the file name without .sql, e.g. 0006_venue_sessions), not by
 // version: staging's versions are timestamps written by whoever applied each migration, and some
 // files were applied more than once under different versions or names.
+//
+// Order: every unrecorded file is applied, in number order, even when staging already records a
+// higher number. Staging may run a migration ahead of its pull request (0012_server_role went on
+// Dec 14 while 0007 to 0011 were still in open pull requests); the push job then skips it by name.
+// It stops only on a real clash: an unrecorded file whose number staging already records under a
+// different name (re-runs like 0001_tournaments_rerun_156, which extend the file's name, aside).
+//
 // Everything above main() is pure and tested in staging-migrations.test.mjs.
 
+import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -40,6 +53,24 @@ select to_regclass('supabase_migrations.schema_migrations') is not null as has_t
 \\if :has_table
 select coalesce(json_agg(json_build_object('version', version, 'name', name) order by version), '[]'::json)
   from supabase_migrations.schema_migrations;
+\\else
+select '[]';
+\\endif
+rollback;
+`;
+
+/**
+ * The drift check's read: every column of every history row (version, name, statements and
+ * whatever else Supabase added), as one line of JSON, in the same read-only session and
+ * transaction as READ_SQL. to_jsonb(row) keeps it working if a column is missing.
+ */
+export const DRIFT_SQL = `\\set ON_ERROR_STOP on
+set default_transaction_read_only = on;
+begin transaction read only;
+select to_regclass('supabase_migrations.schema_migrations') is not null as has_table \\gset
+\\if :has_table
+select coalesce(jsonb_agg(to_jsonb(m) order by m.version), '[]'::jsonb)
+  from supabase_migrations.schema_migrations m;
 \\else
 select '[]';
 \\endif
@@ -125,39 +156,51 @@ const numberOf = (name) => {
   return m ? Number(m[1]) : null;
 };
 
+/** Whether a recorded name is a re-run of a file: it extends the file's stem, e.g. 0001_tournaments_rerun_156. */
+export const isRerunOf = (name, stem) => typeof name === "string" && name.startsWith(`${stem}_`);
+
+const pad = (n) => String(n).padStart(4, "0");
+const named = (n) => typeof n === "string" && n !== "";
+
 /**
- * Decides what to apply. `stems` are the files (from migrationStems); `rows` are staging's
- * schema_migrations rows as { version, name }.
+ * Decides what to apply. `stems` are the files (from migrationStems, which already refuses two
+ * files with one number); `rows` are staging's schema_migrations rows as { version, name }.
  *
  * - A file whose name is recorded is applied, whatever its version.
- * - A file whose name is not recorded is pending only when its number is above every number
- *   staging has recorded. Otherwise it fails closed: it is either an old migration recorded
- *   under another name (re-running it would be wrong) or a clash with something applied by hand.
+ * - A file whose name is not recorded is pending, in number order, even when its number is below
+ *   the highest recorded (a migration applied to staging ahead of its pull request is allowed).
+ * - It fails closed on a real clash: an unrecorded file whose number staging already records under
+ *   a different name. That is an old migration renamed after it was applied, or something applied
+ *   by hand under the same number; running the file would be a guess. A recorded name that extends
+ *   the file's stem (0001_tournaments_rerun_156 beside 0001_tournaments) is a known re-run, not a clash.
  * - A row with no name fails closed: there's no telling which migration it is.
- * - Recorded names with no file (re-runs, hand-applied fixes) are listed, not a failure.
+ * - Recorded names with no file are listed, not a failure: re-runs, or applied ahead of a pull request.
  */
 export function plan(stems, rows) {
   const names = rows.map((r) => r.name);
-  const recorded = new Set(names.filter((n) => typeof n === "string" && n !== ""));
-  const nameless = names.length - names.filter((n) => typeof n === "string" && n !== "").length;
+  const recorded = new Set(names.filter(named));
+  const nameless = names.length - names.filter(named).length;
   const highest = Math.max(0, ...[...recorded].map(numberOf).filter((n) => n !== null));
   const applied = stems.filter((s) => recorded.has(s));
   const missing = stems.filter((s) => !recorded.has(s));
-  const conflicts = missing.filter((s) => numberOf(s) <= highest);
-  const pending = missing.filter((s) => numberOf(s) > highest);
+  const clashes = missing
+    .map((s) => ({ stem: s, with: [...recorded].filter((n) => numberOf(n) === numberOf(s) && !isRerunOf(n, s)).sort() }))
+    .filter((c) => c.with.length);
   const extra = [...recorded].filter((n) => !stems.includes(n)).sort();
+  const reruns = extra.filter((n) => stems.some((s) => isRerunOf(n, s)));
+  const ahead = extra.filter((n) => !reruns.includes(n));
   const errors = [];
   if (nameless) {
     errors.push(`${nameless} row(s) in supabase_migrations.schema_migrations have no name, so it can't be told which migration they are. Name them on staging, then re-run.`);
   }
-  for (const s of conflicts) {
+  for (const c of clashes) {
     errors.push(
-      `${s} is not recorded on staging, but staging has already recorded migration number ${String(highest).padStart(4, "0")}. ` +
-        "It may be an old migration recorded under another name, or a clash with one applied by hand. " +
-        "Nothing was applied. Check staging by hand and record it (or rename the file) before re-running.",
+      `${c.stem} is not recorded on staging, but staging already records migration number ${pad(numberOf(c.stem))} as ${c.with.map((n) => `\`${n}\``).join(", ")}. ` +
+        "It may be an old migration renamed after it was applied, or a clash with one applied by hand. " +
+        "Nothing was applied. Check staging by hand, then rename the file or fix staging's history before re-running.",
     );
   }
-  return { applied, pending: errors.length ? [] : pending, wouldApply: pending, extra, highest, errors };
+  return { applied, pending: errors.length ? [] : missing, wouldApply: missing, extra, reruns, ahead, highest, errors };
 }
 
 /** UTC yyyymmddhhmmss. */
@@ -204,9 +247,10 @@ end $guard$;`,
   ].join("\n");
 }
 
+const list = (xs) => (xs.length ? xs.map((x) => `- \`${x}\``).join("\n") : "- none");
+
 /** The job summary, names only. */
 export function summary(result, { dryRun }) {
-  const list = (xs) => (xs.length ? xs.map((x) => `- \`${x}\``).join("\n") : "- none");
   const lines = [`## Staging migrations${dryRun ? " (dry run: nothing applied)" : ""}`, ""];
   if (result.errors.length) {
     lines.push("**Stopped before applying anything:**", "", ...result.errors.map((e) => `- ${e}`), "");
@@ -220,10 +264,167 @@ export function summary(result, { dryRun }) {
     "",
     list(result.wouldApply),
     "",
-    `**Already on staging:** ${result.applied.length} file(s), highest recorded number ${String(result.highest).padStart(4, "0")}.`,
-    "",
   );
-  if (result.extra.length) lines.push("**Recorded on staging with no file on this branch** (re-runs or hand-applied; not a failure):", "", list(result.extra), "");
+  const below = result.wouldApply.filter((s) => numberOf(s) < result.highest);
+  if (below.length) {
+    lines.push(
+      `${below.length} of these ${below.length === 1 ? "is" : "are"} numbered below staging's highest recorded number (${pad(result.highest)}). ` +
+        "That's allowed: staging ran a later migration ahead of its pull request. They still go in number order.",
+      "",
+    );
+  }
+  lines.push(`**Already on staging:** ${result.applied.length} file(s), highest recorded number ${pad(result.highest)}.`, "");
+  if (result.ahead.length) {
+    lines.push("**Recorded on staging with no file on this branch** (applied ahead of its pull request, or by hand; not a failure):", "", list(result.ahead), "");
+  }
+  if (result.reruns.length) lines.push("**Re-runs recorded on staging** (their names extend a file's name; not a failure):", "", list(result.reruns), "");
+  return lines.join("\n");
+}
+
+const md5 = (text) => createHash("md5").update(text, "utf8").digest("hex");
+
+/**
+ * SQL text reduced for comparison: outside quoted text, comments, semicolons and all whitespace are
+ * dropped. Quoted strings and quoted identifiers are kept as they are, so a changed literal still
+ * shows; a dollar-quoted body (a function) is reduced the same way inside its quotes, so a changed
+ * body still shows but a body split at its semicolons (as a statement splitter may store it)
+ * doesn't. Lenient on purpose: it is for a warning, never for deciding what to apply.
+ */
+export function normaliseSql(text) {
+  let out = "";
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (c === "-" && next === "-") {
+      while (i < n && text[i] !== "\n") i++;
+    } else if (c === "/" && next === "*") {
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (text[i] === "/" && text[i + 1] === "*") (depth++, (i += 2));
+        else if (text[i] === "*" && text[i + 1] === "/") (depth--, (i += 2));
+        else i++;
+      }
+    } else if (c === "'" || c === '"') {
+      // E'...' strings take backslash escapes; '' (or "") is an escaped quote either way.
+      const backslash = c === "'" && /(^|[^A-Za-z0-9_])[eE]$/.test(text.slice(Math.max(0, i - 2), i));
+      let j = i + 1;
+      while (j < n) {
+        if (backslash && text[j] === "\\") j += 2;
+        else if (text[j] === c && text[j + 1] === c) j += 2;
+        else if (text[j] === c) break;
+        else j++;
+      }
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === "$" && /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.test(text.slice(i, i + 64))) {
+      const tag = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(text.slice(i, i + 64))[0];
+      const end = text.indexOf(tag, i + tag.length);
+      const body = text.slice(i + tag.length, end === -1 ? n : end);
+      out += tag + normaliseSql(body) + tag;
+      i = end === -1 ? n : end + tag.length;
+    } else {
+      if (c !== ";" && !/\s/.test(c)) out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/**
+ * Compares the statements staging stored for a migration with the file.
+ * Returns { result: "same" | "differs" | "unknown", method: "md5" | "normalised" | "none" }:
+ * md5 when the stored text is one element that is byte for byte the file (how the apply job
+ * records it); otherwise normalised text (rows the Supabase connector or CLI wrote may store the
+ * SQL split into statements or reformatted). "unknown" when the row stored no statements.
+ */
+export function compareStatements(statements, fileText) {
+  if (!Array.isArray(statements) || statements.length === 0 || statements.some((s) => typeof s !== "string")) {
+    return { result: "unknown", method: "none" };
+  }
+  if (statements.length === 1 && md5(statements[0]) === md5(fileText)) return { result: "same", method: "md5" };
+  const same = normaliseSql(statements.join("\n;\n")) === normaliseSql(fileText);
+  return { result: same ? "same" : "differs", method: "normalised" };
+}
+
+/**
+ * The drift check. `files` are [{ stem, text }] for the migrations on dev; `rows` are staging's
+ * history rows ({ version, name, statements }). Returns:
+ * - failures: files on dev staging hasn't recorded (the apply job should have run), rows with no name.
+ * - ahead: recorded names with no file on dev and no file they re-run (applied ahead of a pull request, or by hand). Warning.
+ * - reruns: recorded names that extend a file's name. Listed only.
+ * - comparisons: one per recorded row of a file on dev, from compareStatements.
+ * - differs / unknown: the comparisons that differ, or that couldn't be made. Warnings.
+ */
+export function drift(files, rows) {
+  const stems = files.map((f) => f.stem);
+  const p = plan(stems, rows);
+  const comparisons = [];
+  for (const f of files) {
+    for (const row of rows.filter((r) => r.name === f.stem)) {
+      comparisons.push({ stem: f.stem, version: String(row.version), ...compareStatements(row.statements, f.text) });
+    }
+  }
+  const nameless = rows.filter((r) => !named(r.name)).length;
+  const failures = p.wouldApply.map((s) => `${s} is on dev but staging hasn't recorded it. The \`Staging migrations\` apply job should have applied it: check its last run on dev.`);
+  if (nameless) failures.push(`${nameless} row(s) in supabase_migrations.schema_migrations have no name; the apply job stops until they're named.`);
+  return {
+    failures,
+    ahead: p.ahead,
+    reruns: p.reruns,
+    comparisons,
+    differs: comparisons.filter((c) => c.result === "differs"),
+    unknown: comparisons.filter((c) => c.result === "unknown"),
+    files: stems.length,
+    rows: rows.length,
+  };
+}
+
+/** The drift check's job summary, names and versions only. */
+export function driftSummary(d) {
+  const lines = ["## Staging drift check (read-only)", "", `Compared ${d.files} migration file(s) on dev with ${d.rows} row(s) in staging's \`supabase_migrations.schema_migrations\`.`, ""];
+  const ok = !d.failures.length && !d.ahead.length && !d.differs.length && !d.unknown.length;
+  if (ok) lines.push("**No drift:** staging has recorded every file on dev, and every stored statement matches its file.", "");
+  if (d.failures.length) lines.push("**Failure: staging is behind dev**", "", ...d.failures.map((f) => `- ${f}`), "");
+  if (d.ahead.length) {
+    lines.push(
+      "**Warning: recorded on staging with no file on dev**",
+      "",
+      "Applied ahead of its pull request (fine until that pull request merges; the apply job then skips it by name), or applied by hand. Check each one is expected:",
+      "",
+      list(d.ahead),
+      "",
+    );
+  }
+  if (d.differs.length) {
+    lines.push(
+      "**Warning: stored statements differ from the file on dev**",
+      "",
+      "The file changed after staging applied it (the apply job never re-runs a recorded name), or staging was given different SQL. A change to an applied file needs a new migration to reach staging and live.",
+      "",
+      ...d.differs.map((c) => `- \`${c.stem}\` (version ${c.version})`),
+      "",
+    );
+  }
+  if (d.unknown.length) {
+    lines.push("**Warning: no statements stored, so not compared**", "", ...d.unknown.map((c) => `- \`${c.stem}\` (version ${c.version})`), "");
+  }
+  if (d.reruns.length) lines.push("**Re-runs recorded on staging** (their names extend a file's name; listed only):", "", list(d.reruns), "");
+  if (d.comparisons.length) {
+    const word = { md5: "md5 of the raw text", normalised: "normalised text (md5 differed)", none: "none" };
+    lines.push(
+      "**Comparison used per recorded row:**",
+      "",
+      "| File | Version | Result | Comparison |",
+      "|---|---|---|---|",
+      ...d.comparisons.map((c) => `| \`${c.stem}\` | ${c.version} | ${c.result} | ${word[c.method]} |`),
+      "",
+      "md5 means the stored text is byte for byte the file (how the apply job records it). Where it isn't (older rows came from the Supabase connector, which may store the SQL split or reformatted), comments, semicolons and whitespace outside quoted strings are ignored and the rest compared.",
+      "",
+    );
+  }
   return lines.join("\n");
 }
 
@@ -241,8 +442,8 @@ function main(argv) {
     return;
   }
   if (command === "sql") {
-    const which = { read: READ_SQL, ensure: ENSURE_SQL }[args[0]];
-    if (!which) throw new Error("sql takes read or ensure");
+    const which = { read: READ_SQL, drift: DRIFT_SQL, ensure: ENSURE_SQL }[args[0]];
+    if (!which) throw new Error("sql takes read, drift or ensure");
     process.stdout.write(which);
     return;
   }
@@ -270,7 +471,22 @@ function main(argv) {
     });
     return;
   }
-  console.error("usage: staging-migrations.mjs guard | sql read|ensure | plan <migrations dir> <recorded.json> <out dir> [--dry-run]");
+  if (command === "drift") {
+    const [dir, rowsPath] = args;
+    const rows = JSON.parse(readFileSync(rowsPath, "utf8"));
+    const files = migrationStems(readdirSync(dir)).map((stem) => ({ stem, text: readFileSync(join(dir, `${stem}.sql`), "utf8") }));
+    const d = drift(files, rows);
+    const text = driftSummary(d);
+    console.log(text);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + "\n");
+    for (const name of d.ahead) console.log(`::warning::${name} is recorded on staging but has no file on dev.`);
+    for (const c of d.differs) console.log(`::warning::${c.stem} (version ${c.version}): staging's stored statements differ from the file on dev.`);
+    for (const c of d.unknown) console.log(`::warning::${c.stem} (version ${c.version}): no statements stored, not compared.`);
+    for (const f of d.failures) console.log(`::error::${f}`);
+    if (d.failures.length) process.exit(1);
+    return;
+  }
+  console.error("usage: staging-migrations.mjs guard | sql read|drift|ensure | plan <migrations dir> <recorded.json> <out dir> [--dry-run] | drift <migrations dir> <rows.json>");
   process.exit(2);
 }
 

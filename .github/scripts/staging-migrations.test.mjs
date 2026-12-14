@@ -2,13 +2,19 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import test from "node:test";
 import {
+  DRIFT_SQL,
   ENSURE_SQL,
   LIVE_REF,
   READ_SQL,
   STAGING_REF,
   checkUrl,
+  compareStatements,
+  drift,
+  driftSummary,
+  isRerunOf,
   migrationStems,
   nextVersions,
+  normaliseSql,
   plan,
   secretParts,
   stamp,
@@ -19,7 +25,7 @@ import {
 const pooler = (user, host = "aws-0-ca-central-1.pooler.supabase.com", extra = "") =>
   `postgresql://${user}:s3cret-pass@${host}:5432/postgres${extra}`;
 
-// Staging's history as Supabase's apply_migration recorded it on Dec 14.
+// Staging's history as Supabase's apply_migration recorded it on Dec 14, before 0012.
 const STAGING_ROWS = [
   { version: "20261210120000", name: "0001_tournaments" },
   { version: "20261210120100", name: "0002_signups" },
@@ -31,6 +37,10 @@ const STAGING_ROWS = [
   { version: "20261213100100", name: "0002_signups_rerun_156" },
   { version: "20261214080000", name: "0006_venue_sessions" },
 ];
+// After the lead applied 0012_server_role on Dec 14 ahead of its pull request (#189).
+const STAGING_ROWS_0012 = [...STAGING_ROWS, { version: "20261214052500", name: "0012_server_role" }];
+// The migrations the open pull requests carry: #79, #76, #80, #131, #137.
+const OPEN_PR_FILES = ["0007_save_matches.sql", "0008_tournaments_grants.sql", "0009_team_signups.sql", "0010_event_lifecycle.sql", "0011_signup_codes.sql"];
 const DEV_FILES = [
   "0001_tournaments.sql",
   "0002_signups.sql",
@@ -106,6 +116,33 @@ test("plan: dev on Dec 14 against staging's history applies nothing and lists th
   assert.equal(r.applied.length, 6);
   assert.equal(r.highest, 6);
   assert.deepEqual(r.extra, ["0001_tournaments_rerun_156", "0002_signups_rerun_156"]);
+  assert.deepEqual(r.reruns, ["0001_tournaments_rerun_156", "0002_signups_rerun_156"]);
+  assert.deepEqual(r.ahead, []);
+});
+
+test("plan: 0012 recorded ahead of its pull request, no file on dev yet: nothing to apply, no error", () => {
+  const r = plan(migrationStems(DEV_FILES), STAGING_ROWS_0012);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.pending, []);
+  assert.equal(r.highest, 12);
+  assert.deepEqual(r.ahead, ["0012_server_role"]);
+  assert.deepEqual(r.reruns, ["0001_tournaments_rerun_156", "0002_signups_rerun_156"]);
+});
+
+test("plan: files numbered below staging's highest are applied, in number order (0007 to 0011 after 0012)", () => {
+  const r = plan(migrationStems([...DEV_FILES, ...OPEN_PR_FILES.slice().reverse()]), STAGING_ROWS_0012);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.pending, ["0007_save_matches", "0008_tournaments_grants", "0009_team_signups", "0010_event_lifecycle", "0011_signup_codes"]);
+  // One open pull request merging on its own is fine too.
+  assert.deepEqual(plan(migrationStems([...DEV_FILES, "0010_event_lifecycle.sql"]), STAGING_ROWS_0012).pending, ["0010_event_lifecycle"]);
+});
+
+test("plan: once #189 merges, 0012's file is recognised by name and not re-applied", () => {
+  const r = plan(migrationStems([...DEV_FILES, ...OPEN_PR_FILES, "0012_server_role.sql"]), STAGING_ROWS_0012);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.pending.includes("0012_server_role"), false);
+  assert.ok(r.applied.includes("0012_server_role"));
+  assert.deepEqual(r.ahead, []);
 });
 
 test("plan: a new file above the highest recorded number is pending, in order", () => {
@@ -114,21 +151,39 @@ test("plan: a new file above the highest recorded number is pending, in order", 
   assert.deepEqual(r.pending, ["0007_save_match_rows", "0008_team_signups"]);
 });
 
-test("plan: a file whose name staging doesn't know, at or below its highest number, fails closed", () => {
+test("plan: re-run rows that extend a file's name are never a clash", () => {
+  assert.equal(isRerunOf("0001_tournaments_rerun_156", "0001_tournaments"), true);
+  assert.equal(isRerunOf("0001_tournaments", "0001_tournaments"), false);
+  assert.equal(isRerunOf("0001_tournamentsx", "0001_tournaments"), false);
+  assert.equal(isRerunOf(null, "0001_tournaments"), false);
+  // Only the re-run is recorded: the file itself is applied, not a clash.
+  const r = plan(migrationStems(["0001_tournaments.sql"]), [{ version: "20261213100000", name: "0001_tournaments_rerun_156" }]);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.pending, ["0001_tournaments"]);
+});
+
+test("plan: a file whose number staging records under another name fails closed (renamed after applying)", () => {
   // e.g. 0004 renamed after it was applied: re-running the old SQL would be wrong.
   const files = DEV_FILES.map((f) => (f === "0004_matches_games.sql" ? "0004_matches_and_games.sql" : f));
   const r = plan(migrationStems(files), STAGING_ROWS);
   assert.deepEqual(r.pending, []);
   assert.equal(r.errors.length, 1);
-  assert.match(r.errors[0], /0004_matches_and_games is not recorded/);
+  assert.match(r.errors[0], /0004_matches_and_games is not recorded on staging, but staging already records migration number 0004 as `0004_matches_games`/);
 });
 
 test("plan: a clash with a migration applied by hand at the same number fails closed and applies nothing", () => {
-  const rows = [...STAGING_ROWS, { version: "20261215000000", name: "0007_from_an_unmerged_branch" }];
-  const r = plan(migrationStems([...DEV_FILES, "0007_tabs.sql", "0008_next.sql"]), rows);
+  const rows = [...STAGING_ROWS_0012, { version: "20261215000000", name: "0007_from_an_unmerged_branch" }];
+  const r = plan(migrationStems([...DEV_FILES, "0007_save_matches.sql", "0008_tournaments_grants.sql"]), rows);
   assert.deepEqual(r.pending, [], "nothing at all is applied while one file clashes");
-  assert.deepEqual(r.wouldApply, ["0008_next"]);
-  assert.match(r.errors.join("\n"), /0007_tabs/);
+  assert.deepEqual(r.wouldApply, ["0007_save_matches", "0008_tournaments_grants"]);
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /0007_save_matches .*number 0007 as `0007_from_an_unmerged_branch`/);
+});
+
+test("plan: a clash with 0012 itself (a different 0012 file on dev) fails closed", () => {
+  const r = plan(migrationStems([...DEV_FILES, "0012_other.sql"]), STAGING_ROWS_0012);
+  assert.deepEqual(r.pending, []);
+  assert.match(r.errors[0], /0012_other .*`0012_server_role`/);
 });
 
 test("plan: a row with no name fails closed", () => {
@@ -141,6 +196,10 @@ test("plan: an empty history applies every file from the start", () => {
   const r = plan(migrationStems(DEV_FILES), []);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.pending, migrationStems(DEV_FILES));
+});
+
+test("migrationStems: two repo files sharing a number stop everything, before staging is compared", () => {
+  assert.throws(() => migrationStems([...DEV_FILES, "0007_save_matches.sql", "0007_team_signups.sql"]), /used twice: 0007/);
 });
 
 test("nextVersions: one second apart, always after the latest recorded version", () => {
@@ -181,6 +240,103 @@ test("summary: names only, and says when it's a dry run", () => {
   const stopped = summary(plan(migrationStems([...DEV_FILES, "0007_tabs.sql"]), [...STAGING_ROWS, { version: "20261215000000", name: "0007_x" }]), { dryRun: false });
   assert.match(stopped, /Stopped before applying anything/);
   assert.doesNotMatch(stopped, /To apply now/);
+});
+
+test("summary: says when files go in below staging's highest number, and splits re-runs from applied-ahead names", () => {
+  const text = summary(plan(migrationStems([...DEV_FILES, ...OPEN_PR_FILES]), STAGING_ROWS_0012), { dryRun: true });
+  assert.match(text, /Would apply after merge to dev, in order:\*\*\n\n- `0007_save_matches`\n- `0008_tournaments_grants`/);
+  assert.match(text, /5 of these are numbered below staging's highest recorded number \(0012\)/);
+  assert.match(text, /applied ahead of its pull request[^]*`0012_server_role`/);
+  assert.match(text, /Re-runs recorded on staging[^]*`0001_tournaments_rerun_156`/);
+  assert.doesNotMatch(summary(plan(migrationStems(DEV_FILES), STAGING_ROWS_0012), { dryRun: true }), /numbered below/);
+});
+
+test("normaliseSql: ignores comments, semicolons and whitespace, keeps quoted strings", () => {
+  const a = "-- header\ncreate table t (\n  x text default 'a -- b; c'  /* note */\n);\n\ncreate function f() returns int language sql as $$ select 1; $$;\n";
+  const b = "create table t ( x text default 'a -- b; c' )\ncreate function f() returns int language sql as $$ select 1; $$";
+  assert.equal(normaliseSql(a), normaliseSql(b));
+  assert.equal(normaliseSql(a).includes("'a -- b; c'"), true, "a quoted -- or ; is text, not a comment or a break");
+  assert.notEqual(normaliseSql("select 'a';"), normaliseSql("select 'b';"));
+  assert.notEqual(normaliseSql("create function f() as $body$ select 1 $body$"), normaliseSql("create function f() as $body$ select 2 $body$"));
+  assert.equal(normaliseSql("/* outer /* nested */ still comment */ select 1"), "select1");
+  assert.equal(normaliseSql("select E'it\\'s -- here'"), "selectE'it\\'s -- here'");
+  assert.equal(normaliseSql("select 'it''s -- here'"), "select'it''s -- here'");
+  assert.notEqual(normaliseSql("select 'a  b'"), normaliseSql("select 'a b'"), "whitespace inside a string counts");
+  // A function body split at its semicolons, as a statement splitter may store it, still matches.
+  const body = "create function f() returns void language plpgsql as $$\nbegin\n  perform 1; -- one\n  perform 2;\nend;\n$$;\n";
+  assert.equal(normaliseSql(body.split(/;\s*\n/).join("\n;\n")), normaliseSql(body));
+  assert.notEqual(normaliseSql(body.replace("perform 2", "perform 3")), normaliseSql(body));
+});
+
+test("compareStatements: md5 for the apply job's rows, normalised text for the connector's, unknown with none", () => {
+  const file = "-- 0007\ncreate table a (x int);\ncreate index on a (x);\n";
+  assert.deepEqual(compareStatements([file], file), { result: "same", method: "md5" });
+  // Split into statements, comments and semicolons gone, as the Supabase connector or CLI may store it.
+  assert.deepEqual(compareStatements(["create table a (x int)", "create index on a (x)"], file), { result: "same", method: "normalised" });
+  assert.deepEqual(compareStatements(["create table a (x bigint)", "create index on a (x)"], file), { result: "differs", method: "normalised" });
+  assert.deepEqual(compareStatements([file + "alter table a add column y int;\n"], file), { result: "differs", method: "normalised" });
+  assert.deepEqual(compareStatements(null, file), { result: "unknown", method: "none" });
+  assert.deepEqual(compareStatements([], file), { result: "unknown", method: "none" });
+});
+
+const filesOf = (texts) => Object.entries(texts).map(([stem, text]) => ({ stem, text }));
+
+test("drift: no drift when every file is recorded with its own text; 0012 ahead is a warning, re-runs listed only", () => {
+  const files = filesOf({ "0001_tournaments": "create table t (x int);\n", "0002_signups": "create table s (y int);\n" });
+  const rows = [
+    { version: "20261210120000", name: "0001_tournaments", statements: ["create table t (x int)"] },
+    { version: "20261210120100", name: "0002_signups", statements: ["create table s (y int);\n"] },
+    { version: "20261213100000", name: "0001_tournaments_rerun_156", statements: ["something else"] },
+    { version: "20261214052500", name: "0012_server_role", statements: ["create role runout_server"] },
+  ];
+  const d = drift(files, rows);
+  assert.deepEqual(d.failures, []);
+  assert.deepEqual(d.ahead, ["0012_server_role"]);
+  assert.deepEqual(d.reruns, ["0001_tournaments_rerun_156"]);
+  assert.deepEqual(d.differs, []);
+  assert.deepEqual(
+    d.comparisons.map((c) => [c.stem, c.method]),
+    [["0001_tournaments", "normalised"], ["0002_signups", "md5"]],
+  );
+  const text = driftSummary(d);
+  assert.match(text, /Warning: recorded on staging with no file on dev[^]*`0012_server_role`/);
+  assert.match(text, /\| `0001_tournaments` \| 20261210120000 \| same \| normalised text \(md5 differed\) \|/);
+  assert.match(text, /\| `0002_signups` \| 20261210120100 \| same \| md5 of the raw text \|/);
+  assert.doesNotMatch(text, /Failure/);
+});
+
+test("drift: a file on dev that staging hasn't recorded is a failure", () => {
+  const d = drift(filesOf({ "0001_tournaments": "x;", "0007_save_matches": "y;" }), [{ version: "1", name: "0001_tournaments", statements: ["x;"] }]);
+  assert.equal(d.failures.length, 1);
+  assert.match(d.failures[0], /0007_save_matches is on dev but staging hasn't recorded it/);
+  assert.match(driftSummary(d), /Failure: staging is behind dev/);
+});
+
+test("drift: a changed applied file (like #131 editing 0001) warns, naming the row's version", () => {
+  const d = drift(
+    filesOf({ "0001_tournaments": "create table t (x int);\nalter table t add column status text;\n" }),
+    [
+      { version: "20261210120000", name: "0001_tournaments", statements: ["create table t (x int);\n"] },
+      { version: "20261210120001", name: "0001_tournaments", statements: null },
+    ],
+  );
+  assert.deepEqual(d.failures, []);
+  assert.deepEqual(d.differs.map((c) => c.version), ["20261210120000"]);
+  assert.deepEqual(d.unknown.map((c) => c.version), ["20261210120001"]);
+  const text = driftSummary(d);
+  assert.match(text, /stored statements differ from the file on dev[^]*`0001_tournaments` \(version 20261210120000\)/);
+  assert.match(text, /no statements stored[^]*20261210120001/);
+});
+
+test("drift: a nameless row is a failure, and an empty history is all failures", () => {
+  assert.match(drift(filesOf({ "0001_a": "x" }), [{ version: "1", name: "0001_a", statements: ["x"] }, { version: "2", name: null }]).failures.join(), /no name/);
+  assert.equal(drift(filesOf({ "0001_a": "x", "0002_b": "y" }), []).failures.length, 2);
+});
+
+test("drift SQL: read-only session and transaction, rolled back, writes nothing", () => {
+  assert.match(DRIFT_SQL, /set default_transaction_read_only = on;\nbegin transaction read only;/);
+  assert.match(DRIFT_SQL, /rollback;\s*$/);
+  assert.doesNotMatch(DRIFT_SQL, /\b(insert|update|delete|create|alter|drop)\b/i);
 });
 
 test("read and ensure SQL: the read can't write, and the history table is only created if missing", () => {
