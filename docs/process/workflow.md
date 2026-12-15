@@ -31,7 +31,8 @@ A Reviewer who did not write the issue reads it before anyone builds. The questi
 - Branch from `dev` as `agent/<issue>-<short-name>`. One ticket, one branch, one pull request into `dev`.
 - Follow [AGENTS.md](../../AGENTS.md) for the quality bar.
 - Every non-obvious choice or assumption gets a record in [`docs/decisions/`](../decisions/README.md), in the same pull request, with its size. If the issue is unclear, follow [Decisions](#decisions-small-medium-major): decide or assume, write it down, and keep building. Stop only for a major decision. Never guess silently.
-- Write the tests the issue's test plan names. Run `npx turbo run lint typecheck test` before pushing.
+- Write the tests the issue's test plan names. Run `npx turbo run lint typecheck test` before pushing, and the race tests and `test:e2e` locally when you touched what they cover.
+- **Actions minutes are limited** (2,000 a month on Sunny's plan; see LEAD.md, "CI minutes"). Open the pull request as a **draft** and mark it ready only once the local checks pass and the description is filled in. CI, the QA walk-through, screenshots and the process gate skip drafts and run in full when it's marked ready and on every push after that. Push fixes for one review round together, never one at a time, and don't re-run a job to try again; find the cause first. Changes that touch only Markdown skip CI.
 - Open the pull request with the template ([`.github/pull_request_template.md`](../../.github/pull_request_template.md)). Every section is filled in. "None" is accepted only under Decisions and assumptions; anywhere else it fails the gate.
 
 ### 4. Code review (Reviewer)
@@ -194,7 +195,7 @@ See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 
 ## The process gate
 
-`.github/workflows/process-gate.yml` runs on every pull request into `dev` (opened, edited, pushed, labelled, reopened) and fails unless:
+`.github/workflows/process-gate.yml` runs on every pull request into `dev` that isn't a draft (opened, edited, pushed, labelled, reopened, marked ready) and fails unless:
 
 1. Every template section (`Ticket`, `Before`, `After`, `How`, `Decisions and assumptions`, `Test evidence`, `Sign-offs`) is there as a `##` heading (case and a trailing colon don't matter, so `## before:` counts), and none but `Sign-offs` is still a placeholder (empty, only the template's comment, `TODO`, `TBD`, `N/A` and the like). `None` is accepted only under `Decisions and assumptions`.
 2. `## Ticket` names a real issue in this repo (`#N` or its link; a pull request number doesn't count). `Process` is accepted instead only when every file is one that needs no QA (see below) and nothing under `apps/` or `packages/` changes.

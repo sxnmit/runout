@@ -10,6 +10,7 @@ name: Screenshots
 on:
   pull_request:
     branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "apps/events/**"
       - "apps/venue/**"
@@ -42,7 +43,8 @@ env:
 jobs:
   screens:
     # A pull request from a fork gets a read-only token, and its code should not get a writable one.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # Skips drafts to save Actions minutes (LEAD.md "CI minutes").
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

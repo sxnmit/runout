@@ -35,6 +35,15 @@ Sunny: "I don't want to overbuild and we have so much built we didn't test it 10
 - **How to tell he's done:** on staging, `select rolname, rolcanlogin from pg_roles where rolname in ('runout_server','runout_ci_reader')` shows both `true`, and `runout-dev` lists `RUNOUT_DATABASE_URL` and `RUNOUT_LIMITS_SECRET` (names only, never decrypt). As of the time above, neither is in.
 - **When he's done:** a small pull request switches the dry run and drift jobs to `STAGING_READONLY_DATABASE_URL` (own Reviewer sign-off); then slice 1's UI QA and load test, the #217 header checks and the #222 latency measurement on a preview; then close the Waiting item and lift the hold.
 
+## CI minutes (until Jan 1, 2027)
+
+GitHub emailed Sunny on Dec 14 (4:47 PM Toronto) that his account had used 90% of its 2,000 included Actions minutes for December; the count resets Jan 1. The repo is private, so every run counts, and GitHub rounds each job up to a whole minute.
+
+- **Where December went (this repo, Dec 1 to Dec 15 00:30 UTC, about 1,705 minutes):** CI about 1,180 (900 on pull request pushes, 280 on pushes to `dev` after merges), screenshots about 225, process gate about 165 (one minute per run, however short), QA walk-through about 105, staging migrations 20, agent review 9. Nearly all of it on Dec 13 and 14.
+- **Left:** about 150 to 200 minutes for the rest of December, across all of Sunny's private repos. A full CI run is about 4 to 5 minutes, so roughly 30 to 40 pushes to ready pull requests.
+- **What changed (no checks removed):** pull requests are opened as drafts; CI, QA, screenshots and the gate skip drafts and run in full once marked ready and on every push after that. Markdown-only changes skip CI. Builders run lint, type-check, unit, race and browser tests locally before marking ready, push one review round's fixes together, and never re-run a job without a cause.
+- **Before building resumes:** check minutes left against the plan. When they run out, Actions stops on private repos and no pull request can show a green check, so merges into `dev` stop until Jan 1 unless Sunny decides otherwise (Waiting on Sunny, "GitHub Actions minutes"). Paying for more minutes is his call.
+
 ## Pace this week (Dec 14 to Dec 20)
 
 Sunny is studying for exams and chose a steady pace for this week.

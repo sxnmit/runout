@@ -18,6 +18,7 @@ name: QA walk-through
 on:
   pull_request:
     branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "apps/events/**"
       - "packages/api/**"
@@ -42,6 +43,8 @@ env:
 
 jobs:
   walkthrough:
+    # Skips drafts to save Actions minutes (LEAD.md "CI minutes").
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
