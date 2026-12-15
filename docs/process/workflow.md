@@ -32,7 +32,7 @@ A Reviewer who did not write the issue reads it before anyone builds. The questi
 - Follow [AGENTS.md](../../AGENTS.md) for the quality bar.
 - Every non-obvious choice or assumption gets a record in [`docs/decisions/`](../decisions/README.md), in the same pull request, with its size. If the issue is unclear, follow [Decisions](#decisions-small-medium-major): decide or assume, write it down, and keep building. Stop only for a major decision. Never guess silently.
 - Write the tests the issue's test plan names. Run `npx turbo run lint typecheck test` before pushing, and the race tests and `test:e2e` locally when you touched what they cover.
-- **Actions minutes are limited** (2,000 a month on Sunny's plan; see LEAD.md, "CI minutes"). Open the pull request as a **draft** and mark it ready only once the local checks pass and the description is filled in. CI, the QA walk-through, screenshots and the process gate skip drafts and run in full when it's marked ready and on every push after that. Push fixes for one review round together, never one at a time, and don't re-run a job to try again; find the cause first. Changes that touch only Markdown skip CI.
+- **Actions minutes are limited** (2,000 a month on Sunny's plan; see LEAD.md, "CI minutes"). Open the pull request as a **draft** and mark it ready only once the local checks pass and the description is filled in. CI, the QA walk-through, screenshots and the process gate skip drafts and run in full when it's marked ready and on every push after that. Push fixes for one review round together, never one at a time, and don't re-run a job to try again; find the cause first. Changes that touch only Markdown skip CI (the pull request template still runs it, since the gate's tests read it).
 - Open the pull request with the template ([`.github/pull_request_template.md`](../../.github/pull_request_template.md)). Every section is filled in. "None" is accepted only under Decisions and assumptions; anywhere else it fails the gate.
 
 ### 4. Code review (Reviewer)
@@ -53,8 +53,9 @@ Defects QA finds are filed as their own issues from [`.github/ISSUE_TEMPLATE/def
 
 The Coordinator or project lead merges, nobody else. Merge into `dev` only when all of these are true on the latest commit:
 
-- CI (`check`) is green, and the `QA walk-through` passed where it ran (pull requests that change app code). The `Vercel – runout-dev` status is no longer required: `runout-dev` builds only `dev`.
+- CI (`check` and `races`) is green on the latest commit, and the `QA walk-through` passed where it ran (pull requests that change app code). The `Vercel – runout-dev` status is no longer required: `runout-dev` builds only `dev`.
 - The **Process gate** check is green (it checks the template and sign-offs, see below).
+- A pull request that changes only Markdown files gets no CI run and needs only the green `Process gate`; a check shown as skipped (on a draft) never counts as green.
 - Nothing raised in review or QA is still open, unless it was moved to its own issue and the reviewer agreed in a comment.
 
 Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits for Sunny before `main`; `needs-sunny` never merges until Sunny says so.
