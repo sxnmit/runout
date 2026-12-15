@@ -83,7 +83,7 @@ Research reads public pages only: no sign-ups, trials or paid accounts on other 
 
 ## Environments (Sunny's audit setup, done Dec 14)
 
-- **GitHub repository secrets:** `STAGING_DATABASE_URL` (staging's session pooler) and `VERCEL_AUTOMATION_BYPASS_SECRET` exist. Repository settings and secrets stay Sunny's.
+- **GitHub repository secrets:** `STAGING_DATABASE_URL` (staging's session pooler, the apply job), `STAGING_READONLY_DATABASE_URL` (the read-only `runout_ci_reader` login, the dry run and drift check, added Dec 15) and `VERCEL_AUTOMATION_BYPASS_SECRET` exist. Repository settings and secrets stay Sunny's.
 - **`runout-dev` Vercel project** (Preview and Development): `SENTRY_AUTH_TOKEN`, `STRIPE_SECRET_KEY` (test mode) and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` are set.
 - **`dev` is now the repository's default branch.** The live Vercel project tracks `main`.
 - **The Supabase connector reaches only staging** (`runout_local`). Live is out of reach for agents.

@@ -12,6 +12,10 @@ name: Staging drift check
 #            and, where that differs (older rows came from the Supabase connector), by normalised
 #            text. The summary says which comparison was used for each row.
 #
+# It connects as runout_ci_reader (repository secret STAGING_READONLY_DATABASE_URL): a login with
+# read-only sessions, at most 3 connections and select on the migration history only, so a mistake
+# here can't change staging. The apply job keeps STAGING_DATABASE_URL.
+#
 # Same guard as the apply job: it refuses any URL that names live (bjoxyyokiughtvhoiijn) or doesn't
 # name staging in its user or host, requires TLS, and never prints the URL.
 #
@@ -58,7 +62,7 @@ jobs:
           node-version: 22
       - name: Refuse anything but staging
         env:
-          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_READONLY_DATABASE_URL }}
         run: node "$SCRIPT" guard
       - name: psql
         run: |
@@ -68,7 +72,7 @@ jobs:
           psql --version
       - name: Read staging's history (read-only session and transaction)
         env:
-          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_READONLY_DATABASE_URL }}
         run: |
           node "$SCRIPT" sql drift > "$RUNNER_TEMP/drift.sql"
           psql -X -q -A -t -d "$STAGING_DATABASE_URL" -f "$RUNNER_TEMP/drift.sql" > "$RUNNER_TEMP/rows.json"
