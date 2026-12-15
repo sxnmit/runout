@@ -164,7 +164,7 @@ npm run check                           # lint, typecheck, test, then e2e
 npm run qa && npm run qa:report         # in apps/events: the QA walk-through, into apps/events/qa-report (needs Chromium)
 ```
 
-The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests, the gate's tests and `test:e2e` on every pull request, plus a `races` job that runs concurrent saves, loads and sign-ups against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/api/tests/races.test.ts` and `packages/api/tests/signup-races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
+The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests, the gate's tests and `test:e2e` on every pull request that isn't a draft and doesn't change only Markdown files (drafts run it once marked ready), plus a `races` job that runs concurrent saves, loads and sign-ups against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/api/tests/races.test.ts` and `packages/api/tests/signup-races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
 
 ```bash
 RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts

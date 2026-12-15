@@ -22,7 +22,7 @@ A ticket is done when every box applies or has a written reason why not. "It wor
 - [ ] Unit tests for every rule change; PGlite tests for every database change; contract tests for every API action or MCP tool.
 - [ ] A Playwright spec for every user-facing flow, happy and unhappy paths.
 - [ ] Changed screens added to `screens.spec.ts`, so the pull request shows them before and after.
-- [ ] `npx turbo run lint typecheck test` passes locally; CI's `check` is green.
+- [ ] `npx turbo run lint typecheck test` passes locally; CI's `check` is green (a Markdown-only change gets no CI run; a skipped check on a draft never counts as green).
 
 ## The pull request
 

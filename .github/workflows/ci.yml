@@ -1,9 +1,15 @@
 name: CI
 
+# Actions minutes are limited on this private repo (2,000 a month on Sunny's plan, LEAD.md "CI minutes").
+# So CI skips draft pull requests (it runs when one is marked ready, and on every push after that)
+# and changes that touch only Markdown. Every head that is reviewed and merged still runs in full.
 on:
   push:
     branches: [main, dev]
+    paths: ["**", "!**/*.md", ".github/pull_request_template.md"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["**", "!**/*.md", ".github/pull_request_template.md"]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,6 +21,7 @@ env:
 
 jobs:
   check:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -51,6 +58,7 @@ jobs:
   # the sign-up races (slice 3B, and the director's side in slice 4) and the venue session races.
   # Their files skip themselves in the check job, where RUNOUT_PG_BIN is unset.
   races:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
