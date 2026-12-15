@@ -164,7 +164,7 @@ npm run check                           # lint, typecheck, test, then e2e
 npm run qa && npm run qa:report         # in apps/events: the QA walk-through, into apps/events/qa-report (needs Chromium)
 ```
 
-The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests and the gate's tests on every pull request that isn't a draft and doesn't change only Markdown files (drafts run it once marked ready); `test:e2e` and the `races` job run after merge into `dev` or `main`, or by hand. The `races` job runs concurrent saves, loads and sign-ups against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/api/tests/races.test.ts` and `packages/api/tests/signup-races.test.ts` and `packages/api/tests/signup-admin-races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
+The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests and the gate's tests on every pull request that isn't a draft and doesn't change only Markdown files (drafts run it once marked ready); `test:e2e` and the `races` job run after merge into `dev` or `main`, or by hand. The `races` job runs concurrent saves, loads and sign-ups against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/api/tests/races.test.ts`, `packages/api/tests/signup-races.test.ts` and `packages/api/tests/signup-admin-races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
 
 ```bash
 RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts packages/api/tests/signup-admin-races.test.ts
@@ -181,7 +181,7 @@ Every pull request into `dev` uses the template in `.github/pull_request_templat
 Runout is built by a team of agents, each in its own role: Project lead, PM, Engineer, Reviewer, Backend QA, UI QA and Coordinator. Nobody reviews or tests their own work. The project lead runs each round and keeps [LEAD.md](LEAD.md), the handoff a fresh lead starts from, current.
 
 - [AGENTS.md](AGENTS.md): the quality bar and the rules every role follows. `CLAUDE.md` loads it.
-- [docs/process](docs/process/workflow.md): how a ticket moves, [roles](docs/process/roles.md), the [user journey template](docs/process/journey-template.md), QA strategy and definition of done.
+- [docs/process](docs/process/workflow.md): how a ticket moves, [roles](docs/process/roles.md), the [user journey template](docs/process/journey-template.md), QA strategy, the [design checklist](docs/process/design-checklist.md) for every change to a screen, and definition of done.
 - `.claude/`: role definitions and per-role lessons, arriving with PR #142. Until then, [roles.md](docs/process/roles.md) is the role reference.
 - [docs/decisions](docs/decisions/README.md): a record for every non-obvious decision, assumption, question and process miss, each sized small, medium or major. GitHub issues and pull request comments are the channel; the Coordinator mirrors decision records into the Notion "Agent decision log".
 
