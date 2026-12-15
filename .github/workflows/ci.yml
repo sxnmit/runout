@@ -2,7 +2,10 @@ name: CI
 
 # Actions minutes are limited on this private repo (2,000 a month on Sunny's plan, LEAD.md "CI minutes").
 # So CI skips draft pull requests (it runs when one is marked ready, and on every push after that)
-# and changes that touch only Markdown. Every head that is reviewed and merged still runs in full.
+# and changes that touch only Markdown. On a pull request, `check` runs lint, types, unit, PGlite and
+# gate tests only; the Playwright browser tests (about 6 of its 7 minutes) and the `races` load job run
+# when a change merges into dev or main, or by hand (Run workflow on the branch) for a risky change.
+# Sunny chose this on Dec 15. A red run on dev is fixed before anything else merges (AGENTS.md rule 4).
 on:
   push:
     branches: [main, dev]
@@ -10,6 +13,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: ["**", "!**/*.md", ".github/pull_request_template.md"]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -40,10 +44,13 @@ jobs:
       - run: node --test .github/scripts/*.test.mjs
       # Lint, type-check, unit tests and the database tests on PGlite, in every package.
       - run: npx turbo run lint typecheck test --cache-dir=.turbo/cache
+      # Browser tests: after merge (push to dev or main) or by hand, not on pull requests.
       - run: npx playwright install --with-deps chromium
+        if: github.event_name != 'pull_request'
         working-directory: apps/events
       # Builds each web app (events against a stand-in database address), then drives the real UI.
       - run: npx turbo run test:e2e --cache-dir=.turbo/cache
+        if: github.event_name != 'pull_request'
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -57,8 +64,9 @@ jobs:
   # the save route's races (two saves at one revision, replays, two first saves, old and new path at once),
   # the sign-up races (slice 3B, and the director's side in slice 4) and the venue session races.
   # Their files skip themselves in the check job, where RUNOUT_PG_BIN is unset.
+  # Runs after merge (push to dev or main) or by hand, not on pull requests: builders run it locally first.
   races:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
