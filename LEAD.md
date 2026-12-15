@@ -2,7 +2,7 @@
 
 Read this first if you're picking up as the Runout project lead. It says the same as the Notion [Lead handoff](https://app.notion.com/p/43647b3291098162919ac708f070674b) page. The lead updates both at the end of every round, and the Reviewer blocks the round report if either is stale ([AGENTS.md](AGENTS.md#project-lead), [decision 0008](docs/decisions/0008-project-leads.md)). A round runs from one end-of-round report to the next.
 
-**Last updated:** 2026-12-14, 21:14 UTC (4:14 PM Dec 14 Toronto). Round of Dec 13 to 14.
+**Last updated:** 2026-12-15, 00:30 UTC (7:30 PM Dec 14 Toronto). Round of Dec 13 to 14, plus Sunny's call answers and the build hold.
 
 ## Your role
 
@@ -24,6 +24,16 @@ Sunny (Dec 13): "I really don't care about you touching local anything, you can 
 - **Ours, without asking:** staging Supabase (`runout_local`, id `wqctskqgnrhqljthjxus`), the `runout-dev` Vercel project, Stripe test mode, `dev` and `agent/` branches (changes reach `dev` only through pull requests on a green gate, as before), anything local.
 - **Still his:** the live Supabase project (`runout`), the live `runout` Vercel project, Stripe live keys, merging into `main`, real money, contacting real people. Also GitHub repository settings and secrets, new paid services and paid plan upgrades (assumed, medium).
 - Never print secrets. Log each non-prod change in the Agent decision log (what, where, why, how to undo it). Non-prod setup steps don't go on Waiting on Sunny (one exception this week, the server route's login and its `RUNOUT_LIMITS_SECRET`, Waiting on Sunny item 2; see Current state).
+
+## Build hold (Sunny, Dec 14, 4:57 PM call)
+
+Sunny: "I don't want to overbuild and we have so much built we didn't test it 100% and then we realized that, oh, we messed something up. And now we have to fix a whole lot of shit. So I'd rather wait for me to set the password."
+
+- **Nothing new is built** until Sunny sets the staging server login, `RUNOUT_LIMITS_SECRET` and the read-only check login (his 5-minute steps are in the blue box, Waiting on Sunny section 2), and slice 1 is checked on a `runout-dev` preview.
+- **Until then the team only tests, reviews and fixes existing work.** Slice 5 (#229, issue #228) is built and parked unreviewed until the hold lifts.
+- **He sets the values himself and never sends them to the team.** Don't generate them: a safety check refused making the `runout_server` password on the team's machine, and the limits secret and the read-only password are the same kind of step.
+- **How to tell he's done:** on staging, `select rolname, rolcanlogin from pg_roles where rolname in ('runout_server','runout_ci_reader')` shows both `true`, and `runout-dev` lists `RUNOUT_DATABASE_URL` and `RUNOUT_LIMITS_SECRET` (names only, never decrypt). As of the time above, neither is in.
+- **When he's done:** a small pull request switches the dry run and drift jobs to `STAGING_READONLY_DATABASE_URL` (own Reviewer sign-off); then slice 1's UI QA and load test, the #217 header checks and the #222 latency measurement on a preview; then close the Waiting item and lift the hold.
 
 ## Pace this week (Dec 14 to Dec 20)
 
@@ -86,7 +96,7 @@ Every migration on `dev` that live doesn't have. Agents can't see live, so this 
 | `0014_server_signups` | Grants and policies so the server's role can sign players up (slice 3B): read and add players and registrations, change only what a sign-up writes, lock the event's sign-up settings row. No new table | Yes (merged with #221, Dec 14). Also on staging, applied at the merge (Dec 14, 16:27 UTC run) | Missing |
 | `0016_server_signup_admin` | Grants and policies so the server's role can open and close sign-ups and set the cap (slice 4): add and write the event's sign-up settings row (`open`, `cap`). No new table. Run after `0014` | Yes (merged with #225, Dec 14). Also on staging, applied at the merge (Dec 14, 18:07 UTC run) | Missing |
 
-`0007` to `0011` come from open pull requests (#79, #76, #80, #131, #137) and join this table as each merges into `dev`. They are numbered below `0012`, `0013` and `0014`, which are already on staging; the staging apply job (#208) allows that and applies them in number order.
+`0007` to `0011`, `0015` and `0017` come from open pull requests (#79, #76, #80, #131, #137 for `0011` and `0015`, and slice 5's #229 for `0017`) and join this table as each merges into `dev`. `0007` to `0011` and `0015` are numbered below `0016`, which is already on staging; the staging apply job (#208) allows that and applies them in number order.
 
 ## Product structure
 
@@ -104,8 +114,26 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 - Logic migration (ADR 0006, 16 slices): slice 1 (save an event through the server) is merged into `dev` (#189, Dec 14). Saves still go the old way until the server route has a database login (below). Slice 2 (load the director's copy and the revision through the server) is merged into `dev` (#212, Dec 14); no migration, and it falls back to the old reads while the route is off. Slice 3 was split in two. Slice 3A (request limits) is merged into `dev` (#216, Dec 14, issue #215), with migration `0013_api_limits` applied on staging: saves 120 a minute per event, new events 10 an hour and 30 a day per caller, and a wrong director key 10 a minute, then 429 for 5 minutes (the right key still works). Slice 3B (the public sign-up through the server, replacing `register_player` and `signup_info`) is merged into `dev` (#221, Dec 14, issue #220), with migration `0014_server_signups` applied on staging; the page still uses the old functions while the server path is off. Slice 4 (sign-up admin for directors, replacing `set_signup`, `load_registrations`, `set_registration_status`, `promote_waitlist` and `require_director`) is merged into `dev` (#225, Dec 14, issue #224), with migration `0016_server_signup_admin` applied on staging; the Sign-ups tab still uses the old functions while the server path is off. Slice 5 (venue access) is next.
 - **Staging setup for the server path:** migrations `0012_server_role`, `0013_api_limits`, `0014_server_signups` and `0016_server_signup_admin` are on staging. The rest is blocked: giving the server role a login on staging and putting its connection string on `runout-dev` as `RUNOUT_DATABASE_URL`, and setting `RUNOUT_LIMITS_SECRET` there. Since slice 3A the server routes stay off without either one, so the request limits stay off too until both are set. A safety check refused making the password on the team's machine (Dec 14, about 09:15 UTC), and only Sunny can allow it, so it's item 2 on [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051) (the one exception to non-prod setup staying off that page) with three options, for after exams. `RUNOUT_LIMITS_SECRET` is parked on the same item. Don't retry the password step another way. Until then the route answers `use-legacy` and the app saves the old way; live is unaffected. UI QA and the load test of slice 1 on a `runout-dev` preview wait on this.
 - **Live hasn't deployed Sunny's two merges into `main`** (the missing director key fix and the agent workflow fixes, Dec 14 03:43 UTC) or the health check route, because the Vercel free-plan daily build limit was hit. Sunny redeploys; expected Monday Dec 14 evening Toronto.
+- **Build hold since Dec 14, 4:57 PM Toronto** (see Build hold). Slice 5 is built and parked (#229).
+- **Read-only staging login for the checks:** `runout_ci_reader` exists on staging (no login, read-only sessions, at most 3 connections, select only on the migration history). Sunny sets its password and adds `STAGING_READONLY_DATABASE_URL` as a GitHub secret; then the dry run and drift jobs move to it.
 - Steady pace this week (see Pace this week).
 - **Added to the Roadmap Dec 14 (Sunny's answers):** a pilot venue (Vish at Shy Lounge, with a feedback channel the Runout team watches) once the venue side is pilot-ready; setting it up and contacting Vish are Sunny's. Product usage tracking on live (PostHog free tier or similar) after the production cutover (#25), with its privacy work; the account is Sunny's to create.
+
+## Sunny's call answers, Dec 14 (5:00 to 5:30 PM Toronto)
+
+All recorded in Notion (answer boxes, Waiting on Sunny, the Agent decision log, the Roadmap) and on GitHub. Built after the hold lifts.
+
+- **Venue shared wifi:** an invisible bot check plus limits tied to the event and the director account, not the internet address. A director adding players by hand is never limited by address. Tickets #230 (loosen per-address limits, add per-event limits), #231 (Cloudflare Turnstile, test keys until Sunny opens the free account after exams), #232 (per director account once accounts exist). This also settles pool plan box 5 (junk sign-ups).
+- **Retention:** players' phones and emails are cleared after 1 year of inactivity; each sign-up or event played resets the clock (#94). Sunny is the privacy contact, through a Runout email he sets up later. Privacy and legal items are grouped under "Before the Shy Lounge pilot" on Waiting on Sunny.
+- **Paid tools:** keep the AGENTS.md rules for `main`, no GitHub Pro, repo stays private. Sunny: "I don't really want to pay for more things until we actually have to." Revisit when the pilot starts.
+- **Late players in lives events (box 4):** default lives no more than the fewest anyone has left; the director can set any player's lives; no sitting out twice in a row; no late adds once the final starts; the director can remove a mistaken add (#233).
+- **Sign-up cap (#144):** counts the total field, players added by hand included. A hand add is never refused; the app offers to raise the cap.
+- **Venue data (box 8):** only through approved functions in `public`, never the `venue` schema directly (#48, #58, #59). Each venue function needs a regression test that an unlinked event runs end to end.
+- **Runout stands on its own, three products:** tournaments, venue and player are each adopted alone. A venue need not be on the venue app; a player account is never required; an entry links to an account only by the person's choice, never by phone match alone (#234).
+- **Sign-up wording (box 6):** no privacy line in the flow; fine print under Register links to full terms and conditions, on both the tournament and Runout player sign-ups (#120). The rest is fine for now.
+- **Venue billing (box 7):** the four defaults, each changeable per venue, and fully configurable charging per rate: a billing block (1, 15, 30 or 60 minutes, or custom) charged in full when it starts, an optional minimum, and a peak price. Default 60-minute blocks with no minimum (#54).
+- **Chalk (box 9):** start fresh, no import (#61). Whether venues pay a subscription waits for the pilot.
+- **Computer vision pilot:** overhead table tracking is built first for the Shy Lounge pilot. Its results need, in order: #79, slice 12, slice 13, then a camera results route the director confirms (#235). Slices 12 and 13 move ahead of venue slices 6 and 7 (medium, assumed). Camera results live in their own table, hold no player id, and are deleted with the event or 1 year after it; a per-event break rule drives the "who broke" pre-fill.
 
 ## Merged since the last report
 
@@ -133,6 +161,7 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 | Logic migration slice 3B: the public sign-up through the server (migration `0014_server_signups`) | [#221](https://github.com/sxnmit/runout/pull/221) | dev |
 | Lead handoff: slice 3B merged, slice 4 next | [#223](https://github.com/sxnmit/runout/pull/223) | dev |
 | Logic migration slice 4: sign-up admin for directors through the server (migration `0016_server_signup_admin`) | [#225](https://github.com/sxnmit/runout/pull/225) | dev |
+| Lead handoff: slice 4 merged, slice 5 next | [#227](https://github.com/sxnmit/runout/pull/227) | dev |
 
 ## Open pull requests
 
@@ -140,6 +169,7 @@ Every open pull request, checked against GitHub at the time above.
 
 | What | PR | Into | State |
 |---|---|---|---|
+| Logic migration slice 5: venue access through the server (migration `0017`) | [#229](https://github.com/sxnmit/runout/pull/229) | dev | Built; parked unreviewed by the build hold |
 | Typed spots survive open, money typos refused, paid amounts recorded | [#178](https://github.com/sxnmit/runout/pull/178) | dev | In review, needs UI and Backend QA |
 | Agent role files with lessons, automated Reviewer and QA, weekly retro | [#142](https://github.com/sxnmit/runout/pull/142) | dev | In review |
 | A player cancels their own sign-up with a private link | [#137](https://github.com/sxnmit/runout/pull/137) | dev | In review |
@@ -163,7 +193,8 @@ The four pre-monorepo pull requests into `main` predate the monorepo; their work
   - Slice 3A, request limits: merged into `dev` (#216, Dec 14, issue #215); migration `0013_api_limits` applied on staging. Saves 120 a minute per event; new events 10 an hour and 30 a day per caller; a wrong director key 10 a minute, then 429 for 5 minutes. The revision check is bounded by a short memo in each server instance instead (#213). The limits stay off until `RUNOUT_LIMITS_SECRET` and the server role's staging login are set (both parked on Waiting on Sunny, item 2). Follow-ups #217.
   - Slice 3B, the public sign-up through the server (replacing `register_player` and `signup_info`): merged into `dev` (#221, Dec 14, issue #220); migration `0014_server_signups` applied on staging. Two routes: one reads the sign-up summary, one signs a player up. Sign-up limits: 5 per event per caller in 10 minutes, and 30 an hour per caller across events. While the server path is off the page falls back to the old functions, and nothing is revoked from the public roles yet. Follow-ups #222: item 1 must be done before the path is switched on (sign-up bursts hit the 2-second lock timeout once the database is 10 ms or more away); the rest are the limit counters' lock order, a longer hidden-character list, the director save route's bad-character check, the limit message wording and a log line.
 - Slice 4, sign-up admin for directors: merged into `dev` (#225, Dec 14, issue #224); migration `0016_server_signup_admin` applied on staging. Three routes: the director's list with contacts, open or close sign-ups and set the cap, and confirm, waitlist or remove a player (removing promotes the oldest waiting player). Same director-key check and wrong-key limit as earlier slices; a wrong device sees "This device is not the director of this event." and stops polling. New: a Removed list with a Restore button (`sunny-review`). Follow-ups #226 (waitlist quirk on both paths, over-the-cap warning, keyboard and screen-reader work, removed-row look, Enter to save spots, refresh-failure hint, header count, tests for the settings writes). #222 item 1 now also covers the director routes: at 10 ms of database distance, only 0 to 1 of 10 director changes succeed during a sign-up burst.
-- Slice 5, venue access (staff, roles, venues, invites): next, not started.
+- Slice 5, venue access (staff, roles, venues, invites): built (#229, issue #228, migration `0017`), parked unreviewed by the build hold. Venue access goes only through approved functions in `public` (box 8).
+- **Order after slice 5 (Dec 14, medium, assumed):** #79, slice 12, slice 13, then the camera results route (#235), then slices 6 and 7. 12 and 13 depend only on slice 1 and #79. See the Logic migration plan callout and the Agent decision log.
 - Slices 6 to 16: not started. Each starts only when the one before is merged to `dev`.
 - After all 16: proper tables (players, matches, results, history), ADR first.
 
@@ -190,6 +221,13 @@ The four pre-monorepo pull requests into `main` predate the monorepo; their work
 | Slice 3B follow-ups: sign-up burst timing (must do before switch-on), limit lock order, hidden characters, save route check, limit message wording, a log line | [#222](https://github.com/sxnmit/runout/issues/222) |
 | Logic migration slice 4: sign-up admin for directors (done with #225) | [#224](https://github.com/sxnmit/runout/issues/224) |
 | Slice 4 follow-ups: waitlist quirk, over-the-cap warning, keyboard and screen reader, removed-row look, Enter to save spots, refresh-failure hint, header count, settings-write tests | [#226](https://github.com/sxnmit/runout/issues/226) |
+| Logic migration slice 5: venue access through the server | [#228](https://github.com/sxnmit/runout/issues/228) |
+| Venue wifi, part 1: loosen per-address limits, add per-event limits | [#230](https://github.com/sxnmit/runout/issues/230) |
+| Venue wifi, part 2: invisible bot check on public sign-up and new events | [#231](https://github.com/sxnmit/runout/issues/231) |
+| Venue wifi, part 3: count new events per director account | [#232](https://github.com/sxnmit/runout/issues/232) |
+| Late players in lives events: fewest lives left, director sets any player's lives | [#233](https://github.com/sxnmit/runout/issues/233) |
+| Register with a Runout player account in one tap, or without one | [#234](https://github.com/sxnmit/runout/issues/234) |
+| Accept overhead camera results for a match, with the director confirming them | [#235](https://github.com/sxnmit/runout/issues/235) |
 
 ## Cross-project dependencies
 
@@ -197,6 +235,7 @@ The four pre-monorepo pull requests into `main` predate the monorepo; their work
 - **Phase 7 slot (rough):** after the logic migration (16 slices) and the proper-tables step, earliest early February 2027 at the current pace. The schema shape is agreed with the CV lead through the Coordinator before an ADR.
 - The Roadmap orders Phase 7 after Phases 4 (rankings), 5 (leagues) and 6 (memberships). The early-February slot holds only if the training schema is pulled ahead of those, which is a phase-order change and needs Sunny (see open decisions).
 - The Practice tab needs the player app shell, which doesn't exist yet.
+- **Runout Lab CV-L2-7** (overhead table tracking results for the Shy Lounge pilot) depends on #79, slices 12 and 13, and the camera results route (#235). Result format agreed with the CV lead Dec 14: one message per rack, no names, faces or video, winner as "breaker or opponent", rack result only stored in Runout.
 
 ## Open decisions
 
@@ -204,8 +243,8 @@ This list names every open item on [Waiting on Sunny](https://app.notion.com/p/4
 
 - **Not yet raised with Sunny:** pull the Phase 7 training schema ahead of Phases 4 to 6 so CV-L1-7 can sync by early February? Changing phase order is Sunny's call (AGENTS.md, "Where to stop and ask Sunny"). Nothing waits on it: CV L1 builds and runs before syncing. The Coordinator raises it when the CV lead is ready to schedule the sync, after exams.
 - **Merges only Sunny does:** the production cutover (#25), together with the live database changes listed above, in the same sitting.
-- **Setup and approvals:** one item, not urgent: the server route's database login on staging and `runout-dev`, and `RUNOUT_LIMITS_SECRET` on `runout-dev` (Waiting on Sunny item 2, three options for the login). Security box 1 (the read-only check of live's public copies) is done and closed; the setup items (slice 1 staging setup, #150's staging login, the venue preview setup from pool plan box 8) are closed as ours under decision 0009, except the server route's login: non-prod setup never goes on Waiting on Sunny, but that one step is there because a safety check refused it and only Sunny can allow it; Sunny's audit setup steps are done (Closed row added Dec 14).
-- **Decisions on Waiting on Sunny:** pool plan boxes 1 (how `main` is protected), 4 to 7, the last part of 8 (venue schema read directly or through functions) and 9; security boxes 2 to 7; CV boxes 2 to 9; #144 (does the sign-up cap count players added by hand); #121 (breach response plan); #124 (CASL before any text or email to players); agent team research box 4 (who approves new lessons and AGENTS.md changes; assumed: the Coordinator); the shared venue wifi question from slice 3A, which since slice 3B also covers sign-ups (everyone on one venue's wifi counts as one caller, so new events made there may hit the 10 an hour limit, and players signing up there may hit 5 per event in 10 minutes or 30 an hour; options: (a) fall back to the old path for now, (b) raise the limits, (c) count per signed-in director once accounts exist, (d) accept the risk). Nobody is affected while the server path is off.
+- **Setup and approvals (now blocks all new building, see Build hold):** Sunny chose to do it himself on the Dec 14 call. Older wording, kept for history: the server route's database login on staging and `runout-dev`, and `RUNOUT_LIMITS_SECRET` on `runout-dev` (Waiting on Sunny item 2, three options for the login). Security box 1 (the read-only check of live's public copies) is done and closed; the setup items (slice 1 staging setup, #150's staging login, the venue preview setup from pool plan box 8) are closed as ours under decision 0009, except the server route's login: non-prod setup never goes on Waiting on Sunny, but that one step is there because a safety check refused it and only Sunny can allow it; Sunny's audit setup steps are done (Closed row added Dec 14).
+- **Decisions on Waiting on Sunny (after the Dec 14 call):** pool plan boxes 1 and 4 to 9 are answered (venue subscription waits for the pilot); security boxes 2 and 3 answered, 4 to 7 grouped under "Before the Shy Lounge pilot"; CV boxes 3 to 9 open (the CV lead's); #144 answered; #121 and #124 on the pilot list; agent team research box 4 (who approves new lessons and AGENTS.md changes; assumed: the Coordinator). Answered on the call, kept for history: the shared venue wifi question from slice 3A, which since slice 3B also covers sign-ups (everyone on one venue's wifi counts as one caller, so new events made there may hit the 10 an hour limit, and players signing up there may hit 5 per event in 10 minutes or 30 an hour; options: (a) fall back to the old path for now, (b) raise the limits, (c) count per signed-in director once accounts exist, (d) accept the risk). Nobody is affected while the server path is off.
 - **For Sunny's review before `main`** (not decisions): the `sunny-review` pull requests listed on Waiting on Sunny, section 4.
 
 ## Next steps
@@ -213,9 +252,9 @@ This list names every open item on [Waiting on Sunny](https://app.notion.com/p/4
 One builder at a time this week, in this order, each checked against the usage limits first.
 
 1. **When `/api/health` is live** (expected Monday evening): check that the Coordinator repointed the Sentry uptime monitor and confirmed it works.
-2. **Server route login (blocked):** once Sunny answers item 2 on Waiting on Sunny, set the login, `RUNOUT_DATABASE_URL` and `RUNOUT_LIMITS_SECRET` as he chose, log it in the Agent decision log, then UI QA and the load test of slice 1 on a `runout-dev` preview, and the `runout-dev` header and caching checks from the slice 3A follow-ups (#217).
+2. **Server route login (blocked, Sunny's own steps):** once he says done and the check in Build hold passes, switch the dry run and drift jobs to the read-only login, log it in the Agent decision log, then UI QA and the load test of slice 1 on a `runout-dev` preview, and the `runout-dev` header and caching checks from the slice 3A follow-ups (#217).
 3. **#222 item 1 before the server path is switched on:** measure the round trip from Vercel to the staging pooler once the login exists, then fix sign-up bursts hitting the 2-second lock timeout, with a race test that adds latency. Since slice 4 this also covers the director's sign-up routes, which fail first during a burst.
-4. **Slice 5** of the logic migration (venue access: staff, roles, venues, invites, in `apps/venue`), built and tested on PGlite and the Postgres container; walking it on a preview waits on the staging sign-in for made-up staff, and the sign-off says so. The slice 3A, 3B and 4 follow-ups (#217, #222, #226) can ride along or go first as small pieces.
+4. **Slice 5** (#229): Reviewer, Backend QA and UI QA once the hold lifts; walking it on a preview waits on the staging sign-in for made-up staff, and the sign-off says so. Then #79, slices 12 and 13, and the camera results route (#235), then slices 6 and 7. The call-answer tickets (#230, #233, #144, #94) and the slice 3A, 3B and 4 follow-ups (#217, #222, #226) go in as small pieces between slices.
 5. Move the money fields hardening (#178) through UI and Backend QA.
 6. When the freeze lifts: start directors ending a tournament (#197) on the server path.
 7. Ticket the player app shell (bottom tabs) once the shell's phase is close; confirm the Practice tab placement with the CV lead through the Coordinator.
