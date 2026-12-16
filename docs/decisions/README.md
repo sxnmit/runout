@@ -60,3 +60,4 @@ Keep each record short enough to read in a minute.
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
 | [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
+| [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
