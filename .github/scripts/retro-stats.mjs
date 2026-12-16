@@ -50,7 +50,8 @@ export function weekStats({ since, pulls, comments, defects, sampleSize = 5 }) {
     for (const c of comments[pr.number] ?? []) {
       if (!inWindow(c.created_at, since)) continue;
       for (const l of parseLessons(c.body)) lessons.push({ ...l, pr: pr.number, url: c.html_url });
-      const s = parseSignoff(c.body);
+      // Counted as sign-offs whatever the gate asks of an approval now: QA approvals before decision 0013 have no Local run line.
+      const s = parseSignoff(c.body, { localRun: false });
       if (!s || s.error) continue;
       const r = roles[s.role];
       r.signoffs++;

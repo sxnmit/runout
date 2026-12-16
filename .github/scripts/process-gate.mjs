@@ -230,7 +230,7 @@ export function localRunProblem(lines, headSha) {
  *   Head: <full 40-character commit sha>
  *   <at least one line saying what was checked>
  */
-export function parseSignoff(text) {
+export function parseSignoff(text, { localRun = true } = {}) {
   const lines = (text ?? "").replace(/\r\n?/g, "\n").split("\n").map((l) => l.trim());
   const start = lines.findIndex((l) => l !== "");
   if (start < 0 || !/^sign-?off\s*:/i.test(lines[start])) return null;
@@ -253,7 +253,8 @@ export function parseSignoff(text) {
   const checked = rest.filter((l) => !/^role\s*:/i.test(l) && !/^lesson\s*\(/i.test(l));
   if (!checked.join("").trim()) return { error: "a sign-off needs at least one line after Head saying what was checked" };
   const verdict = first[2].toLowerCase();
-  if (role !== "Reviewer" && verdict === "approved") {
+  // `localRun: false` reads the sign-off without the Local run rule, for counting old ones (retro-stats.mjs).
+  if (localRun && role !== "Reviewer" && verdict === "approved") {
     const problem = localRunProblem(rest, head[1].toLowerCase());
     if (problem) return { error: `a ${role} approval ${problem} (decision 0013, docs/process/qa-strategy.md)` };
   }
