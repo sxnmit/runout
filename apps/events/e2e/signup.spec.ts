@@ -111,7 +111,10 @@ test("the form says what is wrong and sends nothing until it is right", async ({
   await player.goto(`/join/${id}`);
   const submit = player.getByRole("button", { name: "Sign up", exact: true });
   await submit.click();
-  await expect(player.locator("form [role=alert]")).toHaveText("Enter your name");
+  // Every problem shows at once, each under its own field, and focus goes to the first.
+  await expect(player.locator("form [role=alert]")).toHaveText(["Enter your name", "Enter your phone number so the host can reach you"]);
+  await expect(player.getByLabel("Name", { exact: true })).toBeFocused();
+  await expect(player.getByLabel("Name", { exact: true })).toHaveAttribute("aria-invalid", "true");
 
   await player.getByLabel("Name", { exact: true }).fill("Cat");
   await submit.click();
@@ -124,7 +127,7 @@ test("the form says what is wrong and sends nothing until it is right", async ({
 
   await player.getByLabel("Phone", { exact: true }).fill("416-555-0103");
   await player.getByRole("button", { name: "Add email or rating (optional)" }).click();
-  await player.getByLabel("Email", { exact: true }).fill("cat at example");
+  await player.getByLabel("Email (optional)", { exact: true }).fill("cat at example");
   await submit.click();
   await expect(player.locator("form [role=alert]")).toHaveText("That does not look like an email address");
 
@@ -134,13 +137,13 @@ test("the form says what is wrong and sends nothing until it is right", async ({
   await expect(player.locator("form [role=alert]")).toHaveText("That name has a hidden character. Try typing it instead of pasting it.");
   await player.getByLabel("Name", { exact: true }).fill("Cat");
 
-  await player.getByLabel("Email", { exact: true }).fill("");
-  await player.getByLabel("League skill level (1 to 9)").fill("0");
+  await player.getByLabel("Email (optional)", { exact: true }).fill("");
+  await player.getByLabel("League skill level").fill("0");
   await submit.click();
   await expect(player.locator("form [role=alert]")).toContainText("1 to 9");
   expect(db.get(id)?.signup?.registrations ?? []).toHaveLength(0);
 
-  await player.getByLabel("League skill level (1 to 9)").fill("4");
+  await player.getByLabel("League skill level").fill("4");
   await submit.click();
   await expect(player.getByRole("status")).toContainText("You're in");
   expect(db.get(id)?.signup?.registrations.map((e) => [e.name, e.skill])).toEqual([["Cat", 4]]);
@@ -189,13 +192,13 @@ test("a phone remembers the player, so signing up again is quick", async ({ brow
   await expect(player.getByLabel("Name", { exact: true })).toHaveValue("Ann Lee");
   await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("416-555-0101");
   // A remembered email is shown, not sent unseen.
-  await expect(player.getByLabel("Email", { exact: true })).toHaveValue("ann@example.com");
+  await expect(player.getByLabel("Email (optional)", { exact: true })).toHaveValue("ann@example.com");
 
   // On a shared tablet at the door, the next person clears them.
   await player.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
   await expect(player.getByLabel("Name", { exact: true })).toHaveValue("");
   await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("");
-  await expect(player.getByLabel("Email", { exact: true })).toHaveCount(0);
+  await expect(player.getByLabel("Email (optional)", { exact: true })).toHaveCount(0);
   await player.reload();
   await expect(player.getByLabel("Name", { exact: true })).toHaveValue("");
   await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("");

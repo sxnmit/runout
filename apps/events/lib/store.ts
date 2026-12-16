@@ -249,6 +249,8 @@ export function watch<T extends Stored = Tournament>(
   onChange: (t: T | null) => void,
   /** Turns the director's local copy into what the public may see. */
   publicView: (local: Stored) => T = (x) => x as T,
+  /** Called with the time each time a copy arrives, changed or not, so a screen can tell when updates stop (D18). */
+  onHeard?: (at: number) => void,
 ): () => void {
   let stopped = false;
   let seen: T | null = null;
@@ -269,6 +271,7 @@ export function watch<T extends Stored = Tournament>(
     const remote = await fetchCloud<T>(id);
     if (remote) emit(remote);
     else if (!saved) emit(null);
+    if ((remote || saved) && !stopped) onHeard?.(Date.now());
   };
   pull();
   const timer = setInterval(pull, 5000);
@@ -283,6 +286,7 @@ export function watch<T extends Stored = Tournament>(
     .on("postgres_changes", { event: "*", schema: "public", table: "tournaments", filter: `id=eq.${id}` }, (payload) => {
       const row = payload.new as { state?: T } | null;
       if (row?.state) emit(row.state);
+      if (row?.state && !stopped) onHeard?.(Date.now());
     })
     .subscribe();
   return () => {

@@ -107,7 +107,7 @@ export async function signUp(
   await page.getByLabel("Phone", { exact: true }).fill(phone);
   if (extra.email || extra.rating || extra.fargoId) {
     await page.getByRole("button", { name: "Add email or rating (optional)" }).click();
-    if (extra.email) await page.getByLabel("Email", { exact: true }).fill(extra.email);
+    if (extra.email) await page.getByLabel("Email (optional)", { exact: true }).fill(extra.email);
     if (extra.rating) await page.getByLabel("Fargo rating").fill(extra.rating);
     if (extra.fargoId) await page.getByLabel("Fargo ID").fill(extra.fargoId);
   }

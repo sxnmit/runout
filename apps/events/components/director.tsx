@@ -7,7 +7,7 @@ import { DirectorLoading, DirectorShell, EventUnavailable } from "@/components/s
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { ActionBar, ActionNote, Field, LivesCounter, PaidToggle, SectionTitle } from "@/components/kit";
-import { RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
+import { PlayedThisRound, RoundBoard, RoundHead, Sights, Standings, WinnerBanner } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
@@ -132,8 +132,8 @@ function RoundTab({
     <div className="stack">
       <WinnerBanner t={t} />
       <RoundBoard t={t} onReport={(matchId, winnerId) => apply((x) => reportWinner(x, matchId, winnerId))} />
-      <span className="label muted">Standings</span>
-      <StandingsList t={t} />
+      <Standings t={t} />
+      <PlayedThisRound t={t} />
       <DrawHistory views={t.draws.map((d) => livesDrawView(t, d))} onReplay={onPlay} />
     </div>
   );

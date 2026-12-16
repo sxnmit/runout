@@ -1,0 +1,132 @@
+/* UI makeover part 5: the player join page (D5, D6, D9, D12, D17, D28). Imported by
+   components/join.tsx. Kept out of globals.css so the makeover parts merge cleanly; built
+   only on the tokens from @runout/ui/theme. */
+
+.content.join {
+  /* A form reads best at about 440px wide, even on a laptop (D28). */
+  --join-form-max: 440px;
+  --join-list-max: 360px;
+}
+
+/* The event's name, with its date above and spots and entry fee under it (D9, D28). */
+.join-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.join-head h1 {
+  margin: 0;
+}
+
+.join-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.join-facts strong {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* Closed, not open yet, or could not load: big plain words, then what to do (D6). */
+.join-notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-4) 0;
+}
+
+.join-notice .title {
+  margin: 0;
+}
+
+.join-notice p {
+  margin: 0;
+}
+
+/* "You're in" is the biggest thing on the page once a player has signed up (D5). */
+.banner.join-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  border-color: var(--edge);
+  background: var(--card);
+}
+
+.banner.join-result.in {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.join-result .title {
+  margin: 0;
+}
+
+.join-result p {
+  margin: 0;
+}
+
+.join-form.card {
+  gap: var(--sp-4);
+}
+
+.join-form p {
+  margin: 0;
+}
+
+/* A field's width hints at what goes in it (D28): 3 digits, 1 digit, up to 12 digits. */
+.join-form .input.digits-1 {
+  max-width: calc(4ch + 2 * var(--sp-3));
+}
+
+.join-form .input.digits-3 {
+  max-width: calc(6ch + 2 * var(--sp-3));
+}
+
+.join-form .input.digits-12 {
+  max-width: calc(14ch + 2 * var(--sp-3));
+}
+
+/* A problem the server found that is not about one field sits right above the button. */
+.form-error {
+  margin: 0;
+}
+
+.join-grid .list-row {
+  justify-content: flex-start;
+}
+
+.join-number {
+  min-width: var(--sp-5);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.join-grid > .stack {
+  gap: var(--sp-4);
+}
+
+@media (min-width: 860px) {
+  .live-grid.join-grid {
+    grid-template-columns: minmax(0, var(--join-form-max)) minmax(0, var(--join-list-max));
+    justify-content: start;
+    column-gap: var(--sp-6);
+  }
+
+  .app.wide .join-grid .list-row {
+    min-height: var(--control-h-small);
+    font-size: var(--fs-small);
+  }
+}
+
+.join-grid > .stack,
+.join-grid > .section {
+  max-width: var(--join-form-max);
+}
