@@ -119,7 +119,7 @@ test("ending early stops play: open matches are not played, survivors share firs
   assert.equal(payouts(t).split, null, "no split while play goes on");
 
   // Once ended, it is finished: no more results, no cancel.
-  throwsMessage(() => reportWinner(ended, first.id, first.a), "Tournament is not running");
+  throwsMessage(() => reportWinner(ended, first.id, first.a), "This tournament is finished");
   throwsMessage(() => endEarly(ended, ""), "This tournament is finished");
   throwsMessage(() => endEarly(field(["Ann", "Bo"]), ""), "The tournament hasn't started");
 });

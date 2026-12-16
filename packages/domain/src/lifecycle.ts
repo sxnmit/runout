@@ -52,6 +52,20 @@ export function reopenEvent<T extends Cancellable>(e0: T, now = Date.now()): T {
   return e;
 }
 
+/** How long an event under way can go without a change before it looks left running: longer than any night's event. */
+export const QUIET_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Whether a running event has had no change for QUIET_MS, so it probably
+ * finished at the hall without the last results entered. `since` is a later
+ * time to count from instead, when the director said it is still being
+ * played. Pure: the caller passes the clock.
+ */
+export function leftRunning(e: { status?: unknown; cancelled?: Cancelled | null; updatedAt: number }, now: number, since: number | null = null): boolean {
+  if (e.status !== "running" || isCancelled(e)) return false;
+  return now - Math.max(e.updatedAt, since ?? 0) >= QUIET_MS;
+}
+
 /**
  * Whether what the director typed is the event's name, the check before a
  * delete. Case and spaces at either end don't count; anything else does.

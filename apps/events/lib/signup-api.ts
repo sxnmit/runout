@@ -21,6 +21,7 @@ import { cloud, pauseServer, serverOn } from "./store";
 import { NOT_DIRECTOR, refusal } from "./director-refusal";
 import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
 import type { Cancelled } from "@runout/domain/lifecycle";
+import type { PublicTournament } from "@runout/domain/engine";
 
 export type { SignupAdmin, SignupInfo, SignupReply };
 
@@ -70,15 +71,19 @@ async function viaApi<T>(action: (db: Db) => Promise<ApiResult<T>>): Promise<Res
  * from its public copy. "unknown" when that can't be told (not published yet,
  * no connection): the sign-up settings then decide what the page shows.
  */
-export type Standing = { kind: "open" } | { kind: "cancelled"; cancelled: Cancelled } | { kind: "deleted" } | { kind: "unknown" };
+export type Standing = { kind: "open" } | { kind: "cancelled"; cancelled: Cancelled } | { kind: "finished" } | { kind: "deleted" } | { kind: "unknown" };
 
 export async function fetchStanding(id: string): Promise<Standing> {
   const c = cloud();
   if (!c) return { kind: "unknown" };
   const result = await readPublicEvent(asDb(c), { id });
   if (!result.ok) return { kind: result.reason === "deleted" ? "deleted" : "unknown" };
-  const { cancelled } = result.value.event;
-  return cancelled ? { kind: "cancelled", cancelled } : { kind: "open" };
+  const event = result.value.event;
+  if (event.cancelled) return { kind: "cancelled", cancelled: event.cancelled };
+  // A lives tournament that is over, however it ended (#197). Team events have no finish yet (#90).
+  const team = "kind" in event && event.kind === "team";
+  if (!team && (event as PublicTournament).status === "done") return { kind: "finished" };
+  return { kind: "open" };
 }
 
 const SERVER_TIMEOUT_MS = 8000;
