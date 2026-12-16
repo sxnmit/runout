@@ -24,7 +24,7 @@
 // Steps, in order:
 //   gate     node --test .github/scripts/*.test.mjs (the process gate's own tests and this file's)
 //   checks   turbo lint, typecheck and test in every package (unit and PGlite database tests)
-//   races    the four race files on a throwaway local Postgres 16 (RUNOUT_PG_BIN, or found)
+//   races    the race files (RACE_FILES) on a throwaway local Postgres 16 (RUNOUT_PG_BIN, or found)
 //   events   builds apps/events against the stand-in database, starts it (Playwright's webServer)
 //            and runs the e2e, screens and qa projects in one go, headless; then the qa report
 //   venue    builds apps/venue and runs its e2e and screens projects
@@ -54,9 +54,13 @@ export const STAND_IN = { NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321", NE
 /** The race files, as CI's races job runs them. */
 export const RACE_FILES = [
   "packages/db/tests/races.test.ts",
+  "packages/db/tests/signup-codes-postgres.test.ts",
   "packages/api/tests/races.test.ts",
   "packages/api/tests/signup-races.test.ts",
   "packages/api/tests/signup-admin-races.test.ts",
+  "packages/api/tests/signup-burst-races.test.ts",
+  "packages/api/tests/lifecycle-races.test.ts",
+  "packages/api/tests/venue-races.test.ts",
 ];
 
 /** Staging only (Supabase project runout_local); the live project's ref is refused outright. */
