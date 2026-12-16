@@ -1,35 +1,28 @@
 name: QA walk-through
 
-# The browser walk-through UI QA signs off on (docs/process/roles.md). On each pull request
-# into dev that changes app code, builds apps/events in production mode (next build +
-# next start) against the stand-in database and walks the main journeys at phone and
-# desktop width (apps/events/e2e/qa.spec.ts): director creates and runs an event, player
-# sign-up through the shared link, the live view, the bar's TV board. Every step gets a
-# full-page picture, an axe accessibility scan and its console errors.
-# The pictures and report.md / index.html go up as the `qa-walkthrough` artifact, and
-# report.md into the job summary. It replaced the Vercel preview of each pull request (Dec 14).
+# The browser walk-through UI QA signs off on (docs/process/roles.md): builds apps/events in
+# production mode (next build + next start) against the stand-in database and walks the main
+# journeys at phone and desktop width (apps/events/e2e/qa.spec.ts): director creates and runs an
+# event, player sign-up through the shared link, the live view, the bar's TV board. Every step gets
+# a full-page picture, an axe accessibility scan and its console errors.
 #
-# The walkthrough job runs the pull request's code with no secrets and a token that can only
-# read. The publish job runs none of its code: it copies the artifact to the orphan branch
-# `screenshots` (pr-<number>/qa/<commit>/), as the Screenshots workflow does with its pictures,
-# because agents' sandboxes can read that branch through the GitHub API but can't download
-# artifacts. Nothing is posted to the pull request.
+# Since Dec 16 UI QA runs this walk-through on our own machine (.github/scripts/qa-local.mjs, decision
+# 0013), so it no longer runs on every pull request. Run it here by hand (Actions > QA walk-through >
+# Run workflow, on the pull request's branch, with its number) only when the local run can't, for
+# example on a machine with no Chromium. It replaced the Vercel preview of each pull request (Dec 14).
+#
+# The walkthrough job runs the branch's code with no secrets and a token that can only read. The
+# publish job runs none of its code: it copies the artifact to the orphan branch `screenshots`
+# (pr-<number>/qa/<commit>/), as qa-local.mjs --publish does, because agents' sandboxes can read that
+# branch through the GitHub API but can't download artifacts. Nothing is posted to the pull request.
 
 on:
-  pull_request:
-    branches: [dev]
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "apps/events/**"
-      - "packages/api/**"
-      - "packages/db/src/**"
-      - "packages/domain/**"
-      - "packages/ui/**"
-      - "package.json"
-      - "package-lock.json"
-      - "turbo.json"
-      - ".github/workflows/qa.yml"
   workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number, to publish the walk-through to the screenshots branch (leave empty to keep it in the artifact only)"
+        required: false
+        type: string
 
 concurrency:
   group: qa-${{ github.ref }}
@@ -43,16 +36,14 @@ env:
 
 jobs:
   walkthrough:
-    # Skips drafts to save Actions minutes (LEAD.md "CI minutes").
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     env:
       QA_DIR: ${{ github.workspace }}/apps/events/qa-report
-      QA_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-      QA_PR: ${{ github.event.pull_request.number }}
+      QA_COMMIT: ${{ github.sha }}
+      QA_PR: ${{ inputs.pr }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,10 +80,9 @@ jobs:
 
   publish:
     needs: walkthrough
-    # A pull request from a fork gets a read-only token; its pictures stay in the artifact.
+    # Only with a pull request number, and never from a fork's branch (Run workflow needs write access anyway).
     if: >-
-      always() && github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name == github.repository
+      always() && inputs.pr != ''
       && (needs.walkthrough.result == 'success' || needs.walkthrough.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -101,11 +91,12 @@ jobs:
     env:
       REPO: ${{ github.repository }}
       SERVER: ${{ github.server_url }}
-      PR: ${{ github.event.pull_request.number }}
-      SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ inputs.pr }}
+      SHA: ${{ github.sha }}
     steps:
       - name: Name the working folders
         run: |
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "pr must be a pull request number" >&2; exit 1; }
           echo "QA=$RUNNER_TEMP/qa" >> "$GITHUB_ENV"
           echo "BRANCH=$RUNNER_TEMP/screenshots-branch" >> "$GITHUB_ENV"
           echo "DEST=pr-${PR}/qa/${SHA::7}" >> "$GITHUB_ENV"

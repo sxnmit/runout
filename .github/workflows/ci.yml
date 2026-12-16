@@ -1,11 +1,18 @@
 name: CI
 
 # Actions minutes are limited on this private repo (2,000 a month on Sunny's plan, LEAD.md "CI minutes").
-# So CI skips draft pull requests (it runs when one is marked ready, and on every push after that)
-# and changes that touch only Markdown. On a pull request, `check` runs lint, types, unit, PGlite and
-# gate tests only; the Playwright browser tests (about 6 of its 7 minutes) and the `races` load job run
-# when a change merges into dev or main, or by hand (Run workflow on the branch) for a risky change.
-# Sunny chose this on Dec 15. A red run on dev is fixed before anything else merges (AGENTS.md rule 4).
+# Since Dec 16 the full gate runs on our own machine: QA runs .github/scripts/qa-local.mjs on the pull
+# request's head and puts its "Local run:" line in the sign-off, which the Process gate requires
+# (decision 0013). So CI only does what is cheap and catches what a local run could miss:
+#
+# - pull request into dev (not a draft): lint and type-check of the packages the change touches
+#   (Turborepo --affected against the base branch), plus the process gate's own tests.
+# - push to dev (a merge): lint, type-check and unit tests of the affected packages.
+# - push to main, or Run workflow by hand: everything, as before. All packages' lint, types, unit and
+#   PGlite tests, the Playwright browser tests and the races job.
+#
+# Drafts and changes that touch only Markdown run nothing. A red run on dev is fixed before anything
+# else merges (AGENTS.md rule 4).
 on:
   push:
     branches: [main, dev]
@@ -22,6 +29,8 @@ concurrency:
 env:
   TURBO_TELEMETRY_DISABLED: 1
   NEXT_TELEMETRY_DISABLED: 1
+  # Everything on main and by hand; only the affected packages' fast checks on pull requests and dev.
+  FULL: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   check:
@@ -30,6 +39,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # --affected compares with the base branch (pull request) or the commit before the push (dev),
+          # so it needs history. The full run doesn't.
+          fetch-depth: ${{ env.FULL == 'true' && 1 || 0 }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -40,19 +53,33 @@ jobs:
           key: turbo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'turbo.json') }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'turbo.json') }}-
       - run: npm ci
-      # The process gate's own tests (no packages; they also classify every tracked file).
+      # The process gate's own tests and the local QA runner's (no packages; they also classify every tracked file).
       - run: node --test .github/scripts/*.test.mjs
-      # Lint, type-check, unit tests and the database tests on PGlite, in every package.
-      - run: npx turbo run lint typecheck test --cache-dir=.turbo/cache
-      # Browser tests: after merge (push to dev or main) or by hand, not on pull requests.
+      # Pull request: lint and type-check of the packages the change touches. A change to the lockfile,
+      # turbo.json or the root package.json counts as touching every package (Turborepo's rule).
+      - name: Lint and type-check (affected packages)
+        if: github.event_name == 'pull_request'
+        run: npx turbo run lint typecheck --affected --cache-dir=.turbo/cache
+        env:
+          TURBO_SCM_BASE: origin/${{ github.base_ref }}
+      # Merge into dev: the same plus the affected packages' unit and PGlite tests.
+      - name: Lint, type-check and unit tests (affected packages)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        run: npx turbo run lint typecheck test --affected --cache-dir=.turbo/cache
+        env:
+          TURBO_SCM_BASE: ${{ github.event.before }}
+      # main and by hand: every package, then the browser tests.
+      - name: Lint, type-check and unit tests (every package)
+        if: env.FULL == 'true'
+        run: npx turbo run lint typecheck test --cache-dir=.turbo/cache
       - run: npx playwright install --with-deps chromium
-        if: github.event_name != 'pull_request'
+        if: env.FULL == 'true'
         working-directory: apps/events
       # Builds each web app (events against a stand-in database address), then drives the real UI.
       - run: npx turbo run test:e2e --cache-dir=.turbo/cache
-        if: github.event_name != 'pull_request'
+        if: env.FULL == 'true'
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() && env.FULL == 'true'
         with:
           name: playwright-traces
           path: |
@@ -64,9 +91,9 @@ jobs:
   # the save route's races (two saves at one revision, replays, two first saves, old and new path at once),
   # the sign-up races (slice 3B, and the director's side in slice 4) and the venue session races.
   # Their files skip themselves in the check job, where RUNOUT_PG_BIN is unset.
-  # Runs after merge (push to dev or main) or by hand, not on pull requests: builders run it locally first.
+  # Runs on main and by hand only: builders and Backend QA run them locally (qa-local.mjs) before a merge into dev.
   races:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
