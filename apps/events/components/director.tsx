@@ -77,14 +77,15 @@ export default function Director() {
     return ok;
   };
   const [picked, setPicked] = useState<Tab | null>(null);
-  // `?tab=signups` opens a tab directly, e.g. from the note on the live view.
+  // `?tab=signups` opens a tab directly, e.g. from the note on the live view. Only before the start,
+  // so a refresh of that link after the start opens the round as usual.
   const asked = useSearchParams().get("tab");
 
   if (status === "loading") return <main className="app" />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
-  const tab = picked ?? (isTab(asked) ? asked : t.status === "setup" ? "players" : "round");
+  const tab = picked ?? (t.status === "setup" ? (isTab(asked) ? asked : "players") : "round");
   // Players can sign up from the live view only while sign-ups are open, so say so when it is shared before the start.
   const shareLive = () => share("public", { note: t.status === "setup" && cloudEnabled ? closedNote(t.id) : undefined });
 

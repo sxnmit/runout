@@ -1,14 +1,14 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { Registration } from "@runout/domain/signup";
-import { connect, type Db } from "./fake-db";
+import { connect, type Db, type Options } from "./fake-db";
 
 // The public live view of a lives event before the start (#86): it says where
 // sign-up really stands and, while it takes players, gets them to the form in
 // one tap. The database is the in-memory stand-in in fake-db.ts.
 
-async function directorWithEvent(browser: Browser, db: Db) {
+async function directorWithEvent(browser: Browser, db: Db, opts: Options = {}) {
   const context = await browser.newContext();
-  await connect(context, db);
+  await connect(context, db, opts);
   const page = await context.newPage();
   await page.goto("/");
   await page.getByRole("button", { name: "Create and add players" }).click();
@@ -19,12 +19,15 @@ async function directorWithEvent(browser: Browser, db: Db) {
   return { page, id };
 }
 
-async function playerOn(browser: Browser, db: Db, id: string) {
+/** Where the page asks about sign-ups: the server's summary route when it takes them, signup_info when it doesn't. */
+const signupQuestion = (opts: Options) => (opts.server ? /\/api\/v1\/events\/[^/]+\/signup$/ : "**/rest/v1/rpc/signup_info");
+
+async function playerOn(browser: Browser, db: Db, id: string, opts: Options = {}) {
   const context = await browser.newContext();
-  await connect(context, db);
+  await connect(context, db, opts);
   const page = await context.newPage();
   // Before the start the page asks the database about sign-ups; wait for the answer, so what is checked is what it says after.
-  const answered = page.waitForResponse("**/rest/v1/rpc/signup_info");
+  const answered = page.waitForResponse(signupQuestion(opts));
   await page.goto(`/live/${id}`);
   await answered;
   return page;
@@ -176,6 +179,10 @@ test("once play starts, the live view drops sign-up even if it was left open", a
   await expect(player.getByText("Standings", { exact: true })).toBeVisible();
   await neverClaimsOpen(player);
   await expect(player.getByText("Sign-ups are closed")).toHaveCount(0);
+
+  // The note's link to the Sign-ups tab only picks the tab before the start: opened now, it shows the round.
+  await director.goto(`/t/${id}?tab=signups`);
+  await expect(director.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Round" })).toHaveAttribute("aria-current", "page");
 });
 
 test("the live view shows the event without waiting for the sign-up answer", async ({ browser }) => {
@@ -204,8 +211,8 @@ const HINT = "Sign-ups aren't open, so players can watch but not sign up. Open t
 const shareLive = (page: Page) => page.getByRole("button", { name: "Share the live view link" });
 
 /** Presses the header Share and waits until the sign-up check it starts has been answered, plus a moment for any toast. */
-async function pressShare(page: Page) {
-  const asked = page.waitForResponse("**/rest/v1/rpc/signup_info");
+async function pressShare(page: Page, opts: Options = {}) {
+  const asked = page.waitForResponse(signupQuestion(opts));
   await shareLive(page).click();
   await asked;
   await page.waitForTimeout(300);
@@ -278,4 +285,55 @@ test("after sharing through the share sheet, only the hint shows", async ({ brow
   await pressShare(director);
   await expect(director.getByRole("status")).toHaveText(HINT);
   expect(await director.evaluate(() => (window as unknown as { shared?: string }).shared)).toMatch(new RegExp(`/live/${id}$`));
+});
+
+test("when the sign-up check is slow, the copy is confirmed at once and the hint never comes late", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director } = await directorWithEvent(browser, db);
+  await director.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  // The sign-up check answers after the 3 second cap.
+  await director.context().route("**/rest/v1/rpc/signup_info", async (route) => {
+    await new Promise((done) => setTimeout(done, 4000));
+    await route.fallback();
+  });
+
+  await shareLive(director).click();
+  await expect(director.getByRole("status")).toHaveText("Live view link copied", { timeout: 1000 });
+  // Past the cap and past the late answer, the toast still holds the plain confirmation.
+  await director.waitForTimeout(4200);
+  await expect(director.getByRole("status")).toHaveText("Live view link copied");
+});
+
+// Logic migration slices 3B and 4: with the server on, the live view and the
+// header Share ask the server's summary route (GET /api/v1/events/:id/signup)
+// and the director opens and closes sign-ups through it; signup_info and
+// set_signup are never called. Without it (as the built app answers here),
+// every test above runs on the old functions.
+
+test("with the server on, the live view follows sign-ups through /api/v1 and never calls the old functions", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const { page: director, id } = await directorWithEvent(browser, db, { server: true, calls });
+  await director.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const player = await playerOn(browser, db, id, { server: true, calls });
+  await expect(badge(player)).toHaveText("Starting soon");
+
+  // The header Share's hint comes from the server's summary too.
+  await pressShare(director, { server: true });
+  await expect(director.getByRole("status")).toHaveText(`Live view link copied. ${HINT}`);
+
+  await director.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Sign-ups" }).click();
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect(player.getByRole("link", { name: "Sign up", exact: true })).toBeVisible({ timeout: 12_000 });
+  await expect(badge(player)).toHaveText("Sign-up open");
+
+  await director.getByRole("button", { name: "Sign-ups are open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await expect(player.getByRole("heading", { name: "Sign-ups are closed" })).toBeVisible({ timeout: 12_000 });
+  await neverClaimsOpen(player);
+
+  expect(calls).toContain(`GET /api/v1/events/${id}/signup`);
+  expect(calls).toContain(`PUT /api/v1/events/${id}/signup-settings`);
+  expect(calls.filter((c) => /rpc\/(signup_info|set_signup)/.test(c))).toEqual([]);
 });

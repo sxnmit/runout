@@ -260,6 +260,13 @@
   text-underline-offset: 3px;
 }
 
+/* A link inside a sentence, in the accent colour like the app's other links. */
+.text-link {
+  font-weight: 600;
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
 /* A number with a minus on one side and a plus on the other. The number can also be typed. */
 .stepper {
   display: grid;

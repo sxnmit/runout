@@ -97,7 +97,7 @@ function LiveTournament({
               // Polite live region: a player already on the page hears sign-ups open, fill or close.
               <div className="stack" aria-live="polite">
                 <SignupBanner id={t.id} stage={stageOf(t, signup)} info={signup} />
-                <p className="empty">Stay on this page to watch the round 1 draw when play starts.</p>
+                <p className="small muted">Stay on this page to watch the round 1 draw when play starts.</p>
               </div>
             ) : (
               <RoundBoard t={t} />
@@ -148,7 +148,7 @@ function SignupBanner({ id, stage, info }: { id: string; stage: SignupStage | un
   const directorNote = isDirector && (stage === "closed" || stage === "none") && (
     <p className="small muted">
       Only you see this: sign-ups aren&apos;t open, so players can watch this page but can&apos;t sign up from it.{" "}
-      <Link href={`/t/${id}?tab=signups`}>Open them in the Sign-ups tab</Link>.
+      <Link className="text-link" href={`/t/${id}?tab=signups`}>Open them in the Sign-ups tab</Link>.
     </p>
   );
 

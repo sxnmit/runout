@@ -160,11 +160,11 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
         <div className="stats">
           {left == null ? (
             <span>
-              <strong>{info.confirmed.length}</strong> signed up
+              <strong>{info.confirmed.length}</strong> signed up online
             </span>
           ) : (
             <span>
-              <strong>{left}</strong> of {info.cap} spots left
+              <strong>{left}</strong> of {info.cap} online spots left
             </span>
           )}
         </div>

@@ -63,7 +63,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const say = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 4500);
+    // Long toasts stay longer, so a sentence or two can be read to the end.
+    toastTimer.current = setTimeout(() => setToast(null), Math.max(4500, msg.length * 60));
   }, []);
 
   /** Makes `next` the current copy, on screen and on this device. */
@@ -292,10 +293,11 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
         say(link);
         return "shown";
       }
-      // One toast for the whole press: the note joins the confirmation instead of replacing it.
+      // The confirmation shows at once. A note that arrives later joins it in the same toast, so
+      // "copied" is never lost and a slow check never leaves the press without an answer.
+      if (result === "copied") say(copied);
       const extra = note ? await note : null;
-      if (result === "copied") say(extra ? `${copied}. ${extra}` : copied);
-      else if (extra) say(extra);
+      if (extra) say(result === "copied" ? `${copied}. ${extra}` : extra);
       return result;
     },
     [saved, route, say],
