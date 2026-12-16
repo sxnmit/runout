@@ -1,0 +1,75 @@
+/* Check-in at the door (#252). Imported by checkin.tsx only; every selector starts with
+   .checkin so nothing here reaches other screens. */
+
+.checkin .checkin-count {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.checkin .checkin-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+/* The whole row is the tap target: at least 44 px high, names wrap instead of being cut short. */
+.checkin .checkin-tap {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.checkin .checkin-tap:disabled {
+  cursor: default;
+}
+
+.checkin .checkin-who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.checkin .checkin-name {
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.checkin .checkin-state {
+  flex: none;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Here: the colour is never the only signal; the pill also says "Here". */
+.checkin .checkin-row.here .checkin-state {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.checkin .checkin-tap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
