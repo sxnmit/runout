@@ -81,8 +81,9 @@ Sunny's setup (Dec 13): each project in his projects channel has one persistent 
 
 ## Models
 
-Which model writes what (Sunny's rule, Dec 14):
+Which model writes what (Sunny's rule, Dec 14; Haiku added Dec 15):
 
+- **Mechanical work** (renames, moving text, formatting, filling in a template, simple doc updates): the smallest model (Haiku) where the tool lets you pick (Sunny, Dec 15: "you can even use lower-end models").
 - **Small fixes, tests, test scaffolding and routine QA:** the smaller model (Sonnet) where the tool lets you pick. In a session where only Opus is available, use Opus.
 - **Architecture, major decisions, and large features or services:** Opus.
 - **Fable:** only when Sunny gives explicit permission for a specific piece of work. Never by default, and never on an agent's own judgment. So far the one exception is planning the Dec 14 business-logic migration (writing the plan only); building and reviewing it follow the rules above.
