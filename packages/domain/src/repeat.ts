@@ -64,9 +64,8 @@ export const nameKey = (name: string): string => name.trim().replace(/\s+/g, " "
 /**
  * Last time's players, by name, each name once. Only the name, the rating and
  * lives are kept: nothing about money, results, sign-ups or registrations.
- * A rated player gets lives from the chart. An unrated player gets the lives
- * the director gave them when that event started, since the chart has no row
- * for them.
+ * Every player gets lives from today's chart for their rating (`livesForRating`,
+ * which gives an unrated player 3), never last time's lives.
  */
 export function lastTime(old: Pick<Tournament, "players">): Regular[] {
   const seen = new Set<string>();
@@ -77,7 +76,7 @@ export function lastTime(old: Pick<Tournament, "players">): Regular[] {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const rating = p.rating ?? null;
-    out.push({ name, rating, lives: rating != null ? livesForRating(rating) : Math.max(1, p.startLives || 1) });
+    out.push({ name, rating, lives: livesForRating(rating) });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }

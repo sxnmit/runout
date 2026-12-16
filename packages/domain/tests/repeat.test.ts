@@ -114,8 +114,8 @@ test("last time's list has name, rating and lives only, never registrations, pai
   assert.deepEqual(list, [
     { name: "Ann Lee", rating: 640, lives: livesForRating(640) },
     { name: "Ben Ortiz", rating: 520, lives: livesForRating(520) },
-    // Unrated: the lives the director gave last time.
-    { name: "Cara Diaz", rating: null, lives: 5 },
+    // Unrated: the chart's 3, not the 5 the director gave last time.
+    { name: "Cara Diaz", rating: null, lives: 3 },
     // Rated: from the chart, not last week's hand adjustment.
     { name: "Dan Wu", rating: 455, lives: livesForRating(455) },
   ]);
@@ -163,7 +163,7 @@ test("adding last time's players gives lives from the chart, unpaid, and no dupl
     [
       ["ben ortiz", livesForRating(300)],
       ["Ann Lee", 1],
-      ["Cara Diaz", 5],
+      ["Cara Diaz", 3],
       ["Dan Wu", livesForRating(455)],
     ],
   );

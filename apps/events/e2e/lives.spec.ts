@@ -292,7 +292,8 @@ test("run it again next week: same settings, a new event, and last time's player
   await last.getByRole("button", { name: "Add all 2" }).click();
   await expect(page.locator(".person")).toHaveCount(4);
   await expect(page.locator(".person", { hasText: /priya/i })).toHaveCount(1);
-  await expect(page.locator(".person", { hasText: "Alex W." }).locator(".ball")).toHaveCount(5);
+  // Unrated: the chart's 3, not the 5 Alex had last time.
+  await expect(page.locator(".person", { hasText: "Alex W." }).locator(".ball")).toHaveCount(3);
   await expect(page.locator(".person", { hasText: "Dev K." }).locator(".ball")).toHaveCount(3);
   await expect(last).toContainText("Everyone from last time is in the player list.");
   await expect(last.getByRole("button", { name: /^Add/ })).toHaveCount(0);

@@ -72,7 +72,8 @@ test("the new event offers last time's players by name and rating, with nothing 
   assert.ok(result.ok);
   assert.deepEqual(lastTimeFor(result.id), [
     { name: "Ann Lee", rating: 640, lives: 1 },
-    { name: "Cara Diaz", rating: null, lives: 5 },
+    // Unrated: the chart's 3, not the 5 the director gave last time.
+    { name: "Cara Diaz", rating: null, lives: 3 },
   ]);
   // The only thing stored about the old event is its id, under the new event's.
   assert.equal(mem.get(`runout:again:${result.id}`), old.t.id);
