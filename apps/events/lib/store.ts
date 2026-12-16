@@ -5,6 +5,7 @@
 // pushed to the cloud so the public live view can follow along.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { loadEventFromServer, revFromServer, saveEventOnServer } from "@runout/api/client";
 import type { Tournament } from "@runout/domain/engine";
 import { isNewer } from "@runout/domain/sync";
 export { newKey } from "@runout/domain/random";
@@ -27,6 +28,12 @@ export type Saved<T extends Stored = Tournament> = {
    * accepted from or gave to this device, and how many undo steps led to it.
    */
   synced?: { t: T; undo: number };
+  /**
+   * The id of the unsent change, sent as the save's Idempotency-Key. It stays
+   * the same across retries, reloads and restarts, so a save whose reply was
+   * lost is answered again instead of being called a conflict.
+   */
+  saveId?: string;
 };
 export type IndexEntry = { id: string; name: string; date: string; updatedAt: number; kind?: string };
 
@@ -110,10 +117,18 @@ export function removeLocal(id: string): void {
   write(INDEX, (read<IndexEntry[]>(INDEX) ?? []).filter((e) => e.id !== id));
 }
 
-type PushOutcome = { status: "saved"; rev: number } | { status: "stale" } | { status: "deleted" } | { status: "error" } | { status: "off" };
-
 // What the database says to a save, or a sign-up, for an event that was deleted (0010_event_lifecycle.sql).
 const WAS_DELETED = "this event was deleted";
+
+type PushOutcome =
+  | { status: "saved"; rev: number }
+  | { status: "stale" }
+  /** The event was deleted: nothing is sent or followed after this. */
+  | { status: "deleted" }
+  /** The server will not take this copy as it is. It stays on the device, unsent; `message` is for the director. */
+  | { status: "refused"; message: string }
+  | { status: "error" }
+  | { status: "off" };
 
 // PostgREST's code for "no function with these arguments": the database
 // script has not been re-run since revisions were added.
@@ -121,15 +136,41 @@ const NO_SUCH_FUNCTION = "PGRST202";
 // Postgres's code for "no such column".
 const NO_SUCH_COLUMN = "42703";
 
+/** A new id for one unsent change. */
+export const newSaveId = () => crypto.randomUUID();
+
+// After the server says its routes are not available here (it has no
+// database set up), save, load and sign up the old way for a while instead of
+// asking it again on every change and every follow tick. The sign-up page
+// (signup-api.ts) shares this pause.
+const LEGACY_PAUSE_MS = 10 * 60 * 1000;
+let legacyUntil = 0;
+export const serverOn = () => Date.now() >= legacyUntil;
+export const pauseServer = () => {
+  legacyUntil = Date.now() + LEGACY_PAUSE_MS;
+};
+
 /**
- * Publishes `state` for anyone with the link, and stores `priv` beside it,
- * readable only with the director key. `baseRev` is the revision this copy
- * was based on: if the database has moved past it, the save is refused as
- * "stale" and nothing is overwritten.
+ * Saves the director's copy `priv` and publishes `state` for anyone with the
+ * link. `baseRev` is the revision this copy was based on: if the database has
+ * moved past it, the save is refused as "stale" and nothing is overwritten.
+ *
+ * It goes through the server's route (PUT /api/v1/events/:id), which builds
+ * the public copy itself. Only when the server answers that the route is not
+ * available here does it call save_tournament directly, as before; never on a
+ * timeout or an unclear failure, because that save may have gone through.
  */
-export async function pushCloud(state: Stored, key: string, priv: Stored | undefined, baseRev: number): Promise<PushOutcome> {
+export async function pushCloud(state: Stored, key: string, priv: Stored | undefined, baseRev: number, saveId: string): Promise<PushOutcome> {
   const c = cloud();
   if (!c) return { status: "off" };
+  if (priv && serverOn()) {
+    const result = await saveEventOnServer({ id: priv.id, key, event: priv, baseRev, saveId }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    if (result.status === "saved") return { status: "saved", rev: result.rev };
+    if (result.status === "stale") return { status: "stale" };
+    if (result.status === "refused") return { status: "refused", message: result.message };
+    if (result.status === "error") return { status: "error" };
+    pauseServer();
+  }
   const args = { p_id: state.id, p_key: key, p_state: state, p_private: priv ?? null };
   try {
     let { data, error } = await c.rpc("save_tournament", { ...args, p_base_rev: baseRev });
@@ -208,10 +249,20 @@ export async function deleteCloud(id: string, key: string): Promise<DeleteOutcom
  * The revision the database holds for an event. "none" if it has never been
  * saved there, "unsupported" if the database predates revisions, "error" if
  * it could not be reached.
+ *
+ * Asked of the server (GET /api/v1/events/:id/rev, no key, up to 2 seconds
+ * old from Vercel's edge). A read changes nothing, so when the server says
+ * its route is off here or gives no clear answer, the database is asked
+ * directly as before.
  */
 export async function fetchRev(id: string): Promise<number | "none" | "unsupported" | "error"> {
   const c = cloud();
   if (!c) return "error";
+  if (serverOn()) {
+    const result = await revFromServer(id, { timeoutMs: REQUEST_TIMEOUT_MS });
+    if (result.status === "rev") return result.rev ?? "none";
+    if (result.status === "use-legacy") pauseServer();
+  }
   try {
     const { data, error } = await c.from("tournaments").select("rev").eq("id", id).maybeSingle();
     if (error) return error.code === NO_SUCH_COLUMN ? "unsupported" : "error";
@@ -224,10 +275,25 @@ export async function fetchRev(id: string): Promise<number | "none" | "unsupport
 /** A director's view of what the database holds: the private copy, the public copy, and their revision. */
 export type CloudEvent = { priv: Stored | null; pub: Stored | null; rev: number };
 
-/** Needs the director key. Null if the key is wrong, the event is not there, or the database cannot be reached. */
+/**
+ * Needs the director key. Null if the key is wrong, the event is not there, or the database cannot be reached.
+ *
+ * Asked of the server (GET /api/v1/events/:id), which brings an old copy up
+ * to date itself and answers `priv` null when it holds no copy a director can
+ * work from; it never sends the public copy. A wrong key or an unknown event
+ * is final. When the server says its route is off here or gives no clear
+ * answer, load_event is asked directly as before: a load changes nothing, so
+ * trying the other path cannot do anything twice.
+ */
 export async function fetchEvent(id: string, key: string): Promise<CloudEvent | null> {
   const c = cloud();
   if (!c) return null;
+  if (serverOn()) {
+    const result = await loadEventFromServer({ id, key }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    if (result.status === "loaded") return { priv: result.event as Stored | null, pub: null, rev: result.rev };
+    if (result.status === "refused") return null;
+    if (result.status === "use-legacy") pauseServer();
+  }
   try {
     const { data, error } = await c.rpc("load_event", { p_id: id, p_key: key });
     if (error?.code === NO_SUCH_FUNCTION) {

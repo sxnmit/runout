@@ -1,0 +1,771 @@
+// The database side of the server routes: plain SQL statements, no rules.
+// Written once over a small Sql interface, so the same statements run on the
+// pooled Postgres connection in production (server.ts) and on PGlite in tests
+// (local.ts). The rules that decide what to write are in packages/domain.
+
+export type Row = Record<string, unknown>;
+
+/**
+ * One statement at a time, inside a transaction the store opened. Parameters
+ * only, never string building. A jsonb parameter is passed as the value itself,
+ * not as JSON text: both drivers serialize it once from the parameter's type.
+ */
+export interface Sql {
+  query<T extends Row = Row>(text: string, params?: unknown[]): Promise<{ rows: T[]; count: number }>;
+}
+
+/** Where the store gets a transaction from: a Postgres pool or a PGlite database. */
+export interface Connection {
+  transaction<T>(fn: (sql: Sql) => Promise<T>): Promise<T>;
+}
+
+/** An event's row as the server reads it. A missing value is null, never undefined. */
+export type LockedEvent = { keyHash: string | null; rev: number; lastSaveId: string | null; lastSaveHash: string | null };
+
+/** What a save writes. `state` is the public copy, `priv` the director's, `saveHash` the SHA-256 of the request body. */
+export type EventWrite = { state: unknown; priv: unknown; saveId: string | null; saveHash: string };
+
+/** The writes allowed while one event is locked. */
+export interface LockedEventWriter {
+  /** Makes the event at revision 1, with its key. */
+  create(write: EventWrite & { keyHash: string }): Promise<void>;
+  /** Stores both copies as revision `rev`, which must be the locked revision plus one. */
+  update(write: EventWrite & { rev: number }): Promise<void>;
+  /**
+   * Adds one to each counter in api_limits, in this transaction, and returns
+   * each count after, in the counters' order. A counter's row stays locked
+   * until the transaction ends, so two requests on one counter are counted
+   * one after the other and never lose an update.
+   */
+  count(counters: Counter[]): Promise<number[]>;
+}
+
+/** One request counter in api_limits: `bucket` counted in the fixed window from `windowStart` to `windowEnd`. */
+export type Counter = { bucket: string; windowStart: Date; windowEnd: Date };
+
+/** What a limited request asks of api_limits before its own work, in one statement. */
+export type LimitCheck = {
+  /** Counters to add one to. Each bucket at most once. */
+  counters: Counter[];
+  /** Buckets whose rows are blocks: the answer says until when the latest one still runs. */
+  blocks: string[];
+  now: Date;
+  /** Rows whose window ended before this are deleted, at most `sweepBatch` of them. */
+  sweepBefore: Date;
+  sweepBatch: number;
+};
+
+/** The counts after `counters` were added to, in their order, and the end of the latest running block, if any. */
+export type LimitState = { counts: number[]; blockedUntil: Date | null };
+
+/** An event as a director loads it: both copies and the revision they belong to, read in one statement. */
+export type LoadedEvent = { priv: unknown; pub: unknown; rev: number };
+
+/**
+ * What anyone may see of an event's sign-ups, read as signup_info reads it:
+ * the sign-up settings, a few fields of the public copy (null when missing),
+ * the confirmed names in the order they signed up, and how many wait. No
+ * phone, email, Fargo ID or payment is read.
+ */
+export type SignupSummaryRow = {
+  open: boolean;
+  cap: number | null;
+  name: string | null;
+  date: string | null;
+  entryFee: unknown;
+  status: string | null;
+  confirmed: string[];
+  waitlisted: number;
+};
+
+/**
+ * One event's sign-ups as a sign-up sees them, read once its settings row is
+ * locked. `settings` is null when the event takes no sign-ups (or does not
+ * exist); the rest is then empty. `existing` is this phone's sign-up for the
+ * event, any status.
+ */
+export type SignupRow = {
+  settings: { open: boolean; cap: number | null } | null;
+  status: string | null;
+  rows: number;
+  confirmed: number;
+  existing: { id: string; status: "confirmed" | "waitlisted" | "withdrawn" } | null;
+};
+
+/** What a sign-up writes, already cleaned and checked by the server. */
+export type SignupPerson = {
+  name: string;
+  phone: string;
+  phoneKey: string;
+  email: string | null;
+  fargoId: string | null;
+  fargoRating: number | null;
+  skill: number | null;
+};
+
+/** The writes a sign-up may make while the event's sign-up settings are locked. */
+export interface SignupWriter {
+  /**
+   * A new sign-up with `status`: finds the player by phone key or adds them
+   * (a later sign-up never changes the player row: anyone can type any
+   * phone), then adds the registration, stamped with the database's clock.
+   */
+  add(person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<void>;
+  /**
+   * A withdrawn sign-up coming back: the registration `id` takes everything
+   * typed this time and `status`, and is stamped now, so it goes to the back
+   * of the line.
+   */
+  rejoin(id: string, person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<void>;
+}
+
+/**
+ * One sign-up as the director's list shows it (load_registrations): the
+ * phone, email and Fargo ID as typed, and when it joined the line, in
+ * milliseconds since 1970.
+ */
+export type RegistrationRow = {
+  id: string;
+  playerId: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  fargoId: string | null;
+  fargoRating: number | null;
+  skill: number | null;
+  status: "confirmed" | "waitlisted" | "withdrawn";
+  at: number;
+};
+
+/** The director's list: the settings (closed and no cap when the event never took sign-ups) and every sign-up in line order. */
+export type SignupList = { open: boolean; cap: number | null; registrations: RegistrationRow[] };
+
+/** What a director's change needs to know about the event before it locks anything: the `kind` in its public copy (absent for a lives tournament). */
+export type SignupAdminEvent = { kind: unknown };
+
+/**
+ * What a director's sign-up change may do inside its transaction. The
+ * settings row lock is the one register_player and the sign-up route take,
+ * so a change, a promotion and every sign-up for the event take turns.
+ */
+export interface SignupAdminWriter {
+  /** Locks the event's sign-up settings row and reads it. Null when the event has never taken sign-ups. */
+  lockSettings(): Promise<{ open: boolean; cap: number | null } | null>;
+  /** Makes the settings row if there is none, locks it, and sets both values. */
+  putSettings(open: boolean, cap: number | null): Promise<void>;
+  /** Sets one sign-up's status. False when the event has no sign-up with that id (a typed-in player is not a sign-up). */
+  setStatus(registrationId: string, status: "confirmed" | "waitlisted" | "withdrawn"): Promise<boolean>;
+  /** The confirmed count and the waiting list, read after the lock, each waiting sign-up with when it joined the line in microseconds. */
+  line(): Promise<{ confirmed: number; waiting: { id: string; at: number }[] }>;
+  /** Confirms these waitlisted sign-ups. Throws if any of them is no longer waitlisted (it cannot be, under the lock). */
+  promote(ids: string[]): Promise<void>;
+  /** The public summary as it stands in this transaction (signup_info's read). */
+  summary(): Promise<SignupSummaryRow | null>;
+}
+
+export interface Store {
+  /**
+   * A director's load. Reads the key hash first (null when the event row has
+   * no key row) and asks `mayRead`; only when it says yes are both copies and
+   * their revision read, in one statement, so a load never pairs a newer
+   * revision with an older copy. Null when there is no such event,
+   * "refused" when `mayRead` said no. Takes no lock: a load never waits on a
+   * save and never holds one up.
+   */
+  loadEvent(id: string, mayRead: (keyHash: string | null) => boolean): Promise<LoadedEvent | "refused" | null>;
+  /** The event's revision, or null when there is no such event. Nothing else is read. */
+  readRev(id: string): Promise<number | null>;
+  /**
+   * Runs `fn` in one transaction with the event's row locked (null when the
+   * event does not exist yet). Saves of one event are judged one after the
+   * other. If two first saves of a new id collide, the loser's transaction is
+   * run once more, now seeing the winner's row.
+   *
+   * `beforeLock` is asked first, with the row read without a lock. When it
+   * answers, that answer is returned and no lock is taken: a caller that can
+   * be refused from what anyone may read (a wrong key) never waits on, or
+   * holds up, the director's lock.
+   */
+  withEventLocked<T>(
+    id: string,
+    fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>,
+    beforeLock?: (row: LockedEvent | null) => T | undefined,
+  ): Promise<T>;
+  /**
+   * One transaction on api_limits, with the same time limits as a save:
+   * deletes up to `sweepBatch` rows whose window ended before `sweepBefore`
+   * (rows another request is deleting are skipped, never waited on), adds one
+   * to each counter, and reads the end of the latest block among `blocks`
+   * that runs past `now`.
+   */
+  limit(check: LimitCheck): Promise<LimitState>;
+  /** The public summary of one event's sign-ups (signup_info's read), or null when it takes no sign-ups. Takes no lock. */
+  readSignupSummary(id: string): Promise<SignupSummaryRow | null>;
+  /**
+   * A sign-up in one transaction. `beforeLock` runs first and is handed the
+   * limit check of `limit` inside this transaction, so a sign-up refused by
+   * a limit (thrown from `beforeLock`) rolls its own counts back and never
+   * touches the event. Then the event's sign-up settings row is locked, as
+   * register_player locks it, so sign-ups for one event (through either
+   * path) and a director opening or closing them take turns; the event is
+   * read again after the lock, so a sign-up that waited sees what the one
+   * before it wrote; and `fn` decides and writes.
+   */
+  withSignupLocked<T>(
+    id: string,
+    phoneKey: string,
+    fn: (row: SignupRow, write: SignupWriter) => Promise<T>,
+    beforeLock?: (limit: (check: LimitCheck) => Promise<LimitState>) => Promise<void>,
+  ): Promise<T>;
+  /**
+   * The director's list of sign-ups (load_registrations' read). Reads the key
+   * hash first and asks `mayRead`; only then are the settings and the
+   * sign-ups read, in one statement. Null when there is no such event,
+   * "refused" when `mayRead` said no. Takes no lock.
+   */
+  loadSignups(id: string, mayRead: (keyHash: string | null) => boolean): Promise<SignupList | "refused" | null>;
+  /**
+   * A director's change to sign-ups, in one transaction. Reads the key hash
+   * and the event's kind first, without a lock, and asks `mayChange`: a
+   * wrong key never waits on, or holds up, the event's lock. Null when there
+   * is no such event, "refused" when `mayChange` said no. Then `fn` locks
+   * (through the writer), changes and promotes.
+   */
+  withSignupAdmin<T>(
+    id: string,
+    mayChange: (keyHash: string | null) => boolean,
+    fn: (event: SignupAdminEvent, write: SignupAdminWriter) => Promise<T>,
+  ): Promise<T | "refused" | null>;
+}
+
+/** The database could not be reached or gave up waiting (timeouts, a full pool). Answered as 503 unavailable. */
+export class StoreUnavailable extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(`The database could not be reached (${code}).`);
+    this.name = "StoreUnavailable";
+    this.code = code;
+  }
+}
+
+// Postgres error classes and codes that mean "not now", not "this is wrong":
+// connection failures (08), too many connections (53300), shutting down (57P0x),
+// a statement or lock timeout (57014, 55P03), a transaction left idle too
+// long (25P03), a refused login (28P01 wrong password, 28000 no such role or
+// not allowed), a database that does not exist (3D000), a server that offers
+// no TLS when we require it (SSL_NOT_SUPPORTED) or whose certificate does not
+// pass verify-full (Node's TLS codes below), all setup mistakes like a refused
+// login, the driver's own network and time-limit codes (EAFNOSUPPORT: an
+// address family this machine cannot reach, such as IPv6 on an IPv4-only
+// host), and the server's own time limit (server.ts).
+const UNAVAILABLE =
+  /^(08|53|57P0|57014$|55P03$|25P03$|28P01$|28000$|3D000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAFNOSUPPORT$|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|UNABLE_TO_GET_ISSUER_CERT_LOCALLY$|UNABLE_TO_GET_ISSUER_CERT$|UNABLE_TO_VERIFY_LEAF_SIGNATURE$|ERR_TLS_CERT_ALTNAME_INVALID$|CERT_HAS_EXPIRED$|CERT_NOT_YET_VALID$|CERT_UNTRUSTED$)/;
+// Supabase's pooler (Supavisor) refuses an unknown project or user with the
+// generic internal error XX000 and this message. Only that message counts:
+// any other XX000 is a bug, not an outage.
+const POOLER_REFUSED = /tenant or user not found/i;
+const UNIQUE_VIOLATION = "23505";
+
+const codeOf = (e: unknown): string => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
+};
+
+/** The error's code when it means the database cannot be reached or used right now, otherwise null. */
+export function unavailableCode(e: unknown): string | null {
+  const code = codeOf(e);
+  if (UNAVAILABLE.test(code)) return code;
+  const message = (e as { message?: unknown } | null)?.message;
+  if (code === "XX000" && typeof message === "string" && POOLER_REFUSED.test(message)) return code;
+  return null;
+}
+
+/**
+ * Same limits as the public key's statements today: a stuck save becomes
+ * "unavailable", never a hung request. The third ends a transaction left open
+ * by a server instance that froze or vanished mid-save (it holds the event's
+ * row lock until then); our own 6-second limit (server.ts) ends healthy ones
+ * first. These are set per transaction (set_config's third argument, true, is
+ * `set local`), not as connection settings, because through Supabase's
+ * transaction pooler a connection setting reaches whichever backend the
+ * pooler hands out, not ours. One statement, so one round trip, for all three.
+ */
+const LIMITS =
+  "select set_config('statement_timeout', '3s', true), set_config('lock_timeout', '2s', true), set_config('idle_in_transaction_session_timeout', '10s', true)";
+
+/** Locks the event's row, so saves of one event are judged one after the other. */
+const LOCK = "select 1 from public.tournaments where id = $1::text for update";
+
+/**
+ * Reads the event. Once before the lock, for what can be refused without it,
+ * and again once the lock is held. The second is a separate statement on purpose: in
+ * a single `select ... join ... for update` that waited on the lock, Postgres
+ * re-reads only the locked row and keeps the joined key row from before the
+ * wait, so a retry would see the new revision beside the old last_save_id
+ * (the Postgres race test caught this; PGlite cannot wait on a lock). The left
+ * join keeps an event row that has no key row (keyHash null), which
+ * decideSave refuses rather than treating as new.
+ */
+const READ = `
+  select k.key_hash, t.rev, k.last_save_id, k.last_save_hash
+    from public.tournaments t
+    left join public.tournament_keys k on k.id = t.id
+   where t.id = $1::text`;
+
+/** The key hash alone, for the check before anything else is read. */
+const READ_KEY = "select k.key_hash from public.tournaments t left join public.tournament_keys k on k.id = t.id where t.id = $1::text";
+
+/**
+ * Both copies and their revision in one statement: one snapshot, so the
+ * revision always belongs to the copies beside it (a save writes all three in
+ * one transaction). The inner join drops an event with no key row, which the
+ * key check has already refused.
+ */
+const READ_COPIES = `
+  select k.private, t.state, t.rev
+    from public.tournaments t
+    join public.tournament_keys k on k.id = t.id
+   where t.id = $1::text`;
+
+const READ_REV = "select rev from public.tournaments where id = $1::text";
+
+/**
+ * Adds one to each counter given as `{"counters": [{bucket, window_start, window_end}]}`.
+ * The counters come as one jsonb parameter, which both drivers send the same
+ * way. The answer maps each bucket to its count after.
+ */
+const COUNT = `
+  insert into public.api_limits as l (bucket, window_start, window_end, count)
+  select c.bucket, c.window_start, c.window_end, 1
+    from jsonb_to_recordset($1::jsonb -> 'counters') as c(bucket text, window_start timestamptz, window_end timestamptz)
+  on conflict (bucket, window_start) do update set count = l.count + 1
+  returning l.bucket, l.count`;
+
+/**
+ * A limit check in one statement, so one round trip: the clean-up of ended
+ * windows (skip locked, so two requests never wait on each other's
+ * clean-up), the counters, and the latest running block. The block is read
+ * from the statement's snapshot, so a block this statement's counters would
+ * start is not seen (the caller starts blocks itself, in a later statement).
+ */
+const LIMIT = `
+  with swept as (
+    delete from public.api_limits
+     where (bucket, window_start) in (
+       select bucket, window_start from public.api_limits
+        where window_end < ($1::jsonb ->> 'sweepBefore')::timestamptz
+        order by window_end
+        limit ($1::jsonb ->> 'sweepBatch')::int
+        for update skip locked)
+  ), counted as (${COUNT})
+  select coalesce((select jsonb_object_agg(bucket, count) from counted), '{}'::jsonb) as counts,
+         (select max(window_end) from public.api_limits
+           where bucket in (select jsonb_array_elements_text($1::jsonb -> 'blocks'))
+             and window_end > ($1::jsonb ->> 'now')::timestamptz) as blocked_until`;
+
+/**
+ * What anyone may see of an event's sign-ups: the same columns and order as
+ * signup_info (0002_signups.sql), and nothing else. Only sign-ups count
+ * (source 'signup'), never players a director typed in.
+ */
+const READ_SIGNUP_SUMMARY = `
+  select s.open, s.cap,
+         t.state ->> 'name' as name,
+         t.state ->> 'date' as date,
+         t.state -> 'entryFee' as entry_fee,
+         t.state ->> 'status' as status,
+         coalesce((select jsonb_agg(e.name order by e.created_at, e.id)
+                     from public.registrations e
+                    where e.event_id = t.id and e.source = 'signup' and e.status = 'confirmed'), '[]'::jsonb) as confirmed,
+         (select count(*) from public.registrations e
+           where e.event_id = t.id and e.source = 'signup' and e.status = 'waitlisted')::int as waitlisted
+    from public.tournaments t
+    join public.signup_settings s on s.event_id = t.id
+   where t.id = $1::text`;
+
+/** Locks the event's sign-up settings row, as register_player does, and reads it. No row: the event takes no sign-ups. */
+const LOCK_SIGNUP_SETTINGS = "select open, cap from public.signup_settings where event_id = $1::text for update";
+
+/**
+ * The event as a sign-up needs it, in one statement after the lock (a new
+ * snapshot, so it sees every sign-up committed before the lock was ours):
+ * its public status, its sign-ups (every status) and the confirmed ones, and
+ * this phone's sign-up for it, found through the player the phone belongs to.
+ */
+const READ_SIGNUP = `
+  select t.state ->> 'status' as status,
+         (select count(*) from public.registrations r where r.event_id = $1::text and r.source = 'signup')::int as rows,
+         (select count(*) from public.registrations r
+           where r.event_id = $1::text and r.source = 'signup' and r.status = 'confirmed')::int as confirmed,
+         (select jsonb_build_object('id', r.id, 'status', r.status)
+            from public.registrations r join public.players p on p.id = r.player_id
+           where r.event_id = $1::text and r.source = 'signup' and p.phone_key = $2::text) as existing
+    from public.tournaments t
+   where t.id = $1::text`;
+
+/**
+ * The player a phone belongs to, added when the phone is new. A returning
+ * phone keeps its row as it is: anyone can type any phone. When another
+ * transaction adds the same phone at the same moment (a sign-up for another
+ * event), the insert waits for it and does nothing, and this statement's
+ * snapshot cannot see that row: it then answers no row, and the caller reads
+ * it again (FIND_PLAYER).
+ */
+const ADD_PLAYER = `
+  with added as (
+    insert into public.players (name, phone, phone_key, email) values ($1::text, $2::text, $3::text, $4::text)
+    on conflict (phone_key) do nothing
+    returning id)
+  select id from added
+  union all
+  select id from public.players where phone_key = $3::text`;
+
+const FIND_PLAYER = "select id from public.players where phone_key = $1::text";
+
+/**
+ * A new sign-up. `source` is left to its default, 'signup'. The time is the
+ * database's clock when the row is written (clock_timestamp, not the
+ * transaction's start), so the line follows the order sign-ups got through
+ * the lock.
+ */
+const ADD_REGISTRATION = `
+  insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status, created_at)
+  values ($1::text, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::int, $8::int, $9::text, clock_timestamp())`;
+
+/** A withdrawn sign-up coming back, to the back of the line. Only a withdrawn row is changed. */
+const REJOIN = `
+  update public.registrations
+     set status = $2::text, name = $3::text, phone = $4::text, email = $5::text,
+         fargo_id = $6::text, fargo_rating = $7::int, skill = $8::int, created_at = clock_timestamp()
+   where id = $1::uuid and source = 'signup' and status = 'withdrawn'`;
+
+/** The key hash and the kind of event, read without a lock before a director's change. */
+const READ_KEY_AND_KIND =
+  "select k.key_hash, t.state ->> 'kind' as kind from public.tournaments t left join public.tournament_keys k on k.id = t.id where t.id = $1::text";
+
+/**
+ * The director's list, as load_registrations builds it (0002_signups.sql):
+ * closed and no cap when there is no settings row, and every sign-up (never a
+ * typed-in player), any status, in line order. One statement, one snapshot.
+ */
+const READ_SIGNUP_LIST = `
+  select coalesce((select s.open from public.signup_settings s where s.event_id = $1::text), false) as open,
+         (select s.cap from public.signup_settings s where s.event_id = $1::text) as cap,
+         coalesce((
+           select jsonb_agg(
+             jsonb_build_object(
+               'id', e.id,
+               'playerId', e.player_id,
+               'name', e.name,
+               'phone', e.phone,
+               'email', e.email,
+               'fargoId', e.fargo_id,
+               'fargoRating', e.fargo_rating,
+               'skill', e.skill,
+               'status', e.status,
+               'at', (extract(epoch from e.created_at) * 1000)::bigint
+             ) order by e.created_at, e.id)
+             from public.registrations e
+            where e.event_id = $1::text and e.source = 'signup'
+         ), '[]'::jsonb) as registrations`;
+
+/**
+ * Makes the event's settings row when it has none. Taking no lock on a row
+ * that is already there; LOCK_SIGNUP_SETTINGS takes it right after, so a
+ * director's change locks the row the same way a sign-up does.
+ */
+const ADD_SIGNUP_SETTINGS = "insert into public.signup_settings (event_id, open, cap) values ($1::text, $2::boolean, $3::int) on conflict (event_id) do nothing";
+
+const PUT_SIGNUP_SETTINGS = "update public.signup_settings set open = $2::boolean, cap = $3::int where event_id = $1::text";
+
+/** One sign-up's status. Only a sign-up of this event: an id from another event, or a typed-in player, changes nothing. */
+const SET_STATUS = "update public.registrations set status = $3::text where id = $2::uuid and event_id = $1::text and source = 'signup'";
+
+/**
+ * The confirmed count and the waiting list, read after the lock. When each
+ * joined the line comes in microseconds (created_at's precision), so the
+ * order the rule sorts by is exactly the database's.
+ */
+const READ_LINE = `
+  select (select count(*) from public.registrations r
+           where r.event_id = $1::text and r.source = 'signup' and r.status = 'confirmed')::int as confirmed,
+         coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'at', (extract(epoch from r.created_at) * 1000000)::bigint))
+                     from public.registrations r
+                    where r.event_id = $1::text and r.source = 'signup' and r.status = 'waitlisted'), '[]'::jsonb) as waiting`;
+
+/** Confirms the waitlisted sign-ups the rule picked. The ids come as one jsonb parameter. */
+const PROMOTE = `
+  update public.registrations set status = 'confirmed'
+   where event_id = $1::text and source = 'signup' and status = 'waitlisted'
+     and id in (select jsonb_array_elements_text($2::jsonb -> 'ids')::uuid)`;
+
+/** The counters as the jsonb parameter COUNT and LIMIT read. Refuses a bucket given twice: one statement cannot add to one row twice. */
+function counterParam(counters: Counter[]) {
+  if (new Set(counters.map((c) => c.bucket)).size !== counters.length) throw new Error("a bucket is counted twice in one request");
+  return counters.map((c) => ({ bucket: c.bucket, window_start: c.windowStart.toISOString(), window_end: c.windowEnd.toISOString() }));
+}
+
+/** Each counter's count from a bucket-to-count map, in the counters' order. */
+function countsOf(counters: Counter[], byBucket: Record<string, unknown>): number[] {
+  return counters.map((c) => {
+    const count = Number(byBucket[c.bucket]);
+    if (!Number.isInteger(count)) throw new Error("a counter was not counted");
+    return count;
+  });
+}
+
+async function count(sql: Sql, counters: Counter[]): Promise<number[]> {
+  if (counters.length === 0) return [];
+  const { rows } = await sql.query<{ bucket: string; count: number }>(COUNT, [{ counters: counterParam(counters) }]);
+  return countsOf(counters, Object.fromEntries(rows.map((r) => [r.bucket, r.count])));
+}
+
+/** One limit check (LIMIT) on the transaction `sql`. */
+async function runLimit(sql: Sql, check: LimitCheck): Promise<LimitState> {
+  const param = {
+    counters: counterParam(check.counters),
+    blocks: check.blocks,
+    now: check.now.toISOString(),
+    sweepBefore: check.sweepBefore.toISOString(),
+    sweepBatch: check.sweepBatch,
+  };
+  const { rows } = await sql.query<{ counts: Record<string, unknown> | null; blocked_until: Date | string | null }>(LIMIT, [param]);
+  const row = rows[0];
+  const until = row?.blocked_until ?? null;
+  return { counts: countsOf(check.counters, row?.counts ?? {}), blockedUntil: until === null ? null : new Date(until) };
+}
+
+function signupWriter(sql: Sql, id: string): SignupWriter {
+  return {
+    async add(person, status) {
+      let found = await sql.query<{ id: string }>(ADD_PLAYER, [person.name, person.phone, person.phoneKey, person.email]);
+      if (found.rows.length === 0) found = await sql.query<{ id: string }>(FIND_PLAYER, [person.phoneKey]);
+      const playerId = found.rows[0]?.id;
+      if (!playerId) throw new Error("the player was neither added nor found");
+      await sql.query(ADD_REGISTRATION, [id, playerId, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill, status]);
+    },
+    async rejoin(registrationId, person, status) {
+      const { count } = await sql.query(REJOIN, [registrationId, status, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill]);
+      if (count !== 1) throw new Error("the withdrawn sign-up changed under the lock");
+    },
+  };
+}
+
+type SummaryReadRow = {
+  open: boolean;
+  cap: number | null;
+  name: string | null;
+  date: string | null;
+  entry_fee: unknown;
+  status: string | null;
+  confirmed: string[];
+  waitlisted: number;
+};
+
+/** signup_info's read (READ_SIGNUP_SUMMARY) on the transaction `sql`. */
+async function readSummary(sql: Sql, id: string): Promise<SignupSummaryRow | null> {
+  const { rows } = await sql.query<SummaryReadRow>(READ_SIGNUP_SUMMARY, [id]);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    open: row.open,
+    cap: row.cap ?? null,
+    name: row.name ?? null,
+    date: row.date ?? null,
+    entryFee: row.entry_fee ?? null,
+    status: row.status ?? null,
+    confirmed: row.confirmed,
+    waitlisted: Number(row.waitlisted),
+  };
+}
+
+const settingsOf = (row: { open: boolean; cap: number | null } | undefined) => (row ? { open: row.open, cap: row.cap ?? null } : null);
+
+function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
+  return {
+    async lockSettings() {
+      const { rows } = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
+      return settingsOf(rows[0]);
+    },
+    async putSettings(open, cap) {
+      await sql.query(ADD_SIGNUP_SETTINGS, [id, open, cap]);
+      await sql.query(LOCK_SIGNUP_SETTINGS, [id]);
+      const { count } = await sql.query(PUT_SIGNUP_SETTINGS, [id, open, cap]);
+      if (count !== 1) throw new Error("the sign-up settings row is missing under the lock");
+    },
+    async setStatus(registrationId, status) {
+      const { count } = await sql.query(SET_STATUS, [id, registrationId, status]);
+      return count === 1;
+    },
+    async line() {
+      const { rows } = await sql.query<{ confirmed: number; waiting: { id: string; at: number | string }[] }>(READ_LINE, [id]);
+      const row = rows[0];
+      return { confirmed: Number(row?.confirmed ?? 0), waiting: (row?.waiting ?? []).map((w) => ({ id: w.id, at: Number(w.at) })) };
+    },
+    async promote(ids) {
+      if (ids.length === 0) return;
+      const { count } = await sql.query(PROMOTE, [id, { ids }]);
+      if (count !== ids.length) throw new Error("a sign-up left the waiting list under the lock");
+    },
+    summary: () => readSummary(sql, id),
+  };
+}
+
+type SignupReadRow = { status: string | null; rows: number; confirmed: number; existing: { id: string; status: string } | null };
+
+function writer(sql: Sql, id: string, locked: LockedEvent | null): LockedEventWriter {
+  return {
+    async create({ keyHash, state, priv, saveId, saveHash }) {
+      if (locked) throw new Error("create on an event that exists");
+      await sql.query("insert into public.tournaments (id, state, rev) values ($1::text, $2::jsonb, 1)", [id, state]);
+      await sql.query(
+        "insert into public.tournament_keys (id, key_hash, private, last_save_id, last_save_hash) values ($1::text, $2::text, $3::jsonb, $4::text, $5::text)",
+        [id, keyHash, priv, saveId, saveHash],
+      );
+    },
+    async update({ rev, state, priv, saveId, saveHash }) {
+      if (!locked || rev !== locked.rev + 1) throw new Error("update out of order");
+      // The revision is checked again in SQL: even under the lock, a write never skips or repeats one.
+      const t = await sql.query("update public.tournaments set state = $2::jsonb, updated_at = now(), rev = $3::int where id = $1::text and rev = $4::int", [
+        id,
+        state,
+        rev,
+        locked.rev,
+      ]);
+      if (t.count !== 1) throw new Error("the locked revision changed");
+      const k = await sql.query("update public.tournament_keys set private = $2::jsonb, last_save_id = $3::text, last_save_hash = $4::text where id = $1::text", [
+        id,
+        priv,
+        saveId,
+        saveHash,
+      ]);
+      if (k.count !== 1) throw new Error("the event has no key row");
+    },
+    count: (counters) => count(sql, counters),
+  };
+}
+
+type ReadRow = { key_hash: string | null; rev: number; last_save_id: string | null; last_save_hash: string | null };
+
+async function read(sql: Sql, id: string): Promise<LockedEvent | null> {
+  const { rows } = await sql.query<ReadRow>(READ, [id]);
+  const row = rows[0];
+  return row ? { keyHash: row.key_hash ?? null, rev: Number(row.rev), lastSaveId: row.last_save_id ?? null, lastSaveHash: row.last_save_hash ?? null } : null;
+}
+
+/** Throws `e` again, as StoreUnavailable when it means the database cannot be reached or used right now. */
+function rethrow(e: unknown): never {
+  if (e instanceof StoreUnavailable) throw e;
+  const code = unavailableCode(e);
+  if (code !== null) throw new StoreUnavailable(code);
+  throw e;
+}
+
+/** Runs `fn` in a transaction with the same limits as a save. */
+async function guarded<T>(connection: Connection, fn: (sql: Sql) => Promise<T>): Promise<T> {
+  try {
+    return await connection.transaction(async (sql) => {
+      await sql.query(LIMITS);
+      return fn(sql);
+    });
+  } catch (e) {
+    rethrow(e);
+  }
+}
+
+export function storeOver(connection: Connection): Store {
+  const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
+    connection.transaction(async (sql) => {
+      await sql.query(LIMITS);
+      if (beforeLock) {
+        // A plain read never waits on a row lock, so this answers at once even while a save holds the row.
+        const early = beforeLock(await read(sql, id));
+        if (early !== undefined) return early;
+      }
+      await sql.query(LOCK, [id]);
+      const locked = await read(sql, id);
+      return fn(locked, writer(sql, id, locked));
+    });
+
+  return {
+    loadEvent(id, mayRead) {
+      return guarded(connection, async (sql) => {
+        const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);
+        if (keyed.rows.length === 0) return null;
+        if (!mayRead(keyed.rows[0].key_hash ?? null)) return "refused";
+        const { rows } = await sql.query<{ private: unknown; state: unknown; rev: number }>(READ_COPIES, [id]);
+        const row = rows[0];
+        return row ? { priv: row.private ?? null, pub: row.state ?? null, rev: Number(row.rev) } : null;
+      });
+    },
+    readRev(id) {
+      return guarded(connection, async (sql) => {
+        const { rows } = await sql.query<{ rev: number }>(READ_REV, [id]);
+        return rows[0] ? Number(rows[0].rev) : null;
+      });
+    },
+    limit(check) {
+      return guarded(connection, (sql) => runLimit(sql, check));
+    },
+    readSignupSummary(id) {
+      return guarded(connection, (sql) => readSummary(sql, id));
+    },
+    withSignupLocked(id, phoneKey, fn, beforeLock) {
+      return guarded(connection, async (sql) => {
+        if (beforeLock) await beforeLock((check) => runLimit(sql, check));
+        const locked = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
+        const settings = locked.rows[0] ? { open: locked.rows[0].open, cap: locked.rows[0].cap ?? null } : null;
+        const write = signupWriter(sql, id);
+        if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null }, write);
+        const { rows } = await sql.query<SignupReadRow>(READ_SIGNUP, [id, phoneKey]);
+        const row = rows[0];
+        const existing = row?.existing ?? null;
+        return fn(
+          {
+            settings,
+            status: row?.status ?? null,
+            rows: Number(row?.rows ?? 0),
+            confirmed: Number(row?.confirmed ?? 0),
+            existing: existing ? { id: existing.id, status: existing.status as NonNullable<SignupRow["existing"]>["status"] } : null,
+          },
+          write,
+        );
+      });
+    },
+    loadSignups(id, mayRead) {
+      return guarded(connection, async (sql) => {
+        const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);
+        if (keyed.rows.length === 0) return null;
+        if (!mayRead(keyed.rows[0].key_hash ?? null)) return "refused";
+        const { rows } = await sql.query<{ open: boolean; cap: number | null; registrations: RegistrationRow[] }>(READ_SIGNUP_LIST, [id]);
+        const row = rows[0];
+        return {
+          open: row.open,
+          cap: row.cap ?? null,
+          registrations: row.registrations.map((r) => ({ ...r, at: Number(r.at) })),
+        };
+      });
+    },
+    withSignupAdmin(id, mayChange, fn) {
+      return guarded(connection, async (sql) => {
+        const { rows } = await sql.query<{ key_hash: string | null; kind: string | null }>(READ_KEY_AND_KIND, [id]);
+        if (rows.length === 0) return null;
+        if (!mayChange(rows[0].key_hash ?? null)) return "refused";
+        return fn({ kind: rows[0].kind ?? undefined }, signupAdminWriter(sql, id));
+      });
+    },
+    async withEventLocked(id, fn, beforeLock) {
+      try {
+        try {
+          return await attempt(id, fn, beforeLock);
+        } catch (e) {
+          // Two first saves of one id: the second insert waited for the first, then hit its key.
+          if (codeOf(e) !== UNIQUE_VIOLATION) throw e;
+          return await attempt(id, fn, beforeLock);
+        }
+      } catch (e) {
+        rethrow(e);
+      }
+    },
+  };
+}
