@@ -1,7 +1,9 @@
 // A finished tournament takes no sign-ups (#197, acceptance criterion 6), by
 // both paths: register_player as the public role (0002), and the server's
-// sign-up route as runout_server (slice 3B). Neither needed a change: both
-// refuse any event that is no longer in setup, and a finish makes it "done".
+// sign-up route as runout_server (slice 3B). Both refuse any event that is no
+// longer in setup, and a finish makes it "done". The route says the event is
+// over; register_player still says "already started" (its words change only
+// with a migration), and the join page then shows the finished notice.
 // PGlite built from the real migrations.
 
 import test from "node:test";
@@ -60,12 +62,12 @@ test("register_player refuses a sign-up for a finished tournament in plain words
   assert.equal(await signups(pg, id), 0);
 });
 
-test("the server's sign-up route refuses a finished tournament in plain words", async () => {
+test("the server's sign-up route refuses a finished tournament, saying it is over", async () => {
   const { pg, send, id } = await setup();
   const player = { name: "Eve", phone: "416-555-0150", email: "eve@example.com", fargoId: "", fargoRating: null, skill: null };
   const sent = await send("POST", `/api/v1/events/${id}/signups`, player, null);
   assert.equal(sent.status, 422, JSON.stringify(sent.body));
   assert.equal(sent.body.error?.code, "refused");
-  assert.match(sent.body.error?.message ?? "", /already started/i);
+  assert.equal(sent.body.error?.message, "This event is over.");
   assert.equal(await signups(pg, id), 0);
 });

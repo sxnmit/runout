@@ -100,14 +100,29 @@ export default function Join() {
         ) : !view.info ? (
           <p className="empty">Sign-ups are not open for this event.</p>
         ) : (
-          <SignUp id={id} info={view.info} onChange={(info) => setView((now) => (now.kind === "ready" ? { ...now, info } : now))} />
+          <SignUp
+            id={id}
+            info={view.info}
+            onChange={(info) => setView((now) => (now.kind === "ready" ? { ...now, info } : now))}
+            onFinished={(standing) => setView({ kind: "ready", info: null, standing })}
+          />
         )}
       </div>
     </main>
   );
 }
 
-function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange: (info: SignupInfo) => void }) {
+function SignUp({
+  id,
+  info,
+  onChange,
+  onFinished,
+}: {
+  id: string;
+  info: SignupInfo;
+  onChange: (info: SignupInfo) => void;
+  onFinished: (standing: Standing) => void;
+}) {
   const hydrated = useHydrated();
   const [forgotten, setForgotten] = useState(false);
   const me = useMemo(() => (hydrated && !forgotten ? readMe() : EMPTY), [hydrated, forgotten]);
@@ -146,9 +161,18 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
     setSending(true);
     setProblem(null);
     const result = await register(id, input);
+    if (!result.ok) {
+      // The event finished after this page loaded. The old path's refusal
+      // still says "already started", so show what a reload would: the
+      // finished notice with the results link.
+      const standing = await fetchStanding(id);
+      inFlight.current = false;
+      setSending(false);
+      if (standing.kind === "finished") return onFinished(standing);
+      return setProblem(result.error);
+    }
     inFlight.current = false;
     setSending(false);
-    if (!result.ok) return setProblem(result.error);
     writeMe(form);
     setJoined(result.value);
     // Show the new name straight away rather than at the next refresh.

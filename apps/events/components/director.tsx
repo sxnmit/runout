@@ -29,7 +29,7 @@ import {
   type Tournament,
 } from "@runout/domain/engine";
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
-import { cloudEnabled, type Stored } from "@/lib/store";
+import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
 type Tab = "round" | "players" | "signups" | "payouts";
@@ -56,10 +56,24 @@ export default function Director() {
   const [playing, setPlaying] = useState<DrawView | null>(null);
   const stopPlaying = useCallback(() => setPlaying(null), []);
 
+  const [stillPlaying, setStillPlaying, forgetStillPlaying] = useStillPlaying(id);
+  // Applies a change. "Still playing" was said about this run of the event, so
+  // it is forgotten once a change here finishes the event (a final result, a
+  // finish by hand, ending early) or reopens it after a cancel.
+  const applyAndForget: Apply = (fn, opts) => {
+    let forget = false;
+    const ok = apply((before) => {
+      const after = fn(before);
+      forget = (after.status === "done" && before.status !== "done") || (before.cancelled != null && after.cancelled == null);
+      return after;
+    }, opts);
+    if (ok && forget) forgetStillPlaying();
+    return ok;
+  };
   // Applies a change and, if it produced a new draw, plays that draw.
   const applyAndShowDraw: Apply = (fn, opts) => {
     let drawn: DrawView | null = null;
-    const ok = apply((before) => {
+    const ok = applyAndForget((before) => {
       const after = fn(before);
       const latest = after.draws.at(-1);
       if (latest && after.draws.length > before.draws.length) drawn = livesDrawView(after, latest);
@@ -71,7 +85,6 @@ export default function Director() {
   const [picked, setPicked] = useState<Tab | null>(null);
   // The question the left-running banner opened in the "This event" section, and a count so a second tap opens it again.
   const [ask, setAsk] = useState<{ which: Ask; n: number } | null>(null);
-  const [stillPlaying, setStillPlaying] = useStillPlaying(id);
   const now = useNow();
 
   if (status === "loading") return <main className="app" />;
@@ -79,7 +92,7 @@ export default function Director() {
 
   const t = saved.t;
   const tab = picked ?? (t.status === "setup" ? "players" : "round");
-  const reopen = () => apply((x) => reopenEvent(x));
+  const reopen = () => applyAndForget((x) => reopenEvent(x));
   const askFor = (which: Ask) => {
     setPicked("payouts");
     setAsk((a) => ({ which, n: (a?.n ?? 0) + 1 }));
@@ -137,8 +150,8 @@ export default function Director() {
               share={share}
               onCancel={(reason) => apply((x) => cancelTournament(x, reason))}
               onReopen={reopen}
-              onEndEarly={(reason) => apply((x) => endEarly(x, reason))}
-              onFinish={(winner, runnerUp, note) => apply((x) => finishWith(x, winner, runnerUp, note))}
+              onEndEarly={(reason) => applyAndForget((x) => endEarly(x, reason))}
+              onFinish={(winner, runnerUp, note) => applyAndForget((x) => finishWith(x, winner, runnerUp, note))}
               removeHere={removeHere}
               deleteEverywhere={deleteEverywhere}
             />
@@ -164,17 +177,15 @@ function finishPreviewOf(t: Tournament): FinishPreview | null {
   };
 }
 
-const QUIET_KEY = (id: string) => `runout:still-playing:${id}`;
-
 /**
  * When the director last said "Still playing" on this phone, so the
  * left-running banner waits for another 12 quiet hours from then. Kept on the
- * phone only: it is not a change to the event.
+ * phone only: it is not a change to the event. The third function forgets it.
  */
-function useStillPlaying(id: string): [number | null, (at: number) => void] {
+function useStillPlaying(id: string): [number | null, (at: number) => void, () => void] {
   const [at, setAt] = useState<number | null>(() => {
     try {
-      const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(QUIET_KEY(id));
+      const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(stillPlayingKey(id));
       return raw ? Number(raw) || null : null;
     } catch {
       return null;
@@ -184,14 +195,22 @@ function useStillPlaying(id: string): [number | null, (at: number) => void] {
     (when: number) => {
       setAt(when);
       try {
-        localStorage.setItem(QUIET_KEY(id), String(when));
+        localStorage.setItem(stillPlayingKey(id), String(when));
       } catch {
         // Storage blocked: the banner stays hidden until the page is opened again.
       }
     },
     [id],
   );
-  return [at, save];
+  const forget = useCallback(() => {
+    setAt(null);
+    try {
+      localStorage.removeItem(stillPlayingKey(id));
+    } catch {
+      // Storage blocked: nothing was kept.
+    }
+  }, [id]);
+  return [at, save, forget];
 }
 
 /** What ending now would pay out, or null when the tournament can't be ended early. */
