@@ -204,7 +204,6 @@ test("a change the phone cannot store is called out, not hidden", async ({ page 
   await expect(page).toHaveURL(/\/$/);
 });
 
-<<<<<<< ours
 test("run it again next week: same settings, a new event, and last time's players in one tap", async ({ page, context }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -311,7 +310,7 @@ test("run it again next week: same settings, a new event, and last time's player
 
   expect(errors).toEqual([]);
 });
-=======
+
 // #271: a name too long for its card was cut off at both ends on the draw. It now wraps to a
 // second line and, only if it is longer than that, ends in an ellipsis. Its start always shows
 // and every card keeps the same height. A first name that fits the card never breaks inside the
@@ -375,4 +374,3 @@ for (const width of [500, 1280]) {
     await check(liveDraw);
   });
 }
->>>>>>> theirs
