@@ -146,6 +146,29 @@ test("an event deleted elsewhere (410) is left as it is, and the flush goes on t
   assert.equal(cloud.db.get(next.t.id)?.rev, 1);
 });
 
+test("a lost reply in one launch, then a change made offline: the next launch sends the lost save again, then the change (#267)", async () => {
+  const first = hold(lives("Lost reply"));
+  // The save lands, and its answer never comes back.
+  cloud.afterWrite = () => {
+    cloud.afterWrite = null;
+    throw new TypeError("The connection dropped before the answer came");
+  };
+  assert.deepEqual(await runFlush(browserDeps), { state: "offline", left: 1 });
+  assert.equal(cloud.db.get(first.t.id)?.rev, 1, "the save did land");
+  const lost = stored(first.t.id) as Saved<Tournament>;
+  assert.ok(lost.unanswered, "recorded as unanswered");
+
+  // The director changes it offline, as useSavedEvent's commit does.
+  const changed = { ...lost, t: { ...lost.t, name: "Lost reply, renamed", updatedAt: clock++ }, undo: [...lost.undo, lost.t], unsent: true, saveId: "change-after-lost-1" };
+  assert.ok(saveLocal(changed));
+
+  assert.deepEqual(await runFlush(browserDeps), { state: "done", left: 0 });
+  assert.equal(cloud.db.get(first.t.id)?.rev, 2, "the lost save was answered again, and the change went on top: no conflict");
+  assert.equal((cloud.db.get(first.t.id)?.priv as Tournament).name, "Lost reply, renamed");
+  assert.equal(stored(first.t.id)?.unsent, false);
+  assert.equal(stored(first.t.id)?.unanswered, undefined);
+});
+
 test("two tabs launching at once send each event once", async () => {
   const events = [hold(lives("One")), hold(team("Two")), hold(lives("Three"))];
   // The Web Locks API as two tabs of one browser share it: one holder per name, ifAvailable answers at once.
