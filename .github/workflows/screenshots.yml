@@ -1,34 +1,23 @@
 name: Screenshots
 
 # Pictures of the main screens on test data (apps/events/e2e/screens.spec.ts and
-# apps/venue/e2e/screens.spec.ts, into one folder).
-# On a pull request into dev they go in its description, next to dev's pictures
-# where a screen changed. On dev they become the pictures the next pull request
-# is compared with. They live on the orphan branch `screenshots`, never on dev or
-# main. Runs beside CI's check job, only when something that draws a screen changed.
+# apps/venue/e2e/screens.spec.ts, into one folder). In a pull request's description they sit next to
+# dev's pictures where a screen changed; dev's pictures are the ones the next pull request is compared
+# with. They live on the orphan branch `screenshots`, never on dev or main.
+#
+# Since Dec 16 QA's local run makes and publishes these pictures (.github/scripts/qa-local.mjs
+# --publish for a pull request, --only events,venue --publish-dev for dev after a merge; decision
+# 0013), so this workflow no longer runs on every pull request and merge. Run it by hand when the
+# local run can't (Actions > Screenshots > Run workflow): on a pull request's branch with its number,
+# or on dev with no number to refresh dev's pictures.
 
 on:
-  pull_request:
-    branches: [dev]
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "apps/events/**"
-      - "apps/venue/**"
-      - "packages/domain/**"
-      - "packages/ui/**"
-      - "package-lock.json"
-      - ".github/workflows/screenshots.yml"
-      - ".github/scripts/screenshots.mjs"
-  push:
-    branches: [dev]
-    paths:
-      - "apps/events/**"
-      - "apps/venue/**"
-      - "packages/domain/**"
-      - "packages/ui/**"
-      - "package-lock.json"
-      - ".github/workflows/screenshots.yml"
-      - ".github/scripts/screenshots.mjs"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number (leave empty on dev to refresh dev's pictures)"
+        required: false
+        type: string
 
 concurrency:
   group: screenshots-${{ github.ref }}
@@ -42,9 +31,8 @@ env:
 
 jobs:
   screens:
-    # A pull request from a fork gets a read-only token, and its code should not get a writable one.
-    # Skips drafts to save Actions minutes (LEAD.md "CI minutes").
-    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)
+    # With a number, any branch of this repository; without one, only dev (it replaces dev's pictures).
+    if: inputs.pr != '' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -55,12 +43,13 @@ jobs:
       REPO: ${{ github.repository }}
       SERVER: ${{ github.server_url }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      PR: ${{ github.event.pull_request.number }}
-      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR: ${{ inputs.pr }}
+      SHA: ${{ github.sha }}
       SHOTS: ${{ github.workspace }}/apps/events/screenshots
     steps:
       - name: Name the working files
         run: |
+          [[ -z "$PR" || "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "pr must be a pull request number" >&2; exit 1; }
           echo "BRANCH=$RUNNER_TEMP/screenshots-branch" >> "$GITHUB_ENV"
           echo "BLOCK=$RUNNER_TEMP/screenshots-block.md" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
@@ -106,7 +95,7 @@ jobs:
       - name: Add this run's pictures
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+          if [ -z "$PR" ]; then
             rm -rf "$BRANCH/dev"
             mkdir -p "$BRANCH/dev"
             cp "$SHOTS"/*.png "$SHOTS"/screens*.json "$BRANCH/dev/"
@@ -130,13 +119,13 @@ jobs:
           exit 1
 
       - name: Put the pictures in the pull request
-        if: github.event_name == 'pull_request'
+        if: inputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/screenshots.mjs body
 
       - name: Say in the pull request that the pictures failed
-        if: failure() && github.event_name == 'pull_request'
+        if: failure() && inputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
