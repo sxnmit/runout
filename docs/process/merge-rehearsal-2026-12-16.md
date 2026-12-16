@@ -40,7 +40,7 @@ Known conflict pairs, and where they landed: #265 and #270 meet at #270 (#270 se
 
 ## Each merge
 
-Commits are on `agent/merge-rehearsal`, oldest first. Lint and typecheck (`turbo run lint typecheck`, 16 tasks) passed after every merge, resolution and fix.
+Commits are on `agent/merge-rehearsal`, oldest first. Lint and typecheck (`turbo run lint typecheck`, 16 tasks) passed after each merge once resolved, and after each fix. A merge commit that keeps conflict markers does not build on its own; it is there to be read beside its resolution.
 
 ### #248 (`e856ac9`), #142 (`b503d77`), #131 (`5fad435`), #250 (`fe1e9cc`)
 
