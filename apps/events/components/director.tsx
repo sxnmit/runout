@@ -23,6 +23,8 @@ import {
 } from "@runout/domain/engine";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
+import { LongMatchSetting } from "@/components/match-clock";
+import { useWatchTables } from "@/lib/match-clock";
 
 type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
@@ -47,6 +49,8 @@ export default function Director() {
   // The draw being played back on this screen, if any.
   const [playing, setPlaying] = useState<DrawView | null>(null);
   const stopPlaying = useCallback(() => setPlaying(null), []);
+  // When each match went on its table, as this device saw it, whatever tab is showing (#255).
+  useWatchTables(id, saved?.t ?? null, sync);
 
   // Applies a change and, if it produced a new draw, plays that draw.
   const applyAndShowDraw: Apply = (fn, opts) => {
@@ -399,6 +403,8 @@ function PayoutsTab({
         Just a note for you. Runout won&apos;t ask players for a deposit or track who paid, and players don&apos;t see this.
       </p>
       <NumberField label="Tables" value={t.tables} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
+
+      <LongMatchSetting />
 
       <span className="label muted">Links</span>
       <div className="grid-2">

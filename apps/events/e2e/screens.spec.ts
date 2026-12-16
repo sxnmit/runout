@@ -175,6 +175,23 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "director-running-long",
+    title: "Director: round in play, one match on its table past the limit (#255)",
+    open: async (d) => {
+      const t = runningEvent();
+      const page = await d.director(t);
+      // What this phone saw: one match on for 24 minutes, the other for 6.
+      const [long, short] = t.matches.filter((m) => m.round === t.round && m.table != null && !m.winner).sort((a, b) => (a.table ?? 0) - (b.table ?? 0));
+      const seen = (m: typeof long, minutes: number) => ({ table: m.table, since: NOW - minutes * 60_000, exact: true });
+      const watch = { v: 1, checkedAt: NOW - 10_000, trustedAt: NOW - 10_000, on: { [long.id]: seen(long, 24), [short.id]: seen(short, 6) }, left: {} };
+      // Written before the app's own code runs on the reload, so the open screen can't write over it first.
+      await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [`runout:tables-seen:${t.id}`, JSON.stringify(watch)]);
+      await page.reload();
+      await expect(page.locator(".long-matches")).toHaveText(`1 match running long: table ${long.table}`);
+      return page;
+    },
+  },
+  {
     name: "director-signups",
     title: "Director: Sign-ups tab",
     open: async (d) => {
