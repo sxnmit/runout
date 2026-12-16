@@ -79,18 +79,15 @@ export async function signUp(store: Store, input: SignupInput): Promise<SignupOu
           case "listed":
             return { ok: true, reply: { status: "listed" } };
           case "join": {
-            let registrationId: string;
-            if (decision.returning && row.existing) {
-              registrationId = row.existing.id;
-              await write.rejoin(registrationId, person, decision.status);
-            } else {
-              registrationId = await write.add(person, decision.status);
-            }
             // A new place on the list gets its private code, as sign_up (0011)
             // gives one: the database makes it and keeps only its hash, and
-            // the old code (a sign-up again after a cancel) stops working.
-            // The code goes only into this reply, never a log or a report.
-            const code = await write.issueCode(registrationId);
+            // the old code (a sign-up again after a cancel) stops working. It
+            // comes back with the writes and the commit, in one round trip
+            // (issue #222). The code goes only into this reply, never a log or a report.
+            const code =
+              decision.returning && row.existing
+                ? await write.rejoin(row.existing.id, person, decision.status)
+                : await write.add(person, decision.status);
             return { ok: true, reply: code ? { status: decision.status, code } : { status: decision.status } };
           }
         }

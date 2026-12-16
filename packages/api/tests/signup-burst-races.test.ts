@@ -199,7 +199,8 @@ test("race: a write that fails in the last round trip commits nothing, and the c
     assert.equal(players, 0, "the player added in the same round trip was rolled back with the sign-up");
     assert.equal((await line("burst900")).length, 0);
     // Nothing is left open on the server's connections, and the next sign-up on the same store goes through.
-    assert.equal((await store.withSignupLocked("burst900", person.phoneKey, (_row, write) => write.add({ ...person, fargoId: null }, "confirmed"))), undefined);
+    // Since #137 the sign-up answers its private code.
+    assert.match(String(await store.withSignupLocked("burst900", person.phoneKey, (_row, write) => write.add({ ...person, fargoId: null }, "confirmed"))), /^[0-9a-f]{32}$/);
     const open = await admin<{ n: number }[]>`select count(*)::int as n from pg_stat_activity where usename = 'runout_server' and state like 'idle in transaction%'`;
     assert.equal(open[0].n, 0);
     assert.equal((await join(0, "burst900", player("Bo", "416-555-0102"))).status, 200);

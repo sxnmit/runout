@@ -68,16 +68,16 @@ export async function setRegistrationStatus(
   input: { id: string; key: DirectorKey; registrationId: string | null; status: RegistrationStatus },
 ): Promise<StatusOutcome> {
   const { registrationId } = input;
-<<<<<<< ours
   let outcome: StatusOutcome | "refused" | null;
   try {
     outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
       // A malformed id (null) names no sign-up: answered after the key check, before any lock.
       if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
-      const settings = await write.lockSettings();
-      if (!(await write.setStatus(registrationId, input.status))) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+      const { settings, changed, line } = await write.setStatus(registrationId, input.status);
+      if (!changed) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+      // Lets people off the waiting list while spots are free (promote_waitlist), and commits.
       // An event that never took sign-ups has no cap to fill: promote_waitlist did nothing then.
-      if (settings) await promote(write, settings.cap);
+      await write.finish(settings ? toPromote(settings.cap, line.confirmed, line.waiting) : []);
       return { ok: true };
     });
   } catch (e) {
@@ -87,17 +87,5 @@ export async function setRegistrationStatus(
     if (raisedByDatabase(e, "this event was cancelled")) return { ok: false, code: "refused", message: CANCELLED_SIGNUP };
     throw e;
   }
-=======
-  const outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
-    // A malformed id (null) names no sign-up: answered after the key check, before any lock.
-    if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
-    const { settings, changed, line } = await write.setStatus(registrationId, input.status);
-    if (!changed) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
-    // Lets people off the waiting list while spots are free (promote_waitlist), and commits.
-    // An event that never took sign-ups has no cap to fill: promote_waitlist did nothing then.
-    await write.finish(settings ? toPromote(settings.cap, line.confirmed, line.waiting) : []);
-    return { ok: true };
-  });
->>>>>>> theirs
   return outcome === null || outcome === "refused" ? wrongKey : outcome;
 }
