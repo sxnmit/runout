@@ -3,7 +3,8 @@ import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import type { Registration } from "@runout/domain/signup";
-import { connect, type Db } from "./fake-db";
+import { connect, type Db, type Options } from "./fake-db";
+import { seeded } from "./flows";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
 // The "screens" job in .github/workflows/screenshots.yml runs this file
@@ -26,14 +27,6 @@ type Device = keyof typeof SIZES;
 const NOW = Date.parse("2026-12-10T20:15:00-05:00");
 const DIRECTOR_KEY = "screens-director-key";
 const NAMES = ["Marcus T.", "Priya S.", "Dev K.", "Jo L.", "Sam R.", "Alex W.", "Nina P.", "Chris D.", "Omar H."];
-
-function seeded(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
 
 /** Builds data as if it was made ten minutes before NOW, so no draw is fresh enough to play. */
 function madeEarlier<T>(make: () => T): T {
@@ -92,11 +85,12 @@ function devices(browser: Browser, device: Device) {
   const db: Db = new Map();
   const contexts: BrowserContext[] = [];
 
-  async function open() {
+  /** A new device. `options` as connect's, for example the server's routes on (Options.server). */
+  async function open(options: Options = {}) {
     const context = await browser.newContext({ viewport: SIZES[device] });
     contexts.push(context);
     await context.clock.setFixedTime(NOW);
-    await connect(context, db);
+    await connect(context, db, options);
     return context.newPage();
   }
 
@@ -121,10 +115,10 @@ function devices(browser: Browser, device: Device) {
   }
 
   /** Sign-ups open on an event already in the database. */
-  function openSignups(id: string, cap: number) {
+  function openSignups(id: string, cap: number, registrations: Registration[] = REGISTRATIONS) {
     const row = db.get(id);
     if (!row) throw new Error("the event never reached the database");
-    row.signup = { open: true, cap, registrations: structuredClone(REGISTRATIONS) };
+    row.signup = { open: true, cap, registrations: structuredClone(registrations) };
   }
 
   return { open, director, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
@@ -224,6 +218,32 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "director-signups-removed",
+    title: "Director: Sign-ups tab with a removed player to restore",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      d.openSignups(t.id, 3, [...REGISTRATIONS, registration(5, "Eli Park", { fargoRating: 580, status: "withdrawn" })]);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await expect(page.getByText("Removed (1)")).toBeVisible();
+      await expect(page.locator(".person", { hasText: "Eli Park" }).getByRole("button", { name: "Restore" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-signups-only-removed",
+    title: "Director: Sign-ups tab when the only sign-up was removed",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      d.openSignups(t.id, 3, [registration(5, "Eli Park", { fargoRating: 580, status: "withdrawn" })]);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await expect(page.getByText("Removed (1)")).toBeVisible();
+      await expect(page.getByText("Nobody is confirmed yet.")).toBeVisible();
+      return page;
+    },
+  },
+  {
     name: "director-signups-not-set-up",
     title: "Director: Sign-ups tab before the migrations are run",
     open: async (d) => {
@@ -261,6 +281,42 @@ const SCREENS: Screen[] = [
       const page = await d.open();
       await page.goto(`/join/${t.id}`);
       await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-hidden-character",
+    title: "Player sign-up page: a name with a hidden character",
+    open: async (d) => {
+      const t = setupEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      const page = await d.open();
+      await page.goto(`/join/${t.id}`);
+      // A zero-width space, as when a name is pasted from somewhere else.
+      await page.getByLabel("Name", { exact: true }).fill("Ann\u200bLee");
+      await page.getByLabel("Phone", { exact: true }).fill("416-555-0199");
+      await page.getByRole("button", { name: "Sign up", exact: true }).click();
+      await expect(page.locator("form [role=alert]")).toHaveText("That name has a hidden character. Try typing it instead of pasting it.");
+      return page;
+    },
+  },
+  {
+    name: "join-rate-limited",
+    title: "Player sign-up page: too many sign-ups from one network (server path)",
+    open: async (d) => {
+      const t = setupEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      // The server's routes on, answering this device's first sign-up with the request limit's 429.
+      const page = await d.open({ server: true, signupsBeforeLimit: 0 });
+      await page.goto(`/join/${t.id}`);
+      await page.getByLabel("Name", { exact: true }).fill("Eve Park");
+      await page.getByLabel("Phone", { exact: true }).fill("416-555-0199");
+      await page.getByRole("button", { name: "Sign up", exact: true }).click();
+      await expect(page.locator("form [role=alert]")).toHaveText(
+        "Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in 7 minutes.",
+      );
       return page;
     },
   },

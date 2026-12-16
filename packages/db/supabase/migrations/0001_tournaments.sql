@@ -56,10 +56,12 @@ declare
   existing text;
   current_rev integer;
 begin
-  if p_id !~ '^[a-z0-9]{6,16}$' or length(p_key) < 16 then
+  -- A null makes a comparison null, not true, and an if on null does not
+  -- raise. So nulls are refused by name before anything is compared (#156).
+  if p_id is null or p_key is null or p_id !~ '^[a-z0-9]{6,16}$' or length(p_key) < 16 then
     raise exception 'bad id or key';
   end if;
-  if p_state ->> 'id' is distinct from p_id
+  if p_state is null or p_state ->> 'id' is distinct from p_id
      or pg_column_size(p_state) > 400000
      or (p_private is not null and pg_column_size(p_private) > 400000) then
     raise exception 'bad state';
@@ -72,7 +74,7 @@ begin
     insert into public.tournament_keys (id, key_hash, private) values (p_id, h, p_private);
     return jsonb_build_object('status', 'saved', 'rev', 1);
   end if;
-  if existing <> h then
+  if existing is distinct from h then
     raise exception 'wrong key';
   end if;
 
