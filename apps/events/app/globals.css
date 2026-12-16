@@ -523,9 +523,11 @@
   gap: 8px;
 }
 
+/* Every card is the same height, tall enough for a name on two lines (14px at 1.4 is
+   39.2px, plus room above and below), so a long name never changes the layout. */
 .pcard {
   display: block;
-  height: 44px;
+  height: 52px;
   min-width: 0;
   perspective: 600px;
 }
@@ -562,9 +564,23 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
+}
+
+/* The name sits in its own box: a flex container can't end its own text in an ellipsis,
+   and a centred line too wide for it spills out at both ends (#271). A long name wraps to
+   a second line; only a name too long even for two lines ends in an ellipsis, at the end,
+   so its start always shows. A long single word breaks rather than being cut. */
+.pcard-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.4;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* The card back: accent blue with a fine diamond lattice, like a rail sight. */
@@ -611,7 +627,7 @@
 .deck .pcard-back {
   inset: auto;
   width: 104px;
-  height: 44px;
+  height: 52px;
   left: calc(50% - 52px);
   top: 10px;
 }
@@ -1047,6 +1063,17 @@
   font-size: 1em;
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+
+/* One line on the big screen, where the type is sized from the deck so a name fits: a name
+   longer than that ends in an ellipsis, at the end. */
+.board-draw .pcard-name {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  line-height: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .board-draw .pcard-face,

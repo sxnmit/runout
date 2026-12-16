@@ -203,3 +203,41 @@ test("a change the phone cannot store is called out, not hidden", async ({ page 
   await expect(page.locator("form [role=alert]")).toContainText("This phone could not save the event.");
   await expect(page).toHaveURL(/\/$/);
 });
+
+// #271: a name too long for its card was cut off at both ends on the draw. It now wraps to a
+// second line and, only if it is longer than that, ends in an ellipsis. Its start always shows
+// and every card keeps the same height.
+const LONG_NAME = "Zoë Charlie-Testname Longerthanusual";
+for (const width of [500, 1280]) {
+  test(`a long name on the draw's cards shows from its start, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await createLivesTournament(page);
+    for (const p of [{ name: LONG_NAME, rating: "", lives: 3, paid: true }, ...PLAYERS.slice(0, 2)]) await addPlayer(page, p);
+    await page.getByRole("button", { name: "Start with 3 players" }).click();
+    const draw = page.getByRole("region", { name: "Round 1 draw" });
+
+    const check = async () => {
+      const name = draw.locator(".pcard-name", { hasText: LONG_NAME });
+      await expect(name).toBeVisible();
+      const fit = await name.evaluate((el) => {
+        const face = el.parentElement!.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const lineHeight = parseFloat(getComputedStyle(el).lineHeight);
+        return {
+          inside: box.left >= face.left - 0.5 && box.right <= face.right + 0.5 && box.top >= face.top && box.bottom <= face.bottom,
+          noSideways: el.scrollWidth <= el.clientWidth,
+          lines: Math.round(box.height / lineHeight),
+        };
+      });
+      expect(fit).toEqual({ inside: true, noSideways: true, lines: 2 });
+      const heights = await draw.locator(".pcard:not(.empty)").evaluateAll((cards) => [...new Set(cards.map((c) => c.getBoundingClientRect().height))]);
+      expect(heights).toHaveLength(1);
+    };
+
+    // While everyone checks their name, then again once it is dealt into its slot.
+    await expect(draw.getByText("3 players in the deck. Check your name is here.")).toBeVisible();
+    await check();
+    await expect(draw.locator(".slot-row .pcard:not(.empty)")).toHaveCount(3, { timeout: 10_000 });
+    await check();
+  });
+}
