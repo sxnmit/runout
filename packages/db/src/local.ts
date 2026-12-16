@@ -4,26 +4,40 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
+import { storeOver, type Store } from "./store.ts";
 
 const folder = new URL("../supabase/migrations/", import.meta.url);
 
 const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 
 /**
+ * Numbers the Coordinator has given to migrations in open pull requests, which
+ * a later migration on this branch may skip until they land: 0007 to 0011 for
+ * #79, #76, #80, #131 and #137, skipped by 0012 (logic migration slice 1),
+ * and 0015 for #137 (renumbered), skipped by 0016 (slice 4). Once they are
+ * all on dev this list is emptied; a number in it that is present changes
+ * nothing.
+ */
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0011", "0015"];
+
+/**
  * The migration files in the order Supabase runs them (by file name). Throws,
  * naming the files, when a name is off the pattern or the numbers repeat or
  * skip: two branches that each add the next number would otherwise both run,
- * in an order nobody chose.
+ * in an order nobody chose. Only the numbers in `waitingFor` may be skipped.
  */
-export function migrationOrder(files: string[]): string[] {
+export function migrationOrder(files: string[], waitingFor: string[] = WAITING_FOR): string[] {
   const visible = files.filter((file) => !file.startsWith("."));
   const misnamed = visible.filter((file) => !NAME.test(file));
   if (misnamed.length) {
     throw new Error(`Migration files must be named like 0003_short_name.sql (four digits, lower case): ${misnamed.join(", ")}`);
   }
   const sorted = [...visible].sort();
+  const number = (n: number) => String(n).padStart(4, "0");
+  let next = 1;
   sorted.forEach((file, i) => {
-    const expected = String(i + 1).padStart(4, "0");
+    while (waitingFor.includes(number(next)) && file.slice(0, 4) !== number(next)) next++;
+    const expected = number(next++);
     if (file.slice(0, 4) === expected) return;
     const same = sorted.filter((f) => f.slice(0, 4) === file.slice(0, 4));
     throw new Error(
@@ -75,4 +89,25 @@ export async function freshDatabase(before = ""): Promise<PGlite> {
     throw e;
   }
   return db;
+}
+
+/**
+ * The server routes' store over a local PGlite database, each transaction run
+ * as `role` (the server's role unless a test says otherwise), so a test has
+ * exactly the access the deployed server has. PGlite is one connection, so
+ * transactions run one after another; the real races are in the race tests.
+ */
+export function pgliteStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): Store {
+  return storeOver({
+    transaction: (fn) =>
+      pg.transaction(async (tx) => {
+        await tx.query(`set local role ${role}`);
+        return fn({
+          async query(text, params = []) {
+            const result = await tx.query<never>(text, params);
+            return { rows: result.rows, count: result.affectedRows ?? result.rows.length };
+          },
+        });
+      }),
+  });
 }

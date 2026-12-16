@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { NumberField, type FieldHandle } from "@/components/fields";
 import type { Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
-import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import { addRegistrations, MAX_CAP, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
-import { capFromSpots, settingsSender, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
+import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
 
@@ -29,6 +29,14 @@ export function SignupsTab({
   const id = t.id;
   const [data, setData] = useState<SignupAdmin | null>(null);
   const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
+  // Set once the server or the database says this device's key is not the event's. Asking again would get
+  // the same answer and, on the server path, count one more wrong key a time, so the tab stops asking until
+  // the page is opened again or the device gets another key. Held as the key that was refused.
+  const [refusedKey, setRefusedKey] = useState<string | null>(null);
+  const notDirector = refusedKey === directorKey;
+  // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
+  const [saving, setSaving] = useState(false);
+  const sending = useRef(false);
   // Builds each change to the settings on the newest ones and saves them in order.
   const [sender] = useState(settingsSender);
   // Spots typed but not saved yet, so tapping open straight after typing keeps them.
@@ -45,11 +53,12 @@ export function SignupsTab({
       setProblem(null);
     } else {
       setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
+      if (result.notDirector) setRefusedKey(directorKey);
     }
   }, [id, directorKey, sender]);
 
   useEffect(() => {
-    if (!cloudEnabled) return;
+    if (!cloudEnabled || notDirector) return;
     const tick = () => {
       if (!document.hidden) void refresh();
     };
@@ -61,7 +70,7 @@ export function SignupsTab({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [refresh]);
+  }, [refresh, notDirector]);
 
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
@@ -94,9 +103,11 @@ export function SignupsTab({
   const configure = async (fn: (s: SignupSettings) => SignupSettings, { spotsChanged }: { spotsChanged: boolean }) => {
     const result = await sender.change(fn, { save: (s) => saveSignup(id, directorKey, s.open, s.cap), reload: refresh });
     if (result.ok) return;
+    if (result.notDirector) setRefusedKey(directorKey);
     say(result.error);
-    // Back to the field, so the spots can be typed again.
-    if (spotsChanged) spotsField.current?.showProblem();
+    // Back to the field, so the spots can be typed again. Only when the spots were refused: a network
+    // error on venue wifi should not pull the focus into the field and open the keyboard.
+    if (spotsChanged && spotsRefused(result.error)) spotsField.current?.showProblem();
   };
 
   const toggle = async () => {
@@ -115,9 +126,20 @@ export function SignupsTab({
   };
 
   const move = async (registration: Registration, status: RegistrationStatus) => {
-    const result = await setRegistrationStatus(id, directorKey, registration.id, status);
-    if (!result.ok) return say(result.error);
-    await refresh();
+    if (sending.current) return;
+    sending.current = true;
+    setSaving(true);
+    try {
+      const result = await setRegistrationStatus(id, directorKey, registration.id, status);
+      if (!result.ok) {
+        if (result.notDirector) setRefusedKey(directorKey);
+        return say(result.error);
+      }
+      await refresh();
+    } finally {
+      sending.current = false;
+      setSaving(false);
+    }
   };
 
   const line = (e: Registration) =>
@@ -141,12 +163,17 @@ export function SignupsTab({
             </button>
           )}
           {e.status === "waitlisted" && (
-            <button className="btn small" onClick={() => move(e, "confirmed")}>
+            <button className="btn small" disabled={saving} onClick={() => move(e, "confirmed")}>
               Confirm
             </button>
           )}
-          {!added && (
-            <button className="btn small danger" onClick={() => move(e, "withdrawn")}>
+          {e.status === "withdrawn" && (
+            <button className="btn small" disabled={saving} onClick={() => move(e, "waitlisted")}>
+              Restore
+            </button>
+          )}
+          {e.status !== "withdrawn" && !added && (
+            <button className="btn small danger" disabled={saving} onClick={() => move(e, "withdrawn")}>
               Remove
             </button>
           )}
@@ -174,7 +201,7 @@ export function SignupsTab({
           ref={spotsField}
           label="Spots (0 for no limit)"
           value={cap ?? 0}
-          max={999}
+          max={MAX_CAP}
           onDraft={setTypedSpots}
           onCommit={(n) => void configure((s) => ({ ...s, cap: capFromSpots(n) }), { spotsChanged: true })}
         />
@@ -191,7 +218,11 @@ export function SignupsTab({
       )}
 
       <span className="label muted">Confirmed ({confirmed.length})</span>
-      {confirmed.length === 0 ? <p className="empty">Nobody has signed up yet.</p> : <div className="list">{confirmed.map(row)}</div>}
+      {confirmed.length === 0 ? (
+        <p className="empty">{registrations.length === 0 ? "Nobody has signed up yet." : "Nobody is confirmed yet."}</p>
+      ) : (
+        <div className="list">{confirmed.map(row)}</div>
+      )}
 
       {waiting.length > 0 && (
         <>
@@ -200,7 +231,13 @@ export function SignupsTab({
         </>
       )}
 
-      {removed.length > 0 && <p className="small muted">{removed.length} removed</p>}
+      {removed.length > 0 && (
+        <>
+          <span className="label muted">Removed ({removed.length})</span>
+          <p className="small muted">Restore puts a player back on the waiting list in the place they first signed up. If a spot is free, they are confirmed.</p>
+          <div className="list">{removed.map(row)}</div>
+        </>
+      )}
     </div>
   );
 }

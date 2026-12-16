@@ -2,7 +2,7 @@
 
 Every non-obvious decision, assumption, open question, verdict, defect that changes direction, and process miss gets a short record here, in the pull request where it happens. Together with issues and pull request comments, this is the trail Sunny reads to see which part of the agent team is working and which isn't ([docs/process/workflow.md](../process/workflow.md#the-trail)).
 
-The Coordinator mirrors new records into the Notion "Agent decision log" (https://app.notion.com/p/43547b329109814b908ec4a4007d1cef) each round. The files here are the source of truth; agents don't write to Notion themselves.
+The Coordinator mirrors new records into the Notion "Agent decision log" (https://app.notion.com/p/43547b329109814b908ec4a4007d1cef) each round. The files here are the source of truth; only the Coordinator or project lead writes to Notion, including closing decisions on the Waiting on Sunny page ([0007](0007-process-miss-decisions-not-closed.md)).
 
 ## When to write one
 
@@ -53,3 +53,10 @@ Keep each record short enough to read in a minute.
 | [0003](0003-migration-numbers.md) | decision | small | accepted | Migration numbers 0006 to 0009, Phase 3 from 0010 |
 | [0004](0004-process-miss-team-signup.md) | process-miss | medium | accepted | Team events showed "Sign-up open" with no way to sign up |
 | [0005](0005-team-signup-design.md) | decision | medium | proposed | Team sign-up requests live in their own table |
+| [0006](0006-logic-in-repo.md) | decision | major | accepted (slice 1 notes proposed) | Business logic moves out of the database into the repo |
+| [0007](0007-process-miss-decisions-not-closed.md) | process-miss | medium | accepted | Decisions weren't closed after they shipped, so Sunny was asked again |
+| [0008](0008-project-leads.md) | process | medium | accepted | One persistent project lead per project |
+| [0009](0009-non-prod-autonomy.md) | decision | medium | accepted | Non-prod environments are ours; production stays Sunny's |
+| [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
+| [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
+| [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |

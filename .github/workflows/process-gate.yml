@@ -24,6 +24,8 @@ permissions: {}
 
 jobs:
   gate:
+    # Skips drafts to save Actions minutes (LEAD.md "CI minutes"); runs again when marked ready.
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

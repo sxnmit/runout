@@ -78,6 +78,7 @@ const EXEMPT = [
   /(^|\/)\.env\.example$/,
   /(^|\/)eslint\.config\.[cm]?[jt]s$/,
   /(^|\/)tsconfig(\.[\w-]+)?\.json$/,
+  /^apps\/[^/]+\/scripts\/vercel-ignore\.sh$/, // Vercel's Ignored Build Step: decides whether a deployment builds, like CI
 ];
 
 /** Files that reach every screen and every server call: dependencies, build and app config, shared client logic. */
@@ -86,6 +87,7 @@ const BOTH = [
   /^package-lock\.json$/,
   /^turbo\.json$/,
   /^apps\/[^/]+\/next\.config\.[cm]?[jt]s$/,
+  /^apps\/[^/]+\/vercel\.json$/, // can set headers, redirects, rewrites and crons for the deployed app, like next.config
   /^apps\/[^/]+\/(middleware|proxy)\.[jt]s$/,
   /^apps\/[^/]+\/lib\//, // the director's local store and cloud saves, the sign-up calls
   /^apps\/[^/]+\/app\/(.+\/)?actions\.[jt]sx?$/, // server actions: called from a screen, run on the server

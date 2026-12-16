@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { capFromSpots, settingsSender, toggleOpen, type SignupSettings } from "../lib/signup-settings.ts";
+import { CAP_MESSAGE } from "@runout/domain/signup";
+import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "../lib/signup-settings.ts";
 
 // #161: typing the spots and tapping open straight away must keep the spots.
 // A stand-in database that answers each save after a delay, so the director's
@@ -137,4 +138,14 @@ test("nothing is sent while the settings are still loading", async () => {
 test("0 spots means no limit", () => {
   assert.equal(capFromSpots(0), null);
   assert.equal(capFromSpots(12), 12);
+});
+
+test("only a refusal of the spots counts as the field's problem, on either path", () => {
+  // The server's words, and set_signup's as signup-api.ts words them.
+  assert.equal(spotsRefused(CAP_MESSAGE), true);
+  assert.equal(spotsRefused("Spots must be between 1 and 200"), true);
+  // No connection or the wrong device is not about the field, so the focus stays where it is.
+  assert.equal(spotsRefused("Could not reach the server. Check your connection and try again."), false);
+  assert.equal(spotsRefused("This device is not the director of this event."), false);
+  assert.equal(spotsRefused("Sign-ups are still loading. Try again in a moment."), false);
 });

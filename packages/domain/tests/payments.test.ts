@@ -12,6 +12,7 @@ import {
   updateSettings,
   type Tournament,
 } from "../src/engine.ts";
+import { checkSnapshot } from "../src/save.ts";
 
 // What each player paid is a record (#163): changing the entry fee later
 // applies to new payments only, and a finished event's money stays as it was.
@@ -161,4 +162,16 @@ test("what a player paid stays private", () => {
   const t = start(night(), rngFrom(3));
   const text = JSON.stringify(toPublic(t));
   assert.ok(!text.includes("paidAmount"));
+});
+
+test("on the server's save path, what a player paid is kept in the director's copy and left out of the public one", () => {
+  const t = updateSettings(night(), { entryFee: 50 });
+  const checked = checkSnapshot(t.id, JSON.parse(JSON.stringify(t)));
+  assert.ok(checked.ok);
+  assert.deepEqual(
+    (checked.event as Tournament).players.filter((p) => p.paid).map((p) => p.paidAmount),
+    [20, 20, 20],
+  );
+  assert.equal(payouts(checked.event as Tournament).collected, 60);
+  assert.ok(!JSON.stringify(checked.publicCopy).includes("paidAmount"));
 });

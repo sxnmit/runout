@@ -8,7 +8,14 @@
 
 export type SignupSettings = { open: boolean; cap: number | null };
 
-type Saved = { ok: true } | { ok: false; error: string };
+type Saved = { ok: true } | { ok: false; error: string; notDirector?: boolean };
+
+/**
+ * Whether a refused save was refused for its spots. The server says CAP_MESSAGE
+ * and the old set_signup "Spots must be between 1 and 200"; both start the same.
+ * Anything else (no connection, not the director) is not about the field.
+ */
+export const spotsRefused = (error: string) => error.startsWith("Spots must be between");
 
 /** What the spots field means: 0 is no limit. */
 export const capFromSpots = (spots: number): number | null => (spots === 0 ? null : spots);
