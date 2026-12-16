@@ -129,9 +129,14 @@ export type SignupBody = z.infer<typeof SignupBody>;
 /**
  * 200 to POST /api/v1/events/:id/signups. "listed" means the phone was already
  * on the list for this event; it never says whether that person has a spot,
- * because whoever typed the phone may not be its owner.
+ * because whoever typed the phone may not be its owner, and it carries no code.
+ * A new place on the list carries the sign-up's private code (32 hex
+ * characters), which sees and cancels this one sign-up, as sign_up's answer
+ * does (0011 and 0018_server_signup_codes.sql). It is missing only on a
+ * database without 0018. The code is the player's secret: the reply is never
+ * cached and never logged.
  */
-export type SignupReply = { status: "confirmed" | "waitlisted" | "listed" };
+export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } | { status: "listed" };
 
 /**
  * 200 to GET /api/v1/events/:id/signup (no key): what signup_info has always

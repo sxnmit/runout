@@ -12,13 +12,15 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 
 /**
  * Numbers the Coordinator has given to migrations in open pull requests, which
- * a later migration on this branch may skip until they land: 0007 to 0011 for
- * #79, #76, #80, #131 and #137, skipped by 0012 (logic migration slice 1),
- * and 0015 for #137 (renumbered), skipped by 0016 (slice 4). Once they are
- * all on dev this list is emptied; a number in it that is present changes
- * nothing.
+ * a later migration on this branch may skip until they land: 0007 to 0010 for
+ * #79, #76, #80 and #131, skipped by 0012 (logic migration slice 1). 0015 is
+ * unused for good (#137 was renumbered from it to 0011), so 0016 (slice 4)
+ * always skips it. 0017 is #229's (slice 5, venue access), skipped by #137's
+ * 0018 (the sign-up route's private code) until #229 lands. Once 0007 to 0010
+ * and 0017 are on dev only "0015" stays; a number in it that is present
+ * changes nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0011", "0015"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
 
 /**
  * The migration files in the order Supabase runs them (by file name). Throws,

@@ -4,8 +4,9 @@ import type { Breadcrumb, ErrorEvent, Log } from "@sentry/nextjs";
 // Each runtime calls Sentry.init only when it has a DSN, so local runs, tests
 // and any deploy without one send nothing anywhere.
 
-// The director link carries its key after "#k=". Cut the fragment off every URL
-// before it leaves the device, so the key never reaches Sentry.
+// The director link carries its key after "#k=", and a player's private
+// sign-up link its code after "#c=". Cut the fragment off every URL before it
+// leaves the device, so neither reaches Sentry.
 const stripFragment = <T,>(value: T): T => (typeof value === "string" ? (value.split("#")[0] as T) : value);
 
 function scrubBreadcrumb(crumb: Breadcrumb): Breadcrumb {
@@ -31,7 +32,7 @@ function scrubEvent(event: ErrorEvent): ErrorEvent {
   return event;
 }
 
-const cutKey = (text: string) => text.replace(/#k=[^\s"'&]*/g, "#k=[cut]");
+const cutKey = (text: string) => text.replace(/#([kc])=[^\s"'&]*/g, "#$1=[cut]");
 
 function scrubLog(log: Log): Log {
   return { ...log, message: cutKey(log.message) };

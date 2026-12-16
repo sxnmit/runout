@@ -109,14 +109,24 @@ export interface SignupWriter {
    * A new sign-up with `status`: finds the player by phone key or adds them
    * (a later sign-up never changes the player row: anyone can type any
    * phone), then adds the registration, stamped with the database's clock.
+   * Answers the new registration's id.
    */
-  add(person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<void>;
+  add(person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<string>;
   /**
    * A withdrawn sign-up coming back: the registration `id` takes everything
    * typed this time and `status`, and is stamped now, so it goes to the back
    * of the line.
    */
   rejoin(id: string, person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<void>;
+  /**
+   * A new private code for the sign-up `registrationId`, which `add` or
+   * `rejoin` wrote in this transaction (0018_server_signup_codes.sql: the
+   * database makes the code, keeps only its hash and refuses any other
+   * sign-up). Null on a database without 0018, which still takes the
+   * sign-up, with no code, as sign_up's fallback to register_player does.
+   * The code is the player's secret: never log it.
+   */
+  issueCode(registrationId: string): Promise<string | null>;
 }
 
 /**
@@ -135,6 +145,8 @@ export type RegistrationRow = {
   skill: number | null;
   status: "confirmed" | "waitlisted" | "withdrawn";
   at: number;
+  /** When the player cancelled it themselves with their private code (0011_signup_codes.sql); null otherwise, a director's Remove included. */
+  cancelledAt: number | null;
 };
 
 /** The director's list: the settings (closed and no cap when the event never took sign-ups) and every sign-up in line order. */
@@ -359,6 +371,8 @@ const UNAVAILABLE =
 // any other XX000 is a bug, not an outage.
 const POOLER_REFUSED = /tenant or user not found/i;
 const UNIQUE_VIOLATION = "23505";
+/** "No function with these arguments": the database has not had the script that adds it. */
+const UNDEFINED_FUNCTION = "42883";
 
 const codeOf = (e: unknown): string => {
   const code = (e as { code?: unknown } | null)?.code;
@@ -535,7 +549,8 @@ const FIND_PLAYER = "select id from public.players where phone_key = $1::text";
  */
 const ADD_REGISTRATION = `
   insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status, created_at)
-  values ($1::text, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::int, $8::int, $9::text, clock_timestamp())`;
+  values ($1::text, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::int, $8::int, $9::text, clock_timestamp())
+  returning id`;
 
 /** A withdrawn sign-up coming back, to the back of the line. Only a withdrawn row is changed. */
 const REJOIN = `
@@ -544,14 +559,19 @@ const REJOIN = `
          fargo_id = $6::text, fargo_rating = $7::int, skill = $8::int, created_at = clock_timestamp()
    where id = $1::uuid and source = 'signup' and status = 'withdrawn'`;
 
+/** A private code for a sign-up written in this transaction (0018). Run inside a savepoint, so a database without 0018 keeps the sign-up. */
+const ISSUE_CODE = "select public.server_signup_code($1::uuid) as code";
+
 /** The key hash and the kind of event, read without a lock before a director's change. */
 const READ_KEY_AND_KIND =
   "select k.key_hash, t.state ->> 'kind' as kind from public.tournaments t left join public.tournament_keys k on k.id = t.id where t.id = $1::text";
 
 /**
- * The director's list, as load_registrations builds it (0002_signups.sql):
- * closed and no cap when there is no settings row, and every sign-up (never a
- * typed-in player), any status, in line order. One statement, one snapshot.
+ * The director's list, as load_registrations builds it (0002_signups.sql,
+ * with 0011_signup_codes.sql's cancelledAt): closed and no cap when there is no
+ * settings row, and every sign-up (never a typed-in player), any status, in
+ * line order. One statement, one snapshot. withdrawn_by and withdrawn_at need
+ * no grant of their own: 0014 grants select on the whole table.
  */
 const READ_SIGNUP_LIST = `
   select coalesce((select s.open from public.signup_settings s where s.event_id = $1::text), false) as open,
@@ -568,7 +588,9 @@ const READ_SIGNUP_LIST = `
                'fargoRating', e.fargo_rating,
                'skill', e.skill,
                'status', e.status,
-               'at', (extract(epoch from e.created_at) * 1000)::bigint
+               'at', (extract(epoch from e.created_at) * 1000)::bigint,
+               'cancelledAt', case when e.status = 'withdrawn' and e.withdrawn_by = 'player'
+                                   then (extract(epoch from e.withdrawn_at) * 1000)::bigint end
              ) order by e.created_at, e.id)
              from public.registrations e
             where e.event_id = $1::text and e.source = 'signup'
@@ -789,11 +811,28 @@ function signupWriter(sql: Sql, id: string): SignupWriter {
       if (found.rows.length === 0) found = await sql.query<{ id: string }>(FIND_PLAYER, [person.phoneKey]);
       const playerId = found.rows[0]?.id;
       if (!playerId) throw new Error("the player was neither added nor found");
-      await sql.query(ADD_REGISTRATION, [id, playerId, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill, status]);
+      const added = await sql.query<{ id: string }>(ADD_REGISTRATION, [id, playerId, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill, status]);
+      const registrationId = added.rows[0]?.id;
+      if (!registrationId) throw new Error("the registration was not added");
+      return registrationId;
     },
     async rejoin(registrationId, person, status) {
       const { count } = await sql.query(REJOIN, [registrationId, status, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill]);
       if (count !== 1) throw new Error("the withdrawn sign-up changed under the lock");
+    },
+    async issueCode(registrationId) {
+      // A savepoint, so a database without 0018 (no such function) loses only
+      // this statement, never the sign-up it is for.
+      await sql.query("savepoint signup_code");
+      try {
+        const { rows } = await sql.query<{ code: string | null }>(ISSUE_CODE, [registrationId]);
+        await sql.query("release savepoint signup_code");
+        return rows[0]?.code ?? null;
+      } catch (e) {
+        if (codeOf(e) !== UNDEFINED_FUNCTION) throw e;
+        await sql.query("rollback to savepoint signup_code");
+        return null;
+      }
     },
   };
 }
@@ -992,7 +1031,7 @@ export function storeOver(connection: Connection): Store {
         return {
           open: row.open,
           cap: row.cap ?? null,
-          registrations: row.registrations.map((r) => ({ ...r, at: Number(r.at) })),
+          registrations: row.registrations.map((r) => ({ ...r, at: Number(r.at), cancelledAt: r.cancelledAt == null ? null : Number(r.cancelledAt) })),
         };
       });
     },

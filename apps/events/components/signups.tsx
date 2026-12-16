@@ -1,66 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
-import type { Tournament } from "@runout/domain/engine";
-import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
-import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
+import { formatWhen } from "@/components/ui";
+import { removePlayer, type Tournament } from "@runout/domain/engine";
+import { addRegistrations, cancelledByPlayers, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
-
-const POLL_MS = 6000;
+import type { Registrations } from "@/lib/use-registrations";
 
 /** The director's side of player sign-up: open it, share the link, and bring people into the player list. */
 export function SignupsTab({
   t,
   directorKey,
+  signups,
   apply,
   share,
   say,
 }: {
   t: Tournament;
   directorKey: string;
+  signups: Registrations;
   apply: Apply<Tournament>;
   share: (which: ShareLink) => void;
   say: (msg: string) => void;
 }) {
   const id = t.id;
-  const [data, setData] = useState<SignupAdmin | null>(null);
-  const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
-  // Set once the server or the database says this device's key is not the event's. Asking again would get
-  // the same answer and, on the server path, count one more wrong key a time, so the tab stops asking until
-  // the page is opened again or the device gets another key. Held as the key that was refused.
-  const [refusedKey, setRefusedKey] = useState<string | null>(null);
-  const notDirector = refusedKey === directorKey;
+  const { data, problem, refresh, refuse } = signups;
   // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
   const [saving, setSaving] = useState(false);
   const sending = useRef(false);
-
-  const refresh = useCallback(async () => {
-    const result = await fetchRegistrations(id, directorKey);
-    if (result.ok) {
-      setData(result.value);
-      setProblem(null);
-    } else {
-      setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
-      if (result.notDirector) setRefusedKey(directorKey);
-    }
-  }, [id, directorKey]);
-
-  useEffect(() => {
-    if (!cloudEnabled || notDirector) return;
-    const tick = () => {
-      if (!document.hidden) void refresh();
-    };
-    const first = setTimeout(tick, 0);
-    const timer = setInterval(tick, POLL_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [refresh, notDirector]);
 
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
@@ -86,15 +56,23 @@ export function SignupsTab({
   const { open, cap, registrations } = data;
   const confirmed = registrations.filter((e) => e.status === "confirmed");
   const waiting = registrations.filter((e) => e.status === "waitlisted");
+<<<<<<< ours
   const removed = registrations.filter((e) => e.status === "withdrawn");
   const cancelled = t.cancelled != null;
   const locked = t.status !== "setup" || cancelled;
+=======
+  // People who cancelled are listed apart, with when and no Restore: they chose to leave, and signing up
+  // again sends them to the back of the line. People the director removed are listed with Restore.
+  const cancelled = cancelledByPlayers(registrations);
+  const removed = registrations.filter((e) => e.status === "withdrawn" && e.cancelledAt == null);
+  const locked = t.status !== "setup";
+>>>>>>> theirs
   const toAdd = registrationsToAdd(t, registrations);
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
     const result = await saveSignup(id, directorKey, nextOpen, nextCap);
     if (!result.ok) {
-      if (result.notDirector) setRefusedKey(directorKey);
+      if (result.notDirector) refuse();
       return say(result.error);
     }
     await refresh();
@@ -107,7 +85,7 @@ export function SignupsTab({
     try {
       const result = await setRegistrationStatus(id, directorKey, registration.id, status);
       if (!result.ok) {
-        if (result.notDirector) setRefusedKey(directorKey);
+        if (result.notDirector) refuse();
         return say(result.error);
       }
       await refresh();
@@ -193,6 +171,36 @@ export function SignupsTab({
         <>
           <span className="label muted">Waiting list ({waiting.length})</span>
           <div className="list">{waiting.map(row)}</div>
+        </>
+      )}
+
+      {cancelled.length > 0 && (
+        <>
+          <span className="label muted">Cancelled by the player ({cancelled.length})</span>
+          <div className="list">
+            {cancelled.map((e) => {
+              const inList = t.players.find((p) => p.registrationId === e.id);
+              return (
+                <div key={e.id} className="person">
+                  <div className="person-top">
+                    <strong>{e.name}</strong>
+                    <span className="small muted">Cancelled {formatWhen(e.cancelledAt ?? 0)}</span>
+                  </div>
+                  <span className="small muted">{line(e)}</span>
+                  {inList && (
+                    <div className="person-actions">
+                      <span className="small tag warn">Still in the player list</span>
+                      {!locked && (
+                        <button className="btn small danger" onClick={() => apply((x) => removePlayer(x, inList.id))}>
+                          Remove from players
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </>
       )}
 

@@ -1286,3 +1286,16 @@
     font-size: 5vw;
   }
 }
+
+/* Buttons side by side that wrap on a narrow phone, like a confirm and its way back. */
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The sign-up page's status line is always in the page, so a screen reader reads
+   out each change; with nothing to say it takes no room in its column. */
+.stack > .live:empty {
+  margin-bottom: -12px;
+}
