@@ -3,6 +3,7 @@ import "@runout/ui/theme";
 import "./globals.css";
 import { ThemeInit } from "@runout/ui";
 import { ServiceWorker } from "@/components/service-worker";
+import { FlushUnsent } from "@/components/unsent";
 
 export const metadata: Metadata = {
   title: "Runout",
@@ -27,6 +28,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ThemeInit />
         <ServiceWorker />
         {children}
+        <FlushUnsent />
       </body>
     </html>
   );

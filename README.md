@@ -30,7 +30,7 @@ An npm workspaces monorepo run with Turborepo.
 
 | Path | What it is |
 |---|---|
-| `apps/events` | The live Runout web app (Next.js): director screens, sign-up, live view and board. Local-first storage with an optional push to Supabase (`lib/store.ts`), shared event hooks (`lib/use-event.ts`, `lib/use-public-event.ts`), a service worker for offline reloads, Sentry, and the server routes (`app/api/v1/[...path]/route.ts`: saving an event, and loading the director's copy and its revision). |
+| `apps/events` | The live Runout web app (Next.js): director screens, sign-up, live view and board. Local-first storage with an optional push to Supabase (`lib/store.ts`), shared event hooks (`lib/use-event.ts`, `lib/use-public-event.ts`), the save steps the director screen and the launch flush share (`lib/sync-event.ts`, `lib/kinds.ts`), the launch flush that sends every event only on this device on each page load (`lib/flush.ts`), a service worker for offline reloads, Sentry, and the server routes (`app/api/v1/[...path]/route.ts`: saving an event, and loading the director's copy and its revision). |
 | `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section in Runout's look. Runs on port 3001. |
 | `apps/mobile` | Native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
 | `packages/domain` | Pure rules with no UI, storage or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up checks, phone matching), `sync.ts` (following an event another device changes), `random.ts` (the cryptographic source for each event's seed and the director keys; the draws come from the seed), `venue.ts` (table time, peak hours, tax, checkout totals), `save.ts` and `access.ts` (when a save is accepted, and the director key). |
@@ -196,5 +196,6 @@ Runout is built by a team of agents, each in its own role: Project lead, PM, Eng
 
 - **No accounts.** Whoever has the director link can edit, so keep it private.
 - **Two directors at once.** A second device can open the event with the director link and each follows the other within seconds. The database refuses a save based on an old version, so no device overwrites another; the device that was behind shows the newer version and drops its own unsent changes.
-- **Offline.** An installed app reloads and keeps working with no signal on pages opened before. The public live view needs a connection.
+- **Offline.** An installed app reloads and keeps working with no signal on pages opened before. The public live view needs a connection. Events changed offline are sent the next time any page of the app opens with a connection, or when the connection comes back; the home page says how many are still only on the device.
+- **A save the server refuses.** When the server will not take a change (wrong key, too big, a save it can't read), the director screen shows Not saved with what to do, keeps the change on the device and stops sending it until the next change. A network error or a 503 keeps showing Saved offline and is tried again.
 - **Open sign-up to the database.** Anyone could create junk events by calling the database directly. They can't read or change yours.
