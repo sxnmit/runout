@@ -1,10 +1,10 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
-import { SignupsTab } from "@/components/signups";
+import { SignupsTab, useSignupList } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import {
@@ -21,10 +21,14 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
+import { registrationsToAdd, startWithoutMessage, type Registration } from "@runout/domain/signup";
+import type { SignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
 type Tab = "round" | "players" | "signups" | "payouts";
+/** The longest Start waits for a fresh sign-up list before going by the last one read. */
+const START_CHECK_MS = 4000;
 type Apply = ApplyOf<Tournament>;
 
 // Before seeds, a lives tournament was published whole. Such a copy can still
@@ -61,12 +65,38 @@ export default function Director() {
     return ok;
   };
   const [picked, setPicked] = useState<Tab | null>(null);
+  // The check-in view is open on the Sign-ups tab. Kept while the director pops over to add a walk-in.
+  const [checkingIn, setCheckingIn] = useState(false);
+  // Set when the director leaves check-in to add a walk-in: the add form takes the focus.
+  const [focusAdd, setFocusAdd] = useState(false);
+  // Set when check-in opens (from the Sign-ups tab or the Start confirm): its count takes the focus.
+  const [focusCheckIn, setFocusCheckIn] = useState(false);
+
+  const t0 = saved?.t;
+  const tab0: Tab = picked ?? (t0?.status === "setup" ? "players" : "round");
+  // The event is in the database: before its first save lands, asking for its sign-ups would be
+  // refused as a wrong key, and the list would stop asking for the rest of the visit.
+  const inDatabase = (saved?.rev ?? 0) > 0;
+  // One copy of the sign-up list for the Sign-ups tab, check-in and Start. It is read every few
+  // seconds on the Sign-ups tab, as before, and once when the Players tab opens before the start,
+  // so Start can say who signed up but isn't checked in.
+  const signups = useSignupList(
+    id,
+    saved?.key ?? null,
+    !cloudEnabled || !t0
+      ? "off"
+      : tab0 === "signups"
+        ? "poll"
+        : tab0 === "players" && t0.status === "setup" && inDatabase
+          ? "once"
+          : "off",
+  );
 
   if (status === "loading") return <main className="app" />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
-  const tab = picked ?? (t.status === "setup" ? "players" : "round");
+  const tab = tab0;
 
   return (
     <DirectorShell
@@ -94,8 +124,43 @@ export default function Director() {
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
       )}
-      {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
-      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
+      {tab === "players" && (
+        <PlayersTab
+          t={t}
+          apply={applyAndShowDraw}
+          goRound={() => setPicked("round")}
+          registrations={signups.data?.registrations ?? null}
+          loadSignups={cloudEnabled && inDatabase && !signups.notDirector ? signups.refresh : null}
+          goCheckIn={() => {
+            setCheckingIn(true);
+            setFocusCheckIn(true);
+            setPicked("signups");
+          }}
+          focusAdd={focusAdd}
+          onFocused={() => setFocusAdd(false)}
+        />
+      )}
+      {tab === "signups" && (
+        <SignupsTab
+          t={t}
+          directorKey={saved.key}
+          list={signups}
+          apply={apply}
+          share={share}
+          say={say}
+          checkingIn={checkingIn}
+          onCheckIn={(open) => {
+            setCheckingIn(open);
+            setFocusCheckIn(open);
+          }}
+          focusCheckIn={focusCheckIn}
+          onCheckInFocused={() => setFocusCheckIn(false)}
+          goPlayers={() => {
+            setFocusAdd(true);
+            setPicked("players");
+          }}
+        />
+      )}
       {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
     </DirectorShell>
   );
@@ -142,10 +207,23 @@ function PlayersTab({
   t,
   apply,
   goRound,
+  registrations,
+  loadSignups,
+  goCheckIn,
+  focusAdd,
+  onFocused,
 }: {
   t: Tournament;
   apply: Apply;
   goRound: () => void;
+  /** The last sign-up list read on this device, or null when none has been read. */
+  registrations: Registration[] | null;
+  /** Reads the sign-up list now, or null when this device can't (no database, or not the director's key). */
+  loadSignups: (() => Promise<SignupAdmin | null>) | null;
+  goCheckIn: () => void;
+  /** The director came here from check-in to add a walk-in: the name field takes the focus once. */
+  focusAdd: boolean;
+  onFocused: () => void;
 }) {
   const [name, setName] = useState("");
   const [rating, setRating] = useState("");
@@ -156,6 +234,58 @@ function PlayersTab({
   const [problem, setProblem] = useState<string | null>(null);
   const [paidNow, setPaidNow] = useState(true);
   const nameRef = useRef<HTMLInputElement>(null);
+  // Start was tapped with confirmed sign-ups not checked in: the confirm shows until Start or Back.
+  const [confirmStart, setConfirmStart] = useState(false);
+  // Start is reading the sign-up list again before it decides whether to ask.
+  const [checking, setChecking] = useState(false);
+  // Opening and closing the confirm swaps it for the Start button, so the button that was pressed
+  // is gone. This says where focus goes after the next render, so nobody is left on the page body.
+  const focusNext = useRef<"confirm" | "start" | null>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const startRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const target = focusNext.current === "confirm" ? backRef.current : focusNext.current === "start" ? startRef.current : null;
+    if (!target) return;
+    focusNext.current = null;
+    target.focus();
+  });
+
+  useEffect(() => {
+    if (!focusAdd) return;
+    nameRef.current?.focus();
+    onFocused();
+  }, [focusAdd, onFocused]);
+
+  const notHere = registrations ? registrationsToAdd(t, registrations).length : 0;
+
+  const begin = () => {
+    setConfirmStart(false);
+    if (apply((x) => start(x))) goRound();
+  };
+
+  // Start asks first when confirmed sign-ups aren't checked in. It reads the list again, since
+  // someone may have signed up since the last read; offline it goes by the last list read, and
+  // with none read at all it starts as it always has.
+  const tryStart = async () => {
+    let list = registrations;
+    if (loadSignups) {
+      setChecking(true);
+      try {
+        // A stalled connection at the bar must not hold up the start: after a few seconds it
+        // goes by the last list read.
+        const fresh = await Promise.race([loadSignups(), new Promise<null>((done) => setTimeout(() => done(null), START_CHECK_MS))]);
+        list = fresh?.registrations ?? list;
+      } finally {
+        setChecking(false);
+      }
+    }
+    if (list && registrationsToAdd(t, list).length > 0) {
+      // The safe choice takes the focus, so a second Enter can't start without them.
+      focusNext.current = "confirm";
+      return setConfirmStart(true);
+    }
+    begin();
+  };
 
   const ratingNum = rating === "" ? null : Number(rating);
   const livesNum = Number(livesText);
@@ -189,16 +319,45 @@ function PlayersTab({
 
   return (
     <div className="stack">
-      {t.status === "setup" && (
-        <button
-          className="btn primary"
-          disabled={t.players.length < 2}
-          onClick={() => {
-            if (apply((x) => start(x))) goRound();
+      {t.status === "setup" && confirmStart && notHere > 0 ? (
+        <section
+          className="card"
+          role="alertdialog"
+          aria-labelledby="start-without"
+          aria-modal="false"
+          onKeyDown={(e) => {
+            // Escape closes the confirm and stays here, back on the Start button.
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            focusNext.current = "start";
+            setConfirmStart(false);
           }}
         >
-          {t.players.length < 2 ? "Add at least 2 players to start" : `Start with ${t.players.length} players`}
-        </button>
+          <p id="start-without" style={{ margin: 0, fontWeight: 600 }}>
+            {startWithoutMessage(notHere)}
+          </p>
+          <div className="grid-2">
+            <button className="btn primary" disabled={t.players.length < 2} onClick={begin}>
+              Start
+            </button>
+            <button
+              ref={backRef}
+              className="btn"
+              onClick={() => {
+                setConfirmStart(false);
+                goCheckIn();
+              }}
+            >
+              Back to check-in
+            </button>
+          </div>
+        </section>
+      ) : (
+        t.status === "setup" && (
+          <button ref={startRef} className="btn primary" disabled={t.players.length < 2 || checking} onClick={() => void tryStart()}>
+            {t.players.length < 2 ? "Add at least 2 players to start" : checking ? "Checking sign-ups" : `Start with ${t.players.length} players`}
+          </button>
+        )
       )}
 
       {t.status !== "done" && (
