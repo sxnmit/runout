@@ -42,6 +42,20 @@ if [ "$ref" = "main" ]; then
   exit 1
 fi
 
+# Design previews (Dec 16): Sunny judges a branch like the UI makeover from a runout-dev
+# preview before it goes near dev. runout-dev builds branches named preview/<name> when
+# a lead deploys them by hand; nothing else changes.
+case "$ref" in
+  preview/*)
+    if [ "$project" = "runout-dev" ]; then
+      echo "runout-dev design preview branch: building."
+      exit 1
+    fi
+    echo "Preview branches build only on runout-dev: skipping."
+    exit 0
+    ;;
+esac
+
 if [ "$ref" != "dev" ]; then
   echo "Only dev and main are built; pull requests are checked in GitHub Actions: skipping."
   exit 0
