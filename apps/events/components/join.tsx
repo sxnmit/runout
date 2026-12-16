@@ -5,14 +5,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { CancelledNotice, FinishedNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
-<<<<<<< ours
-import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
-import { fetchSignupInfo, fetchStanding, register, type SignupInfo, type SignupReply, type Standing } from "@/lib/signup-api";
-=======
 import { canCancelSignup, checkSignup, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { useMySignup, type MySignupOnDevice } from "@/lib/my-signup";
-import { fetchSignupInfo, register, type MySignup, type SignupInfo, type SignupReply } from "@/lib/signup-api";
->>>>>>> theirs
+import { fetchSignupInfo, fetchStanding, register, type MySignup, type SignupInfo, type SignupReply, type Standing } from "@/lib/signup-api";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -109,16 +104,13 @@ export default function Join() {
         ) : !view.info ? (
           <p className="empty">Sign-ups are not open for this event.</p>
         ) : (
-<<<<<<< ours
           <SignUp
             id={id}
             info={view.info}
+            device={device}
             onChange={(info) => setView((now) => (now.kind === "ready" ? { ...now, info } : now))}
             onFinished={(standing) => setView({ kind: "ready", info: null, standing })}
           />
-=======
-          <SignUp id={id} info={view.info} device={device} onChange={(info) => setView({ kind: "ready", info })} />
->>>>>>> theirs
         )}
       </div>
     </main>
@@ -128,23 +120,15 @@ export default function Join() {
 function SignUp({
   id,
   info,
-<<<<<<< ours
+  device,
   onChange,
   onFinished,
 }: {
   id: string;
   info: SignupInfo;
-  onChange: (info: SignupInfo) => void;
-  onFinished: (standing: Standing) => void;
-=======
-  device,
-  onChange,
-}: {
-  id: string;
-  info: SignupInfo;
   device: MySignupOnDevice;
   onChange: (info: SignupInfo) => void;
->>>>>>> theirs
+  onFinished: (standing: Standing) => void;
 }) {
   const hydrated = useHydrated();
   const [forgotten, setForgotten] = useState(false);

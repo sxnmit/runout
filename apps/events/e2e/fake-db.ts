@@ -11,11 +11,7 @@ import { toPublic as toPublicTeamEvent, type TeamEvent } from "@runout/domain/te
 
 export type Row = {
   key: string;
-<<<<<<< ours
   state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string; cancelled?: unknown; finished?: { winner: string; runnerUp: string | null } };
-=======
-  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string; cancelled?: object | null };
->>>>>>> theirs
   priv: unknown;
   rev: number;
   /**
@@ -119,7 +115,6 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (wantsObject) return found ? json(200, found) : json(406, { message: "no rows" });
       return json(200, found ? [found] : []);
     }
-<<<<<<< ours
     const rpc = url.pathname.split("/rpc/")[1];
     // Deleting. Follows packages/db/supabase/migrations/0010_event_lifecycle.sql.
     if (rpc === "event_deleted") return json(200, deletedIds(db).has(request.postDataJSON().p_id));
@@ -134,15 +129,10 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       deletedIds(db).add(p_id);
       return json(200, { status: "deleted" });
     }
-    // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql.
-    if (rpc && ["signup_info", "register_player", "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
-=======
     // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql
     // and 0011_signup_codes.sql.
-    const rpc = url.pathname.split("/rpc/")[1];
     const open = ["signup_info", "register_player", "sign_up", "my_signup", "cancel_signup"];
     if (rpc && [...open, "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
->>>>>>> theirs
       const body = request.postDataJSON();
       const row = db.get(body.p_event_id ?? body.p_id);
       const directorOnly = !open.includes(rpc);

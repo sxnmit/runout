@@ -102,15 +102,11 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.tournaments.state",
       "public.tournaments.updated_at",
     ]);
-<<<<<<< ours
-    assert.deepEqual(await executable(db, "runout_server"), VENUE_FUNCTIONS, "only 0017's venue access functions: the other rules are in the server");
-=======
     assert.deepEqual(
       await executable(db, "runout_server"),
-      ["public.server_signup_code"],
-      "only 0018's private code for a sign-up it just wrote: the rules are in the server",
+      [...VENUE_FUNCTIONS, "public.server_signup_code"].sort(),
+      "only 0017's venue access functions and 0018's private code for a sign-up it just wrote: the other rules are in the server",
     );
->>>>>>> theirs
     await db.exec(MIGRATION);
   }
   await db.close();

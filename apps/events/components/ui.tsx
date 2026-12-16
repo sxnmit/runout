@@ -253,9 +253,6 @@ export function useNow(everyMs = 60_000): number {
   return now;
 }
 
-/** "Dec 15, 9:40 PM", in the viewer's own time zone. */
-export const formatWhen = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-
 /**
  * Whether play is under way, in the header of every public screen. A running
  * event with no change for 12 hours (`updatedAt`) says when it last changed

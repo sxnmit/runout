@@ -8,11 +8,8 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   addPlayer,
   addRegistrations,
-<<<<<<< ours
   cancelEvent,
-=======
   cancelSignup,
->>>>>>> theirs
   createEvent,
   deleteEvent,
   endEarly,

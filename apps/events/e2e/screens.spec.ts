@@ -1,17 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-<<<<<<< ours
 import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent } from "@runout/domain/lifecycle";
-import type { Registration } from "@runout/domain/signup";
+import { addRegistrations, type Registration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, type TeamEvent } from "@runout/domain/teams";
 import { connect, deletedIds, type Db, type Options } from "./fake-db";
-=======
-import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
-import { addRegistrations, type Registration } from "@runout/domain/signup";
-import { connect, type Db, type Options } from "./fake-db";
->>>>>>> theirs
 import { seeded } from "./flows";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
