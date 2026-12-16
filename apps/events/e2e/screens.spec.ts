@@ -1,17 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-<<<<<<< ours
-import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
+import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, reportWinner, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import { addRegistrations, type Registration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, type TeamEvent } from "@runout/domain/teams";
 import { connect, deletedIds, type Db, type Options } from "./fake-db";
-=======
-import { addPlayer, createTournament, reportWinner, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
-import type { Registration } from "@runout/domain/signup";
-import { connect, type Db, type Options } from "./fake-db";
->>>>>>> theirs
 import { seeded } from "./flows";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
@@ -187,17 +181,13 @@ function devices(browser: Browser, device: Device) {
     row.signup = { open: true, cap, registrations: structuredClone(registrations), codes: { [ANN_CODE]: "reg-1" } };
   }
 
-<<<<<<< ours
   /** An event deleted from the database: only its tombstone is left. */
   function deleted(id: string) {
     db.delete(id);
     deletedIds(db).add(id);
   }
 
-  return { open, director, openSignups, deleted, close: () => Promise.all(contexts.map((c) => c.close())) };
-=======
-  return { db, open, director, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
->>>>>>> theirs
+  return { db, open, director, openSignups, deleted, close: () => Promise.all(contexts.map((c) => c.close())) };
 }
 
 type Devices = ReturnType<typeof devices>;
@@ -232,7 +222,6 @@ async function payouts(d: Devices, deposit: boolean) {
   return page;
 }
 
-<<<<<<< ours
 /** The "This event" section at the foot of the Payouts tab of a round in play. */
 async function eventActions(d: Devices) {
   const page = await d.director(runningEvent());
@@ -254,7 +243,9 @@ async function payoutsOf(d: Devices, t: Tournament) {
   const page = await d.director(t);
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
   await expect(page.getByLabel("Entry ($)")).toBeVisible();
-=======
+  return page;
+}
+
 /** An event published straight into the stand-in database, with sign-ups as given. */
 function published(d: Devices, t: Tournament, registrations: Registration[], cap: number | null) {
   d.db.set(t.id, { key: DIRECTOR_KEY, state: toPublic(t), priv: t, rev: 1, signup: { open: true, cap, registrations: structuredClone(registrations) } });
@@ -296,7 +287,6 @@ async function mySignups(d: Devices, offline: boolean) {
   await expect(page.locator(".my-row .pill")).toHaveText(
     offline ? ["You're in", "Waiting list", "You're in", "Finished"] : ["You're in", "Waiting list", "Event deleted", "Finished"],
   );
->>>>>>> theirs
   return page;
 }
 
