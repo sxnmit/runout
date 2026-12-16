@@ -40,7 +40,7 @@ after(() => cluster?.stop());
 const player = (name: string, phone: string): SignupInput => ({ name, phone, email: "", fargoRating: null, skill: null, fargoId: "" });
 const phoneOf = (i: number) => `416-555-${String(1000 + i).padStart(4, "0")}`;
 
-type Answer = { status: number; body: { data?: { status: string }; error?: { code: string; message: string } } };
+type Answer = { status: number; body: { data?: { status: string; code?: string }; error?: { code: string; message: string } } };
 
 /** A fresh database, `count` callers each with their own server connection, and an admin connection. */
 function arena(count: number) {
@@ -108,7 +108,7 @@ function arena(count: number) {
 }
 
 test("race: 50 different phones at once for 16 spots: exactly 16 confirmed and 34 waitlisted, and the line order matches", { skip }, async () => {
-  const { join, event, blocked, hold, line, close } = arena(50);
+  const { admin, join, event, blocked, hold, line, close } = arena(50);
   await event("race0001", 16);
   const release = await hold("race0001");
   const all = Array.from({ length: 50 }, (_, i) => join(i, "race0001", player(`Player ${i}`, phoneOf(i))));
@@ -124,6 +124,13 @@ test("race: 50 different phones at once for 16 spots: exactly 16 confirmed and 3
   assert.deepEqual(rows.map((r) => r.status), [...Array(16).fill("confirmed"), ...Array(34).fill("waitlisted")], "the first 16 in line hold the spots");
   // Each caller was told what the row says.
   for (const [i, answer] of answers.entries()) assert.equal(answer.body.data?.status, rows.find((r) => r.phone === phoneOf(i))?.status);
+  // Each got its own private code (0018), and only its hash is kept, one per sign-up.
+  const codes = answers.map((a) => a.body.data?.code ?? "");
+  for (const code of codes) assert.match(code, /^[0-9a-f]{32}$/);
+  assert.equal(new Set(codes).size, 50);
+  const [{ kept }] = await admin<{ kept: number }[]>`
+    select count(*)::int as kept from public.signup_codes c join public.registrations r on r.id = c.registration_id where r.event_id = 'race0001'`;
+  assert.equal(kept, 50);
   await close();
 });
 
@@ -140,6 +147,11 @@ test("race: the same phone 50 times at once is one row; one is told confirmed an
   const told = answers.map((a) => a.body.data?.status);
   assert.equal(told.filter((s) => s === "confirmed").length, 1);
   assert.equal(told.filter((s) => s === "listed").length, 49);
+  assert.deepEqual(
+    answers.map((a) => (a.body.data?.status === "confirmed") === /^[0-9a-f]{32}$/.test(a.body.data?.code ?? "")),
+    Array(50).fill(true),
+    "only the one new place on the list gets a code",
+  );
   assert.equal((await line("race0002")).length, 1);
   const [{ count }] = await admin<{ count: number }[]>`select count(*)::int as count from public.players where phone_key = '4165550101'`;
   assert.equal(count, 1);

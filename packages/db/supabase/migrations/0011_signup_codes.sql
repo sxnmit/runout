@@ -84,9 +84,9 @@ revoke all on function public.stamp_withdrawal() from public, anon, authenticate
 
 -- A withdrawn sign-up that comes back as a new place in line (signed up again,
 -- so its time in line moved) loses its old code, whoever signed it up again:
--- sign_up below then gives it a new one, and the server's sign-up route
--- (logic migration slice 3B), which issues no code yet, leaves it with none.
--- So an old link never opens a later spot. A director's Restore keeps the
+-- sign_up below then gives it a new one, and so does the server's sign-up
+-- route (logic migration slice 3B, through 0018's server_signup_code). So an
+-- old link never opens a later spot. A director's Restore keeps the
 -- sign-up's place and its code. Security definer, because the server's role
 -- has no grant on signup_codes.
 create or replace function public.forget_old_signup_code()
@@ -133,6 +133,18 @@ as $$
 $$;
 
 revoke all on function public.signup_by_code(text, text) from public, anon, authenticated;
+
+-- Supabase's default grants also hand new functions in public to service_role,
+-- so the three helpers above are taken back from it by name too (only where
+-- that role exists: a plain Postgres has none).
+do $revoke$
+begin
+  if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
+    execute 'revoke all on function public.stamp_withdrawal(), public.forget_old_signup_code(),'
+         || ' public.signup_by_code(text, text) from service_role';
+  end if;
+end
+$revoke$;
 
 -- ---------------------------------------------------------------------------
 -- Signing up, with a code
@@ -218,9 +230,16 @@ begin
   if p_code is null or p_code !~ '^[0-9a-f]{32}$' then
     raise exception 'this sign-up link does not work. Ask the host';
   end if;
-  -- The same lock register_player and set_registration_status take, first, so
-  -- a cancel and a sign-up for the freed spot take turns. The code is looked
-  -- up only once the lock is held: a sign-up again in flight replaces it, and
+  -- A code that matches no sign-up now is refused before the lock too, so a
+  -- flood of wrong codes never queues behind, or holds up, the event's
+  -- sign-ups. This read takes no lock and decides nothing: a code that
+  -- matches here is looked up again under the lock below.
+  if public.signup_by_code(p_event_id, p_code) is null then
+    raise exception 'this sign-up link does not work. Ask the host';
+  end if;
+  -- The same lock register_player and set_registration_status take, so a
+  -- cancel and a sign-up for the freed spot take turns. The code is looked up
+  -- again once the lock is held: a sign-up again in flight replaces it, and
   -- an old link checked before that would withdraw the new spot.
   perform 1 from public.signup_settings where event_id = p_event_id for update;
   v_registration := public.signup_by_code(p_event_id, p_code);

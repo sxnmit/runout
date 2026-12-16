@@ -190,11 +190,21 @@ test("a sign-up sends the player as JSON with no key, and the summary read asks 
   assert.equal(get.cache, "no-store");
 });
 
+const CODE = "0123456789abcdef0123456789abcdef";
+
 test("each sign-up answer maps to what the page does next: only a definite 'not here' falls back to register_player", async () => {
   const cases: [number, unknown, ServerSignup][] = [
     [200, { data: { status: "confirmed" } }, { status: "signed-up", reply: { status: "confirmed" } }],
     [200, { data: { status: "waitlisted" } }, { status: "signed-up", reply: { status: "waitlisted" } }],
     [200, { data: { status: "listed" } }, { status: "signed-up", reply: { status: "listed" } }],
+    // A new place on the list carries its private code (0018); only a well-formed one is passed on, and never for listed.
+    [200, { data: { status: "confirmed", code: CODE } }, { status: "signed-up", reply: { status: "confirmed", code: CODE } }],
+    [200, { data: { status: "waitlisted", code: CODE } }, { status: "signed-up", reply: { status: "waitlisted", code: CODE } }],
+    [200, { data: { status: "confirmed", code: CODE.toUpperCase() } }, { status: "signed-up", reply: { status: "confirmed" } }],
+    [200, { data: { status: "confirmed", code: `${CODE}0` } }, { status: "signed-up", reply: { status: "confirmed" } }],
+    [200, { data: { status: "confirmed", code: 42 } }, { status: "signed-up", reply: { status: "confirmed" } }],
+    [200, { data: { status: "listed", code: CODE } }, { status: "signed-up", reply: { status: "listed" } }],
+    [200, { data: { status: "confirmed", code: CODE, extra: "x" } }, { status: "signed-up", reply: { status: "confirmed", code: CODE } }],
     [400, error("invalid"), { status: "refused", code: "invalid", message: "the invalid message" }],
     [413, error("too-large"), { status: "refused", code: "too-large", message: "the too-large message" }],
     [415, error("unsupported-media-type"), { status: "refused", code: "unsupported-media-type", message: "the unsupported-media-type message" }],

@@ -408,7 +408,7 @@ test("when the held sign-up can't load, the form offers its private link before 
   await expect(shared.getByRole("button", { name: "Sign up", exact: true })).toHaveAccessibleDescription(note);
 });
 
-test("with the server's routes on, the director still sees who cancelled, and a sign-up through the route has no private link yet", async ({ browser }) => {
+test("with the server's routes on, a sign-up through the route gets a working private link, and the director still sees who cancelled", async ({ browser }) => {
   const db: Db = new Map();
   // The director's phone talks to the server's routes from the start (save, load, the Sign-ups tab).
   const { page: director, id } = await directorWithEvent(browser, db, { server: true });
@@ -418,15 +418,15 @@ test("with the server's routes on, the director still sees who cancelled, and a 
   await signUp(ann, id, "Ann Lee", "416-555-0101");
   await expect(ann.getByRole("status")).toContainText("Signed up as Ann Lee.");
 
-  // From here the server's routes answer: Ben's sign-up goes through the route, which issues no code yet.
+  // From here the server's routes answer: Ben's sign-up goes through the route, which hands back his private code too.
   const benContext = await browser.newContext();
   await connect(benContext, db, { server: true });
   const ben = await benContext.newPage();
   await signUp(ben, id, "Ben Ortiz", "416-555-0102");
   await expect(ben.getByRole("status")).toContainText("You're on the waiting list");
-  await expect(ben.getByRole("button", { name: /Cancel my spot/ })).toHaveCount(0);
-  await expect(ben.getByText("Your private link")).toHaveCount(0);
-  expect(await held(ben, id)).toBeNull();
+  await expect(ben.getByText("Your private link")).toBeVisible();
+  await expect(ben.getByRole("button", { name: /Cancel my spot/ })).toBeVisible();
+  expect(await held(ben, id)).toMatch(/^[0-9a-f]{32}$/);
 
   // Ann cancels with her code (old path: the cancel has no route until slice 8). Ben moves up.
   await cancelSpot(ann);
@@ -437,4 +437,9 @@ test("with the server's routes on, the director still sees who cancelled, and a 
   await expect(director.getByText("Cancelled by the player (1)")).toBeVisible({ timeout: 12_000 });
   await expect(cancelled.getByRole("button", { name: "Restore" })).toHaveCount(0);
   await expect(director.locator(".person", { hasText: "Ben Ortiz" }).getByRole("button", { name: "Add to players" })).toBeVisible();
+
+  // Ben's code from the route cancels his spot, the same as a code from the old path.
+  await cancelSpot(ben);
+  await expect(ben.getByRole("status")).toContainText("You cancelled your spot");
+  await expect(director.getByText("Cancelled by the player (2)")).toBeVisible({ timeout: 12_000 });
 });

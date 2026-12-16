@@ -8,8 +8,8 @@
 // says its routes are off here, and then the server path rests for 10 minutes (pauseServer).
 // A player's own sign-up (see it, cancel it, with its private code: my_signup and cancel_signup in
 // 0011_signup_codes.sql) has no server route yet: that is slice 8 of the plan, so it calls the
-// database functions directly. A sign-up through the server's route gets no private code until the
-// slice 3 follow-up moves issuing the code there, so its page shows no private link or cancel.
+// database functions directly. The private code itself comes back with the sign-up on either path:
+// the server's route issues it through 0018_server_signup_codes.sql, sign_up through 0011.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -115,8 +115,9 @@ export const cancelMySignup = (id: string, code: string) =>
  * through the database directly (sign_up, which hands back the private code,
  * or register_player on a database without 0011); never on a timeout or an
  * unclear failure, because that sign-up may have gone through (signing up
- * again with the same phone then answers "listed"). The server's answer has no
- * code yet, so that sign-up has no private link on this phone.
+ * again with the same phone then answers "listed"). Either answer carries the
+ * private code for a new place on the list (missing only on a database without
+ * 0011, or without 0018 for the server's route).
  */
 export async function register(id: string, player: SignupInput): Promise<Result<SignupReply>> {
   if (!cloud()) return { ok: false, error: NOT_CONNECTED };

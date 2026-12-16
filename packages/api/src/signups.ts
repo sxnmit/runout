@@ -32,12 +32,10 @@ export type SignupAdmin = { open: boolean; cap: number | null; registrations: Re
  * The answer to a sign-up. "listed" means the phone was already on the list for
  * this event; it never says whether that person has a spot, because whoever
  * typed the phone may not be its owner, and it carries no code.
- * The server's sign-up route (slice 3B) answers the same statuses, with no
- * code yet: issuing the code there is a follow-up (decision 0006, "If #137
- * merges first"), so a sign-up through the server has no private link.
  * A new place on the list carries the sign-up's private code, which sees and
  * cancels this one sign-up. It is missing on a database without
- * 0011_signup_codes.sql.
+ * 0011_signup_codes.sql. The server's sign-up route (slice 3B) answers the
+ * same, its code issued through 0018_server_signup_codes.sql.
  */
 export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } | { status: "listed" };
 

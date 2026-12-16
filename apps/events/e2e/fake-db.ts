@@ -171,13 +171,22 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       });
       if ("refused" in result) return json(400, { message: result.refused });
       if (rpc === "register_player" || !result.registration) return json(200, { status: result.status });
-      // A new code for the new place on the list; any older one stops working with the old row.
-      const code = crypto.randomUUID().replaceAll("-", "");
-      row!.signup!.codes = { ...row!.signup!.codes, [code]: result.registration.id };
-      return json(200, { status: result.status, code });
+      return json(200, { status: result.status, code: issueCode(row!, result.registration.id) });
     }
     return json(404, { message: "not mocked" });
   });
+}
+
+/**
+ * A new code for a new place on the list, as sign_up (0011) and the sign-up
+ * route (0018's server_signup_code) give one; any older code for the same
+ * sign-up stops working.
+ */
+function issueCode(row: Row, registrationId: string) {
+  const code = crypto.randomUUID().replaceAll("-", "");
+  const codes = Object.fromEntries(Object.entries(row.signup!.codes ?? {}).filter(([, id]) => id !== registrationId));
+  row.signup!.codes = { ...codes, [code]: registrationId };
+  return code;
 }
 
 /** Lets people off the waiting list, in line order, while spots are free (promote_waitlist). */
@@ -269,8 +278,9 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
         const message = `${result.refused[0].toUpperCase()}${result.refused.slice(1)}.`;
         return json(422, { error: { code: "refused", message, requestId: "req_e2e", fields: [] } });
       }
-      // The route answers the status only: it issues no private code yet (decision 0006, slice 3B, "If #137 merges first").
-      return json(200, { data: { status: result.status } });
+      // A new place on the list carries its private code, as sign_up's answer does (0018).
+      if (!result.registration) return json(200, { data: { status: result.status } });
+      return json(200, { data: { status: result.status, code: issueCode(row!, result.registration.id) } });
     }
     // The director's side of sign-ups (slice 4): the key first, then the change, with promotion as promote_waitlist.
     const director =

@@ -184,10 +184,12 @@ describe("sign-up code races on a real Postgres server", { skip: !NAMED && !BIN 
     const annId = await value(`select id from public.registrations where event_id = '${id}' and name = 'Ann'`);
 
     // The route's rejoin (slice 3B, as runout_server): the event's settings row, then the
-    // sign-up back on the list at the back of the line, held open when the old link arrives.
+    // sign-up back on the list at the back of the line and its new code (0018), held open
+    // when the old link arrives.
     const again = psql(`begin; set local role runout_server;
       select 1 from public.signup_settings where event_id = '${id}' for update;
       update public.registrations set status = 'confirmed', created_at = clock_timestamp() where id = '${annId}' and status = 'withdrawn';
+      select 'code:' || public.server_signup_code('${annId}');
       select pg_sleep(0.8);
       commit;`);
     const stale = anonAfter(300, cancel(id, oldCode));
@@ -196,5 +198,31 @@ describe("sign-up code races on a real Postgres server", { skip: !NAMED && !BIN 
     assert.match(s.err, BAD_LINK, `the old link is refused, not answered with ${s.out || "nothing"}`);
     assert.equal(await statusOf(id, "Ann"), "confirmed/-", "Ann keeps the spot she signed up for again");
     assert.equal(await value(`set role anon; ${mine(id, oldCode)}`), "null");
+    // The route's new code works on the old path's functions, as sign_up's does.
+    const newCode = /code:([0-9a-f]{32})/.exec(a.out)?.[1] ?? "";
+    assert.match(newCode, /^[0-9a-f]{32}$/, a.out);
+    assert.equal(await value(`set role anon; ${mine(id, newCode)}`), "confirmed");
+    assert.equal(await value(`set role anon; ${cancel(id, newCode)}`), "withdrawn");
+    assert.equal(await statusOf(id, "Ann"), "withdrawn/player");
+  });
+
+  test("the server's login gets a code only for a sign-up written in its own transaction, also on Postgres 16", async () => {
+    const id = await event(4);
+    const code = await value(`set role anon; ${signUp(id, "Ann", "416 555 0101")}`);
+    const annId = await value(`select id from public.registrations where event_id = '${id}' and name = 'Ann'`);
+    const other = await psql(`set role runout_server; select public.server_signup_code('${annId}');`);
+    assert.match(other.err, /a code is given only to a sign-up made in this transaction/);
+    assert.equal(await value(`set role anon; ${mine(id, code)}`), "confirmed", "Ann's link keeps working");
+    // A new sign-up, written and given its code in one transaction, as the route does.
+    const made = await psql(`begin; set local role runout_server;
+      select 1 from public.signup_settings where event_id = '${id}' for update;
+      insert into public.players (name, phone, phone_key) values ('Ben', '416 555 0102', '4165550102') returning id as pid \\gset
+      insert into public.registrations (event_id, player_id, name, phone, status, created_at)
+        values ('${id}', :'pid', 'Ben', '416 555 0102', 'confirmed', clock_timestamp()) returning id as rid \\gset
+      select 'code:' || public.server_signup_code(:'rid');
+      commit;`);
+    assert.equal(made.err, "", made.err);
+    const ben = /code:([0-9a-f]{32})/.exec(made.out)?.[1] ?? "";
+    assert.equal(await value(`set role anon; ${mine(id, ben)}`), "confirmed");
   });
 });
