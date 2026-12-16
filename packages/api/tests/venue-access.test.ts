@@ -16,7 +16,7 @@ import { StoreUnavailable, type Store } from "@runout/db/server";
 import { INVITE_REFUSALS, LAST_OWNER, NOT_STAFF } from "@runout/domain/venue-access";
 import { handleVenue, staffAuthFromEnv, type VenueDeps, type VenueErrorReport, type VenueRequestLog } from "../src/server/index.ts";
 import { AuthUnavailable, bearerToken, issuerOf, verifyStaffToken, type StaffAuthConfig } from "../src/server/staff-token.ts";
-import { STAFF_ACTIONS_PER_MINUTE } from "../src/server/limit-numbers.ts";
+import { STAFF_ACTIONS_PER_MINUTE, UNSIGNED_STAFF_PER_MINUTE } from "../src/server/limit-numbers.ts";
 import type { ApiError } from "../src/contract.ts";
 
 const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
@@ -208,7 +208,7 @@ test("without the database, the limits' secret or the project URL, every venue r
   }
 });
 
-test("a request without a valid sign-in is refused with one answer, before anything is read or counted", async () => {
+test("a request without a valid sign-in is refused with one answer, before anything is read; it is counted only by address", async () => {
   const env = await setup();
   const id = await hall(env);
   const before = await snapshot(env);
@@ -235,6 +235,7 @@ test("a request without a valid sign-in is refused with one answer, before anyth
     ["PATCH", "/api/v1/venues/not-a-uuid", "{not json"],
   ];
   for (const authorization of bad) {
+    env.tick(60_000); // a new minute for each kind, so the unsigned limit (its own test) stays out of the way
     for (const [method, path, body] of routes) {
       const sent = await env.raw(method, path, { authorization, body });
       assert.equal(sent.status, 401, `${method} ${path} ${authorization?.slice(0, 20)}`);
@@ -244,10 +245,31 @@ test("a request without a valid sign-in is refused with one answer, before anyth
     }
   }
   assert.equal(await snapshot(env), before);
-  assert.equal(await env.db.one("select count(*)::int as r from public.api_limits"), limitRows, "nothing counted for callers who are not signed in");
+  const buckets = await env.db.rows<{ bucket: string }>("select bucket from public.api_limits order by bucket");
+  assert.equal(buckets.length, limitRows + bad.length, "one address counter a minute, nothing per user");
+  assert.equal(buckets.filter((b) => b.bucket.startsWith("staff-unsigned:")).length, bad.length);
+  assert.ok(buckets.every((b) => !b.bucket.includes(ANN) && !b.bucket.includes("unknown")), "the address is hashed");
   // No token, user id or invite token reaches the log.
   const logged = JSON.stringify(env.logs) + JSON.stringify(env.reports);
   for (const secret of [ANN, CAL, "Bearer", "eyJ"]) assert.ok(!logged.includes(secret), secret);
+  await env.pg.close();
+});
+
+test(`requests without a valid sign-in: ${UNSIGNED_STAFF_PER_MINUTE} a minute per address, then 429; a valid sign-in from that address still works`, async () => {
+  const env = await setup();
+  const forged = `Bearer ${await token(ANN, { key: keys.theirs })}`;
+  const send = (authorization: string | null) => env.raw("POST", "/api/v1/invites/accept", { authorization, body: { token: "x".repeat(43) } });
+  for (let i = 0; i < UNSIGNED_STAFF_PER_MINUTE; i++) assert.equal((await send(i % 2 ? forged : null)).status, 401, `request ${i + 1}`);
+  const over = await send(forged);
+  assert.equal(over.status, 429);
+  assert.equal(over.body.error?.code, "rate-limited");
+  assert.match(over.body.error?.message ?? "", /without a valid sign-in/);
+  assert.equal(over.headers.get("retry-after"), "30");
+  assert.equal(over.headers.get("cache-control"), "no-store");
+  // Someone signed in on the same connection is not held up.
+  assert.equal((await env.as(ANN, "POST", "/api/v1/venues", { name: "Hall", timezone: "UTC" })).status, 200);
+  env.tick(30_000);
+  assert.equal((await send(forged)).status, 401);
   await env.pg.close();
 });
 
@@ -521,6 +543,73 @@ test("roles: owners change and remove members; the last owner stays; others are 
   assert.equal(removed.body.error?.message, NOT_STAFF);
   // Ann, a manager now, can no longer change roles.
   assert.equal((await env.as(ANN, "PATCH", member(ANN), { role: "owner" })).status, 403);
+  await env.pg.close();
+});
+
+test("a currency change a trigger refuses after the server's check (an old-path rate or tab added meanwhile) is a currency refusal, not a time zone one", async () => {
+  for (const [what, add] of [
+    ["rates", "insert into venue.rates (venue_id, label, hourly_cents) values ($1, 'Standard', 1500)"],
+    ["sessions or tabs open", "insert into venue.sessions (venue_id, label) values ($1, 'Tab')"],
+  ] as const) {
+    // The store answers "nothing in use" as if the rate or tab came in just after it looked.
+    const env = await setup({
+      store: (pg) => {
+        const store = pgliteStore(pg);
+        return {
+          ...store,
+          withVenueLocked: (venueId, userId, beforeLock, fn) =>
+            store.withVenueLocked(venueId, userId, beforeLock, (locked, write) => fn(locked, { ...write, currencyUse: async () => ({ rates: false, open: false }) })),
+        };
+      },
+    });
+    const id = await hall(env);
+    await env.pg.query("select set_config('request.jwt.claim.sub', $1, false)", [ANN]); // the old path, signed in as Ann
+    await env.pg.query(add, [id]);
+    await env.pg.query("select set_config('request.jwt.claim.sub', '', false)");
+    const sent = await env.as(ANN, "PATCH", `/api/v1/venues/${id}`, { currency: "USD" });
+    assert.equal(sent.status, 422, what);
+    assert.equal(sent.body.error?.code, "refused");
+    assert.equal(sent.body.error?.fields[0].path, "currency");
+    assert.match(sent.body.error?.message ?? "", new RegExp(`This venue has ${what} in CAD`));
+    assert.equal(await env.db.one("select currency as r from venue.venues where id = $1", [id]), "CAD");
+    await env.pg.close();
+  }
+  // check_venue's own time zone refusal during a currency change is still the time zone's.
+  const env = await setup({
+    store: (pg) => {
+      const store = pgliteStore(pg);
+      return {
+        ...store,
+        withVenueLocked: (venueId, userId, beforeLock, fn) =>
+          store.withVenueLocked(venueId, userId, beforeLock, (locked, write) =>
+            fn(locked, { ...write, putSettings: (v) => write.putSettings({ ...v, timezone: "Mars/Olympus" }) }),
+          ),
+      };
+    },
+  });
+  const id = await hall(env);
+  const zone = await env.as(ANN, "PATCH", `/api/v1/venues/${id}`, { currency: "USD" });
+  assert.equal(zone.status, 400, JSON.stringify(zone.body));
+  assert.equal(zone.body.error?.fields[0].path, "timezone");
+  await env.pg.close();
+});
+
+test("accepting an invite while already on the staff the old way at the same moment is a refusal, not a 500; the invite stays unused", async () => {
+  // The store reads "not on the staff yet", as if an old-path accept_invite added them just after.
+  const env = await setup({
+    store: (pg) => {
+      const store = pgliteStore(pg);
+      return { ...store, withInviteLocked: (hash, userId, fn) => store.withInviteLocked(hash, userId, (found, write) => fn(found && { ...found, alreadyStaff: false }, write)) };
+    },
+  });
+  const id = await hall(env);
+  const invited = await env.as(ANN, "POST", `/api/v1/venues/${id}/invites`, { role: "manager" });
+  const sent = await env.as(CAL, "POST", "/api/v1/invites/accept", { token: (invited.body.data as { token: string }).token });
+  assert.equal(sent.status, 422);
+  assert.equal(sent.body.error?.message, INVITE_REFUSALS["already-staff"]);
+  assert.deepEqual(env.reports, []);
+  assert.equal(await env.db.one("select count(*)::int as r from venue.invites where accepted_at is null and role = 'manager'"), 1);
+  assert.equal((await staffOf(env, id)).find((s) => s.user_id === CAL)?.role, "staff");
   await env.pg.close();
 });
 

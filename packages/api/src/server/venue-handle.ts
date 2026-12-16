@@ -9,7 +9,9 @@
 //   1. the route (404 for no such address);
 //   2. the server path is on (use-legacy without the database, the limits'
 //      secret or the sign-in keys);
-//   3. the caller's Supabase token is verified (401 not-signed-in);
+//   3. the caller's Supabase token is verified (401 not-signed-in); a request
+//      without a valid one is counted by the caller's address, 30 a minute
+//      (then 429), so forged or expired tokens can't be sent without limit;
 //   4. the caller's request is counted: 120 a minute per user (429);
 //   5. the body's shape (400, 413, 415);
 //   6. the caller's role at the venue, from the role-by-action table (403,
@@ -35,7 +37,7 @@ import {
   type ErrorCode,
 } from "../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
-import { check, overLimit, staffLimits, userOf, type LimitsConfig } from "./limits.ts";
+import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
 import { acceptInvite, cancelInvite, changeMember, changeSettings, createVenue, invite, type VenueOutcome } from "./venue-access.ts";
 
@@ -151,9 +153,14 @@ export async function handleVenue(request: Request, deps: VenueDeps): Promise<Re
 
     // 3. Who is calling. Nothing else is read before this passes.
     const token = bearerToken(request.headers.get("authorization"));
-    if (!token) refuse({ code: "not-signed-in" });
-    const caller = await verifyStaffToken(auth, token, now);
-    if (!caller) refuse({ code: "not-signed-in" });
+    const caller = token ? await verifyStaffToken(auth, token, now) : null;
+    if (!caller) {
+      // Counted by address (hashed), in its own short transaction: nothing else is read.
+      const unsigned = unsignedStaffLimits(callerOf(request.headers, limits.secret), now);
+      const tooMany = overLimit(unsigned, (await store.limit(check(now, unsigned, []))).counts, now);
+      if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
+      refuse({ code: "not-signed-in" });
+    }
     const { userId } = caller;
 
     // 4. Every signed-in request counts, refused or not, in its own short transaction.

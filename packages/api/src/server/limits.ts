@@ -20,6 +20,7 @@ import {
   SIGNUPS_PER_HOUR,
   STAFF_ACTIONS_PER_MINUTE,
   SWEEP_AFTER_MS,
+  UNSIGNED_STAFF_PER_MINUTE,
   SWEEP_BATCH,
   WRONG_KEY_BLOCK_MS,
   WRONG_KEYS_PER_MINUTE,
@@ -180,6 +181,17 @@ const STAFF_MESSAGE = (wait: string) => `Too many changes from this account in a
 /** The one counter every venue route adds to: this user's actions this minute, across every venue. */
 export function staffLimits(user: string, now: number): Limit[] {
   return [{ bucket: `staff:${user}`, ...windowAt(now, MINUTE_MS), max: STAFF_ACTIONS_PER_MINUTE, message: STAFF_MESSAGE }];
+}
+
+const UNSIGNED_MESSAGE = (wait: string) => `Too many requests without a valid sign-in came from this connection. Nothing was changed. Sign in again, then try ${wait}.`;
+
+/**
+ * The counter a venue request without a valid sign-in adds to: this caller
+ * address's (callerOf, hashed) unsigned requests this minute. Never the same
+ * bucket as a signed-in user's, so it never holds back a valid sign-in.
+ */
+export function unsignedStaffLimits(caller: string, now: number): Limit[] {
+  return [{ bucket: `staff-unsigned:${caller}`, ...windowAt(now, MINUTE_MS), max: UNSIGNED_STAFF_PER_MINUTE, message: UNSIGNED_MESSAGE }];
 }
 
 /**

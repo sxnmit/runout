@@ -45,8 +45,12 @@ const NO_SUCH_INVITE = "There is no such invite for this venue.";
 const GONE = "Sign in again to do this.";
 
 /** Postgres's codes the guards below turn into plain answers. */
-const RAISED = "P0001"; // a trigger's `raise exception`: keep_an_owner, check_venue
+const RAISED = "P0001"; // a trigger's `raise exception`: keep_an_owner, check_venue, keep_open_currency
 const NO_SUCH_USER = "23503"; // a foreign key: the user is not in auth.users
+const DUPLICATE = "23505"; // a unique key: the caller is on the venue's staff already
+
+/** The message of a database error, to tell check_venue's time zone refusal from the currency triggers'. */
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String(e.message) : "");
 
 /** An invite's token, made here and shown once: 32 random bytes, base64url (43 characters). */
 export const newInviteToken = (): string => randomBytes(32).toString("base64url");
@@ -115,6 +119,9 @@ export async function changeSettings(
 ): Promise<VenueOutcome<VenueReply>> {
   const sent = new Set(Object.keys(input.patch));
   const judged = (field: string) => sent.has(field) || (PEAK.has(field) && [...PEAK].some((f) => sent.has(f)));
+  // Set once a currency change passed the check: a trigger can still refuse it if an old-path
+  // rate or session was added meanwhile (a rate or session insert doesn't wait on the venue's lock).
+  let currencyChange: { from: string; to: string } | null = null;
   try {
     return await atVenue(store, input.venueId, input.userId, "change-settings", async ({ venue }, write) => {
       const current = settingsOf(venue);
@@ -127,11 +134,22 @@ export async function changeSettings(
         const use = await write.currencyUse();
         const refused = currencyRefusal(current.currency, clean.currency, use.rates, use.open);
         if (refused) return { ok: false, code: "refused", message: refused, field: "currency" };
+        currencyChange = { from: current.currency, to: clean.currency };
       }
       return { ok: true, reply: replyOf(await write.putSettings(clean)) };
     });
   } catch (e) {
-    if (codeOf(e) === RAISED) return { ok: false, code: "invalid", message: SETTINGS_MESSAGES.timezone, field: "timezone" };
+    if (codeOf(e) === RAISED) {
+      // check_venue's time zone refusal starts "Unknown time zone"; its rates refusal and
+      // keep_open_currency's are about the currency, and only come with a currency change.
+      const change = currencyChange as { from: string; to: string } | null;
+      if (change && !/time zone/i.test(messageOf(e))) {
+        const open = /sessions or tabs open/i.test(messageOf(e));
+        const message = currencyRefusal(change.from, change.to, !open, open) ?? messageOf(e);
+        return { ok: false, code: "refused", message, field: "currency" };
+      }
+      return { ok: false, code: "invalid", message: SETTINGS_MESSAGES.timezone, field: "timezone" };
+    }
     throw e;
   }
 }
@@ -179,11 +197,13 @@ export async function acceptInvite(
       );
       if (why) return refuse(why);
       if (!found || !isVenueRole(found.role)) throw new Error("an invite has a role the server does not know");
-      await write.accept(new Date(input.now));
+      // False: an old-path accept_invite added them at the same moment; the invite stays unused.
+      if (!(await write.accept(new Date(input.now)))) return refuse("already-staff");
       return { ok: true, reply: { venueId: found.venueId, role: found.role } };
     });
   } catch (e) {
     if (codeOf(e) === NO_SUCH_USER) return { ok: false, code: "not-signed-in", message: GONE };
+    if (codeOf(e) === DUPLICATE) return refuse("already-staff");
     throw e;
   }
 }

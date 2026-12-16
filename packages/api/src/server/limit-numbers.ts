@@ -38,6 +38,15 @@ export const SIGNUPS_PER_HOUR = 30;
  */
 export const STAFF_ACTIONS_PER_MINUTE = 120;
 
+/**
+ * Venue routes: requests without a valid sign-in (no token, or one that fails
+ * the check) one caller address may send in a minute; past that they are
+ * answered 429 instead of 401. A whole venue's wifi is one address, so this is
+ * well above what expired tokens on one network send. A valid sign-in from the
+ * same address is never held back by it.
+ */
+export const UNSIGNED_STAFF_PER_MINUTE = 30;
+
 /** Counter rows are deleted this long after their window ends. */
 export const SWEEP_AFTER_MS = HOUR_MS;
 /** Ended rows deleted by one request at most. */
