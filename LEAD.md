@@ -2,7 +2,7 @@
 
 Read this first if you're picking up as the Runout project lead. It says the same as the Notion [Lead handoff](https://app.notion.com/p/43647b3291098162919ac708f070674b) page. The lead updates both at the end of every round, and the Reviewer blocks the round report if either is stale ([AGENTS.md](AGENTS.md#project-lead), [decision 0008](docs/decisions/0008-project-leads.md)). A round runs from one end-of-round report to the next.
 
-**Last updated:** 2026-12-15, 00:30 UTC (7:30 PM Dec 14 Toronto). Round of Dec 13 to 14, plus Sunny's call answers and the build hold.
+**Last updated:** 2026-12-16, 04:20 UTC (11:20 PM Dec 15 Toronto). Build hold lifted, the pace rule corrected, the production cutover checklist written. The round sections below are still the Dec 13 to 14 round's.
 
 ## Your role
 
@@ -25,15 +25,12 @@ Sunny (Dec 13): "I really don't care about you touching local anything, you can 
 - **Still his:** the live Supabase project (`runout`), the live `runout` Vercel project, Stripe live keys, merging into `main`, real money, contacting real people. Also GitHub repository settings and secrets, new paid services and paid plan upgrades (assumed, medium).
 - Never print secrets. Log each non-prod change in the Agent decision log (what, where, why, how to undo it). Non-prod setup steps don't go on Waiting on Sunny (one exception this week, the server route's login and its `RUNOUT_LIMITS_SECRET`, Waiting on Sunny item 2; see Current state).
 
-## Build hold (Sunny, Dec 14 call, 4:57 PM Toronto)
+## Build hold (lifted Dec 16)
 
-Sunny: "I don't want to overbuild and we have so much built we didn't test it 100% and then we realized that, oh, we messed something up. And now we have to fix a whole lot of shit. So I'd rather wait for me to set the password."
+The hold from the Dec 14 call (Sunny: "I'd rather wait for me to set the password") is lifted. Sunny set the staging server login, `RUNOUT_LIMITS_SECRET` and the read-only check login on Dec 15 and 16. The dry run and drift check moved to the read-only login (#247), and a real save went through the server route on a `runout-dev` preview (Dec 16, 03:57 UTC). The team lifted the hold on the Coordinator's word on Dec 16, 04:09 UTC.
 
-- **Nothing new is built** until Sunny sets the staging server login, `RUNOUT_LIMITS_SECRET` and the read-only check login (his 5-minute steps are in the blue box, Waiting on Sunny section 2), and slice 1 is checked on a `runout-dev` preview.
-- **Until then the team only tests, reviews and fixes existing work.** Slice 5 (#229, issue #228) is built and parked unreviewed until the hold lifts.
-- **He sets the values himself and never sends them to the team.** Don't generate them: a safety check refused making the `runout_server` password on the team's machine, and the limits secret and the read-only password are the same kind of step.
-- **How to tell he's done:** on staging, `select rolname, rolcanlogin from pg_roles where rolname in ('runout_server','runout_ci_reader')` shows both `true`, and `runout-dev` lists `RUNOUT_DATABASE_URL` and `RUNOUT_LIMITS_SECRET` (names only, never decrypt). As of the time above, neither is in.
-- **When he's done:** a small pull request switches the dry run and drift jobs to `STAGING_READONLY_DATABASE_URL` (own Reviewer sign-off); then slice 1's UI QA and load test, the #217 header checks and the #222 latency measurement on a preview; then close the Waiting item and lift the hold.
+- **Still to do from the hold's list, now as normal work:** slice 1's UI QA and load test on a `runout-dev` preview, the #217 header checks, and the #222 latency measurement and fix. All of them gate turning the new backend on in production (Step B of the cutover checklist below).
+- **He sets secret values himself and never sends them to the team.** Don't generate them: a safety check refused making the `runout_server` password on the team's machine, and the limits secret and the read-only password are the same kind of step. The same holds for live.
 
 ## CI minutes (until Jan 1, 2027)
 
@@ -50,7 +47,8 @@ GitHub emailed Sunny on Dec 14 (4:47 PM Toronto) that his account had used 90% o
 
 Sunny is studying for exams and chose a steady pace for this week.
 
-- **One builder at a time.** Sonnet for small work; Opus only for big decisions (AGENTS.md, "Models").
+- **Builders: as many as help, inside the usage limits** (Sunny, Dec 15, 11:09 PM Toronto: "I am happy to do more than one builder use as many as you please, you can even use lower-end models and use 100s of them if you want but you just have to stay within the limits"). The earlier one-builder rule was a misreading. Sonnet for small work, Haiku for mechanical work, Opus only for big decisions, Fable only with Sunny's permission (AGENTS.md, "Models").
+- **GitHub Actions minutes are now the real cap** (see CI minutes). Builders work on branches with no pull request, which runs no workflow, until the work is ready; small fixes go into one pull request; Reviewer and QA still sign every merge. Keep about 3 merges of minutes back for fixes after the production cutover.
 - **Usage limits.** Start no new piece of work once the current 5-hour usage window is 70% used or the week is 80% used. Check usage before each new piece.
 - **No messages to Sunny.** Medium questions: assume, document, continue. Major or breaking questions go on [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051) for after exams, and the team builds around them.
 - **Merges into `main` wait** until after exams. Merges into `dev` carry on as usual, on a green gate.
@@ -125,8 +123,9 @@ Proposal, pending the player app shell: a bottom tab bar with Play (where to pla
 - Logic migration (ADR 0006, 16 slices): slice 1 (save an event through the server) is merged into `dev` (#189, Dec 14). Saves still go the old way until the server route has a database login (below). Slice 2 (load the director's copy and the revision through the server) is merged into `dev` (#212, Dec 14); no migration, and it falls back to the old reads while the route is off. Slice 3 was split in two. Slice 3A (request limits) is merged into `dev` (#216, Dec 14, issue #215), with migration `0013_api_limits` applied on staging: saves 120 a minute per event, new events 10 an hour and 30 a day per caller, and a wrong director key 10 a minute, then 429 for 5 minutes (the right key still works). Slice 3B (the public sign-up through the server, replacing `register_player` and `signup_info`) is merged into `dev` (#221, Dec 14, issue #220), with migration `0014_server_signups` applied on staging; the page still uses the old functions while the server path is off. Slice 4 (sign-up admin for directors, replacing `set_signup`, `load_registrations`, `set_registration_status`, `promote_waitlist` and `require_director`) is merged into `dev` (#225, Dec 14, issue #224), with migration `0016_server_signup_admin` applied on staging; the Sign-ups tab still uses the old functions while the server path is off. Slice 5 (venue access) is next.
 - **Staging setup for the server path:** migrations `0012_server_role`, `0013_api_limits`, `0014_server_signups` and `0016_server_signup_admin` are on staging. The rest is blocked: giving the server role a login on staging and putting its connection string on `runout-dev` as `RUNOUT_DATABASE_URL`, and setting `RUNOUT_LIMITS_SECRET` there. Since slice 3A the server routes stay off without either one, so the request limits stay off too until both are set. A safety check refused making the password on the team's machine (Dec 14, about 09:15 UTC), and only Sunny can allow it, so it's item 2 on [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051) (the one exception to non-prod setup staying off that page). On the Dec 14 call Sunny chose to set these values himself; see Build hold. `RUNOUT_LIMITS_SECRET` is parked on the same item. Don't retry the password step another way. Until then the route answers `use-legacy` and the app saves the old way; live is unaffected. UI QA and the load test of slice 1 on a `runout-dev` preview wait on this.
 - **Live hasn't deployed Sunny's two merges into `main`** (the missing director key fix and the agent workflow fixes, Dec 14 03:43 UTC) or the health check route, because the Vercel free-plan daily build limit was hit. Sunny redeploys; expected Monday Dec 14 evening Toronto.
-- **Build hold since Dec 14, 4:57 PM Toronto** (see Build hold). Slice 5 is built and parked (#229).
-- **Read-only staging login for the checks:** `runout_ci_reader` exists on staging (no login, read-only sessions, at most 3 connections, select only on the migration history). Sunny sets its password and adds `STAGING_READONLY_DATABASE_URL` as a GitHub secret; then the dry run and drift jobs move to it.
+- **Build hold lifted Dec 16** (see Build hold). Slice 5 (#229) is next for review.
+- **Production cutover checklist** (Sunny's steps, in two stages, with a backup and an undo for each): Notion [Production cutover checklist (dev to main)](https://app.notion.com/p/43847b32910981a1999ecc8ab932cd5b), linked from Waiting on Sunny. Step A (the new app on live, saving the old way) waits on a walk-through of `dev` with the server path off and a summary of the 14 merged `sunny-review` changes. Step B (the server path on in production) waits on slice 1's UI QA and load test, #222, #206 and #217. The lead marks the page ready.
+- **Read-only staging login for the checks:** `runout_ci_reader` on staging has a login (Sunny, Dec 15), and the dry run and drift jobs use it through `STAGING_READONLY_DATABASE_URL` (#247, Dec 16).
 - Steady pace this week (see Pace this week).
 - **Added to the Roadmap Dec 14 (Sunny's answers):** a pilot venue (Vish at Shy Lounge, with a feedback channel the Runout team watches) once the venue side is pilot-ready; setting it up and contacting Vish are Sunny's. Product usage tracking on live (PostHog free tier or similar) after the production cutover (#25), with its privacy work; the account is Sunny's to create.
 
@@ -260,7 +259,7 @@ This list names every open item on [Waiting on Sunny](https://app.notion.com/p/4
 
 ## Next steps
 
-While the build hold stands, only steps 1 to 3 and reviews or fixes of existing work run. After it lifts: one builder at a time this week, in this order, each checked against the usage limits first.
+The build hold is lifted. Builders run in parallel on branches, each piece checked against the usage limits first; merges follow this order, because Actions minutes are the cap.
 
 1. **When `/api/health` is live** (expected Monday evening): check that the Coordinator repointed the Sentry uptime monitor and confirmed it works.
 2. **Server route login (blocked, Sunny's own steps):** once he says done and the check in Build hold passes, switch the dry run and drift jobs to the read-only login, log it in the Agent decision log, then UI QA and the load test of slice 1 on a `runout-dev` preview, and the `runout-dev` header and caching checks from the slice 3A follow-ups (#217).
