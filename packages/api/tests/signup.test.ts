@@ -445,6 +445,9 @@ test("without the limits' secret or the database, both routes answer use-legacy 
     withSignupLocked: () => Promise.reject(new Error("reached")),
     loadSignups: () => Promise.reject(new Error("reached")),
     withSignupAdmin: () => Promise.reject(new Error("reached")),
+    createVenue: () => Promise.reject(new Error("reached")),
+    withVenueLocked: () => Promise.reject(new Error("reached")),
+    withInviteLocked: () => Promise.reject(new Error("reached")),
   };
   for (const opts of [{ store: () => untouchable, limits: null }, { store: () => null }] as const) {
     const { pg, join, summary } = await setup(undefined, opts);
@@ -465,6 +468,9 @@ test("a database that cannot be reached is 503 unavailable for both routes, and 
     withSignupLocked: () => Promise.reject(new StoreUnavailable("08006")),
     loadSignups: () => Promise.reject(new StoreUnavailable("08006")),
     withSignupAdmin: () => Promise.reject(new StoreUnavailable("08006")),
+    createVenue: () => Promise.reject(new StoreUnavailable("08006")),
+    withVenueLocked: () => Promise.reject(new StoreUnavailable("08006")),
+    withInviteLocked: () => Promise.reject(new StoreUnavailable("08006")),
   };
   const reports: unknown[] = [];
   const { pg, join, summary, deps } = await setup(undefined, { store: () => down });
