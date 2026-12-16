@@ -5,7 +5,7 @@
 - **role:** Sunny (steps 1 to 3); PM (medium assumption on the QA walk-through and Screenshots)
 - **type:** process
 - **size:** medium
-- **status:** accepted
+- **status:** accepted; step 2 (heavy tests on the merge into `dev`) and the assumption on the QA walk-through and Screenshots superseded by [0013](0013-local-qa-gate.md) (Dec 16)
 
 ## Context
 

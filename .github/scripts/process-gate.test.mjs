@@ -14,6 +14,7 @@ import {
   isPlaceholder,
   isSignoffComment,
   issueFromResponse,
+  localRunProblem,
   parseSections,
   parseSignoff,
   pickRun,
@@ -52,7 +53,9 @@ const comment = (body, extra = {}) => {
   const at = `2026-12-13T10:${String(++id).padStart(2, "0")}:00Z`;
   return { id, body, author_association: "OWNER", created_at: at, updated_at: at, html_url: `https://github.com/${REPO}/pull/1#issuecomment-${id}`, ...extra };
 };
-const signoff = (role, verdict = "approved", head = HEAD, body = "Read the diff against AGENTS.md.") =>
+/** QA approvals carry the local run's line (decision 0013); the Reviewer's don't. */
+const localRun = (head = HEAD) => `Local run: ${head} gate 63/63, checks 21/21 tasks (1,204/1,204 tests), races 14/14; 12 min`;
+const signoff = (role, verdict = "approved", head = HEAD, body = role === "Reviewer" || verdict !== "approved" ? "Read the diff against AGENTS.md." : `Walked it.\n${localRun(head)}`) =>
   comment(`Sign-off: ${role}: ${verdict}\nHead: ${head}\n${body}`);
 const issue41 = { 41: { exists: true, pullRequest: false } };
 
@@ -249,7 +252,7 @@ test("sign-off format: Lesson and Role lines may close it in either order, but d
   // The Role line must be the signing role: an Engineer can't sign as Reviewer.
   assert.match(parseSignoff(`Sign-off: Reviewer: approved\nHead: ${HEAD}\nLooks right.\nRole: Engineer`).error, /Engineer never signs/);
   assert.match(parseSignoff(`Sign-off: Backend QA: approved\nHead: ${HEAD}\nRan it.\nrole: ui qa`).error, /doesn't match "Sign-off: Backend QA"/);
-  assert.equal(parseSignoff(`Sign-off: Backend QA: approved\nHead: ${HEAD}\nRan it.\nrole: backend  qa`).error, undefined);
+  assert.equal(parseSignoff(`Sign-off: Backend QA: approved\nHead: ${HEAD}\nRan it.\n${localRun()}\nrole: backend  qa`).error, undefined);
 });
 
 const bot = (login = "claude[bot]", type = "Bot", association = "NONE") => ({ user: { login, type }, author_association: association });
@@ -497,4 +500,30 @@ test("re-run: picks the newest gate run for this pull request", () => {
   assert.equal(pickRun(runs, 7, OLD).id, 3);
   assert.equal(pickRun(runs, 9, HEAD).id, 4);
   assert.equal(pickRun(runs, 9, OLD), undefined);
+});
+
+test("QA approvals need the local run's line for this head, with counts, clean and green (decision 0013)", () => {
+  const qa = (role, lines) => parseSignoff(`Sign-off: ${role}: approved\nHead: ${HEAD}\nWalked every journey.\n${lines}`);
+  assert.equal(qa("UI QA", localRun()).error, undefined);
+  assert.equal(qa("Backend QA", `local run: \`${HEAD.slice(0, 7)}\` races 14/14`).error, undefined, "a short sha of the head and any case");
+  assert.match(qa("UI QA", "Screenshots look right.").error, /needs a "Local run: <head sha> <pass counts>" line/);
+  assert.match(qa("Backend QA", localRun(OLD)).error, /for bbbbbbb, not the head aaaaaaa/);
+  assert.match(qa("UI QA", `Local run: ${HEAD} all good`).error, /without pass counts/);
+  assert.match(qa("UI QA", `Local run: ${HEAD} (uncommitted changes, not this commit) gate 63/63`).error, /uncommitted changes/);
+  assert.match(qa("Backend QA", `Local run: ${HEAD} gate 63/63, races 12/14 FAILED`).error, /failed step/);
+  // Changes requested and the Reviewer don't need it.
+  assert.equal(parseSignoff(`Sign-off: UI QA: changes requested\nHead: ${HEAD}\nThe button overlaps.`).error, undefined);
+  assert.equal(parseSignoff(`Sign-off: Reviewer: approved\nHead: ${HEAD}\nRead the diff.`).error, undefined);
+  assert.equal(localRunProblem([localRun()], HEAD), null);
+  // In the gate: a QA approval without the line is reported and doesn't count.
+  const r = evaluate({
+    body: filled(),
+    files: ["apps/events/app/page.tsx"],
+    comments: [signoff("Reviewer"), comment(`Sign-off: UI QA: approved\nHead: ${HEAD}\nLooked at the pictures.`)],
+    headSha: HEAD,
+    repo: REPO,
+    issues: issue41,
+  });
+  assert.equal(r.ok, false);
+  assert.ok(r.notes.some((n) => /Local run/.test(n)));
 });

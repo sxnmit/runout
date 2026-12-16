@@ -59,9 +59,14 @@ Keep each record short enough to read in a minute.
 | [0009](0009-non-prod-autonomy.md) | decision | medium | accepted | Non-prod environments are ours; production stays Sunny's |
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
 | [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
+<<<<<<< ours
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
 | [0015](0015-results-export.md) | decision | medium | proposed | Results export (games list, standings, summary) made on the director's device; button says "games list (CSV)" until Fargo's format is checked |
 | [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
 | [0017](0017-check-in-at-the-door.md) | decision | small | proposed | Check-in at the door: "here" is the player list, Start rereads sign-ups and asks, double taps count once |
 | [0018](0018-save-states-and-launch-flush.md) | decision | medium | proposed | A refused save stops until the next change; every unsent event is sent at launch |
 | [0020](0020-run-again.md) | decision | medium | proposed | What "Run again" copies to next week's event, and what it leaves behind |
+=======
+| [0012](0012-ci-minutes.md) | process | medium | accepted; step 2 and the walk-through assumption superseded by 0013 | Fit CI into the free plan's Actions minutes |
+| [0013](0013-local-qa-gate.md) | process | medium | proposed | QA runs the full gate on our own machine; CI on pull requests and `dev` only lints and type-checks the affected packages |
+>>>>>>> theirs
