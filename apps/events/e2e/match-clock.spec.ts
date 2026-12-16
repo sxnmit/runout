@@ -32,6 +32,8 @@ test("the director sees how long each match has been on its table, and long ones
   await page.clock.fastForward("12:00");
   await expect(clock(0)).toHaveText("12 min");
   await expect(longLine).toBeEmpty();
+  const cardTop = async () => (await tables(page).first().boundingBox())!.y;
+  const topBefore = await cardTop();
 
   // Past the 20 minute default the words change as well as the colour.
   await page.clock.fastForward("09:00");
@@ -40,6 +42,8 @@ test("the director sees how long each match has been on its table, and long ones
   await expect(clock(0)).toHaveClass(/\blong\b/);
   await expect(longLine).toHaveText("2 matches running long: tables 1 and 2");
   await expect(longLine).toHaveAttribute("role", "status");
+  // The line's room was kept, so the cards didn't move down under a finger when it appeared.
+  expect(await cardTop()).toBe(topBefore);
 
   // A reload keeps the times.
   await page.reload();
@@ -65,10 +69,14 @@ test("the director sees how long each match has been on its table, and long ones
   await limit.fill("2");
   await limit.blur();
   await expect(page.locator("p[role=alert]")).toHaveText("Pick between 5 and 240 minutes.");
+  // The error is tied to the field, so a screen reader reads it with the field.
+  await expect(limit).toHaveAttribute("aria-invalid", "true");
+  await expect(limit).toHaveAccessibleDescription("Pick between 5 and 240 minutes.");
   await expect(limit).toHaveValue("20");
   await limit.fill("30");
   await limit.blur();
   await expect(page.locator("p[role=alert]")).toHaveCount(0);
+  await expect(limit).not.toHaveAttribute("aria-invalid", /.*/);
   await page.getByRole("button", { name: "Round", exact: true }).click();
   await expect(clock(0)).toHaveText("21 min");
   await expect(clock(0)).not.toHaveClass(/\blong\b/);

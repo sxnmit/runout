@@ -48,7 +48,12 @@ type Tables = Pick<PublicTournament, "status" | "matches" | "round">;
  * copy within WATCH_GAP_MS. A copy is trusted unless it may be behind the
  * database (the app is still checking it after opening): an old copy on a
  * device opened after a while would otherwise pass its matches off as just
- * started. A match that came off its table is cleared, and gets its time back
+ * started. A look more than WATCH_GAP_MS after the last look (a phone woken
+ * from sleep or brought back to the front) never renews trust either: it is
+ * made with the copy the device held while away, and the app may still be
+ * fetching a newer one without saying so, so the matches that copy brings are
+ * "about". The look after it renews trust as usual.
+ * A match that came off its table is cleared, and gets its time back
  * if it returns to the same table within UNDO_KEEP_MS. Only a running event
  * has matches on tables.
  */
@@ -74,7 +79,9 @@ export function watchTables(before: TableWatch | null, t: Tables, now: number, t
   for (const [id, seen] of Object.entries(prior?.on ?? {})) {
     if (!on[id]) left[id] = { ...seen, leftAt: now };
   }
-  return { v: 1, checkedAt: now, trustedAt: trusted ? now : (prior?.trustedAt ?? null), on, left };
+  // After a gap the copy in hand is the one the device held while away: don't let it vouch for the next copy.
+  const afterGap = prior != null && now - prior.checkedAt > WATCH_GAP_MS;
+  return { v: 1, checkedAt: now, trustedAt: trusted && !afterGap ? now : (prior?.trustedAt ?? null), on, left };
 }
 
 /** A record read back from storage, or null if it isn't one (an older app, a hand edit, a broken write). */

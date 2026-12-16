@@ -34,6 +34,12 @@ function field(players: number, tables: number): Tournament {
   return t;
 }
 
+/** An open screen looking every 30 seconds from just after `from` up to `to`, as useWatchTables does. */
+function keepLooking(w: TableWatch, t: Parameters<typeof watchTables>[1], from: number, to: number): TableWatch {
+  for (let at = from + 30_000; at < to; at += 30_000) w = watchTables(w, t, at, true);
+  return watchTables(w, t, to, true);
+}
+
 /** The clocks a director would see, in table order. */
 const clocks = (w: TableWatch, now: number, limit = LONG_MATCH_DEFAULT_MIN) =>
   Object.values(w.on)
@@ -108,7 +114,7 @@ test("entering a result clears that match's time, and the next match on the tabl
   const [first, second] = matchesOnTables(t);
   const now = T0 + 25 * MIN;
   // The screen looks every 30 seconds while it is open.
-  w = watchTables(w, t, now - 30_000, true);
+  w = keepLooking(w, t, T0, now - 30_000);
   t = reportWinner(t, first.id, first.a, rngFrom(5));
   w = watchTables(w, t, now, true);
   assert.equal(w.on[first.id], undefined);
@@ -129,14 +135,14 @@ test("undoing a result gives the match its time back, but not after a long while
   const w0 = watchTables(watchTables(null, field(9, 2), T0 - 1000, true), started, T0, true);
   const [first] = matchesOnTables(started);
   const reported = reportWinner(started, first.id, first.b, rngFrom(7));
-  const w1 = watchTables(w0, reported, T0 + 10 * MIN, true);
+  const w1 = watchTables(keepLooking(w0, started, T0, T0 + 10 * MIN - 30_000), reported, T0 + 10 * MIN, true);
   assert.equal(w1.on[first.id], undefined);
   // Undo a minute later: the time is the one from before.
   const w2 = watchTables(w1, started, T0 + 11 * MIN, true);
   assert.deepEqual(w2.on[first.id], { table: first.table, since: T0, exact: true });
   // Undo much later: it starts again, as a match newly on its table.
   const late = T0 + 10 * MIN + UNDO_KEEP_MS + 1;
-  const ticks = watchTables(w1, reported, late - 30_000, true);
+  const ticks = keepLooking(w1, reported, T0 + 10 * MIN, late - 30_000);
   const w3 = watchTables(ticks, started, late, true);
   assert.deepEqual(w3.on[first.id], { table: first.table, since: late, exact: true });
 });
@@ -168,6 +174,42 @@ test("matches that appear after a gap, or on a copy not yet checked, are only ab
   const caughtUp = watchTables(opened, t, T0 + 2000, true);
   assert.equal(caughtUp.on[next.id].exact, false);
   assert.equal(caughtUp.trustedAt, T0 + 2000);
+});
+
+test("a phone woken after a while doesn't trust the copy it held, so matches its next copy brings are about", () => {
+  // A second director phone watches the start, then is locked for 10 minutes.
+  let t = start(field(9, 2), rngFrom(21));
+  const watching = watchTables(watchTables(null, field(9, 2), T0 - 1000, true), t, T0, true);
+  const [first] = matchesOnTables(t);
+  // While it slept, another device entered a result and the next match went on table 1 at T0 + 3 min.
+  const fresh = reportWinner(t, first.id, first.a, rngFrom(22));
+  const next = matchesOnTables(fresh).find((m) => m.table === first.table)!;
+  // On waking, the screen looks first with the copy it still holds; sync still reads "live".
+  const woken = watchTables(watching, t, T0 + 13 * MIN, true);
+  assert.equal(woken.trustedAt, T0, "a look after a gap doesn't renew trust");
+  assert.equal(woken.on[first.id].exact, true, "a match it saw go on keeps its exact time");
+  // A second later the follow-up copy arrives with the match that went on meanwhile.
+  const caughtUp = watchTables(woken, fresh, T0 + 13 * MIN + 1000, true);
+  assert.equal(caughtUp.on[next.id].exact, false);
+  assert.equal(clockText(tableClock(caughtUp.on[next.id], T0 + 13 * MIN + 1000, LONG_MATCH_DEFAULT_MIN)), "Seen just now");
+  // From then on it is watching again: the next look renews trust, and a match that goes on after is exact.
+  assert.equal(caughtUp.trustedAt, T0 + 13 * MIN + 1000);
+  t = reportWinner(fresh, next.id, next.a, rngFrom(23));
+  const later = matchesOnTables(t).find((m) => m.table === first.table)!;
+  const watchingAgain = watchTables(caughtUp, t, T0 + 14 * MIN, true);
+  assert.equal(watchingAgain.on[later.id].exact, true);
+});
+
+test("a result reported while a phone sleeps (MCP or another device) is about on that phone too", () => {
+  const t = start(field(9, 2), rngFrom(24));
+  const watching = watchTables(watchTables(null, field(9, 2), T0 - 1000, true), t, T0, true);
+  const [, second] = matchesOnTables(t);
+  const fresh = reportWinner(t, second.id, second.b, rngFrom(25));
+  const next = matchesOnTables(fresh).find((m) => m.table === second.table)!;
+  // Three looks with the old copy right after waking, each trusted, then the new copy.
+  let w = watchTables(watching, t, T0 + 10 * MIN, true);
+  w = watchTables(w, fresh, T0 + 10 * MIN + 1000, true);
+  assert.deepEqual([w.on[next.id].since, w.on[next.id].exact], [T0 + 10 * MIN + 1000, false]);
 });
 
 test("a device clock set back never shows a time running backwards", () => {

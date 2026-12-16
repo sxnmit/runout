@@ -52,7 +52,19 @@
   color: var(--clock-amber);
   background: var(--clock-amber-soft);
   font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
+}
+
+/* No room taken until a match is on a table; then one line's room (20 + 16 padding + 2 border),
+   so the cards stay put when the line fills or empties. */
+.long-matches-slot {
+  display: contents;
+}
+
+.long-matches-slot.reserve {
+  display: block;
+  min-height: 38px;
 }
 
 /* Kept in the page while empty so screen readers hear it when it fills, but takes no room. */

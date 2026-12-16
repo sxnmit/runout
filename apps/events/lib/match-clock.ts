@@ -1,7 +1,7 @@
 "use client";
 
 // Keeps, on this device only, when it first saw each match on its table, and the
-// director's limit for a long match (#255, docs/decisions/0020-match-clock.md).
+// director's limit for a long match (#255, docs/decisions/0021-match-clock.md).
 // Nothing here goes into the event, the database or the public copy.
 
 import { useEffect, useState, useSyncExternalStore } from "react";

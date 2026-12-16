@@ -2,9 +2,8 @@
 
 // How long each match has been on its table, on the director's Round tab (#255).
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { clockText, longSummary, LONG_MATCH_MAX_MIN, LONG_MATCH_MIN_MIN } from "@runout/domain/match-clock";
-import { NumberField } from "@/components/fields";
 import { saveLimit, useLongMatchLimit, useTableClock, useTableClocks } from "@/lib/match-clock";
 import "../app/match-clock.css";
 
@@ -17,12 +16,16 @@ export function TableClockTag({ eventId, matchId }: { eventId: string; matchId: 
 
 /** "2 matches running long: tables 2 and 5", at the top of the Round tab. */
 export function LongMatches({ eventId }: { eventId: string }) {
-  const line = longSummary(useTableClocks(eventId));
+  const clocks = useTableClocks(eventId);
+  const line = longSummary(clocks);
   // Always in the page, so a screen reader hears the line when it appears or changes, not every minute.
+  // While any match is on a table its room is kept, so the cards don't move under a finger when it appears.
   return (
-    <p className="long-matches" role="status">
-      {line}
-    </p>
+    <div className={`long-matches-slot${clocks.length > 0 ? " reserve" : ""}`}>
+      <p className="long-matches" role="status">
+        {line}
+      </p>
+    </div>
   );
 }
 
@@ -30,22 +33,36 @@ export function LongMatches({ eventId }: { eventId: string }) {
 export function LongMatchSetting() {
   const limit = useLongMatchLimit();
   const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  // The line under the field (the hint, or the error) is the field's description for screen readers.
+  // Same behaviour as NumberField, which can't tie a description to its input yet.
+  const noteId = useId();
   return (
     <div className="stack" style={{ gap: 4 }}>
-      <NumberField
-        label="Flag a match after (min)"
-        value={limit}
-        onCommit={(n) => {
-          const saved = saveLimit(n);
-          setError(saved.ok ? null : saved.error);
-        }}
-      />
+      <label className="field">
+        <span>Flag a match after (min)</span>
+        <input
+          className="input"
+          inputMode="numeric"
+          value={draft ?? String(limit)}
+          aria-describedby={noteId}
+          aria-invalid={error ? true : undefined}
+          onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
+          onBlur={() => {
+            if (draft != null && draft !== "" && Number(draft) !== limit) {
+              const saved = saveLimit(Number(draft));
+              setError(saved.ok ? null : saved.error);
+            }
+            setDraft(null);
+          }}
+        />
+      </label>
       {error ? (
-        <p className="small" role="alert" style={{ color: "var(--warn)" }}>
+        <p id={noteId} className="small" role="alert" style={{ color: "var(--warn)" }}>
           {error}
         </p>
       ) : (
-        <p className="small muted">
+        <p id={noteId} className="small muted">
           A match on its table this long is flagged on the Round tab. {LONG_MATCH_MIN_MIN} to {LONG_MATCH_MAX_MIN} minutes. Kept on this
           device only; players don&apos;t see it.
         </p>
