@@ -1,6 +1,6 @@
 import path from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { addPlayer, createTournament, type Tournament } from "@runout/domain/engine";
+import { addPlayer, createTournament, reportWinner, start, type Tournament } from "@runout/domain/engine";
 import type { Registration } from "@runout/domain/signup";
 import { connect, type Db } from "./fake-db";
 import { seeded } from "./flows";
@@ -29,15 +29,42 @@ function madeEarlier<T>(make: () => T): T {
   }
 }
 
-const event = (players: number): Tournament =>
+// Each event gets its own seed, so its own id: two events with one id would collide in the stand-in database.
+const event = (players: number, seed = 42): Tournament =>
   madeEarlier(() => {
-    const rng = seeded(42);
+    const rng = seeded(seed);
     let t = createTournament({ name: "Thursday 9-Ball Lives", date: "2026-12-10", entryFee: 30, tables: 2 }, rng);
     NAMES.slice(0, players).forEach((name, i) => {
       t = addPlayer(t, { name, rating: i === 2 ? null : 420 + i * 60, paid: i !== 3 }, rng);
     });
     return t;
   });
+
+/** Round 1 under way with one result in (part 4). */
+const running = (): Tournament =>
+  madeEarlier(() => {
+    const rng = seeded(7);
+    const t = start(event(4, 43), rng);
+    const first = t.matches.find((m) => m.table != null && !m.winner);
+    return first ? reportWinner(t, first.id, first.a, rng) : t;
+  });
+
+/** Played to the end, the first player named always winning (part 4). */
+const finished = (): Tournament =>
+  madeEarlier(() => {
+    const rng = seeded(7);
+    let t = start(event(4, 44), rng);
+    for (let guard = 0; t.status !== "done" && guard < 100; guard++) {
+      const next = t.matches.find((m) => m.table != null && !m.winner);
+      if (!next) break;
+      t = reportWinner(t, next.id, next.a, rng);
+    }
+    return t;
+  });
+
+/** A second event for the join page, so its id differs from the director's (part 5). */
+const joinEvent = (): Tournament =>
+  madeEarlier(() => createTournament({ name: "Friday 8-Ball Lives", date: "2026-12-11", entryFee: 30, tables: 2 }, seeded(45)));
 
 const reg = (n: number, name: string, extra: Partial<Registration> = {}): Registration => ({
   id: `reg-${n}`,
@@ -104,7 +131,7 @@ for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) {
       await expect(page.getByRole("button", { name: "Create and add players" })).toBeVisible();
       await shot(page, "home", size, theme);
 
-      const empty = event(0);
+      const empty = event(0, 41);
       await director(page, empty);
       await shot(page, "players-empty", size, theme);
 
@@ -121,6 +148,61 @@ for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) {
       await expect(page.locator(".person", { hasText: "Ann Lee" })).toBeVisible();
       await shot(page, "signups", size, theme);
 
+      // Part 4: the director's round view, a winner picked, the final result, and the live view.
+      const table = page.locator("section.card[aria-label^='Table']");
+      const inPlay = running();
+      await director(page, inPlay);
+      await expect(table.first()).toBeVisible();
+      await shot(page, "round", size, theme);
+      await table.first().locator("button.player").first().click();
+      await shot(page, "round-pick", size, theme);
+      await page.goto(`/live/${inPlay.id}`);
+      await expect(table.first()).toBeVisible();
+      await shot(page, "live", size, theme);
+      await director(page, finished());
+      await expect(page.locator(".banner .title")).toBeVisible();
+      await shot(page, "round-final", size, theme);
+
+      // Part 5: the join page on a player's phone, which remembers nobody yet.
+      const j = joinEvent();
+      await director(page, j);
+      const joinRow = db.get(j.id);
+      if (!joinRow) throw new Error("the join event never reached the stand-in database");
+      const player = await device(browser, size, theme, db);
+      const fan = await player.newPage();
+      await fan.goto(`/join/${j.id}`);
+      await expect(fan.getByText("Sign-ups are not open for this event.")).toBeVisible();
+      await shot(fan, "join-not-open", size, theme);
+
+      joinRow.signup = { open: true, cap: 4, registrations: structuredClone(REGISTRATIONS.slice(0, 2)) };
+      await fan.reload();
+      await expect(fan.getByLabel("Name", { exact: true })).toBeVisible();
+      await shot(fan, "join", size, theme);
+      await fan.getByRole("button", { name: "Sign up", exact: true }).click();
+      await expect(fan.locator("form [role=alert]").first()).toBeVisible();
+      await shot(fan, "join-errors", size, theme);
+      await fan.getByLabel("Name", { exact: true }).fill("Eli Park");
+      await fan.getByLabel("Phone", { exact: true }).fill("416-555-0199");
+      await fan.getByRole("button", { name: "Sign up", exact: true }).click();
+      await expect(fan.getByRole("status")).toContainText("You're in");
+      await shot(fan, "join-in", size, theme);
+
+      joinRow.signup.cap = 3;
+      const second = await (await device(browser, size, theme, db)).newPage();
+      await second.goto(`/join/${j.id}`);
+      await second.getByLabel("Name", { exact: true }).fill("Fay Chen");
+      await second.getByLabel("Phone", { exact: true }).fill("416-555-0188");
+      await second.getByRole("button", { name: "Join the waiting list" }).click();
+      await expect(second.getByRole("status")).toContainText("waiting list");
+      await shot(second, "join-waiting", size, theme);
+
+      joinRow.signup.open = false;
+      await second.reload();
+      await expect(second.getByText("Sign-ups are closed for now.")).toBeVisible();
+      await shot(second, "join-closed", size, theme);
+
+      await second.context().close();
+      await player.close();
       await context.close();
     });
   }

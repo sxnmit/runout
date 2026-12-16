@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { deckGrid, slotGrid } from "@runout/domain/board";
 import { playerById, type Draw, type PublicTournament } from "@runout/domain/engine";
 import { isTeam, usePublicEvent, type PublicEvent } from "@/lib/use-public-event";
+import { SectionTitle } from "@/components/kit";
 
 type DealSlot = { label: string; names: string[] };
 
@@ -188,7 +189,7 @@ export function DrawReveal({ view, onDone, screen = false }: { view: DrawView; o
   const grids = { "--deck-cols": deck.columns, "--deck-rows": deck.rows, "--slot-cols": slots.columns, "--slot-rows": slots.rows } as CSSProperties;
 
   return (
-    <section ref={box} className={screen ? "board-draw" : "card"} style={screen ? grids : undefined} aria-label={view.title}>
+    <section ref={box} className={screen ? "board-draw" : "card draw-card"} style={screen ? grids : undefined} aria-label={view.title}>
       <div className="card-head">
         <span className={screen ? "board-zone" : "label"}>{view.title}</span>
         {!screen && (
@@ -234,23 +235,28 @@ export function DrawReveal({ view, onDone, screen = false }: { view: DrawView; o
 /** Every draw so far, newest first, for anyone who missed it live. */
 export function DrawHistory({ views, onReplay }: { views: DrawView[]; onReplay?: (view: DrawView) => void }) {
   if (views.length === 0) return null;
+  // One plain list, a row per round that opens to show its draw (D3).
   return (
-    <div className="stack" style={{ gap: 6 }}>
-      <span className="label muted">How each round was drawn</span>
-      {[...views].reverse().map((view) => (
-        <details key={view.key} className="card draw-history">
-          <summary>
-            <strong>{view.title}</strong>
-            <span className="small muted">{clock(view.at)}</span>
-          </summary>
-          <DrawResult view={view} />
-          {onReplay && (
-            <button className="btn small" onClick={() => onReplay(view)}>
-              Watch it again
-            </button>
-          )}
-        </details>
-      ))}
-    </div>
+    <section className="section" aria-labelledby="draw-history">
+      <SectionTitle id="draw-history">How each round was drawn</SectionTitle>
+      <div className="list draw-list">
+        {[...views].reverse().map((view) => (
+          <details key={view.key} className="draw-history">
+            <summary>
+              <strong>{view.title}</strong>
+              <span className="small muted">{clock(view.at)}</span>
+            </summary>
+            <div className="draw-history-body">
+              <DrawResult view={view} />
+              {onReplay && (
+                <button className="btn small" onClick={() => onReplay(view)}>
+                  Watch it again
+                </button>
+              )}
+            </div>
+          </details>
+        ))}
+      </div>
+    </section>
   );
 }

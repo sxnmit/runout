@@ -248,7 +248,7 @@ for (const device of PHONE_AND_DESKTOP) {
     await w.shot(ann, "Player: register page", "player 1");
 
     await ann.getByRole("button", { name: "Sign up", exact: true }).click();
-    await expect(ann.locator("form [role=alert]")).toHaveText("Enter your name");
+    await expect(ann.locator("form [role=alert]").first()).toHaveText("Enter your name");
     await w.shot(ann, "Player: form error", "player 1");
 
     await signUp(ann, id, "Ann Lee", "(416) 555-0199", { email: "ann@example.com", rating: "640", submit: false });

@@ -5,14 +5,16 @@ import { useParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { DrawHistory, DrawReveal, latestDraw, livesDrawView, useEventWithDraws, type DrawView } from "@/components/draw";
 import { Logo, ThemeToggle } from "@runout/ui";
-import { RoundBoard, RoundHead, Sights, StandingsList, StatusDot, WinnerBanner } from "@/components/ui";
+import { PlayedThisRound, RoundBoard, RoundHead, Sights, Standings, WinnerBanner } from "@/components/ui";
+import { LiveStatus } from "@/components/live-status";
+import { LoadingShape } from "@/components/kit";
 import TeamPublic from "@/components/team-public";
 import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
-  const { event, checked, seenDraw, setSeenDraw } = useEventWithDraws(id);
+  const { event, checked, heardAt, seenDraw, setSeenDraw } = useEventWithDraws(id);
 
   const team = event && isTeam(event) ? event : null;
   const t = event && !isTeam(event) ? event : null;
@@ -23,7 +25,7 @@ export default function Live() {
         <Logo />
         <div className="top-actions">
           {team && <span className="live-dot">Sign-up open</span>}
-          {t && <StatusDot status={t.status} />}
+          {t && <LiveStatus status={t.status} heardAt={heardAt} />}
           <ThemeToggle />
         </div>
       </header>
@@ -31,7 +33,11 @@ export default function Live() {
         {team ? (
           <TeamPublic e={team} />
         ) : !t ? (
-          <p className="empty">{checked ? "This tournament hasn't been published yet. Check back in a moment." : "Loading"}</p>
+          checked ? (
+            <p className="empty">This tournament hasn&apos;t been published yet. Check back in a moment.</p>
+          ) : (
+            <LoadingShape what="Loading the event" />
+          )
         ) : (
           <LiveTournament t={t} seenDraw={seenDraw} onSeen={setSeenDraw} />
         )}
@@ -58,21 +64,26 @@ function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw
       {playing ? (
         <DrawReveal key={playing.key} view={playing} onDone={finish} />
       ) : (
-        <div className="live-grid">
-          <div className="stack">
+        // Phones read top to bottom: the tables (or the winner), then the standings, then
+        // this round's results and the draw history, with the board link last (D7). On a
+        // wide screen the standings move to their own column beside the rest.
+        <div className="live-layout">
+          <div className="live-main">
             <WinnerBanner t={t} />
             {t.status === "setup" && (
               <p className="empty">Sign-up is open. Stay on this page to watch the round 1 draw when play starts.</p>
             )}
             <RoundBoard t={t} />
+          </div>
+          <div className="live-side">
+            <Standings t={t} />
+          </div>
+          <div className="live-rest">
+            <PlayedThisRound t={t} />
             <DrawHistory views={t.draws.map((d) => livesDrawView(t, d))} onReplay={setReplay} />
             <Link className="link-btn" href={`/live/${t.id}/board`}>
               Big-screen board
             </Link>
-          </div>
-          <div className="stack" style={{ gap: 6 }}>
-            <span className="label muted">{t.status === "setup" ? "Signed up" : "Standings"}</span>
-            <StandingsList t={t} />
           </div>
         </div>
       )}

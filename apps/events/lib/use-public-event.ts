@@ -23,11 +23,14 @@ function publicView(x: Stored): PublicEvent {
 /**
  * `checked` turns true once the device and the database have both been asked,
  * so "not published yet" can be told apart from "still loading".
+ * `heardAt` is when the last copy arrived, so a screen can say when updates have stopped.
  * `onFirst` is called once, with the first copy to arrive, before it is shown.
  */
 export function usePublicEvent(id: string, onFirst?: (event: PublicEvent) => void) {
   const [event, setEvent] = useState<PublicEvent | null>(null);
   const [checked, setChecked] = useState(false);
+  // When a copy last arrived, changed or not. Null until the first one (D18).
+  const [heardAt, setHeardAt] = useState<number | null>(null);
   const first = useRef(true);
 
   useEffect(
@@ -45,9 +48,10 @@ export function usePublicEvent(id: string, onFirst?: (event: PublicEvent) => voi
           setEvent(view);
         },
         publicView,
+        setHeardAt,
       ),
     [id, onFirst],
   );
 
-  return { event, checked };
+  return { event, checked, heardAt };
 }

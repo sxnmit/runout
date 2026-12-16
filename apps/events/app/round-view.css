@@ -1,0 +1,284 @@
+/* UI makeover part 4: the round view for the director and spectators (D3, D7, D8, D18,
+   D20, D26). Imported by components/ui.tsx. Kept out of globals.css so the makeover parts
+   merge cleanly; built only on the tokens from @runout/ui/theme. Selectors that restyle an
+   older globals.css rule carry one more class than it, so the order the two files load in
+   never matters. */
+
+/* A section of a screen: its heading, then its list or text. */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+/* An ol or ul drawn as the shared .list box. */
+.plain-list {
+  margin: 0;
+  list-style: none;
+}
+
+/* ---- Tables in play: one box, the two players split by a divider (D3) ---- */
+
+.card.table-card {
+  gap: var(--sp-2);
+}
+
+.table-card .card-head {
+  min-height: var(--control-h-small);
+}
+
+.table-name {
+  margin: 0;
+  font-family: var(--display);
+  font-size: var(--fs-body);
+  font-weight: 700;
+  line-height: var(--lh-tight);
+}
+
+/* The pocket dots read as resize handles on a phone, so they only show on wider screens. */
+.table-card .pocket {
+  display: none;
+}
+
+@media (min-width: 600px) {
+  .table-card .pocket {
+    display: block;
+  }
+}
+
+.table-card .match {
+  display: flex;
+  flex-direction: column;
+}
+
+.card.table-card .player {
+  min-height: var(--control-h);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.card.table-card .player + .player {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.card.table-card button.player {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .card.table-card button.player:hover {
+    background: var(--ground);
+  }
+}
+
+.card.table-card .player.picked,
+.card.table-card .player.picked + .player,
+.card.table-card .player + .player.picked {
+  border-top-color: transparent;
+}
+
+.card.table-card .player.picked {
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-control);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.card.table-card .player.dim .name {
+  font-weight: 500;
+}
+
+.card.table-card .player .name {
+  font-size: var(--fs-body);
+}
+
+.table-card .confirm {
+  margin-top: var(--sp-1);
+}
+
+/* Quiet grey, never red: in round 1 most players are on their last life (D8). */
+.last-life {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---- Standings: lives as balls and a number (D20) ---- */
+
+.standings .list-row strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.standing-lives {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.standing-lives .lives-count {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.standings .place {
+  font-size: var(--fs-caption);
+  font-weight: 700;
+}
+
+/* ---- The final result: the winner's name is the biggest thing on screen ---- */
+
+.banner.winner-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.banner.winner-banner .title {
+  margin: 0;
+  font-size: var(--fs-display);
+}
+
+/* ---- Spectator live view: one column on phones in reading order, two on wide screens (D7) ---- */
+
+.live-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "main"
+    "side"
+    "rest";
+  gap: var(--sp-5);
+}
+
+.live-main,
+.live-side,
+.live-rest {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.live-main { grid-area: main; }
+.live-side { grid-area: side; }
+.live-rest { grid-area: rest; }
+
+.live-side:empty,
+.live-main:empty {
+  display: none;
+}
+
+@media (min-width: 860px) {
+  .live-layout {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "main side"
+      "rest side";
+    align-items: start;
+  }
+
+  .app.wide .live-layout .list-row {
+    min-height: var(--control-h);
+    font-size: var(--fs-body);
+  }
+
+  .app.wide .card.table-card .player {
+    min-height: calc(var(--control-h) + var(--sp-3));
+  }
+
+  .app.wide .card.table-card .player .name {
+    font-size: var(--fs-subhead);
+  }
+}
+
+/* ---- Draw history: one plain list, a row per round (D3) ---- */
+
+.list.draw-list {
+  padding: 0 var(--box-pad);
+}
+
+.draw-history-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-3);
+}
+
+.draw-history-body > .stack {
+  align-self: stretch;
+}
+
+/* The dealt slots inside a draw: rows split by dividers, no second box. */
+.draw-list .list,
+.draw-card .list {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* The draw's cards on the tokens. The big-screen board has its own sizes. */
+.draw-card .cards-grid {
+  gap: var(--sp-2);
+}
+
+.draw-card .pcard,
+.draw-list .pcard {
+  height: var(--control-h-small);
+}
+
+.draw-card .pcard-face,
+.draw-card .pcard-back,
+.draw-card .pcard.empty,
+.draw-list .pcard-face,
+.draw-list .pcard.empty {
+  border-radius: var(--r-control);
+}
+
+.draw-card .pcard-face,
+.draw-list .pcard-face {
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-small);
+}
+
+.draw-card .slot-row,
+.draw-list .slot-row {
+  gap: var(--sp-3);
+  min-height: calc(var(--control-h) + var(--sp-2));
+}
+
+.draw-card .slot-cards,
+.draw-list .slot-cards {
+  gap: var(--sp-2);
+}
+
+/* ---- Public status: "Reconnecting" once updates stop (D18) ---- */
+
+/* Attention on the page: 7.01:1 light, 10.49:1 dark. Wraps to two lines on a narrow phone. */
+.live-dot.reconnecting {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: var(--sp-2);
+  row-gap: 0;
+  max-width: 55vw;
+  white-space: normal;
+  text-align: right;
+  color: var(--attention);
+}
+
+.reconnecting-at {
+  font-weight: 500;
+  color: var(--muted);
+}
