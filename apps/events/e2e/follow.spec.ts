@@ -79,7 +79,9 @@ test("follow a player: the card follows the director and the tab title says when
   await picker.locator(".follow-choice", { hasText: followed.name }).filter({ hasText: "1st in line" }).first().click();
 
   await expect(card(live)).toContainText(followed.name);
-  await expect(card(live).locator(".follow-text")).toHaveText("Up next: 1st in line for a table");
+  await expect(card(live).locator(".follow-text")).toHaveText(`Up next vs ${name(nextUp.b)}, 1st in line`);
+  // Focus moves to the card, so a keyboard or screen reader user stays in place.
+  await expect(card(live)).toBeFocused();
   await expect(card(live)).toContainText(`${followed.lives === 1 ? "1 life" : `${followed.lives} lives`} left`);
   // Picking someone is not a call.
   expect(await live.title()).toBe(title);
@@ -121,7 +123,7 @@ test("follow a player: the card follows the director and the tab title says when
   // Stop following clears it.
   await card(live).getByRole("button", { name: "Stop following" }).click();
   await expect(card(live)).toHaveCount(0);
-  await expect(live.getByRole("button", { name: "Follow a player" })).toBeVisible();
+  await expect(live.getByRole("button", { name: "Follow a player" })).toBeFocused();
   expect(await live.evaluate((id) => localStorage.getItem(`runout:follow:${id}`), t.id)).toBeNull();
 
   // Only the public copy: no private reads, and nothing about the followed player is sent.
@@ -141,4 +143,44 @@ test("two players with the same name are followed by id", async ({ context }) =>
   const second = alexes[1];
   await picker.locator(".follow-choice").filter({ has: live.getByRole("img", { name: `${second.lives} ${second.lives === 1 ? "life" : "lives"}`, exact: true }) }).click();
   expect(await live.evaluate((id) => localStorage.getItem(`runout:follow:${id}`), t.id)).toBe(second.id);
+});
+
+test("keyboard: rows show a whole focus ring, and Cancel and Change give focus back", async ({ context }) => {
+  const t = drawnEarlier(start(lives(NAMES, 2), seeded(5)));
+  await store(context, t);
+  const live = await context.newPage();
+  await live.goto(`/live/${t.id}`);
+  const open = live.getByRole("button", { name: "Follow a player" });
+  await open.click();
+  const picker = live.getByRole("region", { name: "Follow a player" });
+  await expect(picker.getByLabel("Find a player")).toBeFocused();
+
+  // Tab from the search box to the first row. The list scrolls (overflow-y: auto),
+  // so the ring is drawn inside the row and the list leaves room around the rows.
+  await live.keyboard.press("Tab");
+  const row = picker.locator(".follow-choice").first();
+  await expect(row).toBeFocused();
+  const ring = await row.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const list = el.closest("ul");
+    const r = el.getBoundingClientRect();
+    const l = list ? list.getBoundingClientRect() : r;
+    return { width: style.outlineWidth, offset: style.outlineOffset, inside: r.left >= l.left && r.right <= l.right };
+  });
+  expect(ring).toEqual({ width: "2px", offset: "-3px", inside: true });
+
+  // Cancel goes back to the button that opened the picker.
+  await picker.getByRole("button", { name: "Cancel" }).click();
+  await expect(open).toBeFocused();
+
+  // Pick with the keyboard: focus lands on the card.
+  await open.press("Enter");
+  await live.keyboard.press("Tab");
+  await live.keyboard.press("Enter");
+  await expect(card(live)).toBeFocused();
+
+  // Change, then Cancel, goes back to the card.
+  await card(live).getByRole("button", { name: "Change" }).click();
+  await live.getByRole("region", { name: "Follow a player" }).getByRole("button", { name: "Cancel" }).click();
+  await expect(card(live)).toBeFocused();
 });

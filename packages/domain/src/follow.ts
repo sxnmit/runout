@@ -59,7 +59,7 @@ export function stateText(s: FollowState): string {
     case "playing":
       return `On table ${s.table} vs ${s.opponent}, now`;
     case "waiting":
-      return `Up next: ${ordinal(s.position)} in line for a table`;
+      return `Up next vs ${s.opponent}, ${ordinal(s.position)} in line`;
     case "bye":
       return "Bye this round";
     case "between":

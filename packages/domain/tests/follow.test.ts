@@ -52,9 +52,9 @@ test("waiting matches give the place in line from the order matches wait for a t
   const t = start(field(11, 2), rng);
   const waiting = matchesWaiting(t);
   assert.equal(waiting.length, 3);
-  assert.equal(followCard(pub(t), waiting[0].a).text, "Up next: 1st in line for a table");
-  assert.equal(followCard(pub(t), waiting[1].b).text, "Up next: 2nd in line for a table");
-  assert.equal(followCard(pub(t), waiting[2].a).text, "Up next: 3rd in line for a table");
+  assert.equal(followCard(pub(t), waiting[0].a).text, `Up next vs ${nameOf(t, waiting[0].b)}, 1st in line`);
+  assert.equal(followCard(pub(t), waiting[1].b).text, `Up next vs ${nameOf(t, waiting[1].a)}, 2nd in line`);
+  assert.equal(followCard(pub(t), waiting[2].a).text, `Up next vs ${nameOf(t, waiting[2].b)}, 3rd in line`);
   const s = followState(pub(t), waiting[1].a);
   assert.equal(s.kind === "waiting" && s.opponent, nameOf(t, waiting[1].b));
 
@@ -62,8 +62,8 @@ test("waiting matches give the place in line from the order matches wait for a t
   const first = matchesOnTables(t)[0];
   const after = reportWinner(t, first.id, first.a, rng);
   assert.equal(followCard(pub(after), waiting[0].a).text, `On table ${first.table} vs ${nameOf(t, waiting[0].b)}, now`);
-  assert.equal(followCard(pub(after), waiting[1].a).text, "Up next: 1st in line for a table");
-  assert.equal(followCard(pub(after), waiting[2].a).text, "Up next: 2nd in line for a table");
+  assert.equal(followCard(pub(after), waiting[1].a).text, `Up next vs ${nameOf(t, waiting[1].b)}, 1st in line`);
+  assert.equal(followCard(pub(after), waiting[2].a).text, `Up next vs ${nameOf(t, waiting[2].b)}, 2nd in line`);
 });
 
 test("the player sitting out reads 'Bye this round'", () => {

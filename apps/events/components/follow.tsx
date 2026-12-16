@@ -5,7 +5,7 @@
 // so a phone left on the bar still says "you're up". Everything comes from the
 // public copy the page already has; the choice stays on this device.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { calledTitle, calledTo, followCard, followChoices, followState, type FollowState } from "@runout/domain/follow";
 import type { PublicTournament } from "@runout/domain/engine";
 import { Balls } from "@/components/ui";
@@ -53,19 +53,37 @@ export function FollowPlayer({ t, hidden = false }: { t: PublicTournament; hidde
     };
   }, [calledTable, calledMatch]);
 
+  // Where keyboard focus goes after the next render. Picking, Cancel and Stop
+  // following each remove the button that was pressed, so without this focus
+  // drops to the page body and a keyboard or screen reader user loses their place.
+  const focusNext = useRef<"card" | "open" | null>(null);
+  const cardRef = useRef<HTMLElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const target = focusNext.current === "card" ? cardRef.current : focusNext.current === "open" ? openRef.current : null;
+    if (!target) return;
+    focusNext.current = null;
+    target.focus();
+  });
+
   const pick = (id: string | null) => {
     saveFollowed(t.id, id);
     setChoice({ id });
     setPicking(false);
+    focusNext.current = id ? "card" : "open";
+  };
+  const cancel = () => {
+    setPicking(false);
+    focusNext.current = followed ? "card" : "open";
   };
 
   if (hidden || t.players.length === 0) return null;
 
-  if (picking) return <Picker t={t} onPick={pick} onCancel={() => setPicking(false)} />;
+  if (picking) return <Picker t={t} onPick={pick} onCancel={cancel} />;
 
   if (!followed) {
     return (
-      <button className="btn follow-open" onClick={() => setPicking(true)}>
+      <button ref={openRef} className="btn follow-open" onClick={() => setPicking(true)}>
         Follow a player
       </button>
     );
@@ -73,14 +91,19 @@ export function FollowPlayer({ t, hidden = false }: { t: PublicTournament; hidde
 
   const card = followCard(t, followed);
   return (
-    <section className={`card follow-card${called ? " called" : ""}`} aria-label={`Following ${card.name || "a player"}`}>
+    <section
+      ref={cardRef}
+      tabIndex={-1}
+      className={`card follow-card${called ? " called" : ""}`}
+      aria-label={`Following ${card.name || "a player"}`}
+    >
       <div className="follow-head">
         <span className="label">{called ? "You're up" : "Following"}</span>
         <span className="follow-actions">
-          <button className="link-btn" onClick={() => setPicking(true)}>
+          <button className="btn small" onClick={() => setPicking(true)}>
             Change
           </button>
-          <button className="link-btn" onClick={() => pick(null)}>
+          <button className="btn small" onClick={() => pick(null)}>
             Stop following
           </button>
         </span>
@@ -101,7 +124,7 @@ function Picker({ t, onPick, onCancel }: { t: PublicTournament; onPick: (id: str
     <section className="card follow-picker" aria-label="Follow a player">
       <div className="follow-head">
         <span className="label">Follow a player</span>
-        <button className="link-btn" onClick={onCancel}>
+        <button className="btn small" onClick={onCancel}>
           Cancel
         </button>
       </div>
