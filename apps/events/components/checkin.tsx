@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { setPaid, type Tournament } from "@runout/domain/engine";
 import {
   checkIn,
@@ -27,6 +27,8 @@ export function CheckIn({
   apply,
   onBack,
   onWalkIn,
+  focusCount = false,
+  onFocused = () => {},
 }: {
   t: Tournament;
   registrations: Registration[];
@@ -34,11 +36,20 @@ export function CheckIn({
   onBack: () => void;
   /** Opens the Players tab's add form. */
   onWalkIn: () => void;
+  /** Check-in was just opened: the count takes the focus once, so keyboard and screen reader users land here. */
+  focusCount?: boolean;
+  onFocused?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [showWaiting, setShowWaiting] = useState(false);
   // When each row was last tapped, so a double tap counts once instead of checking in and straight out.
   const lastTap = useRef(new Map<string, number>());
+  const countRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!focusCount) return;
+    countRef.current?.focus();
+    onFocused();
+  }, [focusCount, onFocused]);
   const locked = t.status !== "setup";
   const count = checkInCount(t, registrations);
   const { confirmed, waiting } = checkInRows(t, registrations, query);
@@ -94,7 +105,7 @@ export function CheckIn({
     <div className="stack checkin">
       <div className="card">
         <span className="label">Check in at the door</span>
-        <p className="checkin-count" aria-live="polite">
+        <p ref={countRef} className="checkin-count" aria-live="polite" tabIndex={-1}>
           {hereLabel(count)}
         </p>
         {locked ? (

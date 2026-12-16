@@ -91,6 +91,8 @@ export function SignupsTab({
   say,
   checkingIn,
   onCheckIn,
+  focusCheckIn = false,
+  onCheckInFocused = () => {},
   goPlayers,
 }: {
   t: Tournament;
@@ -102,6 +104,9 @@ export function SignupsTab({
   /** The check-in view is open in place of the tab. */
   checkingIn: boolean;
   onCheckIn: (open: boolean) => void;
+  /** Check-in has just been opened: its count takes the focus once. */
+  focusCheckIn?: boolean;
+  onCheckInFocused?: () => void;
   /** Opens the Players tab's add form, for a walk-in or a late player. */
   goPlayers: () => void;
 }) {
@@ -110,6 +115,14 @@ export function SignupsTab({
   // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
   const [saving, setSaving] = useState(false);
   const sending = useRef(false);
+  // Back to sign-ups puts the focus back on the button that opened check-in.
+  const checkInButton = useRef<HTMLButtonElement>(null);
+  const backFromCheckIn = useRef(false);
+  useEffect(() => {
+    if (!backFromCheckIn.current || !checkInButton.current) return;
+    backFromCheckIn.current = false;
+    checkInButton.current.focus();
+  });
 
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
@@ -142,7 +155,20 @@ export function SignupsTab({
   const toAdd = registrationsToAdd(t, registrations);
 
   if (checkingIn) {
-    return <CheckIn t={t} registrations={registrations} apply={apply} onBack={() => onCheckIn(false)} onWalkIn={goPlayers} />;
+    return (
+      <CheckIn
+        t={t}
+        registrations={registrations}
+        apply={apply}
+        onBack={() => {
+          backFromCheckIn.current = true;
+          onCheckIn(false);
+        }}
+        onWalkIn={goPlayers}
+        focusCount={focusCheckIn}
+        onFocused={onCheckInFocused}
+      />
+    );
   }
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
@@ -230,7 +256,7 @@ export function SignupsTab({
         <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
 
-      <button className="btn" style={{ justifyContent: "space-between" }} onClick={() => onCheckIn(true)}>
+      <button ref={checkInButton} className="btn" style={{ justifyContent: "space-between" }} onClick={() => onCheckIn(true)}>
         Check in at the door{" "}
         <span className="small muted">{hereLabel(checkInCount(t, registrations))}</span>
       </button>

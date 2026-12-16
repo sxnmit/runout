@@ -69,6 +69,8 @@ export default function Director() {
   const [checkingIn, setCheckingIn] = useState(false);
   // Set when the director leaves check-in to add a walk-in: the add form takes the focus.
   const [focusAdd, setFocusAdd] = useState(false);
+  // Set when check-in opens (from the Sign-ups tab or the Start confirm): its count takes the focus.
+  const [focusCheckIn, setFocusCheckIn] = useState(false);
 
   const t0 = saved?.t;
   const tab0: Tab = picked ?? (t0?.status === "setup" ? "players" : "round");
@@ -131,6 +133,7 @@ export default function Director() {
           loadSignups={cloudEnabled && inDatabase && !signups.notDirector ? signups.refresh : null}
           goCheckIn={() => {
             setCheckingIn(true);
+            setFocusCheckIn(true);
             setPicked("signups");
           }}
           focusAdd={focusAdd}
@@ -146,7 +149,12 @@ export default function Director() {
           share={share}
           say={say}
           checkingIn={checkingIn}
-          onCheckIn={setCheckingIn}
+          onCheckIn={(open) => {
+            setCheckingIn(open);
+            setFocusCheckIn(open);
+          }}
+          focusCheckIn={focusCheckIn}
+          onCheckInFocused={() => setFocusCheckIn(false)}
           goPlayers={() => {
             setFocusAdd(true);
             setPicked("players");
@@ -230,6 +238,17 @@ function PlayersTab({
   const [confirmStart, setConfirmStart] = useState(false);
   // Start is reading the sign-up list again before it decides whether to ask.
   const [checking, setChecking] = useState(false);
+  // Opening and closing the confirm swaps it for the Start button, so the button that was pressed
+  // is gone. This says where focus goes after the next render, so nobody is left on the page body.
+  const focusNext = useRef<"confirm" | "start" | null>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const startRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const target = focusNext.current === "confirm" ? backRef.current : focusNext.current === "start" ? startRef.current : null;
+    if (!target) return;
+    focusNext.current = null;
+    target.focus();
+  });
 
   useEffect(() => {
     if (!focusAdd) return;
@@ -260,7 +279,11 @@ function PlayersTab({
         setChecking(false);
       }
     }
-    if (list && registrationsToAdd(t, list).length > 0) return setConfirmStart(true);
+    if (list && registrationsToAdd(t, list).length > 0) {
+      // The safe choice takes the focus, so a second Enter can't start without them.
+      focusNext.current = "confirm";
+      return setConfirmStart(true);
+    }
     begin();
   };
 
@@ -297,7 +320,19 @@ function PlayersTab({
   return (
     <div className="stack">
       {t.status === "setup" && confirmStart && notHere > 0 ? (
-        <section className="card" role="alertdialog" aria-labelledby="start-without" aria-modal="false">
+        <section
+          className="card"
+          role="alertdialog"
+          aria-labelledby="start-without"
+          aria-modal="false"
+          onKeyDown={(e) => {
+            // Escape closes the confirm and stays here, back on the Start button.
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            focusNext.current = "start";
+            setConfirmStart(false);
+          }}
+        >
           <p id="start-without" style={{ margin: 0, fontWeight: 600 }}>
             {startWithoutMessage(notHere)}
           </p>
@@ -306,6 +341,7 @@ function PlayersTab({
               Start
             </button>
             <button
+              ref={backRef}
               className="btn"
               onClick={() => {
                 setConfirmStart(false);
@@ -318,7 +354,7 @@ function PlayersTab({
         </section>
       ) : (
         t.status === "setup" && (
-          <button className="btn primary" disabled={t.players.length < 2 || checking} onClick={() => void tryStart()}>
+          <button ref={startRef} className="btn primary" disabled={t.players.length < 2 || checking} onClick={() => void tryStart()}>
             {t.players.length < 2 ? "Add at least 2 players to start" : checking ? "Checking sign-ups" : `Start with ${t.players.length} players`}
           </button>
         )

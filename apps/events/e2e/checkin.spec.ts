@@ -37,6 +37,12 @@ test("the director checks players in at the door, and Start asks about anyone no
 
   await director.getByRole("button", { name: /^Check in at the door/ }).click();
   await expect(count(director)).toHaveText("0 of 3 here");
+  // Opening check-in puts the focus on the count; Back to sign-ups returns it to the button.
+  await expect(count(director)).toBeFocused();
+  await director.getByRole("button", { name: "Back to sign-ups" }).click();
+  await expect(director.getByRole("button", { name: /^Check in at the door/ })).toBeFocused();
+  await director.getByRole("button", { name: /^Check in at the door/ }).click();
+  await expect(count(director)).toBeFocused();
   // Sorted by name; the waiting list stays hidden until asked for.
   await expect(director.locator(".checkin-row .checkin-name")).toHaveText(["Ann Lee", "Ben Ortiz", "José Álvarez"]);
 
@@ -74,8 +80,11 @@ test("the director checks players in at the door, and Start asks about anyone no
   await director.getByRole("button", { name: "Start with 2 players" }).click();
   const confirm = director.getByRole("alertdialog");
   await expect(confirm).toContainText("1 signed up but not checked in. Start without them?");
+  // The confirm takes the focus, on its safe choice.
+  await expect(confirm.getByRole("button", { name: "Back to check-in" })).toBeFocused();
   await confirm.getByRole("button", { name: "Back to check-in" }).click();
   await expect(count(director)).toHaveText("2 of 3 here");
+  await expect(count(director)).toBeFocused();
 
   // A tap on a checked-in row before the start takes them off again.
   await tapRow(director, "Ann Lee").click();
@@ -119,6 +128,12 @@ test("Start with confirmed sign-ups not checked in: Start in the confirm starts 
   await director.getByRole("button", { name: "Start with 2 players" }).click();
   const confirm = director.getByRole("alertdialog");
   await expect(confirm).toContainText("1 signed up but not checked in. Start without them?");
+  // Escape closes the confirm and leaves the focus on Start, still on the Players tab.
+  await director.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(director.getByRole("button", { name: "Start with 2 players" })).toBeFocused();
+  await director.keyboard.press("Enter");
+  await expect(confirm.getByRole("button", { name: "Back to check-in" })).toBeFocused();
   await confirm.getByRole("button", { name: "Start", exact: true }).click();
   await expect(director.getByRole("region", { name: "Round 1 draw" })).toBeVisible();
 });
