@@ -145,6 +145,37 @@ async function payouts(d: Devices, deposit: boolean) {
   return page;
 }
 
+/**
+ * The public live view of an event that has not started, after `signups` has
+ * set sign-ups up, on a player's phone or the director's own, once the header
+ * shows `badge`.
+ */
+async function liveBeforeStart(
+  d: Devices,
+  signups: (id: string, director: Page) => void | Promise<void>,
+  badge: string,
+  on: "player" | "director" = "player",
+) {
+  const t = setupEvent();
+  const director = await d.director(t);
+  await signups(t.id, director);
+  const page = on === "director" ? director : await d.open();
+  await page.goto(`/live/${t.id}`);
+  await expect(page.getByText(/Stay on this page to watch the round 1 draw/)).toBeVisible();
+  await expect(page.locator("header .live-dot")).toHaveText(badge);
+  // On the director's phone the note for them shows once the database has answered.
+  if (on === "director") await expect(page.getByText(/Only you see this/)).toBeVisible();
+  return page;
+}
+
+/** Sign-ups opened, people signed up, then the director closed them in the Sign-ups tab. */
+const closedAfterSignups = (d: Devices) => async (id: string, director: Page) => {
+  d.openSignups(id, 16);
+  await tabs(director).getByRole("button", { name: "Sign-ups" }).click();
+  await director.getByRole("button", { name: "Sign-ups are open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+};
+
 const SCREENS: Screen[] = [
   {
     name: "home",
@@ -299,6 +330,35 @@ const SCREENS: Screen[] = [
       await expect(page.getByText("Could not reach the server. Check your connection and try again.")).toBeVisible();
       return page;
     },
+  },
+  {
+    name: "live-signup-none",
+    title: "Live view before the start, sign-ups never opened",
+    open: async (d) => {
+      const page = await liveBeforeStart(d, () => {}, "Starting soon");
+      await expect(page.getByText(`Players (${NAMES.length})`)).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "live-signup-open",
+    title: "Live view before the start, sign-ups open",
+    open: (d) => liveBeforeStart(d, (id) => d.openSignups(id, 16), "Sign-up open"),
+  },
+  {
+    name: "live-signup-full",
+    title: "Live view before the start, online spots full",
+    open: (d) => liveBeforeStart(d, (id) => d.openSignups(id, 3), "Waiting list open"),
+  },
+  {
+    name: "live-signup-closed",
+    title: "Live view before the start, sign-ups closed",
+    open: (d) => liveBeforeStart(d, closedAfterSignups(d), "Sign-up closed"),
+  },
+  {
+    name: "live-signup-closed-director",
+    title: "Live view on the director's phone, sign-ups closed",
+    open: (d) => liveBeforeStart(d, closedAfterSignups(d), "Sign-up closed", "director"),
   },
   {
     name: "live",

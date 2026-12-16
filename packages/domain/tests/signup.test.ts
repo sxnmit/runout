@@ -20,6 +20,7 @@ import {
   phoneKey,
   problemsMessage,
   registrationsToAdd,
+  signupStage,
   spotsLeft,
   trimPhone,
   type Registration,
@@ -107,6 +108,21 @@ test("spots left counts down to zero and is unlimited without a cap", () => {
   assert.equal(spotsLeft(16, 10), 6);
   assert.equal(spotsLeft(16, 20), 0);
   assert.equal(spotsLeft(null, 20), null);
+});
+
+test("the sign-up stage players are shown follows the director's settings and the start", () => {
+  // Never set up: the page says nothing about signing up.
+  assert.equal(signupStage(false, null), "none");
+  assert.equal(signupStage(false, { open: false, cap: 16, confirmed: 3 }), "closed");
+  assert.equal(signupStage(false, { open: true, cap: 16, confirmed: 15 }), "open");
+  assert.equal(signupStage(false, { open: true, cap: null, confirmed: 200 }), "open");
+  // At the cap the next player is waitlisted, as register_player does.
+  assert.equal(signupStage(false, { open: true, cap: 16, confirmed: 16 }), "full");
+  // Over the cap (the director confirmed someone from the waiting list) is still full.
+  assert.equal(signupStage(false, { open: true, cap: 16, confirmed: 17 }), "full");
+  // Once play starts nobody can sign up, even if the setting was left open.
+  assert.equal(signupStage(true, { open: true, cap: 16, confirmed: 3 }), "started");
+  assert.equal(signupStage(true, null), "started");
 });
 
 test("only confirmed registrations that are not in the list yet get added", () => {

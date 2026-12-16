@@ -260,6 +260,13 @@
   text-underline-offset: 3px;
 }
 
+/* A link inside a sentence, in the accent colour like the app's other links. */
+.text-link {
+  font-weight: 600;
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
 /* A number with a minus on one side and a plus on the other. The number can also be typed. */
 .stepper {
   display: grid;
@@ -486,6 +493,20 @@
   border-radius: 16px;
   background: var(--accent-soft);
   border: 2px solid var(--accent);
+}
+
+/* A banner with nothing to act on, such as sign-ups closed. */
+.banner.quiet {
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+@media (min-width: 860px) {
+  /* A full-width button across the wide column reads heavier than the banner around it. */
+  .banner > .btn {
+    align-self: flex-start;
+    min-width: 200px;
+  }
 }
 
 .toast {

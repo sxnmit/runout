@@ -218,9 +218,10 @@ export function RoundHead({ t }: { t: PublicTournament }) {
       </div>
       <div className="stats">
         <span>
+          {/* Before the start this is the player list, not sign-ups. */}
           {t.status === "setup" ? (
             <>
-              <strong>{t.players.length}</strong> signed up
+              <strong>{t.players.length}</strong> {t.players.length === 1 ? "player" : "players"}
             </>
           ) : (
             <>

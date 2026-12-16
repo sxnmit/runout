@@ -13,7 +13,7 @@ export type Stage = "setup" | "running" | "done";
 export type Board = {
   name: string;
   stage: Stage;
-  /** The headline: "Sign-up", "Round 3" or "Final". */
+  /** The headline: "Before the start", "Round 3" or "Final". */
   title: string;
   /** One short line on where the field stands. */
   summary: string;
@@ -30,7 +30,7 @@ export type Board = {
 };
 
 export const stageTitle = (t: Pick<PublicTournament, "status" | "round">): string =>
-  t.status === "setup" ? "Sign-up" : t.status === "done" ? "Final" : `Round ${t.round}`;
+  t.status === "setup" ? "Before the start" : t.status === "done" ? "Final" : `Round ${t.round}`;
 
 export function livesBoard(t: PublicTournament): Board {
   const side = (id: string): BoardSide => {
@@ -47,7 +47,8 @@ export function livesBoard(t: PublicTournament): Board {
     name: t.name,
     stage: t.status,
     title: stageTitle(t),
-    summary: t.status === "setup" ? `${count} signed up` : running ? `${alive(t).length} of ${count} left` : `${count} played`,
+    // Before the start this counts the director's player list, not sign-ups, which only join it once added.
+    summary: t.status === "setup" ? `${count} ${count === 1 ? "player" : "players"}` : running ? `${alive(t).length} of ${count} left` : `${count} played`,
     tables: Array.from({ length: running ? t.tables : 0 }, (_, i) => {
       const m = onTables.find((x) => x.table === i + 1);
       return { number: i + 1, match: m ? match(m) : null };

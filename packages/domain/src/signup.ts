@@ -264,6 +264,24 @@ export const refusalMessage = (refusal: SignupRefusal) => {
 /** Spots left for a cap, or null when there is no limit. */
 export const spotsLeft = (cap: number | null, confirmed: number): number | null => (cap == null ? null : Math.max(0, cap - confirmed));
 
+/**
+ * Where sign-up stands for an event, as its public page tells players.
+ * "none": the director never set up sign-ups. "full": open, but the next player goes on the waiting list.
+ */
+export type SignupStage = "none" | "closed" | "open" | "full" | "started";
+
+/**
+ * Works out the stage from whether play has started and the public sign-up
+ * settings (null when there are none). Once play starts nobody can sign up,
+ * whatever the setting says, as register_player refuses them.
+ */
+export function signupStage(started: boolean, signup: { open: boolean; cap: number | null; confirmed: number } | null): SignupStage {
+  if (started) return "started";
+  if (!signup) return "none";
+  if (!signup.open) return "closed";
+  return spotsLeft(signup.cap, signup.confirmed) === 0 ? "full" : "open";
+}
+
 /** The confirmed registrations that are not in the tournament's player list yet. */
 export const registrationsToAdd = (t: Pick<Tournament, "players">, registrations: Registration[]): Registration[] => {
   const added = new Set(t.players.flatMap((p) => (p.registrationId ? [p.registrationId] : [])));

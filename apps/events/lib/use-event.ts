@@ -19,6 +19,8 @@ export type Sync = "local" | "saving" | "live" | "offline" | "unsaved";
 export type Apply<T> = (fn: (t: T) => T, opts?: { undoable?: boolean }) => boolean;
 /** The links a director can send out. "register" is for players signing up. */
 export type ShareLink = "public" | "board" | "register" | "director";
+/** What a share did: sent through the share sheet, copied, shown in a toast to copy by hand (copying failed), or dismissed. */
+export type ShareResult = "shared" | "copied" | "shown" | "cancelled";
 
 type Options<T extends Stored> = {
   /** Expected kind. Lives tournaments have no `kind` field, so they are "lives". */
@@ -61,7 +63,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const say = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 4500);
+    // Long toasts stay longer, so a sentence or two can be read to the end.
+    toastTimer.current = setTimeout(() => setToast(null), Math.max(4500, msg.length * 60));
   }, []);
 
   /** Makes `next` the current copy, on screen and on this device. */
@@ -259,8 +262,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   }, [commit, say]);
 
   const share = useCallback(
-    async (which: ShareLink) => {
-      if (!saved) return;
+    async (which: ShareLink, { note }: { note?: Promise<string | null> } = {}): Promise<ShareResult> => {
+      if (!saved) return "cancelled";
       const live = `${window.location.origin}/live/${saved.t.id}`;
       const link = {
         public: live,
@@ -269,23 +272,33 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
         director: `${window.location.origin}/${route}/${saved.t.id}#k=${saved.key}`,
       }[which];
       const copied = {
-        public: "Public link copied",
+        public: "Live view link copied",
         board: "Board link copied",
-        register: "Register link copied",
+        register: "Sign-up form link copied",
         director: "Director link copied. Keep it private",
       }[which];
+      let result: ShareResult;
       try {
         if (which !== "director" && navigator.share) {
           await navigator.share({ title: saved.t.name, url: link });
-          return;
+          result = "shared";
+        } else {
+          await navigator.clipboard.writeText(link);
+          result = "copied";
         }
-        await navigator.clipboard.writeText(link);
-        say(copied);
       } catch (e) {
         // The share sheet was dismissed: nothing to report.
-        if (e instanceof DOMException && e.name === "AbortError") return;
+        if (e instanceof DOMException && e.name === "AbortError") return "cancelled";
+        // The link itself, so it can be copied by hand. Nothing may replace this toast.
         say(link);
+        return "shown";
       }
+      // The confirmation shows at once. A note that arrives later joins it in the same toast, so
+      // "copied" is never lost and a slow check never leaves the press without an answer.
+      if (result === "copied") say(copied);
+      const extra = note ? await note : null;
+      if (extra) say(result === "copied" ? `${copied}. ${extra}` : extra);
+      return result;
     },
     [saved, route, say],
   );

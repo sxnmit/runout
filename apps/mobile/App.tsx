@@ -125,10 +125,10 @@ function Standings({ id, theme }: { id: string; theme: Theme }) {
           </Text>
           <Text style={[styles.title, { color: theme.ink }]}>{view.title}</Text>
           <Text style={[styles.stats, { color: theme.muted }]}>
-            {view.status === "setup" ? `${view.entrants} signed up` : `${view.left} of ${view.entrants} left`}
+            {view.status === "setup" ? `${view.entrants} ${view.entrants === 1 ? "player" : "players"}` : `${view.left} of ${view.entrants} left`}
           </Text>
           {stale && <Text style={[styles.stale, { color: theme.muted }]}>{stale}</Text>}
-          <Text style={[styles.label, { color: theme.muted }]}>{view.status === "setup" ? "Signed up" : "Standings"}</Text>
+          <Text style={[styles.label, { color: theme.muted }]}>{view.status === "setup" ? "Players" : "Standings"}</Text>
         </View>
       }
       renderItem={({ item }) => <StandingRow row={item} theme={theme} />}
