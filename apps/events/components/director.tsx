@@ -4,16 +4,18 @@ import { useParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
-import { CancelledBanner, EventActions, type EndPreview } from "@/components/event-actions";
+import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPreview, type FinishPreview } from "@/components/event-actions";
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
-import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
+import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, useNow } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
   alive,
   cancelTournament,
   endEarly,
+  finishRefusal,
+  finishWith,
   livesForRating,
   payouts,
   removePlayer,
@@ -26,7 +28,7 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
-import { reopenEvent } from "@runout/domain/lifecycle";
+import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
@@ -67,6 +69,10 @@ export default function Director() {
     return ok;
   };
   const [picked, setPicked] = useState<Tab | null>(null);
+  // The question the left-running banner opened in the "This event" section, and a count so a second tap opens it again.
+  const [ask, setAsk] = useState<{ which: Ask; n: number } | null>(null);
+  const [stillPlaying, setStillPlaying] = useStillPlaying(id);
+  const now = useNow();
 
   if (status === "loading") return <main className="app" />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "ready" ? "missing" : status} fixHref={`/team/${id}`} />;
@@ -74,6 +80,10 @@ export default function Director() {
   const t = saved.t;
   const tab = picked ?? (t.status === "setup" ? "players" : "round");
   const reopen = () => apply((x) => reopenEvent(x));
+  const askFor = (which: Ask) => {
+    setPicked("payouts");
+    setAsk((a) => ({ which, n: (a?.n ?? 0) + 1 }));
+  };
 
   return (
     <DirectorShell
@@ -98,6 +108,9 @@ export default function Director() {
     >
       <RoundHead t={t} />
       {t.cancelled && <CancelledBanner cancelled={t.cancelled} onReopen={reopen} />}
+      {leftRunning(t, now, stillPlaying) && (
+        <LeftRunningBanner onFinish={() => askFor("finish")} onEndEarly={() => askFor("end")} onStillPlaying={() => setStillPlaying(Date.now())} />
+      )}
       <Sights />
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
@@ -111,10 +124,13 @@ export default function Director() {
           share={share}
           actions={
             <EventActions
+              key={ask?.n ?? 0}
+              start={ask?.which}
               name={t.name}
               cancelled={t.cancelled != null}
               canCancel={t.status !== "done"}
               endPreview={endPreviewOf(t)}
+              finishPreview={finishPreviewOf(t)}
               moneyHeld={payouts(t).collected}
               unsent={saved.unsent === true}
               published={(saved.rev ?? 0) > 0}
@@ -122,6 +138,7 @@ export default function Director() {
               onCancel={(reason) => apply((x) => cancelTournament(x, reason))}
               onReopen={reopen}
               onEndEarly={(reason) => apply((x) => endEarly(x, reason))}
+              onFinish={(winner, runnerUp, note) => apply((x) => finishWith(x, winner, runnerUp, note))}
               removeHere={removeHere}
               deleteEverywhere={deleteEverywhere}
             />
@@ -130,6 +147,51 @@ export default function Director() {
       )}
     </DirectorShell>
   );
+}
+
+/** Who can be named the winner and runner-up, and what they're paid, or null when the tournament can't be finished by hand. */
+function finishPreviewOf(t: Tournament): FinishPreview | null {
+  if (t.status !== "running" || t.cancelled) return null;
+  const { first, second } = payouts(t);
+  const players = alive(t).sort((a, b) => a.name.localeCompare(b.name));
+  const lastOut = t.players.filter((p) => p.lives === 0).sort((a, b) => (b.out ?? 0) - (a.out ?? 0))[0]?.name ?? null;
+  return {
+    players: players.map((p) => ({ id: p.id, name: p.name })),
+    first,
+    second,
+    lastOut,
+    refusal: (winner, runnerUp) => finishRefusal(t, winner, runnerUp),
+  };
+}
+
+const QUIET_KEY = (id: string) => `runout:still-playing:${id}`;
+
+/**
+ * When the director last said "Still playing" on this phone, so the
+ * left-running banner waits for another 12 quiet hours from then. Kept on the
+ * phone only: it is not a change to the event.
+ */
+function useStillPlaying(id: string): [number | null, (at: number) => void] {
+  const [at, setAt] = useState<number | null>(() => {
+    try {
+      const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(QUIET_KEY(id));
+      return raw ? Number(raw) || null : null;
+    } catch {
+      return null;
+    }
+  });
+  const save = useCallback(
+    (when: number) => {
+      setAt(when);
+      try {
+        localStorage.setItem(QUIET_KEY(id), String(when));
+      } catch {
+        // Storage blocked: the banner stays hidden until the page is opened again.
+      }
+    },
+    [id],
+  );
+  return [at, save];
 }
 
 /** What ending now would pay out, or null when the tournament can't be ended early. */

@@ -52,13 +52,16 @@ export function liveView(state: unknown): LiveView | null {
       name: player.name,
       lives: player.lives,
       // Stopped early, everyone still in shares first place.
-      note: player.lives > 0 ? (place === 1 ? (t.ended ? "Split" : "Winner") : null) : place === 2 && done && !t.ended ? "2nd" : "Out",
+      // Finished by the director: the runner-up may still have lives left.
+      note: player.lives > 0 ? (place === 1 ? (t.ended ? "Split" : "Winner") : place === 2 ? "2nd" : null) : place === 2 && done && !t.ended ? "2nd" : "Out",
     })),
     notice: t.cancelled
       ? ["This event was cancelled.", t.cancelled.reason].filter(Boolean).join(" ")
       : t.ended
         ? ["Play stopped early. Everyone still in splits the prize.", t.ended.reason].filter(Boolean).join(" ")
-        : null,
+        : done && t.finished?.note
+          ? t.finished.note
+          : null,
     updatedAt: t.updatedAt,
   };
 }

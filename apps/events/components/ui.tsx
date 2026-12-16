@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 import { stageTitle, type Stage } from "@runout/domain/board";
-import type { Cancelled } from "@runout/domain/lifecycle";
+import { leftRunning, type Cancelled } from "@runout/domain/lifecycle";
 import {
   alive,
   currentDraw,
@@ -196,6 +197,7 @@ export function StandingsList({ t }: { t: PublicTournament }) {
           {player.lives > 0 ? (
             <span className="player" style={{ border: 0, padding: 0, width: "auto", minHeight: 0, background: "none" }}>
               {place === 1 && <span className="tag ok">{t.ended ? "Split" : "Winner"}</span>}
+              {place === 2 && <span className="tag">2nd</span>}
               <Balls lives={player.lives} />
             </span>
           ) : (
@@ -241,8 +243,29 @@ export function RoundHead({ t }: { t: PublicTournament }) {
 
 const STAGE_LABEL: Record<Stage, string> = { setup: "Starting soon", running: "Live", done: "Finished", cancelled: "Cancelled" };
 
-/** Whether play is under way, in the header of every public screen. */
-export function StatusDot({ status }: { status: Stage }) {
+/** The clock, read again every `everyMs`, for what depends on how long ago something happened. */
+export function useNow(everyMs = 60_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(timer);
+  }, [everyMs]);
+  return now;
+}
+
+/** "Dec 15, 9:40 PM", in the viewer's own time zone. */
+export const formatWhen = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/**
+ * Whether play is under way, in the header of every public screen. A running
+ * event with no change for 12 hours (`updatedAt`) says when it last changed
+ * instead of "Live", so one left running doesn't pass for live (#197).
+ */
+export function StatusDot({ status, updatedAt }: { status: Stage; updatedAt?: number }) {
+  const now = useNow();
+  if (status === "running" && updatedAt != null && leftRunning({ status, updatedAt }, now)) {
+    return <span className="live-dot off">Last updated {formatWhen(updatedAt)}</span>;
+  }
   return (
     <span className={`live-dot${status === "running" ? "" : status === "cancelled" ? " warn" : " off"}`}>{STAGE_LABEL[status]}</span>
   );
@@ -266,11 +289,14 @@ export function WinnerBanner({ t }: { t: PublicTournament }) {
       </div>
     );
   }
+  const winner = rows.find((r) => r.place === 1);
+  const runnerUp = rows.find((r) => r.place === 2);
   return (
-    <div className="banner stack" style={{ gap: 4 }}>
+    <div className="banner stack" style={{ gap: 4 }} role="status" aria-label="Result">
       <span className="label">Winner</span>
-      <span className="title">{rows[0]?.player.name}</span>
-      {rows[1] && <span className="muted">Runner-up: {rows[1].player.name}</span>}
+      <span className="title">{winner?.player.name}</span>
+      {runnerUp && <span className="muted">Runner-up: {runnerUp.player.name}</span>}
+      {t.finished?.note && <span>{t.finished.note}</span>}
     </div>
   );
 }
@@ -283,6 +309,20 @@ export function CancelledNotice({ cancelled }: { cancelled: Cancelled }) {
       <span className="title">This event was cancelled</span>
       {cancelled.reason && <span>{cancelled.reason}</span>}
       <span className="muted">Sign-ups are closed. If you paid an entry fee, check with the host.</span>
+    </div>
+  );
+}
+
+/** What the sign-up link shows once a tournament is over, however it ended (#197, wording with #170). */
+export function FinishedNotice({ id }: { id: string }) {
+  return (
+    <div className="banner stack" style={{ gap: 4 }} role="status">
+      <span className="label">Finished</span>
+      <span className="title">This event is over</span>
+      <span className="muted">Sign-ups are closed.</span>
+      <Link className="link-btn" href={`/live/${id}`}>
+        See the results
+      </Link>
     </div>
   );
 }
