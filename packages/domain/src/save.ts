@@ -156,9 +156,19 @@ export const sameNameSaveMessage = (name: string) =>
  * the save makes the event). Names that were already shared in the stored
  * copy are left alone, so an event saved before the rule can still be saved
  * and run. A team event's players are checked by validateTeam, not here.
+ *
+ * Only while the copy is in setup, where the director can still remove or
+ * rename a player. Once it has started, a player can't be removed, so a
+ * refusal would hold every later save from that device (each copy still has
+ * the player), results included, until a reload threw them away. That can
+ * happen when a tab still running an older app adds a late player with a name
+ * already on the list. So a started copy is saved; the app's own addPlayer
+ * already refuses the clash, and once stored the pair is left alone like any
+ * name already shared. Decision 0023.
  */
 export function refuseSameNames(stored: readonly StoredPlayer[] | null, event: DirectorEvent): { field: string; message: string } | null {
   if ((event as { kind?: unknown }).kind === "team") return null;
+  if ((event as Tournament).status !== "setup") return null;
   const shared = newSameNames(stored, (event as Tournament).players);
   return shared.length > 0 ? { field: "event.players", message: sameNameSaveMessage(shared[0]) } : null;
 }

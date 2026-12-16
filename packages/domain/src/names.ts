@@ -5,20 +5,33 @@
 // director's add, a late add, adding sign-ups to the player list, the MCP
 // add_player tool, the public sign-up, and the save route that stores the
 // director's copy) asks the same question here. Decision record:
-// docs/decisions/0020-same-name-players.md.
+// docs/decisions/0023-same-name-players.md.
 
 // Runs of spaces, tabs, line breaks and the Unicode spaces become one space.
 // The same list as signup.ts's cleanName.
 const SPACES = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g;
 
 // What shows as nothing, or changes nothing a reader sees: control characters
-// (C0, DEL, C1), the soft hyphen, the joiners and other zero-width marks,
-// bidi marks, overrides and isolates, the word joiner and invisible operators,
-// Hangul fillers, variation selectors and the byte-order mark. Dropped from a
+// (Cc: C0, DEL, C1), every Unicode Default_Ignorable_Code_Point (the soft
+// hyphen, the joiners and other zero-width marks, bidi marks, overrides and
+// isolates, the word joiner and invisible operators, Hangul fillers, every
+// variation selector, the tag characters U+E0000 to U+E0FFF, the byte-order
+// mark), every format character (Cf: the U+FFF9 to U+FFFB interlinear marks,
+// the shorthand format controls U+1BCA0 to U+1BCA3 and the like) and the
+// Braille blank U+2800, which is a symbol but draws nothing. Dropped from a
 // name before it is compared, so a pasted hidden character never makes one
-// name look like two (#159).
-const INVISIBLE =
-  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]/g;
+// name look like two. It holds every character the public form's own check
+// refuses (signup.ts isHidden, #159), so a name that check lets through is
+// still compared without its hidden characters.
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+
+// What the public form refuses in a name (signup.ts isHidden and
+// hasHiddenCharacter, #159): controls, bidi marks, embeddings, overrides and
+// isolates, the zero-width space, the byte-order mark and a lone surrogate.
+// A note holding one is refused too, since it can flip or hide the name the
+// board shows.
+const REFUSED_IN_NOTE =
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 // Capital letters from other alphabets that are drawn exactly like a Latin
 // capital (Cyrillic and Greek), and small letters drawn exactly like a Latin
@@ -49,9 +62,12 @@ export const tidyName = (s: string): string => s.normalize("NFC").replace(SPACES
 export function nameKey(name: string): string {
   // Spaces first, so a tab or line break between two words still parts them.
   const plain = name.normalize("NFKC").replace(SPACES, " ").replace(INVISIBLE, "").replace(/ +/g, " ").replace(/^ | $/g, "");
+  // Case first, then look-alikes: upper case turns a small Cyrillic or Greek
+  // letter into its capital, so a Cyrillic "Vera" in small letters and the
+  // same name capitalised reach the table the same way and get one key.
   const folded = plain
-    .replace(CAPITALS, (c) => LOOK_ALIKE_CAPITALS[c] ?? c)
     .toUpperCase()
+    .replace(CAPITALS, (c) => LOOK_ALIKE_CAPITALS[c] ?? c)
     .toLowerCase()
     .replace(SMALL, (c) => LOOK_ALIKE_SMALL[c] ?? c);
   return folded.normalize("NFKC");
@@ -67,6 +83,24 @@ export function findSameName<P extends { name: unknown }>(people: readonly P[], 
   return people.find((p) => typeof p.name === "string" && nameKey(p.name) === key);
 }
 
+// A note as it goes into the name: tidied like a name, its own brackets taken off.
+const noteText = (note: string): string => tidyName(note).replace(/^\((.*)\)$/, "$1").trim();
+
+/** What the director is told when a note holds only hidden characters, or a mark that can flip or hide it. */
+export const NOTE_HIDDEN_MESSAGE = "That note has a hidden character. Try typing it instead of pasting it.";
+
+/**
+ * Why a note can't be used, or null when it can (or is empty). A note made
+ * only of hidden characters would show as "Alex Smith ()" while counting as
+ * a note, and a bidi mark or override can flip the name on the board, so both
+ * are refused, the second the way the public form refuses them in a name.
+ */
+export function noteProblem(note = ""): string | null {
+  const t = noteText(note);
+  if (t === "") return null;
+  return nameKey(t) === "" || REFUSED_IN_NOTE.test(t) ? NOTE_HIDDEN_MESSAGE : null;
+}
+
 /**
  * A name with the director's note to tell two people apart, as the board
  * shows it: "Alex Smith (blue shirt)". The note is tidied like a name; an
@@ -74,7 +108,7 @@ export function findSameName<P extends { name: unknown }>(people: readonly P[], 
  */
 export function withNote(name: string, note = ""): string {
   const n = tidyName(name);
-  const extra = tidyName(note).replace(/^\((.*)\)$/, "$1").trim();
+  const extra = noteText(note);
   return extra ? `${n} (${extra})` : n;
 }
 
@@ -87,6 +121,10 @@ export const sameNameMessage = (existing: string, withANote = false): string =>
 /** What a player is told on the public sign-up when someone with the same name has a spot. */
 export const sameNameSignupMessage = (existing: string): string =>
   `Someone named ${existing} has already signed up. Add your last initial or a nickname so the host can tell you apart.`;
+
+/** True when `message` is the public sign-up's same-name refusal, so the form can show it by the Name field. */
+export const isSameNameSignupMessage = (message: string): boolean =>
+  message.startsWith("Someone named ") && message.endsWith(sameNameSignupMessage("").slice("Someone named ".length));
 
 /** Thrown by the rules that add a player when the name is already on the player list. */
 export class SameNameError extends Error {

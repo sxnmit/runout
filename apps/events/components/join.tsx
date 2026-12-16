@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
+import { isSameNameSignupMessage } from "@runout/domain/names";
 import { Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
@@ -109,6 +110,9 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
   // Optional details this phone remembers are shown, not sent unseen.
   const showMore = more || Boolean(me.email || me.fargoRating || me.skill || me.fargoId);
   const [problem, setProblem] = useState<string | null>(null);
+  // The server's same-name refusal (#166) is about the name, so it shows under the Name field.
+  const [nameProblem, setNameProblem] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const [joined, setJoined] = useState<SignupReply | null>(null);
   // A second tap while the first is still in flight must not send twice.
@@ -125,6 +129,7 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
     setEdits({});
     setMore(false);
     setProblem(null);
+    setNameProblem(null);
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -136,9 +141,14 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
     inFlight.current = true;
     setSending(true);
     setProblem(null);
+    setNameProblem(null);
     const result = await register(id, input);
     inFlight.current = false;
     setSending(false);
+    if (!result.ok && isSameNameSignupMessage(result.error)) {
+      setNameProblem(result.error);
+      return nameRef.current?.focus();
+    }
     if (!result.ok) return setProblem(result.error);
     writeMe(form);
     setJoined(result.value);
@@ -197,8 +207,25 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
               )}
               <label className="field">
                 <span>Name</span>
-                <input className="input" value={form.name} onChange={set("name")} autoComplete="name" autoCapitalize="words" />
+                <input
+                  ref={nameRef}
+                  className="input"
+                  value={form.name}
+                  onChange={(e) => {
+                    setNameProblem(null);
+                    set("name")(e);
+                  }}
+                  autoComplete="name"
+                  autoCapitalize="words"
+                  aria-invalid={nameProblem ? true : undefined}
+                  aria-describedby={nameProblem ? "name-problem" : undefined}
+                />
               </label>
+              {nameProblem && (
+                <p id="name-problem" className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+                  {nameProblem}
+                </p>
+              )}
               <div className="field">
                 <label htmlFor="signup-phone">Phone</label>
                 <input

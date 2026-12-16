@@ -232,9 +232,18 @@ function PlayersTab({
               required
             />
           </label>
+          {/* Always in the page and empty until a name clashes, so a screen reader announces the warning as it appears. Not shown: the line below the field says the same. */}
+          <span
+            className="name-same-live"
+            aria-live="polite"
+            aria-atomic="true"
+            style={{ position: "absolute", width: 1, height: 1, margin: -1, padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}
+          >
+            {clash ? sameNameMessage(clash.name, tidyName(note) !== "") : ""}
+          </span>
           {needsNote && (
             <>
-              <p id="name-same" className="small" aria-live="polite" style={clash ? { color: "var(--warn)", fontWeight: 600 } : undefined}>
+              <p id="name-same" className="small" style={clash ? { color: "var(--warn)", fontWeight: 600 } : undefined}>
                 {clash ? sameNameMessage(clash.name, tidyName(note) !== "") : `Listed as ${listedAs}.`}
               </p>
               <label className="field">
@@ -247,6 +256,8 @@ function PlayersTab({
                   placeholder="Last initial or nickname"
                   maxLength={30}
                   autoComplete="off"
+                  aria-describedby="name-same"
+                  aria-invalid={clash && tidyName(note) !== "" ? true : undefined}
                 />
               </label>
             </>

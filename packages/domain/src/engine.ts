@@ -6,7 +6,7 @@
 // has been played, the survivors are shuffled again for the next round. Losing
 // costs a life, and the last player with a life wins.
 
-import { findSameName, SameNameError, tidyName, withNote } from "./names.ts";
+import { findSameName, noteProblem, SameNameError, tidyName, withNote } from "./names.ts";
 
 export type Player = {
   id: string;
@@ -182,7 +182,8 @@ function inOpenMatch(t: Tournament, playerId: string): boolean {
  * (names.ts: case, spaces, hidden characters and look-alike letters aside) is
  * refused with SameNameError, because the board could not tell the two apart.
  * When two real people share a name, the director gives this one a `note`,
- * and the player is listed as "Alex Smith (blue shirt)".
+ * and the player is listed as "Alex Smith (blue shirt)". A note made only of
+ * hidden characters, or holding a bidi mark, is refused (noteProblem).
  */
 export function addPlayer(
   t0: Tournament,
@@ -191,6 +192,8 @@ export function addPlayer(
 ): Tournament {
   if (!tidyName(input.name)) throw new Error("Player needs a name");
   if (t0.status === "done") throw new Error("This tournament is finished");
+  const badNote = noteProblem(input.note);
+  if (badNote) throw new Error(badNote);
   const name = withNote(input.name, input.note);
   const same = findSameName(t0.players, name);
   if (same) throw new SameNameError(same.name, name !== tidyName(input.name));

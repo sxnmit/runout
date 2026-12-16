@@ -8,10 +8,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
-import { addPlayer, createTournament, type Tournament } from "@runout/domain/engine";
+import { addPlayer, createTournament, start, type Tournament } from "@runout/domain/engine";
 import { sameNameSaveMessage } from "@runout/domain/save";
 import { HIDDEN_CHARACTER_MESSAGE, sameNameRefusal, type SignupInput } from "@runout/domain/signup";
-import { sameNameMessage } from "@runout/domain/names";
+import { NOTE_HIDDEN_MESSAGE, sameNameMessage } from "@runout/domain/names";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
 import { handle, type Deps } from "../src/server/index.ts";
 import type { ApiError } from "../src/contract.ts";
@@ -104,6 +104,20 @@ test("a stale save is answered stale, not invalid, even when it adds a same name
   await pg.close();
 });
 
+test("a started event takes a same-name late add from an older tab, and every save after it, so the director is never locked out", async () => {
+  const { pg, save, storedNames } = await setup();
+  const t = withPlayers("Ann Lee", "Bo Diaz");
+  assert.equal((await save(t, 0)).status, 200);
+  const running = start(t, rng);
+  assert.deepEqual((await save(running, 1)).body, { data: { rev: 2 } });
+  // An older app adds "ann lee" as a late player with no check.
+  const late = pushed(running, "late1", "ann lee");
+  assert.deepEqual((await save(late, 2)).body, { data: { rev: 3 } }, "the late add saves");
+  assert.deepEqual((await save({ ...late, name: "Thursday 9-Ball, round 1" }, 3)).body, { data: { rev: 4 } }, "and so does the next save");
+  assert.deepEqual(await storedNames(t.id), ["Ann Lee", "Bo Diaz", "ann lee"]);
+  await pg.close();
+});
+
 // ---------------------------------------------------------------------------
 // The public sign-up
 // ---------------------------------------------------------------------------
@@ -132,6 +146,12 @@ test("a sign-up with a confirmed player's name from another phone is 400 invalid
     assert.equal(sent.body.error?.message, sameNameRefusal("Ann Lee"));
   }
   assert.equal((await join("same0001", player("Ann\u200b Lee", "416-555-0102"))).body.error?.message, HIDDEN_CHARACTER_MESSAGE, "a hidden character is refused as before");
+  assert.deepEqual(await names(pg, "same0001"), [{ name: "Ann Lee", status: "confirmed" }]);
+  for (const name of ["Ann Lee\u2800", "Ann Lee\u{e0041}", "Ann Lee\u{e0100}", "Ann Lee\ufff9", "Ann\u{1bca0} Lee"]) {
+    const sent = await join("same0001", player(name, "416-555-0102"));
+    assert.equal(sent.status, 400, JSON.stringify(name));
+    assert.equal(sent.body.error?.message, sameNameRefusal("Ann Lee"), `${JSON.stringify(name)}: a hidden character the public form lets through is still compared without it`);
+  }
   assert.deepEqual(await names(pg, "same0001"), [{ name: "Ann Lee", status: "confirmed" }]);
   assert.equal((await join("same0001", player("Ann Lee B", "416-555-0102"))).body.data?.status, "confirmed", "an initial tells them apart");
   await pg.close();
@@ -165,6 +185,10 @@ test("add_player refuses a name already on the list and takes it with a note; ad
   assert.deepEqual(noted.ok && noted.value.event.players.map((p) => p.name), ["Ann Lee", "Ann Lee (junior)"]);
   const tooLong = await addPlayerAction(db, { ...ref, name: "Ann Lee", note: "x".repeat(60) });
   assert.equal(tooLong.ok ? null : tooLong.reason, "invalid");
+  for (const note of ["\u200b", "\u2800", "\u202ejr"]) {
+    const hidden = await addPlayerAction(db, { ...ref, name: "Ann Lee", note });
+    assert.deepEqual(hidden.ok ? null : hidden.error, NOTE_HIDDEN_MESSAGE, JSON.stringify(note));
+  }
 
   assert.ok((await setSignup(db, { ...ref, open: true, cap: null })).ok);
   assert.ok((await registerPlayer(db, { id: ref.id, player: player("Bo Diaz", "416-555-0102") })).ok);
