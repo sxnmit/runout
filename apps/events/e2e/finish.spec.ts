@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { connect, type Db } from "./fake-db";
 
 // Finishing a lives tournament with the result the director names, and events
@@ -15,6 +15,14 @@ const drawOnScreen = (page: Page) => page.locator("section.card[aria-label$=' dr
 const section = (page: Page) => page.getByRole("region", { name: "This event" });
 const card = (page: Page) => page.getByRole("region", { name: "Finish the tournament" });
 const leftRunning = (page: Page) => page.getByRole("status", { name: "Did this tournament finish?" });
+
+/** Whether `button` is on screen and clear of the fixed tab bar (UI QA on #250). */
+async function clearOfTabBar(page: Page, button: Locator) {
+  const box = await button.boundingBox();
+  const bar = await tabs(page).boundingBox();
+  const height = page.viewportSize()?.height ?? 0;
+  return box != null && bar != null && box.y >= 0 && box.y + box.height <= bar.y && box.y + box.height <= height;
+}
 
 async function device(browser: Browser, db: Db, opts: { down?: () => boolean; time?: number } = {}) {
   const context = await browser.newContext();
@@ -75,11 +83,18 @@ test("AC1-4, 6, 7: a director finishes mid-round with a winner and runner-up; ev
   await card(director).getByLabel(/^Runner-up/).selectOption({ label: "Marcus T." });
   await expect(card(director).getByRole("alert")).toHaveCount(0);
   await card(director).getByLabel("Note, shown to players (optional)").fill("Final played at the bar");
+  // Reached with Tab, Finish it shows above the tab bar, not behind it.
+  await director.keyboard.press("Tab");
+  await expect(finish).toBeFocused();
+  await expect.poll(() => clearOfTabBar(director, finish)).toBe(true);
   await finish.click();
 
   // AC1: done with places 1 and 2, no open matches, and nothing left to play.
   await expect(director.getByRole("heading", { name: "Final" })).toBeVisible();
   const result = director.getByRole("status", { name: "Result" });
+  // The button is gone: focus, and the view, go to the result.
+  await expect(result).toBeFocused();
+  await expect(result).toBeInViewport();
   await expect(result).toContainText("Priya S.");
   await expect(result).toContainText("Runner-up: Marcus T.");
   // AC3: the Payouts tab shows 1st and 2nd as for any finish.
