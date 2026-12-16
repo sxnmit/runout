@@ -8,8 +8,16 @@ name: CI
 # - pull request into dev (not a draft): lint and type-check of the packages the change touches
 #   (Turborepo --affected against the base branch), plus the process gate's own tests.
 # - push to dev (a merge): lint, type-check and unit tests of the affected packages.
-# - push to main, or Run workflow by hand: everything, as before. All packages' lint, types, unit and
-#   PGlite tests, the Playwright browser tests and the races job.
+# - pull request into main (not a draft), push to main, or Run workflow by hand: everything. All
+#   packages' lint, types, unit and PGlite tests, the Playwright browser tests and the races job, so
+#   main is checked in full before Sunny merges, not only after.
+#
+# Shared config: turbo's --affected misses changes every package depends on (it selects no package for
+# .github/** or the root package.json, and only the directly named packages for a lockfile bump; only
+# turbo.json selects everything). So on dev's pull requests and pushes, .github/scripts/ci-scope.mjs
+# diffs against the base first, and when package.json, package-lock.json, turbo.json, a tsconfig*.json,
+# an ESLint config, .github/workflows/**, .github/scripts/**, .nvmrc or .node-version changed, CI runs
+# lint, type-check and unit tests in every package instead (no Playwright or races; those stay on main).
 #
 # Drafts and changes that touch only Markdown run nothing. A red run on dev is fixed before anything
 # else merges (AGENTS.md rule 4).
@@ -29,8 +37,9 @@ concurrency:
 env:
   TURBO_TELEMETRY_DISABLED: 1
   NEXT_TELEMETRY_DISABLED: 1
-  # Everything on main and by hand; only the affected packages' fast checks on pull requests and dev.
-  FULL: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+  # Everything on main (pull request into it and push to it) and by hand; on dev, only the affected
+  # packages' fast checks, or every package's when shared config changed (the scope step below).
+  FULL: ${{ github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   check:
@@ -53,24 +62,31 @@ jobs:
           key: turbo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'turbo.json') }}-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'turbo.json') }}-
       - run: npm ci
-      # The process gate's own tests and the local QA runner's (no packages; they also classify every tracked file).
+      # The process gate's, the local QA runner's and ci-scope's own tests (no packages; they also classify every tracked file).
       - run: node --test .github/scripts/*.test.mjs
-      # Pull request: lint and type-check of the packages the change touches. A change to the lockfile,
-      # turbo.json or the root package.json counts as touching every package (Turborepo's rule).
+      # dev's pull requests and pushes: did shared config change? Then every package, not just the affected
+      # ones (see the comment at the top). A missing base or a failed diff also means every package.
+      - name: Shared config changed?
+        id: scope
+        if: env.FULL != 'true'
+        run: node .github/scripts/ci-scope.mjs "$BASE"
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+      # Pull request into dev: lint and type-check of the packages the change touches.
       - name: Lint and type-check (affected packages)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && steps.scope.outputs.full == 'false'
         run: npx turbo run lint typecheck --affected --cache-dir=.turbo/cache
         env:
           TURBO_SCM_BASE: origin/${{ github.base_ref }}
       # Merge into dev: the same plus the affected packages' unit and PGlite tests.
       - name: Lint, type-check and unit tests (affected packages)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.scope.outputs.full == 'false'
         run: npx turbo run lint typecheck test --affected --cache-dir=.turbo/cache
         env:
           TURBO_SCM_BASE: ${{ github.event.before }}
-      # main and by hand: every package, then the browser tests.
+      # main and by hand: every package, then the browser tests. On dev, every package when shared config changed.
       - name: Lint, type-check and unit tests (every package)
-        if: env.FULL == 'true'
+        if: env.FULL == 'true' || steps.scope.outputs.full == 'true'
         run: npx turbo run lint typecheck test --cache-dir=.turbo/cache
       - run: npx playwright install --with-deps chromium
         if: env.FULL == 'true'
@@ -91,9 +107,12 @@ jobs:
   # the save route's races (two saves at one revision, replays, two first saves, old and new path at once),
   # the sign-up races (slice 3B, and the director's side in slice 4) and the venue session races.
   # Their files skip themselves in the check job, where RUNOUT_PG_BIN is unset.
-  # Runs on main and by hand only: builders and Backend QA run them locally (qa-local.mjs) before a merge into dev.
+  # Runs on main (a pull request into it that isn't a draft, and a push to it) and by hand only: builders and
+  # Backend QA run them locally (qa-local.mjs) before a merge into dev.
   races:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: >-
+      (github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event_name == 'workflow_dispatch')
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
