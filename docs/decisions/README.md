@@ -65,4 +65,5 @@ Keep each record short enough to read in a minute.
 | [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
 | [0017](0017-check-in-at-the-door.md) | decision | small | proposed | Check-in at the door: "here" is the player list, Start rereads sign-ups and asks, double taps count once |
 | [0018](0018-save-states-and-launch-flush.md) | decision | medium | proposed | A refused save stops until the next change; every unsent event is sent at launch |
+| [0019](0019-lost-reply.md) | decision | medium | proposed | A save whose reply was lost is sent again before the next change |
 | [0020](0020-run-again.md) | decision | medium | proposed | What "Run again" copies to next week's event, and what it leaves behind |
