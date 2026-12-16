@@ -23,7 +23,13 @@
 --     the settings; an owner to read or change other members and invites.
 --     A step the caller has no right to raises insufficient_privilege
 --     (42501). The server checks first (packages/domain), so that is a bug
---     guard, not an answer people see;
+--     guard, not an answer people see. It is not a guard against the login
+--     itself: the functions trust p_user as passed, and runout_server is
+--     also the events app's login, so anyone holding that login could act
+--     as any venue member whose user id and venue id they know. Low risk
+--     today, since that login can read neither kind of id; a separate venue
+--     server login or a signed token checked here would close it (ADR 0006,
+--     Slice 5 notes, "Known costs, open"; on Waiting on Sunny);
 --   - execute only for runout_server: taken back from public, anon,
 --     authenticated and (on Supabase) service_role, so no Data API caller
 --     can run them, and the venue schema stays out of the Data API.
