@@ -115,7 +115,8 @@ async function sendOne(id: string, deps: FlushDeps): Promise<Sent> {
     return "sent";
   }
   if (result.status === "error" || result.status === "off") return "offline";
-  // "stale" or "refused": left exactly as it is. The director screen settles it when opened.
+  // "stale", "refused" or "deleted" (#131: the event was deleted from another device): left exactly as it
+  // is. The director screen settles it when opened, and for a deleted event lets go of this copy then.
   return "kept";
 }
 

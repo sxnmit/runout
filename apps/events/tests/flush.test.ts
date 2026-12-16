@@ -135,6 +135,17 @@ test("a refusal (403, 413, 422) leaves that event unsent and unchanged, and the 
   }
 });
 
+test("an event deleted elsewhere (410) is left as it is, and the flush goes on to the next", async () => {
+  const deleted = hold(lives("Deleted"), { saveId: "deleted-change-1" });
+  const next = hold(lives("Next"));
+  cloud.answer = (call: Call) => (call.path.endsWith(deleted.t.id) ? { status: 410, code: "deleted" } : null);
+  const before = stored(deleted.t.id);
+
+  assert.deepEqual(await runFlush(browserDeps), { state: "done", left: 1 });
+  assert.deepEqual(stored(deleted.t.id), before);
+  assert.equal(cloud.db.get(next.t.id)?.rev, 1);
+});
+
 test("two tabs launching at once send each event once", async () => {
   const events = [hold(lives("One")), hold(team("Two")), hold(lives("Three"))];
   // The Web Locks API as two tabs of one browser share it: one holder per name, ifAvailable answers at once.
