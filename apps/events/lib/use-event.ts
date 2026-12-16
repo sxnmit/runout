@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
 import { cloudEnabled, fetchEvent, fetchRev, loadLocal, newSaveId, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
 import { kindOf, type KindOptions } from "./kinds";
-import { afterSaved, directorCopy, markOpen, refusalNote, sentElsewhere, settleLegacy, upToDate, withEventLock } from "./sync-event";
+import { afterSaved, directorCopy, markOpen, nextChange, refusalNote, sentElsewhere, settleLegacy, upToDate, withEventLock } from "./sync-event";
 
 /**
  * "unsaved" means the change is neither on this device nor in the database yet.
@@ -193,29 +193,31 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
     };
   }, [reconcile]);
 
+  /**
+   * Makes the director's change, built by `make` from the newest copy. Returns
+   * false when there is no copy yet. Starts from the revision another tab may
+   * have sent this copy at (nextChange), so the change is not refused as stale.
+   */
   const commit = useCallback(
-    (next: Saved<T>) => {
-      const base = latest.current;
-      // Remember where this device and the database last agreed, in case this change is refused.
-      const synced = !base || base.unsent ? base?.synced : { t: base.t, undo: base.undo.length };
-      if (!keep({ ...next, unsent: true, synced, saveId: newSaveId() })) {
+    (make: (base: Saved<T>) => Saved<T>) => {
+      const held = latest.current;
+      if (!held) return false;
+      const next = nextChange(held, loadLocal<T>(id), make, newSaveId());
+      if (!keep(next)) {
         say("This phone could not save that change. Keep the app open and free up storage.");
       }
       // A new change is sent even if the last one was refused.
       setNotice(null);
       void reconcile();
+      return true;
     },
-    [keep, say, reconcile],
+    [id, keep, say, reconcile],
   );
 
   const apply: Apply<T> = useCallback(
     (fn, opts = {}) => {
-      const base = latest.current;
-      if (!base) return false;
       try {
-        const t = fn(base.t);
-        commit({ ...base, t, undo: opts.undoable === false ? base.undo : [...base.undo, base.t] });
-        return true;
+        return commit((base) => ({ ...base, t: fn(base.t), undo: opts.undoable === false ? base.undo : [...base.undo, base.t] }));
       } catch (e) {
         say(e instanceof Error ? e.message : "Something went wrong");
         return false;
@@ -225,10 +227,8 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
   );
 
   const undo = useCallback(() => {
-    const base = latest.current;
-    if (!base || base.undo.length === 0) return;
-    const prev = base.undo[base.undo.length - 1];
-    commit({ ...base, t: { ...prev, updatedAt: Date.now() }, undo: base.undo.slice(0, -1) });
+    if (!latest.current || latest.current.undo.length === 0) return;
+    commit((base) => ({ ...base, t: { ...base.undo[base.undo.length - 1], updatedAt: Date.now() }, undo: base.undo.slice(0, -1) }));
     say("Undone");
   }, [commit, say]);
 

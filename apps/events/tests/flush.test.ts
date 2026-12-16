@@ -12,8 +12,9 @@ import { addPlayer, createTournament, type Tournament } from "@runout/domain/eng
 import { createTeamEvent, type TeamEvent } from "@runout/domain/teams";
 import { cloud, type Call } from "./fake-cloud.ts";
 import { browserDeps, pickUnsent, runFlush, type FlushDeps } from "../lib/flush.ts";
-import { loadLocal, saveLocal, type Saved, type Stored } from "../lib/store.ts";
-import { sentElsewhere } from "../lib/sync-event.ts";
+import { LIVES } from "../lib/kinds.ts";
+import { loadLocal, pushCloud, saveLocal, type Saved, type Stored } from "../lib/store.ts";
+import { nextChange, sentElsewhere } from "../lib/sync-event.ts";
 
 let seed = 1;
 const rng = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
@@ -182,6 +183,35 @@ test("a director screen that opened during the flush takes the flush's revision 
   assert.equal(sentElsewhere({ ...onScreen, t: { ...onScreen.t, name: "Renamed on screen" } }, stored(copy.t.id)), null);
   // Nothing to take when this device's copy is already at that revision.
   assert.equal(sentElsewhere({ ...onScreen, rev: 1, unsent: false }, stored(copy.t.id)), null);
+});
+
+test("a tap on a screen that has not yet seen the flush's save starts from the flush's revision, so it saves and no false 'another device' message shows", async () => {
+  const copy = hold(lives("Tapped after flush"));
+  // The screen read the copy before another tab's flush sent it, and has not reconciled since.
+  const onScreen = stored(copy.t.id) as Saved<Tournament> | null;
+  assert.ok(onScreen);
+  await runFlush(browserDeps);
+  assert.equal(cloud.db.get(copy.t.id)?.rev, 1);
+
+  const rename = (base: Saved<Tournament>): Saved<Tournament> => ({ ...base, t: { ...base.t, name: "Renamed by tap", updatedAt: clock++ }, undo: [...base.undo, base.t] });
+  const send = (c: Saved<Tournament>) => pushCloud(LIVES.publish(c.t), c.key, c.t, c.rev ?? 0, c.saveId ?? "");
+
+  // The hole: the same tap built from the screen's own copy goes at revision 0.
+  // The route answers stale, which the screen shows as "Another device changed this event first".
+  assert.deepEqual(await send({ ...rename(onScreen), unsent: true, saveId: "tap-from-screen-copy" }), { status: "stale" });
+
+  // The director screen's commit builds its change with nextChange.
+  const tap = nextChange(onScreen, stored(copy.t.id) as Saved<Tournament> | null, rename, "tap-0001");
+  assert.equal(tap.rev, 1, "starts from the revision the flush got");
+  assert.equal(tap.unsent, true);
+  assert.deepEqual(tap.synced, { t: copy.t, undo: 0 }, "the flushed copy is where both sides agree");
+  assert.deepEqual(tap.undo, [copy.t], "Undo still takes the tap back");
+  assert.deepEqual(await send(tap), { status: "saved", rev: 2 }, "saved, not stale: no conflict message");
+  assert.equal((cloud.db.get(copy.t.id)?.priv as Tournament).name, "Renamed by tap");
+
+  // A screen whose copy was not the one sent still starts from its own copy.
+  const own = { ...onScreen, t: { ...onScreen.t, name: "Changed on screen" } };
+  assert.equal(nextChange(own, stored(copy.t.id) as Saved<Tournament> | null, rename, "tap-0002").rev, 0);
 });
 
 test("a change made in another tab while the save was in flight stays unsent, with its own save id", async () => {

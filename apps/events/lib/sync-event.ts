@@ -47,6 +47,21 @@ export function sentElsewhere<T extends Stored>(mine: Saved<T>, stored: Saved<T>
   return same ? { ...mine, rev: stored.rev, unsent: stored.unsent === true, synced: stored.synced, saveId: stored.saveId } : null;
 }
 
+/**
+ * The copy a director's change makes. `held` is the screen's copy and
+ * `stored` this device's stored one: another tab's screen or launch flush may
+ * have sent `held` since this screen last looked, so the change starts from
+ * that revision (sentElsewhere). Otherwise it would be sent at the old
+ * revision, refused as stale, and read as another device's change. `make`
+ * builds the change from that start. `synced` remembers where this device and
+ * the database last agreed, in case the change is refused.
+ */
+export function nextChange<T extends Stored>(held: Saved<T>, stored: Saved<T> | null, make: (base: Saved<T>) => Saved<T>, saveId: string): Saved<T> {
+  const base = sentElsewhere(held, stored) ?? held;
+  const synced = base.unsent ? base.synced : { t: base.t, undo: base.undo.length };
+  return { ...make(base), unsent: true, synced, saveId };
+}
+
 /** The director's copy held by the database, brought up to date, or null if it cannot be used. */
 export function directorCopy<T extends Stored>(event: CloudEvent, { kind, upgrade, fromLegacyPublic }: KindOptions<T>): T | null {
   const raw = (event.priv as T | null) ?? (event.pub && fromLegacyPublic ? fromLegacyPublic(event.pub) : null);
