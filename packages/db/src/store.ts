@@ -25,8 +25,10 @@ export type LockedEvent = { keyHash: string | null; rev: number; lastSaveId: str
 /** A player in the stored director's copy: only what the same-name rule needs (#166). Either may be missing in a malformed copy. */
 export type StoredPlayerName = { id: string | null; name: string | null };
 
-/** The event as a save sees it once the row is locked: the locked revision and the stored players' names. */
+/** The event as a save sees it once the row is locked: the locked revision, the stored copy's status and its players' names. */
 export type LockedEventRow = LockedEvent & {
+  /** The stored director's copy's status ("setup", "running", "done"), or null when it has none or it is not a string. */
+  status: string | null;
   /** The stored director's copy's players, in order; empty for a team event or a copy with no player list. */
   players: StoredPlayerName[];
 };
@@ -324,12 +326,16 @@ const READ = `
    where t.id = $1::text`;
 
 /**
- * The stored director's copy's players, id and name only, read once the lock
- * is held, so a save can tell a player it adds from one already stored (#166).
- * Anything that is not a list of players reads as an empty list.
+ * The stored director's copy's status and players (id and name only), read
+ * once the lock is held, so a save can tell a player it adds from one already
+ * stored, and whether the stored event had started (#166). Anything that is
+ * not a list of players reads as an empty list; a status that is not a string
+ * reads as null.
  */
 const READ_PLAYER_NAMES = `
-  select coalesce(jsonb_agg(jsonb_build_object('id', p ->> 'id', 'name', p ->> 'name') order by n), '[]'::jsonb) as players
+  select (select case when jsonb_typeof(s.private -> 'status') = 'string' then s.private ->> 'status' end
+            from public.tournament_keys s where s.id = $1::text) as status,
+         coalesce(jsonb_agg(jsonb_build_object('id', p ->> 'id', 'name', p ->> 'name') order by n), '[]'::jsonb) as players
     from public.tournament_keys k,
          jsonb_array_elements(case when jsonb_typeof(k.private -> 'players') = 'array' then k.private -> 'players' else '[]'::jsonb end)
            with ordinality as e(p, n)
@@ -680,14 +686,16 @@ async function read(sql: Sql, id: string): Promise<LockedEvent | null> {
   return row ? { keyHash: row.key_hash ?? null, rev: Number(row.rev), lastSaveId: row.last_save_id ?? null, lastSaveHash: row.last_save_hash ?? null } : null;
 }
 
-async function readPlayerNames(sql: Sql, id: string): Promise<StoredPlayerName[]> {
-  const { rows } = await sql.query<{ players: unknown }>(READ_PLAYER_NAMES, [id]);
+async function readPlayerNames(sql: Sql, id: string): Promise<{ status: string | null; players: StoredPlayerName[] }> {
+  const { rows } = await sql.query<{ status: unknown; players: unknown }>(READ_PLAYER_NAMES, [id]);
+  const status = typeof rows[0]?.status === "string" ? rows[0].status : null;
   const list = rows[0]?.players;
-  if (!Array.isArray(list)) return [];
-  return list.map((p: { id?: unknown; name?: unknown }) => ({
+  if (!Array.isArray(list)) return { status, players: [] };
+  const players = list.map((p: { id?: unknown; name?: unknown }) => ({
     id: typeof p.id === "string" ? p.id : null,
     name: typeof p.name === "string" ? p.name : null,
   }));
+  return { status, players };
 }
 
 /** Throws `e` again, as StoreUnavailable when it means the database cannot be reached or used right now. */
@@ -721,8 +729,8 @@ export function storeOver(connection: Connection): Store {
       }
       await sql.query(LOCK, [id]);
       const locked = await read(sql, id);
-      const players = locked ? await readPlayerNames(sql, id) : [];
-      return fn(locked && { ...locked, players }, writer(sql, id, locked));
+      const stored = locked ? await readPlayerNames(sql, id) : null;
+      return fn(locked && stored && { ...locked, ...stored }, writer(sql, id, locked));
     });
 
   return {

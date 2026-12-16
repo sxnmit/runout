@@ -118,6 +118,54 @@ test("a started event takes a same-name late add from an older tab, and every sa
   await pg.close();
 });
 
+test("a refused setup copy is still refused when the same save starts it, and nothing is written", async () => {
+  const { pg, save, storedNames } = await setup();
+  const t = withPlayers("Ann Lee", "Bo Diaz");
+  assert.equal((await save(t, 0)).status, 200);
+  const refused = pushed(t, "dup1", "ann lee");
+  assert.equal((await save(refused, 1)).status, 400, "in setup it is refused");
+  for (const [how, sentCopy] of [["started", start(refused, rng)], ["marked done", { ...refused, status: "done" } as Tournament]] as const) {
+    const sent = await save(sentCopy, 1);
+    assert.equal(sent.status, 400, how);
+    assert.equal(sent.body.error?.message, sameNameSaveMessage("Ann Lee"));
+  }
+  const first = await save(start(pushed(withPlayers("Cy Park"), "x1", "CY PARK"), rng), 0);
+  assert.equal(first.status, 400, "a first save that is already running is checked too");
+  assert.deepEqual(await storedNames(t.id), ["Ann Lee", "Bo Diaz"], "nothing was written");
+  assert.deepEqual((await save(start(t, rng), 1)).body, { data: { rev: 2 } }, "starting with no same name saves");
+  await pg.close();
+});
+
+test("a sent status other than running or done never skips the check", async () => {
+  const { pg, save, storedNames } = await setup();
+  const t = withPlayers("Ann Lee", "Bo Diaz");
+  assert.equal((await save(t, 0)).status, 200);
+  const refused = pushed(t, "dup1", "ann lee");
+  for (const status of ["Setup", "setup ", "paused", "", null, 0]) {
+    const sent = await save({ ...refused, status } as unknown as Tournament, 1);
+    assert.equal(sent.status, 400, `sent status ${JSON.stringify(status)}`);
+    assert.equal(sent.body.error?.message, sameNameSaveMessage("Ann Lee"), JSON.stringify(status));
+  }
+  const { status: _gone, ...noStatus } = refused;
+  assert.equal((await save(noStatus as unknown as Tournament, 1)).status, 400, "no status at all");
+  assert.deepEqual(await storedNames(t.id), ["Ann Lee", "Bo Diaz"], "nothing was written");
+  await pg.close();
+});
+
+test("a copy stored with an odd status is checked: only a stored running or finished copy skips it", async () => {
+  const { pg, save, storedNames } = await setup();
+  const t = withPlayers("Ann Lee", "Bo Diaz");
+  // Stored the old way with a status the engine never makes, as a hand-made save could leave it.
+  await pg.exec("set role anon");
+  const odd = { ...t, status: "paused" };
+  await pg.query("select public.save_tournament($1, $2, $3, $4, 0)", [t.id, KEY, JSON.stringify({ id: t.id, status: "paused" }), JSON.stringify(odd)]);
+  await pg.exec("reset role");
+  const sent = await save(start(pushed(t, "dup1", "ann lee"), rng), 1);
+  assert.equal(sent.status, 400, "a stored 'paused' copy is not a started one");
+  assert.deepEqual(await storedNames(t.id), ["Ann Lee", "Bo Diaz"]);
+  await pg.close();
+});
+
 // ---------------------------------------------------------------------------
 // The public sign-up
 // ---------------------------------------------------------------------------
@@ -147,7 +195,9 @@ test("a sign-up with a confirmed player's name from another phone is 400 invalid
   }
   assert.equal((await join("same0001", player("Ann\u200b Lee", "416-555-0102"))).body.error?.message, HIDDEN_CHARACTER_MESSAGE, "a hidden character is refused as before");
   assert.deepEqual(await names(pg, "same0001"), [{ name: "Ann Lee", status: "confirmed" }]);
-  for (const name of ["Ann Lee\u2800", "Ann Lee\u{e0041}", "Ann Lee\u{e0100}", "Ann Lee\ufff9", "Ann\u{1bca0} Lee"]) {
+  // A blank-drawing character in place of the space (#159 lets it through) reads as the space.
+  const blanks = ["Ann\u2800Lee", "Ann\u3164Lee", "Ann\uffa0Lee", "Ann\u115fLee", "Ann\u1160Lee", "Ann\u2800\u2800Lee"];
+  for (const name of ["Ann Lee\u2800", "Ann Lee\u{e0041}", "Ann Lee\u{e0100}", "Ann Lee\ufff9", "Ann\u{1bca0} Lee", ...blanks]) {
     const sent = await join("same0001", player(name, "416-555-0102"));
     assert.equal(sent.status, 400, JSON.stringify(name));
     assert.equal(sent.body.error?.message, sameNameRefusal("Ann Lee"), `${JSON.stringify(name)}: a hidden character the public form lets through is still compared without it`);

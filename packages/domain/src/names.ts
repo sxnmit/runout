@@ -8,21 +8,32 @@
 // docs/decisions/0023-same-name-players.md.
 
 // Runs of spaces, tabs, line breaks and the Unicode spaces become one space.
-// The same list as signup.ts's cleanName.
+// The same list as signup.ts's cleanName: what is stored keeps any other
+// character as it was typed.
 const SPACES = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g;
+
+// What draws a gap when names are compared: every Unicode White_Space
+// character (the list above, plus U+0085 and any the list leaves out), the
+// Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, and the Braille blank
+// U+2800. These look like a space on the board, so in a name key they are a
+// space, not dropped: "Ann" + U+2800 + "Lee" draws as "Ann Lee" and gets its
+// key. Turned into a space before hidden characters are dropped below, since
+// the fillers are also Default_Ignorable_Code_Points.
+const BLANKS = /[\p{White_Space}\u115f\u1160\u2800\u3164\uffa0]+/gu;
 
 // What shows as nothing, or changes nothing a reader sees: control characters
 // (Cc: C0, DEL, C1), every Unicode Default_Ignorable_Code_Point (the soft
 // hyphen, the joiners and other zero-width marks, bidi marks, overrides and
-// isolates, the word joiner and invisible operators, Hangul fillers, every
-// variation selector, the tag characters U+E0000 to U+E0FFF, the byte-order
-// mark), every format character (Cf: the U+FFF9 to U+FFFB interlinear marks,
-// the shorthand format controls U+1BCA0 to U+1BCA3 and the like) and the
-// Braille blank U+2800, which is a symbol but draws nothing. Dropped from a
+// isolates, the word joiner and invisible operators, every variation
+// selector, the tag characters U+E0000 to U+E0FFF, the byte-order mark) and
+// every format character (Cf: the U+FFF9 to U+FFFB interlinear marks, the
+// shorthand format controls U+1BCA0 to U+1BCA3 and the like). Dropped from a
 // name before it is compared, so a pasted hidden character never makes one
 // name look like two. It holds every character the public form's own check
 // refuses (signup.ts isHidden, #159), so a name that check lets through is
-// still compared without its hidden characters.
+// still compared without its hidden characters. The blanks above (Hangul
+// fillers, the Braille blank, U+0085) are read as a space before this runs;
+// U+2800 stays on the list so nothing here depends on that order.
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 // What the public form refuses in a name (signup.ts isHidden and
@@ -54,14 +65,16 @@ export const tidyName = (s: string): string => s.normalize("NFC").replace(SPACES
 
 /**
  * The form two names are compared in: Unicode NFKC (so full-width letters,
- * ligatures and the like count as the plain letter), hidden characters
- * dropped, runs of space as one, trimmed, look-alike letters from other
- * alphabets read as the Latin letter, and case folded (so "ß" and "SS" match).
+ * ligatures and the like count as the plain letter), blank-drawing characters
+ * read as a space, hidden characters dropped, runs of space as one, trimmed,
+ * look-alike letters from other alphabets read as the Latin letter, and case
+ * folded (so "ß" and "SS" match).
  * Accents are kept: "José" and "Jose" are different names. Never stored.
  */
 export function nameKey(name: string): string {
-  // Spaces first, so a tab or line break between two words still parts them.
-  const plain = name.normalize("NFKC").replace(SPACES, " ").replace(INVISIBLE, "").replace(/ +/g, " ").replace(/^ | $/g, "");
+  // Blanks first, so a tab, a line break or a blank-drawing character between
+  // two words still parts them, as it does on the board.
+  const plain = name.normalize("NFKC").replace(BLANKS, " ").replace(INVISIBLE, "").replace(/ +/g, " ").replace(/^ | $/g, "");
   // Case first, then look-alikes: upper case turns a small Cyrillic or Greek
   // letter into its capital, so a Cyrillic "Vera" in small letters and the
   // same name capitalised reach the table the same way and get one key.

@@ -145,30 +145,42 @@ export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
 /** A player in the stored director's copy, as the save reads it under the lock: only what the same-name rule needs. */
 export type StoredPlayer = { id: string | null; name: string | null };
 
+/** The stored director's copy, as the save reads it under the lock: its status as stored (null when it has none) and its players. */
+export type StoredCopy = { status: string | null; players: readonly StoredPlayer[] };
+
 /** What a save is told when it would put two players with the same name on the list. */
 export const sameNameSaveMessage = (name: string) =>
   `Two players are named ${name}. Give one of them a note to tell them apart, or remove one. Nothing was saved.`;
 
+/** Stored statuses where the event has started, so its player list can no longer lose a player. */
+const STARTED = new Set(["running", "done"]);
+
 /**
  * The same-name rule (#166, names.ts) on the copy a save sends: refused when
  * two of its players' names look the same and at least one of them is new or
- * renamed since `stored`, the players of the copy stored before (null when
- * the save makes the event). Names that were already shared in the stored
- * copy are left alone, so an event saved before the rule can still be saved
- * and run. A team event's players are checked by validateTeam, not here.
+ * renamed since `stored`, the copy stored before (null when the save makes
+ * the event). Names that were already shared in the stored copy are left
+ * alone, so an event saved before the rule can still be saved and run. A team
+ * event's players are checked by validateTeam, not here.
  *
- * Only while the copy is in setup, where the director can still remove or
- * rename a player. Once it has started, a player can't be removed, so a
- * refusal would hold every later save from that device (each copy still has
- * the player), results included, until a reload threw them away. That can
- * happen when a tab still running an older app adds a late player with a name
- * already on the list. So a started copy is saved; the app's own addPlayer
- * already refuses the clash, and once stored the pair is left alone like any
- * name already shared. Decision 0023.
+ * Judged by the stored copy's status, never the sent one's: a save that makes
+ * the event, or whose stored copy is in setup or has any status other than
+ * "running" or "done", is checked, whatever status it sends. So a refused
+ * setup copy can't get in by being started in the same save, and a made-up
+ * status ("Setup", "paused", none) can't skip the check.
+ *
+ * Skipped only when the stored copy has started (running or done). Then a
+ * player can't be removed, so a refusal would hold every later save from that
+ * device (each copy still has the player), results included, until a reload
+ * threw them away. That can happen when a tab still running an older app adds
+ * a late player with a name already on the list. So such a copy is saved; the
+ * app's own addPlayer already refuses the clash, and once stored the pair is
+ * left alone like any name already shared. Before the start the director can
+ * remove one and add them back with a note. Decision 0023.
  */
-export function refuseSameNames(stored: readonly StoredPlayer[] | null, event: DirectorEvent): { field: string; message: string } | null {
+export function refuseSameNames(stored: StoredCopy | null, event: DirectorEvent): { field: string; message: string } | null {
   if ((event as { kind?: unknown }).kind === "team") return null;
-  if ((event as Tournament).status !== "setup") return null;
-  const shared = newSameNames(stored, (event as Tournament).players);
+  if (stored && stored.status !== null && STARTED.has(stored.status)) return null;
+  const shared = newSameNames(stored?.players ?? null, (event as Tournament).players);
   return shared.length > 0 ? { field: "event.players", message: sameNameSaveMessage(shared[0]) } : null;
 }

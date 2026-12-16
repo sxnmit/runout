@@ -9,6 +9,8 @@ import { refuseSameNames, sameNameSaveMessage } from "../src/save.ts";
 import { addTeam, createTeamEvent, validateTeam } from "../src/teams.ts";
 
 const rng = () => 0.42;
+// Characters that draw a blank gap but are not Unicode White_Space: the Hangul fillers and the Braille blank.
+const BLANK_DRAWING = [0x115f, 0x1160, 0x2800, 0x3164, 0xffa0];
 const withPlayers = (...names: string[]): Tournament => names.reduce((t, name) => addPlayer(t, { name }, rng), createTournament({ name: "Night" }, rng));
 
 // ---------------------------------------------------------------------------
@@ -16,14 +18,14 @@ const withPlayers = (...names: string[]): Tournament => names.reduce((t, name) =
 // ---------------------------------------------------------------------------
 
 test("case and spaces do not make two names", () => {
-  for (const other of ["alex testplayer", "ALEX TESTPLAYER", "  Alex Testplayer  ", "Alex   Testplayer", "Alex\tTestplayer", "Alex\nTestplayer", "Alex\u00a0Testplayer", "Alex\u3000Testplayer"]) {
+  for (const other of ["alex testplayer", "ALEX TESTPLAYER", "  Alex Testplayer  ", "Alex   Testplayer", "Alex\tTestplayer", "Alex\nTestplayer", "Alex\u00a0Testplayer", "Alex\u3000Testplayer", "Alex\u0085Testplayer"]) {
     assert.ok(sameName("Alex Testplayer", other), JSON.stringify(other));
   }
   assert.ok(sameName("STRASSE", "Straße"), "ß folds to ss");
 });
 
 test("hidden characters do not make two names (#159)", () => {
-  for (const hidden of ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u202e", "\u2066", "\u200e", "\u0007", "\u0085", "\ufe0f"]) {
+  for (const hidden of ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u202e", "\u2066", "\u200e", "\u0007", "\ufe0f"]) {
     assert.ok(sameName("Alex Testplayer", `Alex Test${hidden}player`), `U+${hidden.codePointAt(0)!.toString(16)}`);
     assert.ok(sameName("Alex Testplayer", `${hidden}Alex Testplayer${hidden}`), `U+${hidden.codePointAt(0)!.toString(16)} at the ends`);
   }
@@ -161,7 +163,7 @@ test("a sign-up with a confirmed player's name is asked for an initial; the same
 // refuseSameNames: the save route
 // ---------------------------------------------------------------------------
 
-const stored = (t: Tournament) => t.players.map((p) => ({ id: p.id, name: p.name }));
+const stored = (t: Tournament) => ({ status: t.status as string | null, players: t.players.map((p) => ({ id: p.id, name: p.name })) });
 // What an older app, or a hand-made request, could send: a second player pushed in with no check.
 const pushed = (t: Tournament, id: string, name: string): Tournament => ({ ...t, players: [...t.players, { ...t.players[0], id, name, registrationId: undefined }] });
 
@@ -237,7 +239,8 @@ test("hidden characters the first list missed do not make two names: Braille bla
   for (const cp of extra) {
     const c = String.fromCodePoint(cp);
     assert.ok(sameName("Ann Lee", `Ann Lee${c}`), `U+${cp.toString(16)} at the end`);
-    assert.ok(sameName("Ann Lee", `A${c}nn L${c}ee`), `U+${cp.toString(16)} inside`);
+    // The ones that draw a gap part a word, as they do on the board (second fix round below).
+    if (!BLANK_DRAWING.includes(cp)) assert.ok(sameName("Ann Lee", `A${c}nn L${c}ee`), `U+${cp.toString(16)} inside`);
   }
   assert.equal(nameKey("\u2800\u2800"), "", "a name of Braille blanks is empty");
 });
@@ -306,4 +309,85 @@ test("a started event's save is not refused for a same name, so an older tab's l
   assert.equal(refuseSameNames(stored(t), { ...late, status: "done" }), null, "a finished copy too");
   assert.ok(refuseSameNames(stored(withPlayers("Ann Lee")), pushed(withPlayers("Ann Lee"), "x", "ann lee")), "in setup it is still refused");
   assert.throws(() => addPlayer(t, { name: "ann lee" }, rng), SameNameError, "the new app's own late add still refuses it");
+});
+
+// ---------------------------------------------------------------------------
+// Second fix round (review of 1bfcd61): a blank in place of the space, and the
+// save route judged by the stored copy's status
+// ---------------------------------------------------------------------------
+
+test("a blank-drawing character in place of the space reads as that space, not as nothing", () => {
+  for (const cp of BLANK_DRAWING) {
+    const c = String.fromCodePoint(cp);
+    assert.equal(nameKey(`Ann${c}Lee`), "ann lee", `U+${cp.toString(16)}`);
+    assert.ok(sameName("Ann Lee", `Ann${c}${c}Lee`), `U+${cp.toString(16)} twice`);
+    assert.ok(sameName("Ann Lee", `Ann ${c} Lee`), `U+${cp.toString(16)} between two spaces`);
+    assert.ok(!sameName("Ann Lee", `A${c}nn Lee`), `U+${cp.toString(16)} inside a word draws a gap, so "A nn Lee" is another name`);
+  }
+  assert.ok(sameName("Ann Lee", "Ann\u2800\u3164Lee"), "two different blanks are still one space");
+  assert.equal(nameKey("\u3164\uffa0"), "", "a name of Hangul fillers is empty");
+});
+
+test("every Unicode White_Space character in place of the space reads as that space", () => {
+  const white = /\p{White_Space}/u;
+  let checked = 0;
+  for (let cp = 0; cp <= 0xffff; cp++) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const c = String.fromCharCode(cp);
+    if (!white.test(c)) continue;
+    checked++;
+    assert.equal(nameKey(`Ann${c}Lee`), "ann lee", `U+${cp.toString(16)}`);
+  }
+  assert.ok(checked >= 25, `checked ${checked}`);
+});
+
+test("the public form's #159 check and the key agree with what the board draws", () => {
+  // #159 lets a blank-drawing character through, and the name is stored and shown as typed...
+  for (const cp of BLANK_DRAWING) {
+    const name = `Ann${String.fromCodePoint(cp)}Lee`;
+    assert.equal(hasHiddenCharacter(name), false, `U+${cp.toString(16)} is not refused by #159`);
+    assert.equal(tidyName(name), name, `U+${cp.toString(16)} is stored as typed`);
+    // ...so the sign-up is asked for an initial, against a confirmed "Ann Lee".
+    assert.deepEqual(decideSignup(state(), name), { kind: "same-name", existing: "Ann Lee" }, `U+${cp.toString(16)}`);
+  }
+  // Every character #159 refuses, in place of the space, is either read as the space or dropped: never left in the key.
+  for (let cp = 0; cp <= 0xffff; cp++) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const c = String.fromCharCode(cp);
+    if (!hasHiddenCharacter(c)) continue;
+    assert.ok(["ann lee", "annlee"].includes(nameKey(`Ann${c}Lee`)), `U+${cp.toString(16)}`);
+  }
+});
+
+test("a refused setup copy can't get in by being started in the same save", () => {
+  const t = withPlayers("Ann Lee", "Bo Diaz");
+  const refused = pushed(t, "new1", "ann lee");
+  assert.ok(refuseSameNames(stored(t), refused), "in setup it is refused");
+  for (const status of ["running", "done"] as const) {
+    assert.deepEqual(refuseSameNames(stored(t), { ...refused, status }), { field: "event.players", message: sameNameSaveMessage("Ann Lee") }, `sent as ${status}`);
+  }
+  assert.ok(refuseSameNames(null, { ...pushed(withPlayers("Ann Lee"), "x", "Ann Lee"), status: "running" }), "a first save that is already running is checked too");
+  assert.equal(refuseSameNames(stored(t), start(t, rng)), null, "starting with no same name still saves");
+});
+
+test("a sent status other than running or done never skips the check", () => {
+  const t = withPlayers("Ann Lee", "Bo Diaz");
+  const refused = pushed(t, "new1", "ann lee");
+  for (const status of ["Setup", "setup ", "paused", "", undefined, null, 0, "Running"]) {
+    const sent = { ...refused, status } as unknown as Tournament;
+    assert.ok(refuseSameNames(stored(t), sent), `sent status ${JSON.stringify(status)}`);
+    assert.ok(refuseSameNames(null, sent), `first save, sent status ${JSON.stringify(status)}`);
+  }
+});
+
+test("only a stored copy that is running or done skips the check; any other stored status is checked", () => {
+  const t = withPlayers("Ann Lee", "Bo Diaz");
+  const refused = pushed(t, "new1", "ann lee");
+  for (const status of ["setup", "Setup", "setup ", "paused", "", null, "RUNNING"]) {
+    assert.ok(refuseSameNames({ ...stored(t), status }, refused), `stored status ${JSON.stringify(status)}`);
+  }
+  for (const status of ["running", "done"]) {
+    assert.equal(refuseSameNames({ ...stored(t), status }, refused), null, `stored status ${status}`);
+    assert.equal(refuseSameNames({ ...stored(t), status }, { ...refused, status: "setup" }), null, `stored ${status}, sent as setup`);
+  }
 });

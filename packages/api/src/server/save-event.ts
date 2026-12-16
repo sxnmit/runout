@@ -53,9 +53,10 @@ export async function saveEvent(store: Store, input: SaveInput): Promise<SaveOut
       // Counted by the caller (handle.ts), outside this transaction.
       if (decision.kind === "wrong-key") return wrongKey;
       // Two players whose names look the same, one of them new since the
-      // stored copy: refused before anything is counted or written (#166).
+      // stored copy: refused before anything is counted or written, unless
+      // the stored copy has started (#166).
       if (decision.kind === "create" || decision.kind === "update") {
-        const same = refuseSameNames(decision.kind === "create" ? null : (row?.players ?? []), checked.event);
+        const same = refuseSameNames(decision.kind === "create" || !row ? null : { status: row.status, players: row.players }, checked.event);
         if (same) return { ok: false, code: "invalid", message: same.message, field: same.field };
       }
       // Every save the key allows is counted, in the save's own transaction
