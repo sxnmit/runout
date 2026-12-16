@@ -162,7 +162,10 @@ async function comesBackDuringSave(id: string, wayBack: (a: Arena, registrationI
 test("race: a withdrawn player signing up again through the server while a save drops them: both go through, no deadlock", { skip }, async () => {
   await comesBackDuringSave("lrace001", async (a) => {
     const answer = await a.join("lrace001");
-    assert.deepEqual([answer.status, answer.body.data], [200, { status: "confirmed" }], JSON.stringify(answer.body));
+    // Since #137 a place on the list comes back with its private code.
+    const { code, ...rest } = (answer.body.data ?? {}) as { code?: string };
+    assert.deepEqual([answer.status, rest], [200, { status: "confirmed" }], JSON.stringify(answer.body));
+    assert.match(String(code), /^[0-9a-f]{32}$/);
   });
 });
 
