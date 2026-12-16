@@ -111,7 +111,6 @@ export function saveLocal<T extends Stored>(saved: Saved<T>): boolean {
   return stored;
 }
 
-<<<<<<< ours
 /**
  * Takes the event off this device: its copy and its line in the list. The
  * database copy, if there is one, is not touched.
@@ -132,10 +131,7 @@ export function removeLocal(id: string): void {
 // What the database says to a save, or a sign-up, for an event that was deleted (0010_event_lifecycle.sql).
 const WAS_DELETED = "this event was deleted";
 
-type PushOutcome =
-=======
 export type PushOutcome =
->>>>>>> theirs
   | { status: "saved"; rev: number }
   | { status: "stale" }
   /** The event was deleted: nothing is sent or followed after this. */
