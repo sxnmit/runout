@@ -11,7 +11,8 @@
 
 import { optionsFor } from "./kinds.ts";
 import { cloudEnabled, listLocal, loadLocal, newSaveId, pushCloud, saveLocal, type Saved, type Stored } from "./store.ts";
-import { afterSaved, isOpenHere, settleLegacy, upToDate, withEventLock } from "./sync-event.ts";
+import { sendNext } from "./lost-reply.ts";
+import { isOpenHere, settleLegacy, upToDate, withEventLock } from "./sync-event.ts";
 
 type Entry = { id: string; updatedAt: number };
 
@@ -101,22 +102,35 @@ async function sendOne(id: string, deps: FlushDeps): Promise<Sent> {
   }
   if (copy.unsent !== true) return "sent";
 
-  // The save id is stored before the save goes, so a retry after a lost reply carries the same one.
-  const saveId = copy.saveId ?? deps.newSaveId();
-  if (copy.saveId !== saveId) {
-    copy = { ...copy, saveId };
-    if (!deps.keep(copy)) return "kept";
+  // Sent the way the director screen sends it (lost-reply.ts): the change is recorded as unanswered before
+  // it goes, so a save whose reply was lost is sent again, with its own save id, before a change made after it.
+  // When that earlier save is what went through, the change made after it goes next, a few rounds at most.
+  // Any other change still unsent after a save is left to its director screen, as before.
+  const current = () => deps.load(id) ?? copy;
+  for (let round = 0; round < 4; round++) {
+    const before = current();
+    const earlierFirst = before.unanswered !== undefined && before.unanswered.saveId !== before.saveId;
+    const result = await sendNext({ current, keep: deps.keep, push: deps.push, publish: opts.publish, newSaveId: deps.newSaveId });
+    switch (result.status) {
+      case "saved":
+        if (!earlierFirst || current().unsent !== true) return "sent";
+        continue;
+      case "again":
+        continue;
+      case "offline":
+        return "offline";
+      case "stale":
+      case "refused":
+      case "deleted":
+        // Left exactly as it is. The director screen settles it when opened, and for an event deleted
+        // elsewhere (#131) lets go of this copy then.
+        return "kept";
+      default: {
+        const unmapped: never = result;
+        throw new Error(`flush: unmapped send result ${JSON.stringify(unmapped)}`);
+      }
+    }
   }
-  const sending = copy;
-  const result = await deps.push(opts.publish(sending.t), sending.key, sending.t, sending.rev ?? 0, saveId);
-  if (result.status === "saved") {
-    // A change made meanwhile (another tab's director screen) keeps its own save id and stays unsent.
-    deps.keep(afterSaved(deps.load(id) ?? sending, sending, result.rev));
-    return "sent";
-  }
-  if (result.status === "error" || result.status === "off") return "offline";
-  // "stale", "refused" or "deleted" (#131: the event was deleted from another device): left exactly as it
-  // is. The director screen settles it when opened, and for a deleted event lets go of this copy then.
   return "kept";
 }
 
