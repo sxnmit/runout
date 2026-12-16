@@ -92,7 +92,7 @@ test("a lives tournament runs from sign-up to payouts", async ({ page, context }
   expect(games).toBeGreaterThanOrEqual(totalLives - 5);
 
   await page.getByRole("button", { name: "Payouts" }).click();
-  // The cut starts at $5 a player without being set. After the start it sits under "Event settings".
+  // The cut starts at $5 a player without being set. It sits under "Event settings", folded by default.
   await page.getByRole("button", { name: "Event settings" }).click();
   await expect(page.getByLabel("Your cut each ($)")).toHaveValue("5");
   // 9 x $30 = $270, minus 9 x $5 = $225 prize pool, split 70/30 by default (rounded).

@@ -1197,8 +1197,10 @@
   gap: 1.2vh 1vw;
   flex: 1;
   min-height: 0;
-  /* A tile is about 11em wide and 2.8em tall. Whichever runs out first sets the type. */
-  font-size: min(calc((92.2vw - var(--rail)) / var(--cols) / 11), calc(24vh / var(--rows) - 0.4vh));
+  /* A tile is about 16em wide and 2.8em tall. Whichever runs out first sets the type. 16em
+     leaves about 10em for the name beside the table number and a side's lives, enough for an
+     18-letter name like "Samantha Patterson" (9.6em in Space Grotesk Bold). */
+  font-size: min(calc((92.2vw - var(--rail)) / var(--cols) / 16), calc(24vh / var(--rows) - 0.4vh));
 }
 
 .board-table {
@@ -1297,8 +1299,9 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  /* A call is about 10.5em wide and 2.9em tall. Fewer calls waiting means bigger type. */
-  font-size: min(calc(var(--rail) / 10.5), calc(50vh / var(--next) / 2.9));
+  /* A call is about 13.5em wide and 2.9em tall: room for an 18-letter name and the lives.
+     Fewer calls waiting means bigger type. */
+  font-size: min(calc(var(--rail) / 13.5), calc(50vh / var(--next) / 2.9));
 }
 
 .board-next li {

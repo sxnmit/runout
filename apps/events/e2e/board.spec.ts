@@ -96,7 +96,7 @@ test("the board shows every table and the next calls, and follows the director",
   // The director's links include the board.
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Payouts" }).click();
-  // During play the links are folded away under "Event settings".
+  // The links are folded away under "Event settings".
   await page.getByRole("button", { name: "Event settings" }).click();
   await page.getByRole("button", { name: "Share big-screen board" }).click();
   await expect(page.getByRole("status")).toHaveText("Board link copied");

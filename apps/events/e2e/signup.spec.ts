@@ -8,7 +8,7 @@ import { directorWithEvent, openSignups, openSignupsTab, playerDevice, signUp, s
 
 const openPayoutsTab = (page: Page) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Payouts" }).click();
 
-// A switch since the makeover (D2), with its state in aria-checked, inside the Payouts tab's "Event settings".
+// A switch since the makeover (D2), with its state in aria-checked, inside the Payouts tab's "Event settings" (folded by default).
 const depositButton = (page: Page) => page.getByRole("switch", { name: "Deposit needed to hold a spot", exact: true });
 
 test("a player signs up from the link and the director brings them into the game", async ({ browser }) => {
@@ -249,6 +249,7 @@ test("the director can say a deposit holds a spot; it is only stored, and player
 
   // It sits with the money settings, off by default, with the note pointing at it.
   await openPayoutsTab(director);
+  await director.getByRole("button", { name: "Event settings" }).click();
   const deposit = depositButton(director);
   await expect(deposit).toHaveAttribute("aria-checked", "false");
   await expect(deposit).toContainText("Off");
@@ -264,6 +265,7 @@ test("the director can say a deposit holds a spot; it is only stored, and player
   // It survives a reload.
   await director.reload();
   await openPayoutsTab(director);
+  await director.getByRole("button", { name: "Event settings" }).click();
   await expect(depositButton(director)).toHaveAttribute("aria-checked", "true");
 
   // A player signs up as usual: nothing is asked for or charged, and the page does not mention a deposit.
@@ -292,7 +294,7 @@ test("the director can say a deposit holds a spot; it is only stored, and player
   await director.getByRole("button", { name: "Start with 2 players" }).click();
   await director.getByRole("button", { name: "Skip" }).click();
   await openPayoutsTab(director);
-  // Once play has started the settings are folded away; open them to check.
+  // The settings are folded again when the tab opens; open them to check.
   await director.getByRole("button", { name: "Event settings" }).click();
   await expect(depositButton(director)).toBeDisabled();
 });

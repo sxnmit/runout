@@ -63,13 +63,50 @@
   border-color: var(--edge);
 }
 
+/* Full names on the tiles and the next calls. The name takes all the free width and the
+   lives keep only what they need, so a normal name up to about 18 letters fits on one line
+   (the type sizes in globals.css leave about 10em for it). An ellipsis is the last resort,
+   for names longer than that. */
+.board .board-side {
+  gap: 0.3em;
+}
+
+.board .board-side .name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.board .board-table {
+  gap: 0.4em;
+}
+
+.board .board-table .board-sides {
+  padding-right: 0.4em;
+}
+
+/* In a full hall the word "Table" is hidden, so the number's column only holds the number
+   (two digits are about 1em wide here) and gives the rest to the names. */
+.board .board-body[data-density="dense"] .board-number {
+  width: 1.4em;
+}
+
 /* D20: the number beside the balls. Same size as the balls' row, in quiet grey, so the
-   name stays the loudest thing on the tile. */
+   name stays the loudest thing on the tile. The balls and their gaps are a little tighter
+   than the base board's, so the number costs the name almost no room. */
 .board .board-lives {
   display: inline-flex;
   align-items: center;
-  gap: 0.2em;
+  gap: 0.15em;
   flex-shrink: 0;
+}
+
+.board .board-lives .balls {
+  gap: 0.1em;
+}
+
+.board .board-lives .ball {
+  width: 0.4em;
+  height: 0.4em;
 }
 
 .board .board-lives-count {

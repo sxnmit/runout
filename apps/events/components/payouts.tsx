@@ -26,9 +26,9 @@ export function PayoutsTab({
   const p = payouts(t);
   const deposit = t.depositToHold === true;
   const ids = useId();
-  // Open while the event is being set up, which is when the settings change. Folded once
-  // play starts, so the prizes and the money are all that is in view.
-  const [settingsOpen, setSettingsOpen] = useState(t.status === "setup");
+  // Always folded when the tab opens, so the prizes and the money are what is in view. A
+  // tap (or Enter or Space) on the heading opens it; the chevron and aria-expanded show which.
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   return (
     <div className="stack payouts">

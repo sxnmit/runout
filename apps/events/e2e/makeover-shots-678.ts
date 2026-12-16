@@ -67,9 +67,13 @@ for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) {
       const context = await device(browser, SIZES[size], theme, db);
       const page = await context.newPage();
 
-      // Before the start: settings open, the deposit switch in view.
+      // Before the start: settings folded by default, then opened to show the deposit switch.
       await director(page, event(false));
       await tab(page, "Payouts");
+      const settings = page.getByRole("button", { name: "Event settings" });
+      await expect(settings).toHaveAttribute("aria-expanded", "false");
+      await settings.click();
+      await expect(settings).toHaveAttribute("aria-expanded", "true");
       await expect(page.getByRole("switch", { name: "Deposit needed to hold a spot" })).toBeVisible();
       await shot(page, "payouts-setup", size, theme);
 
