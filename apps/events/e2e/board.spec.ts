@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, createTournament, matchesOnTables, reportWinner, start, type Tournament } from "@runout/domain/engine";
+import { addPlayer, createTournament, matchesOnTables, reportWinner, start, toPublic, type Tournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
+import { connect, type Db } from "./fake-db";
 import { seeded } from "./flows";
 
 // The board is one screen on a TV. These tests seed an event the way the
@@ -95,6 +96,8 @@ test("the board shows every table and the next calls, and follows the director",
   // The director's links include the board.
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Payouts" }).click();
+  // During play the links are folded away under "Event settings".
+  await page.getByRole("button", { name: "Event settings" }).click();
   await page.getByRole("button", { name: "Share big-screen board" }).click();
   await expect(page.getByRole("status")).toHaveText("Board link copied");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/live/${t.id}/board$`));
@@ -195,4 +198,30 @@ test("the board is honest before the start, after the finish, and for events wit
   board = await openBoard(context, "doesnotexist");
   // The database in these tests never answers, so this waits out the request timeout.
   await expect(board.getByText("This tournament hasn't been published yet. Check back in a moment.")).toBeVisible({ timeout: 15_000 });
+});
+
+test("the board stops saying Live when updates stop arriving, and says when the last one came", async ({ browser }) => {
+  // Twenty seconds without an update has to pass on the board's own clock.
+  test.setTimeout(90_000);
+  const t = drawnEarlier(start(lives(NAMES, 2), seeded(5)));
+  // A spectator's TV: the event is only in the database, never on this device.
+  const db: Db = new Map([[t.id, { key: "test-key", state: toPublic(t), priv: t, rev: 1 }]]);
+  let down = false;
+  const tv = await browser.newContext({ viewport: TV });
+  await connect(tv, db, { down: () => down });
+  const board = await tv.newPage();
+  await board.goto(`/live/${t.id}/board`);
+  const status = board.locator(".board-status .connection");
+  await expect(status).toHaveText("Live");
+
+  // The hall's wifi drops. The tables stay up, but the board no longer claims to be live.
+  down = true;
+  await expect(status).toContainText("Reconnecting", { timeout: 40_000 });
+  await expect(status).toContainText(/Last update \d{1,2}:\d{2}/);
+  await expect(board.getByRole("region", { name: /^Table \d+$/ })).toHaveCount(2);
+
+  // It comes back on its own with the next check.
+  down = false;
+  await expect(status).toHaveText("Live", { timeout: 15_000 });
+  await tv.close();
 });

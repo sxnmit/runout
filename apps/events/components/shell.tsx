@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Logo } from "@runout/ui";
 import { LoadingShape } from "@/components/kit";
 import type { Sync } from "@/lib/use-event";
+import "@/app/makeover/desktop.css";
 
 // "Saved" when all is well, in quiet grey: it says the change reached the database, not
 // that the event is live (D13). Colour only when a change has not reached it yet.
@@ -40,7 +41,8 @@ export function DirectorShell<Tab extends string>({
   children: React.ReactNode;
 }) {
   return (
-    <main className="app">
+    // "director" turns on the wide layout on a laptop (desktop.css, D28): tabs as a side rail.
+    <main className="app director">
       <header className="top">
         <Logo />
         <div className="top-actions">

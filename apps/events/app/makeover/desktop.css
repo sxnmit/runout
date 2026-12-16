@@ -1,0 +1,191 @@
+/* The director on a laptop, makeover part 8 (D28). Loaded by components/shell.tsx.
+   Below 1100 px nothing here applies and the director keeps the phone layout. From
+   1100 px (every 1280 px laptop window) the phone strip opens up: the header runs the
+   full width, the tabs become a rail on the left, and each tab uses two columns.
+   Only tokens here. Colour pairs: current tab --accent-strong on --accent-soft is
+   7.12:1 light and 8.12:1 dark; other tabs --muted on --ground 5.58:1 and 7.66:1. */
+@media (min-width: 1100px) {
+  .app.director {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "top top"
+      "nav content";
+    max-width: 1280px;
+  }
+
+  .app.director > .top {
+    grid-area: top;
+    padding-inline: var(--sp-6);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .app.director > .content {
+    grid-area: content;
+    min-width: 0;
+    padding: var(--sp-5) var(--sp-6) var(--sp-6);
+  }
+
+  /* Tabs: a rail on the left instead of a bar at the bottom of a phone strip. */
+  .app.director > .tabs {
+    grid-area: nav;
+    position: sticky;
+    top: 0;
+    bottom: auto;
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    height: auto;
+    padding: var(--sp-5) var(--sp-3) var(--sp-5) var(--sp-6);
+    background: none;
+    border-top: 0;
+  }
+
+  .app.director > .tabs button {
+    min-height: var(--control-h);
+    padding: 0 var(--sp-3);
+    border-radius: var(--r-control);
+    text-align: left;
+    font-size: var(--fs-small);
+  }
+
+  .app.director > .tabs button:hover {
+    color: var(--ink);
+  }
+
+  .app.director > .tabs button[aria-current="page"] {
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    box-shadow: none;
+  }
+
+  /* The tab's main action: still a bar at the bottom of the screen, now under the tab's
+     own column, with the button at its natural size on the right. */
+  .app.director .action-bar {
+    bottom: 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    margin: auto calc(-1 * var(--sp-6)) calc(-1 * var(--sp-6));
+    padding: var(--sp-3) var(--sp-6);
+  }
+
+  .app.director .action-bar .btn {
+    width: auto;
+    min-width: 280px;
+  }
+
+  .app.director .toast {
+    bottom: var(--sp-6);
+  }
+
+  .app.director:has(.action-bar) .toast {
+    bottom: calc(var(--control-h) + var(--sp-3) * 2 + var(--sp-4));
+  }
+
+  /* Players and Sign-ups: the form or the settings box on the left, staying in view, and
+     the lists on the right. Rows are auto with no gap, and the last row is flexible, so a
+     tall form never pulls the lists apart. */
+  .app.director .split-layout:has(> .card:first-child) {
+    display: grid;
+    grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
+    grid-template-rows: repeat(10, auto) 1fr;
+    column-gap: var(--sp-6);
+    row-gap: 0;
+    align-items: start;
+  }
+
+  .app.director .split-layout:has(> .card:first-child) > * {
+    grid-column: 2;
+  }
+
+  .app.director .split-layout:has(> .card:first-child) > :first-child {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    position: sticky;
+    top: var(--sp-4);
+  }
+
+  .app.director .split-layout:has(> .card:first-child) > :nth-child(n + 3) {
+    margin-top: var(--sp-3);
+  }
+
+  .app.director .split-layout:has(> .card:first-child) > .section-title:nth-child(2) {
+    margin-top: 0;
+  }
+
+  /* Round: the tables in play on the left (the big element), standings and the draws on
+     the right. The winner, once there is one, runs across the top. */
+  .app.director .round-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: repeat(10, auto) 1fr;
+    column-gap: var(--sp-6);
+    row-gap: 0;
+    align-items: start;
+  }
+
+  .app.director .round-layout > * {
+    grid-column: 2;
+  }
+
+  .app.director .round-layout > * + * {
+    margin-top: var(--sp-3);
+  }
+
+  .app.director .round-layout > .banner {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .app.director .round-layout > .stack:first-child:not(.banner),
+  .app.director .round-layout > .banner + .stack {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    margin-top: 0;
+  }
+
+  .app.director .round-layout > .banner + .stack {
+    grid-row: 2 / -1;
+    margin-top: var(--sp-4);
+  }
+
+  /* The first thing in the right-hand column starts level with the first table. */
+  .app.director .round-layout > .stack:first-child:not(.banner) + *,
+  .app.director .round-layout > .banner + .stack + * {
+    margin-top: 0;
+  }
+
+  .app.director .round-layout > .banner + .stack + * {
+    margin-top: var(--sp-4);
+  }
+
+  /* Payouts: prizes and the money on the left, the settings open beside them. */
+  .app.director .payouts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: repeat(3, auto) 1fr;
+    column-gap: var(--sp-6);
+    row-gap: var(--sp-4);
+    align-items: start;
+  }
+
+  .app.director .payouts > * {
+    grid-column: 1;
+  }
+
+  .app.director .payouts > .banner {
+    grid-column: 1 / -1;
+  }
+
+  .app.director .payouts > .fold {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+
+  .app.director .payouts:has(> .banner) > .fold {
+    grid-row: 2 / -1;
+  }
+}

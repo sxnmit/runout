@@ -5,14 +5,16 @@ import { useParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { DrawHistory, DrawReveal, latestDraw, livesDrawView, useEventWithDraws, type DrawView } from "@/components/draw";
 import { Logo, ThemeToggle } from "@runout/ui";
-import { RoundBoard, RoundHead, Sights, StandingsList, StatusDot, WinnerBanner } from "@/components/ui";
+import { RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
+import { ConnectionStatus } from "@/components/connection";
+import { LoadingShape } from "@/components/kit";
 import TeamPublic from "@/components/team-public";
 import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
-  const { event, checked, seenDraw, setSeenDraw } = useEventWithDraws(id);
+  const { event, checked, heardAt, seenDraw, setSeenDraw } = useEventWithDraws(id);
 
   const team = event && isTeam(event) ? event : null;
   const t = event && !isTeam(event) ? event : null;
@@ -23,7 +25,7 @@ export default function Live() {
         <Logo />
         <div className="top-actions">
           {team && <span className="live-dot">Sign-up open</span>}
-          {t && <StatusDot status={t.status} />}
+          {t && <ConnectionStatus status={t.status} heardAt={heardAt} />}
           <ThemeToggle />
         </div>
       </header>
@@ -31,7 +33,12 @@ export default function Live() {
         {team ? (
           <TeamPublic e={team} />
         ) : !t ? (
-          <p className="empty">{checked ? "This tournament hasn't been published yet. Check back in a moment." : "Loading"}</p>
+          checked ? (
+            <p className="empty">This tournament hasn&apos;t been published yet. Check back in a moment.</p>
+          ) : (
+            // The page's shape while the event loads, never a bare word (D24).
+            <LoadingShape what="Loading the event" />
+          )
         ) : (
           <LiveTournament t={t} seenDraw={seenDraw} onSeen={setSeenDraw} />
         )}

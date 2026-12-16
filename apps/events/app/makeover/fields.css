@@ -1,0 +1,29 @@
+/* Fields that save on leaving them (components/fields.tsx): the "Saved" tick beside the
+   label (D24), and a short field for a few digits (D28). New file so globals.css stays
+   untouched; only tokens here. */
+.field:has(> .field-saved) {
+  position: relative;
+}
+
+.field-saved {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  line-height: var(--lh-body);
+  color: var(--ok);
+}
+
+.field-saved svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* About six digits wide: entry fees, percentages, table counts. */
+.input.input-short {
+  max-width: calc(6ch + 2 * var(--sp-4));
+}

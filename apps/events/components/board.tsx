@@ -9,7 +9,9 @@ import { useParams } from "next/navigation";
 import { useCallback, type CSSProperties } from "react";
 import { DrawReveal, latestDraw, useEventWithDraws } from "@/components/draw";
 import { Logo, ThemeToggle } from "@runout/ui";
-import { Balls, StatusDot } from "@/components/ui";
+import { Balls } from "@/components/ui";
+import { ConnectionStatus } from "@/components/connection";
+import "@/app/makeover/board.css";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@runout/domain/board";
 import { isTeam } from "@/lib/use-public-event";
 
@@ -18,7 +20,7 @@ const NEXT_SHOWN = 5;
 
 export default function BoardScreen() {
   const { id } = useParams<{ id: string }>();
-  const { event, checked, seenDraw, setSeenDraw } = useEventWithDraws(id);
+  const { event, checked, heardAt, seenDraw, setSeenDraw } = useEventWithDraws(id);
   const t = event && !isTeam(event) ? event : null;
   const board = t ? livesBoard(t) : null;
   const latest = t ? latestDraw(t) : null;
@@ -35,7 +37,7 @@ export default function BoardScreen() {
         </div>
         {board && (
           <div className="board-status">
-            <StatusDot status={board.stage} />
+            <ConnectionStatus status={board.stage} heardAt={heardAt} />
             <span className="board-summary">{board.summary}</span>
           </div>
         )}
@@ -50,7 +52,7 @@ export default function BoardScreen() {
             ? "No tables to show. Match play for team events is not on the board yet."
             : checked
               ? "This tournament hasn't been published yet. Check back in a moment."
-              : "Loading"}
+              : "Loading the tables"}
         </p>
       )}
       <footer className="board-foot">
@@ -141,7 +143,15 @@ function Sides({ match }: { match: BoardMatch }) {
       {match.sides.map((side, i) => (
         <div key={i} className="board-side">
           <span className="name">{side.name}</span>
-          <Balls lives={side.lives} />
+          {/* The number beside the balls, so nobody counts dots from across the room (D20). */}
+          <span className="board-lives">
+            <Balls lives={side.lives} />
+            {side.lives <= 6 && (
+              <span className="board-lives-count" aria-hidden="true">
+                {side.lives}
+              </span>
+            )}
+          </span>
         </div>
       ))}
     </div>

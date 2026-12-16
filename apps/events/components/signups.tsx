@@ -164,7 +164,7 @@ export function SignupsTab({
 
   return (
     <>
-      <div className="stack">
+      <div className="stack split-layout">
         <div className="card">
           <Switch
             label="Player sign-ups"
