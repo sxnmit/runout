@@ -15,12 +15,15 @@ import {
   type TableClock,
   type TableWatch,
 } from "@runout/domain/match-clock";
+import { lastHeard } from "./heard.ts";
 import type { Sync } from "./use-event.ts";
 
 const PREFIX = "runout:tables-seen:";
 const LIMIT_KEY = "runout:long-match-min";
 /** How often an open director screen looks again. The cards show whole minutes, so this is plenty. */
 export const TICK_MS = 30_000;
+/** How soon a screen woken from sleep looks again while it waits to hear from the database. */
+const RECHECK_MS = 5_000;
 /** A record no screen has looked at for this long is removed, so finished events don't pile up. */
 const FORGET_MS = 14 * 24 * 60 * 60_000;
 
@@ -129,11 +132,16 @@ function useTick(everyMs: number): number {
  * on the director screen, whatever tab is showing, so a match that goes on
  * during a draw or on another tab is still seen at once. `t` is null while the
  * event is loading. Looks made while the app is still checking an opened copy
- * against the database (`sync` "saving") don't count as watching (see watchTables).
+ * against the database (`sync` "saving") don't count as watching, and after a
+ * gap no look does until the database has answered a question asked since
+ * (see watchTables). With no database (`sync` "local") this device's copy is
+ * the only one, so it is always current.
  */
 export function useWatchTables(eventId: string, t: PublicTournament | null, sync: Sync): void {
   const tick = useTick(TICK_MS);
+  const [recheck, setRecheck] = useState(0);
   const trusted = sync !== "saving";
+  const local = sync === "local";
   useEffect(() => {
     if (!t) return;
     const now = Date.now();
@@ -141,8 +149,15 @@ export function useWatchTables(eventId: string, t: PublicTournament | null, sync
       pruned = true;
       forgetOld(now, eventId);
     }
-    saveWatch(eventId, watchTables(loadWatch(eventId), t, now, trusted));
-  }, [eventId, t, trusted, tick]);
+    const w = watchTables(loadWatch(eventId), t, now, trusted, local ? now : lastHeard(eventId));
+    saveWatch(eventId, w);
+    if (w.wokeAt == null) return;
+    // Woken and still waiting to hear from the database: look again soon, not only at the next tick.
+    const timer = setTimeout(() => {
+      if (!document.hidden) setRecheck((n) => n + 1);
+    }, RECHECK_MS);
+    return () => clearTimeout(timer);
+  }, [eventId, t, trusted, local, tick, recheck]);
 }
 
 function useWatch(eventId: string): TableWatch | null {

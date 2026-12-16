@@ -27,6 +27,7 @@ Object.assign(globalThis, { localStorage: storage });
 
 const { forgetOld, loadLimit, loadWatch, saveLimit, saveWatch } = await import("../lib/match-clock.ts");
 const { watchTables } = await import("@runout/domain/match-clock");
+const { lastHeard, noteHeard } = await import("../lib/heard.ts");
 
 const DAY = 24 * 60 * 60_000;
 const T0 = Date.UTC(2026, 11, 17, 1, 0, 0);
@@ -61,7 +62,7 @@ test("a full storage refuses the limit in plain words", () => {
 });
 
 test("the times are kept per event and come back after a reload", () => {
-  const w = watchTables(null, running, T0, true);
+  const w = watchTables(null, running, T0, true, null);
   saveWatch("ev1", w);
   assert.deepEqual(JSON.parse(storage.getItem("runout:tables-seen:ev1")!), w);
   assert.equal(loadWatch("ev2"), null);
@@ -73,7 +74,7 @@ test("a broken record is ignored, and a full storage still keeps the times for t
   assert.equal(loadWatch("broken"), null);
   storage.full = true;
   try {
-    const w = watchTables(null, running, T0, true);
+    const w = watchTables(null, running, T0, true, null);
     saveWatch("ev3", w);
     assert.deepEqual(loadWatch("ev3"), w);
   } finally {
@@ -82,9 +83,9 @@ test("a broken record is ignored, and a full storage still keeps the times for t
 });
 
 test("records nothing has looked at for two weeks are cleaned up, the open event's never", () => {
-  saveWatch("old", watchTables(null, running, T0 - 15 * DAY, true));
-  saveWatch("recent", watchTables(null, running, T0 - 3 * DAY, true));
-  saveWatch("open", watchTables(null, running, T0 - 30 * DAY, true));
+  saveWatch("old", watchTables(null, running, T0 - 15 * DAY, true, null));
+  saveWatch("recent", watchTables(null, running, T0 - 3 * DAY, true, null));
+  saveWatch("open", watchTables(null, running, T0 - 30 * DAY, true, null));
   storage.setItem("runout:tables-seen:junk", "[]");
   storage.setItem("runout:t:old", "{}");
   forgetOld(T0, "open");
@@ -95,4 +96,15 @@ test("records nothing has looked at for two weeks are cleaned up, the open event
   // Only the clock's own records: the event itself is never touched.
   assert.equal(storage.getItem("runout:t:old"), "{}");
   assert.equal(loadWatch("old"), null);
+});
+
+test("the time an event was last heard from the database is kept per event, and only moves forward", () => {
+  assert.equal(lastHeard("ev-heard"), null);
+  noteHeard("ev-heard", T0 + 5000);
+  // A slow answer to an older question arrives later: it doesn't take the time back.
+  noteHeard("ev-heard", T0 + 1000);
+  assert.equal(lastHeard("ev-heard"), T0 + 5000);
+  noteHeard("ev-heard", T0 + 9000);
+  assert.equal(lastHeard("ev-heard"), T0 + 9000);
+  assert.equal(lastHeard("ev-other"), null);
 });
