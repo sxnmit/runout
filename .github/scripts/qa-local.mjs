@@ -449,7 +449,7 @@ function writeSummary({ out, sha, clean, results, seconds, line }) {
     "",
     "| Step | Result | Time | Detail |",
     "|---|---|---|---|",
-    ...results.map((r) => `| ${r.name} | ${r.status} | ${Math.round(r.seconds)}s | ${describeStep(r).replace(/\|/g, "/")}${r.note ? `; ${r.note.replace(/\|/g, "/")}` : ""} |`),
+    ...results.map((r) => `| ${r.name} | ${r.status} | ${Math.round(r.seconds)}s | ${describeStep(r).replace(/\|/g, "/")}${r.note && r.status !== "skipped" ? `; ${r.note.replace(/\|/g, "/")}` : ""} |`),
     "",
     ...results.filter((r) => r.hint).map((r) => `${r.name}: ${r.hint}`),
     "",
