@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { NumberField, TextField } from "@/components/fields";
+import { MAX_DOLLARS } from "@runout/domain/money";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { CancelledBanner, EventActions } from "@/components/event-actions";
 import { Sights, formatDate } from "@/components/ui";
@@ -412,11 +413,18 @@ function MoneyTab({ e, apply }: { e: TeamEvent; apply: Apply }) {
             key={i}
             label={`${i + 1}${["st", "nd", "rd"][i] ?? "th"} prize ($)`}
             value={p}
+            money
+            max={MAX_DOLLARS}
             onCommit={(n) => apply((x) => updateEvent(x, { prizes: x.prizes.map((v, j) => (j === i ? n : v)) }))}
           />
         ))}
       </div>
-      <NumberField label="Other costs: table time, door prizes, raffles ($)" value={e.otherCosts} onCommit={(n) => apply((x) => updateEvent(x, { otherCosts: n }))} />
+      <NumberField
+        label="Other costs: table time, door prizes, raffles ($)"
+        value={e.otherCosts}
+        money
+        max={MAX_DOLLARS}
+        onCommit={(n) => apply((x) => updateEvent(x, { otherCosts: n }))} />
 
       {m.owing.length > 0 && (
         <>
@@ -462,10 +470,10 @@ function SettingsTab({
       <TextField label="Venue" value={e.venue} onCommit={(s) => apply((x) => updateEvent(x, { venue: s }))} />
       <TextField label="Format, shown on the sign-up page" value={e.format} onCommit={(s) => apply((x) => updateEvent(x, { format: s }))} />
       <div className="grid-2">
-        <NumberField label="Team fee ($)" value={e.teamFee} onCommit={(n) => apply((x) => updateEvent(x, { teamFee: n }))} />
-        <NumberField label="Deposit ($)" value={e.deposit} onCommit={(n) => apply((x) => updateEvent(x, { deposit: n }))} />
-        <NumberField label="Team cap" value={e.maxTeams} onCommit={(n) => apply((x) => updateEvent(x, { maxTeams: n }))} />
-        <NumberField label="Max combined SL" value={e.slCap} onCommit={(n) => apply((x) => updateEvent(x, { slCap: n }))} />
+        <NumberField label="Team fee ($)" value={e.teamFee} money max={MAX_DOLLARS} onCommit={(n) => apply((x) => updateEvent(x, { teamFee: n }))} />
+        <NumberField label="Deposit ($)" value={e.deposit} money max={MAX_DOLLARS} onCommit={(n) => apply((x) => updateEvent(x, { deposit: n }))} />
+        <NumberField label="Team cap" value={e.maxTeams} min={2} max={999} onCommit={(n) => apply((x) => updateEvent(x, { maxTeams: n }))} />
+        <NumberField label="Max combined SL" value={e.slCap} min={1} max={99} onCommit={(n) => apply((x) => updateEvent(x, { slCap: n }))} />
       </div>
       <TextField
         label="How to register, shown on the sign-up page"
