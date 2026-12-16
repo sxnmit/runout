@@ -6,6 +6,7 @@ import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPreview, type FinishPreview } from "@/components/event-actions";
 import { SignupsTab } from "@/components/signups";
+import { ResultsPanel } from "@/components/results";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, formatWhen, useNow } from "@/components/ui";
 import {
@@ -136,6 +137,7 @@ export default function Director() {
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
       )}
+<<<<<<< ours
       {tab === "players" && (
         <PlayersTab
           t={t}
@@ -173,6 +175,12 @@ export default function Director() {
           }
         />
       )}
+=======
+      {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
+      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
+      {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
+      {(tab === "payouts" || (tab === "round" && t.status === "done" && !playing)) && <ResultsPanel t={t} directorKey={saved.key} say={say} />}
+>>>>>>> theirs
     </DirectorShell>
   );
 }
