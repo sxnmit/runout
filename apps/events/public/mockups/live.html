@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Runout mockup: Live view</title><style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body.doc{background:#E9EBEF;color:#0D1117;font:15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;padding:48px 48px 96px}
+.doc-head{max-width:1200px;margin:0 0 32px}
+.doc-head h1{font-size:28px;line-height:1.15;margin:0 0 8px;letter-spacing:-0.01em}
+.doc-head p{margin:0;color:#5A6372;max-width:760px}
+.doc-head a{color:#1E3FCC}
+.row{display:flex;flex-wrap:wrap;gap:48px;align-items:flex-start}
+.shot{display:flex;flex-direction:column;gap:12px}
+.shot-cap{font-size:13px;line-height:1.35;color:#5A6372;max-width:390px}
+.shot-cap b{color:#0D1117;font-weight:700;display:block;font-size:15px}
+.device{position:relative;width:390px;min-height:844px;border-radius:32px;overflow:hidden;background:#F3F4F6;
+  box-shadow:0 0 0 1px rgba(13,17,23,.10),0 24px 64px rgba(13,17,23,.18)}
+.device.short{min-height:0}
+.fold{position:absolute;left:0;right:0;top:844px;border-top:2px dashed rgba(217,45,32,.55);pointer-events:none;z-index:5}
+.fold span{position:absolute;right:8px;top:4px;font:600 11px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;color:#B42318;background:#fff;padding:3px 6px;border-radius:6px}
+.tvwrap{display:inline-block;padding:16px;background:#050608;border-radius:16px;box-shadow:0 24px 64px rgba(13,17,23,.30)}
+.scaled{overflow:hidden}
+.scaled > .tv{transform-origin:0 0}
+.sec{margin:0 0 64px}
+.sec > h2{font-size:22px;line-height:1.2;margin:0 0 4px}
+.sec > p{margin:0 0 24px;color:#5A6372;max-width:860px}
+.sec > p a{color:#1E3FCC;font-weight:600}
+
+.ph{--ground:#F3F4F6;--card:#FFFFFF;--line:#E4E7EC;--edge:#858D99;--ink:#0D1117;--muted:#5A6372;
+  --accent:#2F5BFF;--accent-strong:#1E3FCC;--accent-soft:#EEF2FF;--ok:#067647;--ok-soft:#ECFDF3;
+  --att:#93370D;--att-soft:#FEF0C7;--warn:#B42318;--warn-soft:#FEF3F2;
+  --night:#0A0D12;--n-1:#121821;--n-2:#1A2230;--n-line:#263040;--n-ink:#EEF2F7;--n-muted:#98A3B3;--n-accent:#7C97FF;
+  --b1:#F2B705;--b2:#2F5BFF;--b3:#D92D20;--b4:#6941C6;--b5:#E8590C;--b6:#12805C;--b7:#8E1B1B;--b8:#111111;
+  --r-control:12px;--r-box:16px;
+  font:17px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;color:var(--ink);background:var(--ground);min-height:inherit;
+  -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+.ph *{box-sizing:border-box}
+.ph h1,.ph h2,.ph h3,.ph p{margin:0}
+/* type scale: 13 / 15 / 17 / 20 / 28 / 40 */
+.ph .eyebrow{font-size:13px;line-height:1.35;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.ph .cap{font-size:13px;line-height:1.35}
+.ph .small{font-size:15px;line-height:1.45}
+.ph .sub{font-size:20px;line-height:1.25;font-weight:700;letter-spacing:-0.01em}
+.ph .title{font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-0.02em}
+.ph .hero{font-size:40px;line-height:1.05;font-weight:800;letter-spacing:-0.03em}
+.ph .muted{color:var(--muted)}
+/* night band: the brand surface at the top of every player screen */
+.ph .band{background:var(--night);color:var(--n-ink);padding:0 16px 56px}
+.ph .band.slim{padding-bottom:48px}
+.ph .bar{height:56px;display:flex;align-items:center;justify-content:space-between}
+.ph .logo{display:inline-flex;align-items:center;gap:8px;font-size:20px;font-weight:800;letter-spacing:-0.02em;color:var(--n-ink)}
+.ph .logo i{width:22px;height:22px;border-radius:50%;background:var(--n-ink);position:relative;display:inline-block}
+.ph .logo i:after{content:"";position:absolute;width:8px;height:8px;border-radius:50%;background:var(--accent);top:3px;right:3px}
+.ph .iconbtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--n-muted)}
+.ph .iconbtn i{width:18px;height:18px;border-radius:50%;border:2px solid currentColor;background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+.ph .status{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:999px;
+  background:rgba(124,151,255,.14);font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--n-ink)}
+.ph .status:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--n-accent)}
+.ph .status.off{background:rgba(152,163,179,.14)} .ph .status.off:before{background:var(--n-muted)}
+.ph .status.stale{background:rgba(253,176,34,.14);color:#FDB022} .ph .status.stale:before{background:#FDB022}
+.ph .band .eyebrow{color:var(--n-muted)}
+.ph .band-body{display:flex;flex-direction:column;gap:8px;padding-top:8px}
+.ph .stats{display:flex;gap:24px;margin-top:16px}
+.ph .stat{display:flex;flex-direction:column;gap:0}
+.ph .stat + .stat{padding-left:24px;border-left:1px solid var(--n-line)}
+.ph .stat b{font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-0.02em}
+.ph .stat span{font-size:13px;line-height:1.35;color:var(--n-muted)}
+.ph .meter{height:8px;border-radius:999px;background:var(--n-2);margin-top:16px;overflow:hidden}
+.ph .meter i{display:block;height:100%;background:var(--n-accent);border-radius:999px}
+/* content column, pulled up over the band */
+.ph .main{padding:0 16px 32px;margin-top:-32px;display:flex;flex-direction:column;gap:32px;position:relative}
+.ph .group{display:flex;flex-direction:column;gap:8px}
+.ph .stack{display:flex;flex-direction:column;gap:12px}
+.ph .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-box);
+  box-shadow:0 1px 2px rgba(13,17,23,.04),0 8px 24px rgba(13,17,23,.06)}
+.ph .pad{padding:16px}
+.ph .sec-h{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:0 4px}
+.ph .sec-h .count{color:var(--muted);font-weight:600}
+/* numbered pool ball: lives as the ball with that number */
+.ph .ball{--s:32px;width:var(--s);height:var(--s);border-radius:50%;background:var(--c);display:inline-grid;place-items:center;flex:none;
+  box-shadow:inset 0 0 0 1.5px rgba(13,17,23,.16)}
+.ph .ball i{font-style:normal;width:64%;height:64%;border-radius:50%;background:#fff;color:#0D1117;display:grid;place-items:center;
+  font-size:13px;font-weight:800;line-height:1}
+.ph .ball.n1{--c:var(--b1);box-shadow:inset 0 0 0 1.5px #5A6372} .ph .ball.n2{--c:var(--b2)} .ph .ball.n3{--c:var(--b3)}
+.ph .ball.n4{--c:var(--b4)} .ph .ball.n5{--c:var(--b5);box-shadow:inset 0 0 0 1.5px #5A6372} .ph .ball.n6{--c:var(--b6)}
+/* table card */
+.ph .tcard{display:grid;grid-template-columns:64px 1fr;overflow:hidden}
+.ph .ttile{background:var(--night);color:var(--n-ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0}
+.ph .ttile .eyebrow{color:var(--n-muted);letter-spacing:.06em}
+.ph .ttile b{font-size:28px;line-height:1.1;font-weight:800}
+.ph .side{min-height:60px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ph .side + .side{border-top:1px solid var(--line)}
+.ph .name{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph .meta{display:flex;align-items:center;gap:8px;flex:none}
+.ph .tag{font-size:13px;line-height:1;color:var(--muted);font-weight:600}
+/* up next */
+.ph .next{display:flex;flex-direction:column;gap:12px}
+.ph .next .eyebrow{color:var(--accent-strong)}
+.ph .vsrow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}
+.ph .vsrow .l{display:flex;align-items:center;gap:8px;min-width:0}
+.ph .vsrow .r{display:flex;align-items:center;gap:8px;justify-content:flex-end;min-width:0}
+.ph .vs{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.ph .accent-edge{border-left:4px solid var(--accent)}
+.ph .next-card{overflow:hidden}
+.ph .next-h{padding:16px 16px 4px}
+.ph .next-h .eyebrow{color:var(--accent-strong)}
+/* rows (standings, signed-up list, draw history) */
+.ph .rows{list-style:none;margin:0;padding:0 16px}
+.ph .rows li{min-height:52px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ph .rows li + li{border-top:1px solid var(--line)}
+.ph .rows li.out .name{color:var(--muted);font-weight:500}
+.ph .pill{display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:999px;font-size:13px;font-weight:700}
+.ph .pill.accent{background:var(--accent-soft);color:var(--accent-strong)}
+.ph .pill.ok{background:var(--ok-soft);color:var(--ok)}
+.ph .chev{color:var(--muted);font-size:20px;line-height:1}
+.ph .grid2{list-style:none;margin:0;padding:8px 16px;display:grid;grid-template-columns:1fr 1fr;column-gap:16px}
+.ph .grid2 li{min-height:44px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);min-width:0}
+.ph .grid2 li:nth-last-child(-n+2){border-bottom:0}
+.ph .grid2 .num{width:24px;font-size:13px;font-weight:700;color:var(--muted);text-align:right;flex:none}
+.ph .grid2 .name{font-size:15px}
+/* form */
+.ph form{display:flex;flex-direction:column;gap:24px}
+.ph .field{display:flex;flex-direction:column;gap:8px}
+.ph .field label{font-size:15px;font-weight:650;display:flex;justify-content:space-between}
+.ph .field label span{font-weight:500;color:var(--muted)}
+.ph .input{height:52px;border:1px solid var(--edge);border-radius:var(--r-control);background:var(--card);padding:0 16px;
+  display:flex;align-items:center;font-size:17px;color:var(--ink)}
+.ph .input.empty{color:transparent}
+.ph .input.focus{border:2px solid var(--accent);box-shadow:0 0 0 4px var(--accent-soft);padding:0 15px}
+.ph .input.bad{border:2px solid var(--warn);padding:0 15px}
+.ph .input.w-short{width:120px}
+.ph .err{font-size:15px;line-height:1.4;color:var(--warn);font-weight:600;display:flex;gap:8px}
+.ph .err:before{content:"!";width:20px;height:20px;border-radius:50%;background:var(--warn);color:#fff;font-size:13px;font-weight:800;display:grid;place-items:center;flex:none;margin-top:1px}
+.ph .hint{font-size:15px;line-height:1.45;color:var(--muted)}
+.ph .row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.ph .btn{height:52px;border-radius:var(--r-control);display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;border:0;width:100%}
+.ph .btn.primary{background:var(--accent);color:#fff;box-shadow:0 1px 2px rgba(47,91,255,.3),0 6px 16px rgba(47,91,255,.25)}
+.ph .btn.outline{background:var(--card);color:var(--ink);border:1px solid var(--edge)}
+.ph .quiet{min-height:44px;display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:650;color:var(--accent-strong);align-self:flex-start}
+.ph .note{border-radius:var(--r-control);padding:12px 16px;font-size:15px;line-height:1.45}
+.ph .note.att{background:var(--att-soft);color:var(--att)}
+.ph .note b{display:block;font-size:17px}
+/* results */
+.ph .result{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.ph .check{width:56px;height:56px;border-radius:50%;background:var(--ok-soft);color:var(--ok);display:grid;place-items:center;font-size:28px;font-weight:800}
+.ph .check.wait{background:var(--att-soft);color:var(--att)}
+.ph .winner{background:var(--night);color:var(--n-ink);border-color:var(--night);overflow:hidden;position:relative}
+.ph .winner .eyebrow{color:#FDB022}
+.ph .winner .runner{color:var(--n-muted);font-size:15px}
+.ph .empty-note{display:flex;flex-direction:column;gap:8px}
+.ph .foot-link{display:flex;justify-content:center}
+</style></head>
+<body class="doc"><div class="doc-head"><h1>Live view, phone (390 px)</h1><p>Mockup for /live/[id]. Sample data: round 2 of Thursday 8-Ball, 12 players, 4 tables, $30 entry. <a href="index.html">All three screens</a></p></div><div class="row"><div class="shot"><div class="shot-cap"><b>Round in play (main)</b>Tables are the big thing: a dark table tile, two names, lives as the numbered pool ball. Up next and standings follow.</div>
+<div class="device"><div class="ph"><div class="band"><div class="bar"><span class="logo"><i></i>runout</span><span style="display:flex;align-items:center;gap:4px"><span class="status ">Live</span><span class="iconbtn" aria-label="Theme"><i></i></span></span></div><div class="band-body"><span class="eyebrow">Thursday 8-Ball &middot; Thu, Dec 17</span><h1 class="hero">Round 2</h1>
+<div class="stats"><div class="stat"><b>10</b><span>of 12 left</span></div><div class="stat"><b>$360</b><span>pot</span></div></div></div></div><div class="main"><section class="group"><div class="stack"><section class="card tcard" aria-label="Table 1"><div class="ttile"><span class="eyebrow">Table</span><b>1</b></div>
+<div><div class="side"><span class="name">Sam Patel</span><span class="meta"><span class="ball n4" role="img" aria-label="4 lives"><i>4</i></span></span></div><div class="side"><span class="name">Dana Kim</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></div></div></section><section class="card tcard" aria-label="Table 2"><div class="ttile"><span class="eyebrow">Table</span><b>2</b></div>
+<div><div class="side"><span class="name">Alex Moreno</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></div><div class="side"><span class="name">Jordan Lee</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></div></div></section><section class="card tcard" aria-label="Table 3"><div class="ttile"><span class="eyebrow">Table</span><b>3</b></div>
+<div><div class="side"><span class="name">Priya Shah</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></div><div class="side"><span class="name">Omar Haddad</span><span class="meta"><span class="tag">Last life</span><span class="ball n1" role="img" aria-label="1 life"><i>1</i></span></span></div></div></section><section class="card tcard" aria-label="Table 4"><div class="ttile"><span class="eyebrow">Table</span><b>4</b></div>
+<div><div class="side"><span class="name">Chris Wong</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></div><div class="side"><span class="name">Mia Rossi</span><span class="meta"><span class="tag">Last life</span><span class="ball n1" role="img" aria-label="1 life"><i>1</i></span></span></div></div></section></div></section><section class="group"><div class="sec-h"><h2 class="sub">Up next</h2><span class="count small">1</span></div>
+<div class="card next-card accent-edge"><div class="next-h"><span class="eyebrow">First on a free table</span></div><div class="side"><span class="name">Marcus Bell</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></div><div class="side"><span class="name">Tara Nguyen</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></div></div></section><section class="group"><div class="sec-h"><h2 class="sub">Standings</h2><span class="count small">10 left</span></div>
+<ol class="card rows"><li><span class="name">Sam Patel</span><span class="meta"><span class="pill accent">1st</span><span class="ball n4" role="img" aria-label="4 lives"><i>4</i></span></span></li><li><span class="name">Alex Moreno</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></li><li><span class="name">Priya Shah</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></li><li><span class="name">Marcus Bell</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></li><li><span class="name">Chris Wong</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Jordan Lee</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Dana Kim</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Tara Nguyen</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Omar Haddad</span><span class="meta"><span class="ball n1" role="img" aria-label="1 life"><i>1</i></span></span></li><li><span class="name">Mia Rossi</span><span class="meta"><span class="ball n1" role="img" aria-label="1 life"><i>1</i></span></span></li><li class="out"><span class="name">Luis Ortega</span><span class="tag">Out</span></li><li class="out"><span class="name">Ben Carter</span><span class="tag">Out</span></li></ol></section><section class="group"><div class="sec-h"><h2 class="sub">How each round was drawn</h2></div><ul class="card rows"><li><span class="name">Round 2</span><span class="meta"><span class="cap muted">8:41 PM</span><span class="chev">&#8250;</span></span></li><li><span class="name">Round 1</span><span class="meta"><span class="cap muted">8:02 PM</span><span class="chev">&#8250;</span></span></li></ul></section>
+<div class="foot-link"><span class="quiet" style="align-self:center">Open the big-screen board &#8250;</span></div></div></div><div class="fold"><span>844 px: bottom of the phone screen</span></div></div></div><div class="shot"><div class="shot-cap"><b>Before play starts</b>Starting soon, the player list with lives, and what to wait for.</div>
+<div class="device"><div class="ph"><div class="band"><div class="bar"><span class="logo"><i></i>runout</span><span style="display:flex;align-items:center;gap:4px"><span class="status off">Starting soon</span><span class="iconbtn" aria-label="Theme"><i></i></span></span></div><div class="band-body"><span class="eyebrow">Thursday 8-Ball &middot; Thu, Dec 17</span><h1 class="hero">Sign-up</h1>
+<div class="stats"><div class="stat"><b>12</b><span>players</span></div><div class="stat"><b>$360</b><span>pot</span></div></div></div></div><div class="main"><section class="card pad empty-note"><h2 class="sub">Play hasn't started yet</h2>
+<p class="small muted">Sign-up is open. Stay on this page to watch the round 1 draw when play starts.</p></section><section class="group"><div class="sec-h"><h2 class="sub">Players</h2><span class="count small">12</span></div><ol class="card rows"><li><span class="name">Alex Moreno</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></li><li><span class="name">Jordan Lee</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></li><li><span class="name">Sam Patel</span><span class="ball n4" role="img" aria-label="4 lives"><i>4</i></span></li><li><span class="name">Chris Wong</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></li><li><span class="name">Priya Shah</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></li><li><span class="name">Marcus Bell</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></li><li><span class="name">Dana Kim</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></li><li><span class="name">Luis Ortega</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></li><li><span class="name">Tara Nguyen</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></li><li><span class="name">Omar Haddad</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></li><li><span class="name">Ben Carter</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></li><li><span class="name">Mia Rossi</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></li></ol></section></div></div><div class="fold"><span>844 px: bottom of the phone screen</span></div></div></div><div class="shot"><div class="shot-cap"><b>Finished</b>The winner's name is the biggest thing on the screen, in a night card with a gold label.</div>
+<div class="device"><div class="ph"><div class="band"><div class="bar"><span class="logo"><i></i>runout</span><span style="display:flex;align-items:center;gap:4px"><span class="status off">Finished</span><span class="iconbtn" aria-label="Theme"><i></i></span></span></div><div class="band-body"><span class="eyebrow">Thursday 8-Ball &middot; Thu, Dec 17</span><h1 class="hero">Final</h1>
+<div class="stats"><div class="stat"><b>12</b><span>played</span></div><div class="stat"><b>$360</b><span>pot</span></div></div></div></div><div class="main"><section class="card pad winner result"><span class="eyebrow">Winner</span><h2 class="hero">Sam Patel</h2>
+<span class="runner">Runner-up: Priya Shah</span></section><section class="group"><div class="sec-h"><h2 class="sub">Final standings</h2></div><ol class="card rows"><li><span class="name">Sam Patel</span><span class="meta"><span class="pill accent">1st</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Priya Shah</span><span class="pill accent">2nd</span></li><li class="out"><span class="name">Alex Moreno</span><span class="tag">Out</span></li><li class="out"><span class="name">Marcus Bell</span><span class="tag">Out</span></li><li class="out"><span class="name">Chris Wong</span><span class="tag">Out</span></li><li class="out"><span class="name">Dana Kim</span><span class="tag">Out</span></li><li class="out"><span class="name">Jordan Lee</span><span class="tag">Out</span></li><li class="out"><span class="name">Tara Nguyen</span><span class="tag">Out</span></li><li class="out"><span class="name">Omar Haddad</span><span class="tag">Out</span></li><li class="out"><span class="name">Mia Rossi</span><span class="tag">Out</span></li><li class="out"><span class="name">Luis Ortega</span><span class="tag">Out</span></li><li class="out"><span class="name">Ben Carter</span><span class="tag">Out</span></li></ol></section><section class="group"><div class="sec-h"><h2 class="sub">How each round was drawn</h2></div><ul class="card rows"><li><span class="name">Round 6</span><span class="meta"><span class="cap muted">11:20 PM</span><span class="chev">&#8250;</span></span></li><li><span class="name">Round 5</span><span class="meta"><span class="cap muted">10:58 PM</span><span class="chev">&#8250;</span></span></li><li><span class="name">Round 4</span><span class="meta"><span class="cap muted">10:31 PM</span><span class="chev">&#8250;</span></span></li><li><span class="name">Round 3</span><span class="meta"><span class="cap muted">9:55 PM</span><span class="chev">&#8250;</span></span></li><li><span class="name">Round 2</span><span class="meta"><span class="cap muted">8:41 PM</span><span class="chev">&#8250;</span></span></li><li><span class="name">Round 1</span><span class="meta"><span class="cap muted">8:02 PM</span><span class="chev">&#8250;</span></span></li></ul></section>
+<div class="foot-link"><span class="quiet" style="align-self:center">Open the big-screen board &#8250;</span></div></div></div><div class="fold"><span>844 px: bottom of the phone screen</span></div></div></div><div class="shot"><div class="shot-cap"><b>Lost connection</b>Live gives way to Reconnecting in amber with the last update time (D18). Header only.</div>
+<div class="device short"><div class="ph"><div class="band slim" style="padding-bottom:24px"><div class="bar"><span class="logo"><i></i>runout</span><span style="display:flex;align-items:center;gap:4px"><span class="status stale">Reconnecting</span><span class="iconbtn" aria-label="Theme"><i></i></span></span></div><div class="band-body"><span class="eyebrow">Thursday 8-Ball &middot; Thu, Dec 17</span>
+<h1 class="hero">Round 2</h1><p class="cap" style="color:#FDB022">Last update 9:42 PM. Results may be out of date until the connection comes back.</p></div></div></div></div></div></div></body></html>

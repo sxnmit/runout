@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Runout mockups: new look</title><style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body.doc{background:#E9EBEF;color:#0D1117;font:15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;padding:48px 48px 96px}
+.doc-head{max-width:1200px;margin:0 0 32px}
+.doc-head h1{font-size:28px;line-height:1.15;margin:0 0 8px;letter-spacing:-0.01em}
+.doc-head p{margin:0;color:#5A6372;max-width:760px}
+.doc-head a{color:#1E3FCC}
+.row{display:flex;flex-wrap:wrap;gap:48px;align-items:flex-start}
+.shot{display:flex;flex-direction:column;gap:12px}
+.shot-cap{font-size:13px;line-height:1.35;color:#5A6372;max-width:390px}
+.shot-cap b{color:#0D1117;font-weight:700;display:block;font-size:15px}
+.device{position:relative;width:390px;min-height:844px;border-radius:32px;overflow:hidden;background:#F3F4F6;
+  box-shadow:0 0 0 1px rgba(13,17,23,.10),0 24px 64px rgba(13,17,23,.18)}
+.device.short{min-height:0}
+.fold{position:absolute;left:0;right:0;top:844px;border-top:2px dashed rgba(217,45,32,.55);pointer-events:none;z-index:5}
+.fold span{position:absolute;right:8px;top:4px;font:600 11px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;color:#B42318;background:#fff;padding:3px 6px;border-radius:6px}
+.tvwrap{display:inline-block;padding:16px;background:#050608;border-radius:16px;box-shadow:0 24px 64px rgba(13,17,23,.30)}
+.scaled{overflow:hidden}
+.scaled > .tv{transform-origin:0 0}
+.sec{margin:0 0 64px}
+.sec > h2{font-size:22px;line-height:1.2;margin:0 0 4px}
+.sec > p{margin:0 0 24px;color:#5A6372;max-width:860px}
+.sec > p a{color:#1E3FCC;font-weight:600}
+
+.ph{--ground:#F3F4F6;--card:#FFFFFF;--line:#E4E7EC;--edge:#858D99;--ink:#0D1117;--muted:#5A6372;
+  --accent:#2F5BFF;--accent-strong:#1E3FCC;--accent-soft:#EEF2FF;--ok:#067647;--ok-soft:#ECFDF3;
+  --att:#93370D;--att-soft:#FEF0C7;--warn:#B42318;--warn-soft:#FEF3F2;
+  --night:#0A0D12;--n-1:#121821;--n-2:#1A2230;--n-line:#263040;--n-ink:#EEF2F7;--n-muted:#98A3B3;--n-accent:#7C97FF;
+  --b1:#F2B705;--b2:#2F5BFF;--b3:#D92D20;--b4:#6941C6;--b5:#E8590C;--b6:#12805C;--b7:#8E1B1B;--b8:#111111;
+  --r-control:12px;--r-box:16px;
+  font:17px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;color:var(--ink);background:var(--ground);min-height:inherit;
+  -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+.ph *{box-sizing:border-box}
+.ph h1,.ph h2,.ph h3,.ph p{margin:0}
+/* type scale: 13 / 15 / 17 / 20 / 28 / 40 */
+.ph .eyebrow{font-size:13px;line-height:1.35;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.ph .cap{font-size:13px;line-height:1.35}
+.ph .small{font-size:15px;line-height:1.45}
+.ph .sub{font-size:20px;line-height:1.25;font-weight:700;letter-spacing:-0.01em}
+.ph .title{font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-0.02em}
+.ph .hero{font-size:40px;line-height:1.05;font-weight:800;letter-spacing:-0.03em}
+.ph .muted{color:var(--muted)}
+/* night band: the brand surface at the top of every player screen */
+.ph .band{background:var(--night);color:var(--n-ink);padding:0 16px 56px}
+.ph .band.slim{padding-bottom:48px}
+.ph .bar{height:56px;display:flex;align-items:center;justify-content:space-between}
+.ph .logo{display:inline-flex;align-items:center;gap:8px;font-size:20px;font-weight:800;letter-spacing:-0.02em;color:var(--n-ink)}
+.ph .logo i{width:22px;height:22px;border-radius:50%;background:var(--n-ink);position:relative;display:inline-block}
+.ph .logo i:after{content:"";position:absolute;width:8px;height:8px;border-radius:50%;background:var(--accent);top:3px;right:3px}
+.ph .iconbtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--n-muted)}
+.ph .iconbtn i{width:18px;height:18px;border-radius:50%;border:2px solid currentColor;background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+.ph .status{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:999px;
+  background:rgba(124,151,255,.14);font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--n-ink)}
+.ph .status:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--n-accent)}
+.ph .status.off{background:rgba(152,163,179,.14)} .ph .status.off:before{background:var(--n-muted)}
+.ph .status.stale{background:rgba(253,176,34,.14);color:#FDB022} .ph .status.stale:before{background:#FDB022}
+.ph .band .eyebrow{color:var(--n-muted)}
+.ph .band-body{display:flex;flex-direction:column;gap:8px;padding-top:8px}
+.ph .stats{display:flex;gap:24px;margin-top:16px}
+.ph .stat{display:flex;flex-direction:column;gap:0}
+.ph .stat + .stat{padding-left:24px;border-left:1px solid var(--n-line)}
+.ph .stat b{font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-0.02em}
+.ph .stat span{font-size:13px;line-height:1.35;color:var(--n-muted)}
+.ph .meter{height:8px;border-radius:999px;background:var(--n-2);margin-top:16px;overflow:hidden}
+.ph .meter i{display:block;height:100%;background:var(--n-accent);border-radius:999px}
+/* content column, pulled up over the band */
+.ph .main{padding:0 16px 32px;margin-top:-32px;display:flex;flex-direction:column;gap:32px;position:relative}
+.ph .group{display:flex;flex-direction:column;gap:8px}
+.ph .stack{display:flex;flex-direction:column;gap:12px}
+.ph .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-box);
+  box-shadow:0 1px 2px rgba(13,17,23,.04),0 8px 24px rgba(13,17,23,.06)}
+.ph .pad{padding:16px}
+.ph .sec-h{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:0 4px}
+.ph .sec-h .count{color:var(--muted);font-weight:600}
+/* numbered pool ball: lives as the ball with that number */
+.ph .ball{--s:32px;width:var(--s);height:var(--s);border-radius:50%;background:var(--c);display:inline-grid;place-items:center;flex:none;
+  box-shadow:inset 0 0 0 1.5px rgba(13,17,23,.16)}
+.ph .ball i{font-style:normal;width:64%;height:64%;border-radius:50%;background:#fff;color:#0D1117;display:grid;place-items:center;
+  font-size:13px;font-weight:800;line-height:1}
+.ph .ball.n1{--c:var(--b1);box-shadow:inset 0 0 0 1.5px #5A6372} .ph .ball.n2{--c:var(--b2)} .ph .ball.n3{--c:var(--b3)}
+.ph .ball.n4{--c:var(--b4)} .ph .ball.n5{--c:var(--b5);box-shadow:inset 0 0 0 1.5px #5A6372} .ph .ball.n6{--c:var(--b6)}
+/* table card */
+.ph .tcard{display:grid;grid-template-columns:64px 1fr;overflow:hidden}
+.ph .ttile{background:var(--night);color:var(--n-ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0}
+.ph .ttile .eyebrow{color:var(--n-muted);letter-spacing:.06em}
+.ph .ttile b{font-size:28px;line-height:1.1;font-weight:800}
+.ph .side{min-height:60px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ph .side + .side{border-top:1px solid var(--line)}
+.ph .name{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph .meta{display:flex;align-items:center;gap:8px;flex:none}
+.ph .tag{font-size:13px;line-height:1;color:var(--muted);font-weight:600}
+/* up next */
+.ph .next{display:flex;flex-direction:column;gap:12px}
+.ph .next .eyebrow{color:var(--accent-strong)}
+.ph .vsrow{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}
+.ph .vsrow .l{display:flex;align-items:center;gap:8px;min-width:0}
+.ph .vsrow .r{display:flex;align-items:center;gap:8px;justify-content:flex-end;min-width:0}
+.ph .vs{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.ph .accent-edge{border-left:4px solid var(--accent)}
+.ph .next-card{overflow:hidden}
+.ph .next-h{padding:16px 16px 4px}
+.ph .next-h .eyebrow{color:var(--accent-strong)}
+/* rows (standings, signed-up list, draw history) */
+.ph .rows{list-style:none;margin:0;padding:0 16px}
+.ph .rows li{min-height:52px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ph .rows li + li{border-top:1px solid var(--line)}
+.ph .rows li.out .name{color:var(--muted);font-weight:500}
+.ph .pill{display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:999px;font-size:13px;font-weight:700}
+.ph .pill.accent{background:var(--accent-soft);color:var(--accent-strong)}
+.ph .pill.ok{background:var(--ok-soft);color:var(--ok)}
+.ph .chev{color:var(--muted);font-size:20px;line-height:1}
+.ph .grid2{list-style:none;margin:0;padding:8px 16px;display:grid;grid-template-columns:1fr 1fr;column-gap:16px}
+.ph .grid2 li{min-height:44px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);min-width:0}
+.ph .grid2 li:nth-last-child(-n+2){border-bottom:0}
+.ph .grid2 .num{width:24px;font-size:13px;font-weight:700;color:var(--muted);text-align:right;flex:none}
+.ph .grid2 .name{font-size:15px}
+/* form */
+.ph form{display:flex;flex-direction:column;gap:24px}
+.ph .field{display:flex;flex-direction:column;gap:8px}
+.ph .field label{font-size:15px;font-weight:650;display:flex;justify-content:space-between}
+.ph .field label span{font-weight:500;color:var(--muted)}
+.ph .input{height:52px;border:1px solid var(--edge);border-radius:var(--r-control);background:var(--card);padding:0 16px;
+  display:flex;align-items:center;font-size:17px;color:var(--ink)}
+.ph .input.empty{color:transparent}
+.ph .input.focus{border:2px solid var(--accent);box-shadow:0 0 0 4px var(--accent-soft);padding:0 15px}
+.ph .input.bad{border:2px solid var(--warn);padding:0 15px}
+.ph .input.w-short{width:120px}
+.ph .err{font-size:15px;line-height:1.4;color:var(--warn);font-weight:600;display:flex;gap:8px}
+.ph .err:before{content:"!";width:20px;height:20px;border-radius:50%;background:var(--warn);color:#fff;font-size:13px;font-weight:800;display:grid;place-items:center;flex:none;margin-top:1px}
+.ph .hint{font-size:15px;line-height:1.45;color:var(--muted)}
+.ph .row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.ph .btn{height:52px;border-radius:var(--r-control);display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:700;border:0;width:100%}
+.ph .btn.primary{background:var(--accent);color:#fff;box-shadow:0 1px 2px rgba(47,91,255,.3),0 6px 16px rgba(47,91,255,.25)}
+.ph .btn.outline{background:var(--card);color:var(--ink);border:1px solid var(--edge)}
+.ph .quiet{min-height:44px;display:inline-flex;align-items:center;gap:8px;font-size:15px;font-weight:650;color:var(--accent-strong);align-self:flex-start}
+.ph .note{border-radius:var(--r-control);padding:12px 16px;font-size:15px;line-height:1.45}
+.ph .note.att{background:var(--att-soft);color:var(--att)}
+.ph .note b{display:block;font-size:17px}
+/* results */
+.ph .result{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.ph .check{width:56px;height:56px;border-radius:50%;background:var(--ok-soft);color:var(--ok);display:grid;place-items:center;font-size:28px;font-weight:800}
+.ph .check.wait{background:var(--att-soft);color:var(--att)}
+.ph .winner{background:var(--night);color:var(--n-ink);border-color:var(--night);overflow:hidden;position:relative}
+.ph .winner .eyebrow{color:#FDB022}
+.ph .winner .runner{color:var(--n-muted);font-size:15px}
+.ph .empty-note{display:flex;flex-direction:column;gap:8px}
+.ph .foot-link{display:flex;justify-content:center}
+
+.tv{width:1920px;height:1080px;overflow:hidden;position:relative;
+  --bg:#0A0D12;--s1:#121821;--s2:#1A2230;--ln:#263040;--ink:#EEF2F7;--mut:#98A3B3;--acc:#7C97FF;--acc-soft:rgba(124,151,255,.12);--gold:#FDB022;--ring:rgba(238,242,247,.35);
+  background:var(--bg);color:var(--ink);font-family:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
+  padding:48px 64px 40px;display:grid;grid-template-rows:auto 1fr auto;gap:40px}
+.tv.light{--bg:#F3F4F6;--s1:#FFFFFF;--s2:#0D1117;--ln:#E4E7EC;--ink:#0D1117;--mut:#5A6372;--acc:#2F5BFF;--acc-soft:#EEF2FF;--gold:#93370D;--ring:#5A6372}
+.tv *{box-sizing:border-box} .tv h1,.tv h2,.tv p{margin:0}
+/* board type scale (px at 1080p): 32 / 40 / 56 / 72 / 104 / 200. Nothing under 32. */
+.tv .eb{font-size:32px;line-height:1.2;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.tv-head{display:flex;justify-content:space-between;align-items:flex-end}
+.tv-title{font-size:104px;line-height:1;font-weight:800;letter-spacing:-0.03em;margin-top:8px}
+.tv-status{display:inline-flex;align-items:center;gap:16px;height:72px;padding:0 32px;border-radius:999px;background:var(--acc-soft);
+  font-size:32px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.tv-status:before{content:"";width:20px;height:20px;border-radius:50%;background:var(--acc)}
+.tv-status.off:before{background:var(--mut)} .tv-status.off{background:rgba(152,163,179,.14)}
+.tv-body{display:grid;grid-template-columns:1fr 480px;gap:48px;min-height:0}
+.tv-col{display:flex;flex-direction:column;gap:16px;min-height:0}
+.tv-rows{display:grid;grid-template-rows:repeat(4,1fr);gap:16px;flex:1;min-height:0}
+.tv-match{display:grid;grid-template-columns:152px 1fr 64px 1fr;align-items:center;background:var(--s1);border:1px solid var(--ln);border-radius:24px;overflow:hidden}
+.tv.light .tv-match{box-shadow:0 2px 4px rgba(13,17,23,.04),0 12px 32px rgba(13,17,23,.06)}
+.tv-num{align-self:stretch;background:var(--s2);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#EEF2F7}
+.tv.light .tv-num .eb{color:#98A3B3}
+.tv-num b{font-size:104px;line-height:.95;font-weight:800}
+.tv-side{display:flex;align-items:center;gap:20px;padding:0 24px;min-width:0}
+.tv-side.b{flex-direction:row-reverse}
+.tv-name{font-size:52px;line-height:1.1;font-weight:700;letter-spacing:-0.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tv-side.a .tv-name{flex:1} .tv-side.b .tv-name{flex:1;text-align:right}
+.tv-vs{text-align:center;font-size:32px;font-weight:800;color:var(--mut);letter-spacing:.08em}
+.tv-tagl{display:block;font-size:32px;font-weight:700;color:var(--mut);letter-spacing:0;margin-top:4px}
+.tv .ball{--s:84px;width:var(--s);height:var(--s);border-radius:50%;background:var(--c);display:inline-grid;place-items:center;flex:none;
+  box-shadow:inset 0 0 0 2px rgba(0,0,0,.18)}
+.tv .ball i{font-style:normal;width:64%;height:64%;border-radius:50%;background:#fff;color:#0D1117;display:grid;place-items:center;font-size:34px;font-weight:800;line-height:1}
+.tv .ball.n1{--c:#F2B705} .tv .ball.n2{--c:#2F5BFF;box-shadow:inset 0 0 0 2px var(--ring)} .tv .ball.n3{--c:#D92D20} .tv .ball.n4{--c:#6941C6;box-shadow:inset 0 0 0 2px var(--ring)}
+.tv.light .ball.n1{box-shadow:inset 0 0 0 2px #5A6372}
+.tv-next{background:var(--s1);border:2px solid var(--acc);border-radius:24px;padding:28px;display:flex;flex-direction:column;gap:24px}
+.tv-next .eb{color:var(--acc)}
+.tv-np{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.tv-np .tv-name{font-size:48px}
+.tv-np .ball{--s:64px} .tv-np .ball i{font-size:32px;width:70%;height:70%}
+.tv-nvs{font-size:32px;font-weight:800;color:var(--mut);letter-spacing:.08em}
+.tv-stats{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.tv-stat{background:var(--s1);border:1px solid var(--ln);border-radius:24px;padding:24px;display:flex;flex-direction:column}
+.tv-stat b{font-size:72px;line-height:1.05;font-weight:800;letter-spacing:-0.02em}
+.tv-stat span{font-size:32px;color:var(--mut)}
+.tv-foot{display:flex;justify-content:space-between;align-items:center;color:var(--mut);font-size:32px}
+.tv-logo{display:inline-flex;align-items:center;gap:12px;font-size:40px;font-weight:800;color:var(--ink);letter-spacing:-0.02em}
+.tv-logo i{width:40px;height:40px;border-radius:50%;background:var(--ink);position:relative}
+.tv-logo i:after{content:"";position:absolute;width:14px;height:14px;border-radius:50%;background:#2F5BFF;top:5px;right:5px}
+.tv-centre{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:40px;text-align:center}
+.tv-chips{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;max-width:1500px}
+.tv-chip{height:80px;padding:0 32px;border-radius:999px;background:var(--s1);border:1px solid var(--ln);display:flex;align-items:center;font-size:40px;font-weight:700}
+.tv-note{font-size:40px;color:var(--mut);max-width:1300px;line-height:1.3}
+.tv-win .eb{color:var(--gold);font-size:40px}
+.tv-win h2{font-size:200px;line-height:1;font-weight:800;letter-spacing:-0.04em}
+.tv-win p{font-size:56px;color:var(--mut)}
+</style></head>
+<body class="doc"><div class="doc-head"><h1>Runout: a new look for the three player screens</h1><p>Mockups for Sunny to pick a direction before anything is built. Same features and rules as today, shown better. Design system and open questions are in NOTES.md.</p></div>
+<section class="sec"><h2>1. Join page (phone)</h2><p>What changed: a dark "night band" carries the event name, spots left and entry, and the form sits on a lifted card with one filled button. Why: the event should look like a real sports event worth showing up for, not a bare form. <a href="join.html">All join states</a></p>
+<div class="row"><div class="shot"><div class="shot-cap"><b>Open for sign-ups</b></div>
+<div class="device"><div class="ph"><div class="band"><div class="bar"><span class="logo"><i></i>runout</span><span class="iconbtn" aria-label="Theme"><i></i></span></div><div class="band-body"><span class="eyebrow">Thu, Dec 17</span><h1 class="hero">Thursday 8-Ball</h1>
+<div class="stats"><div class="stat"><b>5</b><span>of 16 spots left</span></div><div class="stat"><b>$30</b><span>entry</span></div></div>
+<div class="meter" aria-hidden="true"><i style="width:69%"></i></div></div></div><div class="main"><form class="card pad" aria-label="Sign up">
+<div class="field"><label>Name</label><div class="input focus">&nbsp;</div></div>
+<div class="field"><label>Phone</label><div class="input  empty">&nbsp;</div><p class="hint">Only the host sees your phone and email. Everyone else sees your name.</p></div>
+<span class="quiet">+ Add email or rating (optional)</span>
+<span class="btn primary">Sign up</span></form><section class="group"><div class="sec-h"><h2 class="sub">Signed up</h2><span class="count small">11</span></div>
+<ol class="card grid2"><li><span class="num">1</span><span class="name">Alex Moreno</span></li><li><span class="num">2</span><span class="name">Jordan Lee</span></li><li><span class="num">3</span><span class="name">Sam Patel</span></li><li><span class="num">4</span><span class="name">Chris Wong</span></li><li><span class="num">5</span><span class="name">Priya Shah</span></li><li><span class="num">6</span><span class="name">Marcus Bell</span></li><li><span class="num">7</span><span class="name">Dana Kim</span></li><li><span class="num">8</span><span class="name">Luis Ortega</span></li><li><span class="num">9</span><span class="name">Tara Nguyen</span></li><li><span class="num">10</span><span class="name">Omar Haddad</span></li><li><span class="num">11</span><span class="name">Ben Carter</span></li></ol></section></div></div><div class="fold"><span>844 px: bottom of the phone screen</span></div></div></div></div></section>
+<section class="sec"><h2>2. Live view (phone)</h2><p>What changed: each table is a scoreboard card with a big table number, and lives are the numbered pool ball (3 lives is the red 3 ball). Why: one glance answers "where am I playing and how many lives do I have", without counting dots. <a href="live.html">All live states</a></p>
+<div class="row"><div class="shot"><div class="shot-cap"><b>Round in play</b></div>
+<div class="device"><div class="ph"><div class="band"><div class="bar"><span class="logo"><i></i>runout</span><span style="display:flex;align-items:center;gap:4px"><span class="status ">Live</span><span class="iconbtn" aria-label="Theme"><i></i></span></span></div><div class="band-body"><span class="eyebrow">Thursday 8-Ball &middot; Thu, Dec 17</span><h1 class="hero">Round 2</h1>
+<div class="stats"><div class="stat"><b>10</b><span>of 12 left</span></div><div class="stat"><b>$360</b><span>pot</span></div></div></div></div><div class="main"><section class="group"><div class="stack"><section class="card tcard" aria-label="Table 1"><div class="ttile"><span class="eyebrow">Table</span><b>1</b></div>
+<div><div class="side"><span class="name">Sam Patel</span><span class="meta"><span class="ball n4" role="img" aria-label="4 lives"><i>4</i></span></span></div><div class="side"><span class="name">Dana Kim</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></div></div></section><section class="card tcard" aria-label="Table 2"><div class="ttile"><span class="eyebrow">Table</span><b>2</b></div>
+<div><div class="side"><span class="name">Alex Moreno</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></div><div class="side"><span class="name">Jordan Lee</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></div></div></section><section class="card tcard" aria-label="Table 3"><div class="ttile"><span class="eyebrow">Table</span><b>3</b></div>
+<div><div class="side"><span class="name">Priya Shah</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></div><div class="side"><span class="name">Omar Haddad</span><span class="meta"><span class="tag">Last life</span><span class="ball n1" role="img" aria-label="1 life"><i>1</i></span></span></div></div></section><section class="card tcard" aria-label="Table 4"><div class="ttile"><span class="eyebrow">Table</span><b>4</b></div>
+<div><div class="side"><span class="name">Chris Wong</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></div><div class="side"><span class="name">Mia Rossi</span><span class="meta"><span class="tag">Last life</span><span class="ball n1" role="img" aria-label="1 life"><i>1</i></span></span></div></div></section></div></section><section class="group"><div class="sec-h"><h2 class="sub">Up next</h2><span class="count small">1</span></div>
+<div class="card next-card accent-edge"><div class="next-h"><span class="eyebrow">First on a free table</span></div><div class="side"><span class="name">Marcus Bell</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></div><div class="side"><span class="name">Tara Nguyen</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></div></div></section><section class="group"><div class="sec-h"><h2 class="sub">Standings</h2><span class="count small">10 left</span></div>
+<ol class="card rows"><li><span class="name">Sam Patel</span><span class="meta"><span class="pill accent">1st</span><span class="ball n4" role="img" aria-label="4 lives"><i>4</i></span></span></li><li><span class="name">Alex Moreno</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></li><li><span class="name">Priya Shah</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></li><li><span class="name">Marcus Bell</span><span class="meta"><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></span></li><li><span class="name">Chris Wong</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Jordan Lee</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Dana Kim</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Tara Nguyen</span><span class="meta"><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></span></li><li><span class="name">Omar Haddad</span><span class="meta"><span class="ball n1" role="img" aria-label="1 life"><i>1</i></span></span></li><li><span class="name">Mia Rossi</span><span class="meta"><span class="ball n1" role="img" aria-label="1 life"><i>1</i></span></span></li><li class="out"><span class="name">Luis Ortega</span><span class="tag">Out</span></li><li class="out"><span class="name">Ben Carter</span><span class="tag">Out</span></li></ol></section><section class="group"><div class="sec-h"><h2 class="sub">How each round was drawn</h2></div><ul class="card rows"><li><span class="name">Round 2</span><span class="meta"><span class="cap muted">8:41 PM</span><span class="chev">&#8250;</span></span></li><li><span class="name">Round 1</span><span class="meta"><span class="cap muted">8:02 PM</span><span class="chev">&#8250;</span></span></li></ul></section>
+<div class="foot-link"><span class="quiet" style="align-self:center">Open the big-screen board &#8250;</span></div></div></div><div class="fold"><span>844 px: bottom of the phone screen</span></div></div></div></div></section>
+<section class="sec"><h2>3. TV board (1920 x 1080, shown at 60%)</h2><p>What changed: a dark board with one row per table, names at 56 px and a single accent box for who is called next. Why: dark is easier on the eyes in a dim hall, and every word reads from across the room. <a href="board.html">Board at real size and its states</a></p>
+<div class="shot"><div class="tvwrap"><div class="scaled" style="width:1152px;height:648px"><div style="transform:scale(0.6)" class="tv"><header class="tv-head"><div><div class="eb">Thursday 8-Ball &middot; Thu, Dec 17</div><h1 class="tv-title">Round 2</h1></div>
+<span class="tv-status">Live</span></header><div class="tv-body"><section class="tv-col" aria-label="Playing now"><div class="eb">Playing now</div><div class="tv-rows"><section class="tv-match" aria-label="Table 1"><div class="tv-num"><span class="eb">Table</span><b>1</b></div>
+<div class="tv-side a"><span class="tv-name">Sam Patel</span><span class="ball n4" role="img" aria-label="4 lives"><i>4</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Dana Kim</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div></section><section class="tv-match" aria-label="Table 2"><div class="tv-num"><span class="eb">Table</span><b>2</b></div>
+<div class="tv-side a"><span class="tv-name">Alex Moreno</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Jordan Lee</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div></section><section class="tv-match" aria-label="Table 3"><div class="tv-num"><span class="eb">Table</span><b>3</b></div>
+<div class="tv-side a"><span class="tv-name">Priya Shah</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Omar Haddad<span class="tv-tagl">Last life</span></span><span class="ball n1" role="img" aria-label="1 lives"><i>1</i></span></div></section><section class="tv-match" aria-label="Table 4"><div class="tv-num"><span class="eb">Table</span><b>4</b></div>
+<div class="tv-side a"><span class="tv-name">Chris Wong</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Mia Rossi<span class="tv-tagl">Last life</span></span><span class="ball n1" role="img" aria-label="1 lives"><i>1</i></span></div></section></div></section><section class="tv-col" aria-label="Up next"><div class="eb">Up next</div>
+<div class="tv-next"><span class="eb">First on a free table</span>
+<div class="tv-np"><span class="tv-name">Marcus Bell</span><span class="ball n3" role="img" aria-label="3 lives" style="--s:64px"><i>3</i></span></div><span class="tv-nvs">VS</span>
+<div class="tv-np"><span class="tv-name">Tara Nguyen</span><span class="ball n2" role="img" aria-label="2 lives" style="--s:64px"><i>2</i></span></div></div>
+<div class="tv-stats"><div class="tv-stat"><b>10</b><span>of 12 left</span></div><div class="tv-stat"><b>$360</b><span>pot</span></div></div></section></div><footer class="tv-foot"><span class="tv-logo"><i></i>runout</span></footer></div></div></div></div></section></body></html>

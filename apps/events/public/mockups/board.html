@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Runout mockup: TV board</title><style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body.doc{background:#E9EBEF;color:#0D1117;font:15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;padding:48px 48px 96px}
+.doc-head{max-width:1200px;margin:0 0 32px}
+.doc-head h1{font-size:28px;line-height:1.15;margin:0 0 8px;letter-spacing:-0.01em}
+.doc-head p{margin:0;color:#5A6372;max-width:760px}
+.doc-head a{color:#1E3FCC}
+.row{display:flex;flex-wrap:wrap;gap:48px;align-items:flex-start}
+.shot{display:flex;flex-direction:column;gap:12px}
+.shot-cap{font-size:13px;line-height:1.35;color:#5A6372;max-width:390px}
+.shot-cap b{color:#0D1117;font-weight:700;display:block;font-size:15px}
+.device{position:relative;width:390px;min-height:844px;border-radius:32px;overflow:hidden;background:#F3F4F6;
+  box-shadow:0 0 0 1px rgba(13,17,23,.10),0 24px 64px rgba(13,17,23,.18)}
+.device.short{min-height:0}
+.fold{position:absolute;left:0;right:0;top:844px;border-top:2px dashed rgba(217,45,32,.55);pointer-events:none;z-index:5}
+.fold span{position:absolute;right:8px;top:4px;font:600 11px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;color:#B42318;background:#fff;padding:3px 6px;border-radius:6px}
+.tvwrap{display:inline-block;padding:16px;background:#050608;border-radius:16px;box-shadow:0 24px 64px rgba(13,17,23,.30)}
+.scaled{overflow:hidden}
+.scaled > .tv{transform-origin:0 0}
+.sec{margin:0 0 64px}
+.sec > h2{font-size:22px;line-height:1.2;margin:0 0 4px}
+.sec > p{margin:0 0 24px;color:#5A6372;max-width:860px}
+.sec > p a{color:#1E3FCC;font-weight:600}
+
+.tv{width:1920px;height:1080px;overflow:hidden;position:relative;
+  --bg:#0A0D12;--s1:#121821;--s2:#1A2230;--ln:#263040;--ink:#EEF2F7;--mut:#98A3B3;--acc:#7C97FF;--acc-soft:rgba(124,151,255,.12);--gold:#FDB022;--ring:rgba(238,242,247,.35);
+  background:var(--bg);color:var(--ink);font-family:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
+  padding:48px 64px 40px;display:grid;grid-template-rows:auto 1fr auto;gap:40px}
+.tv.light{--bg:#F3F4F6;--s1:#FFFFFF;--s2:#0D1117;--ln:#E4E7EC;--ink:#0D1117;--mut:#5A6372;--acc:#2F5BFF;--acc-soft:#EEF2FF;--gold:#93370D;--ring:#5A6372}
+.tv *{box-sizing:border-box} .tv h1,.tv h2,.tv p{margin:0}
+/* board type scale (px at 1080p): 32 / 40 / 56 / 72 / 104 / 200. Nothing under 32. */
+.tv .eb{font-size:32px;line-height:1.2;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.tv-head{display:flex;justify-content:space-between;align-items:flex-end}
+.tv-title{font-size:104px;line-height:1;font-weight:800;letter-spacing:-0.03em;margin-top:8px}
+.tv-status{display:inline-flex;align-items:center;gap:16px;height:72px;padding:0 32px;border-radius:999px;background:var(--acc-soft);
+  font-size:32px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.tv-status:before{content:"";width:20px;height:20px;border-radius:50%;background:var(--acc)}
+.tv-status.off:before{background:var(--mut)} .tv-status.off{background:rgba(152,163,179,.14)}
+.tv-body{display:grid;grid-template-columns:1fr 480px;gap:48px;min-height:0}
+.tv-col{display:flex;flex-direction:column;gap:16px;min-height:0}
+.tv-rows{display:grid;grid-template-rows:repeat(4,1fr);gap:16px;flex:1;min-height:0}
+.tv-match{display:grid;grid-template-columns:152px 1fr 64px 1fr;align-items:center;background:var(--s1);border:1px solid var(--ln);border-radius:24px;overflow:hidden}
+.tv.light .tv-match{box-shadow:0 2px 4px rgba(13,17,23,.04),0 12px 32px rgba(13,17,23,.06)}
+.tv-num{align-self:stretch;background:var(--s2);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#EEF2F7}
+.tv.light .tv-num .eb{color:#98A3B3}
+.tv-num b{font-size:104px;line-height:.95;font-weight:800}
+.tv-side{display:flex;align-items:center;gap:20px;padding:0 24px;min-width:0}
+.tv-side.b{flex-direction:row-reverse}
+.tv-name{font-size:52px;line-height:1.1;font-weight:700;letter-spacing:-0.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tv-side.a .tv-name{flex:1} .tv-side.b .tv-name{flex:1;text-align:right}
+.tv-vs{text-align:center;font-size:32px;font-weight:800;color:var(--mut);letter-spacing:.08em}
+.tv-tagl{display:block;font-size:32px;font-weight:700;color:var(--mut);letter-spacing:0;margin-top:4px}
+.tv .ball{--s:84px;width:var(--s);height:var(--s);border-radius:50%;background:var(--c);display:inline-grid;place-items:center;flex:none;
+  box-shadow:inset 0 0 0 2px rgba(0,0,0,.18)}
+.tv .ball i{font-style:normal;width:64%;height:64%;border-radius:50%;background:#fff;color:#0D1117;display:grid;place-items:center;font-size:34px;font-weight:800;line-height:1}
+.tv .ball.n1{--c:#F2B705} .tv .ball.n2{--c:#2F5BFF;box-shadow:inset 0 0 0 2px var(--ring)} .tv .ball.n3{--c:#D92D20} .tv .ball.n4{--c:#6941C6;box-shadow:inset 0 0 0 2px var(--ring)}
+.tv.light .ball.n1{box-shadow:inset 0 0 0 2px #5A6372}
+.tv-next{background:var(--s1);border:2px solid var(--acc);border-radius:24px;padding:28px;display:flex;flex-direction:column;gap:24px}
+.tv-next .eb{color:var(--acc)}
+.tv-np{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.tv-np .tv-name{font-size:48px}
+.tv-np .ball{--s:64px} .tv-np .ball i{font-size:32px;width:70%;height:70%}
+.tv-nvs{font-size:32px;font-weight:800;color:var(--mut);letter-spacing:.08em}
+.tv-stats{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.tv-stat{background:var(--s1);border:1px solid var(--ln);border-radius:24px;padding:24px;display:flex;flex-direction:column}
+.tv-stat b{font-size:72px;line-height:1.05;font-weight:800;letter-spacing:-0.02em}
+.tv-stat span{font-size:32px;color:var(--mut)}
+.tv-foot{display:flex;justify-content:space-between;align-items:center;color:var(--mut);font-size:32px}
+.tv-logo{display:inline-flex;align-items:center;gap:12px;font-size:40px;font-weight:800;color:var(--ink);letter-spacing:-0.02em}
+.tv-logo i{width:40px;height:40px;border-radius:50%;background:var(--ink);position:relative}
+.tv-logo i:after{content:"";position:absolute;width:14px;height:14px;border-radius:50%;background:#2F5BFF;top:5px;right:5px}
+.tv-centre{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:40px;text-align:center}
+.tv-chips{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;max-width:1500px}
+.tv-chip{height:80px;padding:0 32px;border-radius:999px;background:var(--s1);border:1px solid var(--ln);display:flex;align-items:center;font-size:40px;font-weight:700}
+.tv-note{font-size:40px;color:var(--mut);max-width:1300px;line-height:1.3}
+.tv-win .eb{color:var(--gold);font-size:40px}
+.tv-win h2{font-size:200px;line-height:1;font-weight:800;letter-spacing:-0.04em}
+.tv-win p{font-size:56px;color:var(--mut)}
+</style></head>
+<body class="doc"><div class="doc-head"><h1>TV board (1920 x 1080)</h1><p>Mockup for /live/[id]/board, read from across a dim pool hall. Nothing on it is smaller than 32 px. <a href="index.html">All three screens</a></p></div><div class="shot"><div class="shot-cap" style="max-width:none"><b>Round in play, dark (main, real size 1920 x 1080)</b>Proposed default for the hall. Scroll or zoom out (Ctrl and minus) to see it whole.</div><div class="tvwrap"><div class="tv"><header class="tv-head"><div><div class="eb">Thursday 8-Ball &middot; Thu, Dec 17</div><h1 class="tv-title">Round 2</h1></div>
+<span class="tv-status">Live</span></header><div class="tv-body"><section class="tv-col" aria-label="Playing now"><div class="eb">Playing now</div><div class="tv-rows"><section class="tv-match" aria-label="Table 1"><div class="tv-num"><span class="eb">Table</span><b>1</b></div>
+<div class="tv-side a"><span class="tv-name">Sam Patel</span><span class="ball n4" role="img" aria-label="4 lives"><i>4</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Dana Kim</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div></section><section class="tv-match" aria-label="Table 2"><div class="tv-num"><span class="eb">Table</span><b>2</b></div>
+<div class="tv-side a"><span class="tv-name">Alex Moreno</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Jordan Lee</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div></section><section class="tv-match" aria-label="Table 3"><div class="tv-num"><span class="eb">Table</span><b>3</b></div>
+<div class="tv-side a"><span class="tv-name">Priya Shah</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Omar Haddad<span class="tv-tagl">Last life</span></span><span class="ball n1" role="img" aria-label="1 lives"><i>1</i></span></div></section><section class="tv-match" aria-label="Table 4"><div class="tv-num"><span class="eb">Table</span><b>4</b></div>
+<div class="tv-side a"><span class="tv-name">Chris Wong</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Mia Rossi<span class="tv-tagl">Last life</span></span><span class="ball n1" role="img" aria-label="1 lives"><i>1</i></span></div></section></div></section><section class="tv-col" aria-label="Up next"><div class="eb">Up next</div>
+<div class="tv-next"><span class="eb">First on a free table</span>
+<div class="tv-np"><span class="tv-name">Marcus Bell</span><span class="ball n3" role="img" aria-label="3 lives" style="--s:64px"><i>3</i></span></div><span class="tv-nvs">VS</span>
+<div class="tv-np"><span class="tv-name">Tara Nguyen</span><span class="ball n2" role="img" aria-label="2 lives" style="--s:64px"><i>2</i></span></div></div>
+<div class="tv-stats"><div class="tv-stat"><b>10</b><span>of 12 left</span></div><div class="tv-stat"><b>$360</b><span>pot</span></div></div></section></div><footer class="tv-foot"><span class="tv-logo"><i></i>runout</span></footer></div></div></div><div style="height:48px"></div><div class="row"><div class="shot"><div class="shot-cap" style="max-width:none"><b>Same screen, light</b>Shown at half size. For a bright room, if Sunny wants to keep a choice.</div><div class="tvwrap"><div class="scaled" style="width:960px;height:540px"><div style="transform:scale(0.5)" class="tv light"><header class="tv-head"><div><div class="eb">Thursday 8-Ball &middot; Thu, Dec 17</div><h1 class="tv-title">Round 2</h1></div>
+<span class="tv-status">Live</span></header><div class="tv-body"><section class="tv-col" aria-label="Playing now"><div class="eb">Playing now</div><div class="tv-rows"><section class="tv-match" aria-label="Table 1"><div class="tv-num"><span class="eb">Table</span><b>1</b></div>
+<div class="tv-side a"><span class="tv-name">Sam Patel</span><span class="ball n4" role="img" aria-label="4 lives"><i>4</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Dana Kim</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div></section><section class="tv-match" aria-label="Table 2"><div class="tv-num"><span class="eb">Table</span><b>2</b></div>
+<div class="tv-side a"><span class="tv-name">Alex Moreno</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Jordan Lee</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div></section><section class="tv-match" aria-label="Table 3"><div class="tv-num"><span class="eb">Table</span><b>3</b></div>
+<div class="tv-side a"><span class="tv-name">Priya Shah</span><span class="ball n3" role="img" aria-label="3 lives"><i>3</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Omar Haddad<span class="tv-tagl">Last life</span></span><span class="ball n1" role="img" aria-label="1 lives"><i>1</i></span></div></section><section class="tv-match" aria-label="Table 4"><div class="tv-num"><span class="eb">Table</span><b>4</b></div>
+<div class="tv-side a"><span class="tv-name">Chris Wong</span><span class="ball n2" role="img" aria-label="2 lives"><i>2</i></span></div><span class="tv-vs">VS</span><div class="tv-side b"><span class="tv-name">Mia Rossi<span class="tv-tagl">Last life</span></span><span class="ball n1" role="img" aria-label="1 lives"><i>1</i></span></div></section></div></section><section class="tv-col" aria-label="Up next"><div class="eb">Up next</div>
+<div class="tv-next"><span class="eb">First on a free table</span>
+<div class="tv-np"><span class="tv-name">Marcus Bell</span><span class="ball n3" role="img" aria-label="3 lives" style="--s:64px"><i>3</i></span></div><span class="tv-nvs">VS</span>
+<div class="tv-np"><span class="tv-name">Tara Nguyen</span><span class="ball n2" role="img" aria-label="2 lives" style="--s:64px"><i>2</i></span></div></div>
+<div class="tv-stats"><div class="tv-stat"><b>10</b><span>of 12 left</span></div><div class="tv-stat"><b>$360</b><span>pot</span></div></div></section></div><footer class="tv-foot"><span class="tv-logo"><i></i>runout</span></footer></div></div></div></div><div class="shot"><div class="shot-cap" style="max-width:none"><b>Before play starts</b>Half size. Entrants as chips.</div><div class="tvwrap"><div class="scaled" style="width:960px;height:540px"><div style="transform:scale(0.5)" class="tv"><header class="tv-head"><div><div class="eb">Thursday 8-Ball &middot; Thu, Dec 17</div><h1 class="tv-title">Sign-up</h1></div>
+<span class="tv-status off">Starting soon</span></header><div class="tv-centre"><p class="tv-note">Tables and next calls show here when the first round is drawn.</p><div class="tv-chips"><span class="tv-chip">Alex Moreno</span><span class="tv-chip">Jordan Lee</span><span class="tv-chip">Sam Patel</span><span class="tv-chip">Chris Wong</span><span class="tv-chip">Priya Shah</span><span class="tv-chip">Marcus Bell</span><span class="tv-chip">Dana Kim</span><span class="tv-chip">Luis Ortega</span><span class="tv-chip">Tara Nguyen</span><span class="tv-chip">Omar Haddad</span><span class="tv-chip">Ben Carter</span><span class="tv-chip">Mia Rossi</span></div></div><footer class="tv-foot"><span class="tv-logo"><i></i>runout</span></footer></div></div></div></div><div class="shot"><div class="shot-cap" style="max-width:none"><b>Finished</b>Half size. The winner fills the screen.</div><div class="tvwrap"><div class="scaled" style="width:960px;height:540px"><div style="transform:scale(0.5)" class="tv"><header class="tv-head"><div><div class="eb">Thursday 8-Ball &middot; Thu, Dec 17</div><h1 class="tv-title">Final</h1></div>
+<span class="tv-status off">Finished</span></header><div class="tv-centre tv-win"><span class="eb">Winner</span><h2>Sam Patel</h2><p>Runner-up: Priya Shah</p></div><footer class="tv-foot"><span class="tv-logo"><i></i>runout</span></footer></div></div></div></div></div></body></html>
