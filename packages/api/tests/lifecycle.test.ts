@@ -62,7 +62,10 @@ test("cancel shows on the public copy, refuses sign-ups, and reopen takes it bac
 
   value(await reopenEvent(db, ref));
   assert.equal((value(await readPublicEvent(db, ref)).event as Tournament).cancelled, undefined);
-  assert.deepEqual(value(await registerPlayer(db, { id: ref.id, player: player("Ben", "416-555-0102") })), { status: "confirmed" });
+  // Since #137 a sign-up also comes back with its private cancel code.
+  const back = value(await registerPlayer(db, { id: ref.id, player: player("Ben", "416-555-0102") }));
+  assert.equal(back.status, "confirmed");
+  assert.match(String("code" in back ? back.code : ""), /^[0-9a-f]{32}$/);
   refused(await reopenEvent(db, ref), "refused", /not cancelled/);
   await pg.close();
 });
