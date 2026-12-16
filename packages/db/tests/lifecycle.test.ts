@@ -5,6 +5,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
 import { addPlayer, createTournament, toPublic, type Tournament } from "@runout/domain/engine";
 import { cancelEvent, reopenEvent } from "@runout/domain/lifecycle";
@@ -379,4 +380,28 @@ test("the script runs again without losing what it keeps", async () => {
   await refuses(() => save(db, gone, 0), /this event was deleted/);
   await refuses(() => join(db, t.id, "Ann", "416-555-0101"), /this event was cancelled/);
   await db.close();
+});
+
+test("0010's register_player and set_registration_status are 0002's plus one event lock each", () => {
+  const read = (file: string) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
+  /** The whole create statement of `name`, without comment lines. */
+  const body = (sql: string, name: string) => {
+    const start = sql.indexOf(`create or replace function public.${name}(`);
+    assert.ok(start >= 0, `${name} not found`);
+    const end = sql.indexOf("\n$$;", start);
+    return sql
+      .slice(start, end + 4)
+      .split("\n")
+      .filter((line) => !/^\s*--/.test(line))
+      .join("\n");
+  };
+  const old = read("0002_signups.sql");
+  const now = read("0010_event_lifecycle.sql");
+  const register = body(now, "register_player");
+  assert.match(register, /from public\.tournaments where id = p_event_id for share;/);
+  assert.equal(register.replace(" where id = p_event_id for share;", " where id = p_event_id;"), body(old, "register_player"));
+  const status = body(now, "set_registration_status");
+  const lock = "\n  perform 1 from public.tournaments where id = p_id for share;";
+  assert.ok(status.includes(`for update;${lock}\n  update public.registrations`), "the event lock sits between the settings lock and the update");
+  assert.equal(status.replace(lock, ""), body(old, "set_registration_status"));
 });

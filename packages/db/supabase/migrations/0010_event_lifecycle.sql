@@ -22,6 +22,9 @@
 --   three triggers          no event comes back under a deleted id; no sign-up
 --                           is taken for a cancelled event; a sign-up keeps
 --                           its person when another event is deleted under it.
+--   register_player and     0002's, with one more lock each: the event row
+--   set_registration_status before any registration row (see "One lock
+--                           order" below).
 --   two indexes             on games (winner) and games (breaker), so a delete
 --                           doesn't read every rack of every event.
 --
@@ -41,7 +44,9 @@
 -- function here takes an event's signup_settings row before its tournaments
 -- row, the order register_player (0002) takes them in. delete_event also takes
 -- the event's team_signup_settings row (0009), when that table exists, before
--- tournaments, the order register_team takes them in.
+-- tournaments, the order register_team takes them in. And every way a
+-- sign-up comes back takes the tournaments row before the registration row,
+-- the order a save takes them in (see "One lock order" below).
 --
 -- One race is handled on the sign-up side: a person a delete removes (they had
 -- signed up for that event only) may at that moment be signing up for another
@@ -117,6 +122,8 @@ begin
     -- for it and then reads the cancelled copy, rather than the one before.
     -- The row is locked first and checked after, because a lock only waits
     -- for rows its condition picks out in the copy it started from.
+    -- Every way back already holds this lock by now (see "One lock order"
+    -- below), so taking it here never comes after the registration row's.
     select state into v_state from public.tournaments where id = new.event_id for share;
     if jsonb_typeof(v_state -> 'cancelled') = 'object' then
       raise exception 'this event was cancelled';
@@ -132,6 +139,161 @@ create trigger refuse_signup_when_cancelled
   for each row execute function public.refuse_signup_when_cancelled();
 
 revoke all on function public.refuse_signup_when_cancelled() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- One lock order for a sign-up coming back
+-- ---------------------------------------------------------------------------
+
+-- The trigger above takes the event row when a withdrawn sign-up comes back.
+-- By then the caller has already locked that registration row, while a save
+-- takes the event row first and then writes registration rows (0003 unlinks a
+-- sign-up the director dropped from the list). A rejoin and a save dropping
+-- the same player would each hold what the other waits for, and Postgres
+-- would roll one back (40P01): the save's player rows, or the sign-up.
+--
+-- So every way back takes the event row for share right after the sign-up
+-- settings row and before any registration row: settings, then event, then
+-- registrations. A save takes the event row and then registrations, and
+-- delete_event takes settings, then the event, so the order is the same
+-- everywhere. The server's routes do the same in packages/db/src/store.ts
+-- (withSignupLocked, and lockSettings and putSettings for the director). The
+-- trigger's own lock is then one this transaction already holds.
+--
+-- The two old functions below are 0002's, word for word, except for that one
+-- lock each (a test compares them). They are here, not in 0002, so a database
+-- that already has 0002 (staging) gets them by running this script alone.
+-- create or replace keeps 0002's grants. When 0002's copy of either changes,
+-- change this one the same way.
+
+create or replace function public.register_player(
+  p_event_id text,
+  p_name text,
+  p_phone text,
+  p_email text default null,
+  p_fargo_rating integer default null,
+  p_skill integer default null,
+  p_fargo_id text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_name text := btrim(coalesce(p_name, ''));
+  v_phone text := btrim(coalesce(p_phone, ''));
+  v_email text := nullif(btrim(coalesce(p_email, '')), '');
+  v_fargo_id text := nullif(btrim(coalesce(p_fargo_id, '')), '');
+  v_digits integer := length(regexp_replace(v_phone, '\D', '', 'g'));
+  v_settings public.signup_settings%rowtype;
+  v_state jsonb;
+  v_player uuid;
+  v_registration public.registrations%rowtype;
+  v_had_registration boolean;
+  v_confirmed bigint;
+  v_status text;
+begin
+  -- An if on a null comparison does not raise, so a null id is refused by name (#156).
+  if p_event_id is null or p_event_id !~ '^[a-z0-9]{6,16}$' then
+    raise exception 'no such event';
+  end if;
+  if v_name = '' or length(v_name) > 60 then
+    raise exception 'enter your name';
+  end if;
+  if not (v_phone ~ '^[0-9 ()+.-]+$' and length(v_phone) <= 30 and v_digits between 10 and 15) then
+    raise exception 'enter a phone number the host can reach you on';
+  end if;
+  if v_email is not null and not (v_email ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' and length(v_email) <= 120) then
+    raise exception 'that does not look like an email address';
+  end if;
+  if p_fargo_rating is not null and p_fargo_rating not between 100 and 999 then
+    raise exception 'a Fargo rating is a number from 100 to 999';
+  end if;
+  if p_skill is not null and p_skill not between 1 and 9 then
+    raise exception 'a league skill level is a number from 1 to 9';
+  end if;
+  if v_fargo_id is not null and v_fargo_id !~ '^[0-9]{1,12}$' then
+    raise exception 'a Fargo ID is made of digits only';
+  end if;
+
+  -- Locking the settings row makes two people signing up for the last spot take turns.
+  select * into v_settings from public.signup_settings where event_id = p_event_id for update;
+  if not found then
+    raise exception 'sign-ups are not open for this event';
+  end if;
+  if not v_settings.open then
+    raise exception 'sign-ups are closed';
+  end if;
+  -- 0010: the event row, for share, before any registration row (see above).
+  select state into v_state from public.tournaments where id = p_event_id for share;
+  if (v_state ->> 'status') is distinct from 'setup' then
+    raise exception 'this tournament has already started';
+  end if;
+  if (select count(*) from public.registrations where event_id = p_event_id and source = 'signup') >= 400 then
+    raise exception 'this event has reached its sign-up limit';
+  end if;
+
+  -- A returning player is found by phone. Anyone can type any phone, so a
+  -- later sign-up never changes the player row. Everything typed this time,
+  -- the Fargo ID included, is kept on the registration for the director to see.
+  insert into public.players (name, phone, phone_key, email)
+  values (v_name, v_phone, public.phone_key(v_phone), v_email)
+  on conflict (phone_key) do nothing
+  returning id into v_player;
+  if v_player is null then
+    select id into v_player from public.players where phone_key = public.phone_key(v_phone);
+  end if;
+
+  select * into v_registration from public.registrations
+   where event_id = p_event_id and player_id = v_player and source = 'signup' for update;
+  v_had_registration := found;
+  if v_had_registration and v_registration.status <> 'withdrawn' then
+    -- Whoever typed this phone may not be its owner, so the answer says only
+    -- that the number is on the list, never whether it has a spot. That much
+    -- anyone can already tell from the public summary: a sign-up that adds
+    -- nobody to it was a number already on the list.
+    return jsonb_build_object('status', 'listed');
+  end if;
+
+  select count(*) into v_confirmed from public.registrations where event_id = p_event_id and source = 'signup' and status = 'confirmed';
+  v_status := case when v_settings.cap is null or v_confirmed < v_settings.cap then 'confirmed' else 'waitlisted' end;
+
+  if v_had_registration then
+    -- Coming back after withdrawing puts them at the back of the line.
+    update public.registrations
+       set status = v_status, name = v_name, phone = v_phone, email = v_email,
+           fargo_id = v_fargo_id, fargo_rating = p_fargo_rating, skill = p_skill, created_at = now()
+     where id = v_registration.id;
+  else
+    insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status)
+    values (p_event_id, v_player, v_name, v_phone, v_email, v_fargo_id, p_fargo_rating, p_skill, v_status);
+  end if;
+  return jsonb_build_object('status', v_status);
+end;
+$$;
+
+create or replace function public.set_registration_status(p_id text, p_key text, p_registration_id uuid, p_status text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.require_director(p_id, p_key);
+  if p_status is null or p_status not in ('confirmed', 'waitlisted', 'withdrawn') then
+    raise exception 'bad status';
+  end if;
+  perform 1 from public.signup_settings where event_id = p_id for update;
+  -- 0010: the event row, for share, before the registration row (see above).
+  perform 1 from public.tournaments where id = p_id for share;
+  update public.registrations set status = p_status where id = p_registration_id and event_id = p_id and source = 'signup';
+  if not found then
+    raise exception 'no such registration';
+  end if;
+  -- Removing someone brings the next person in line off the waiting list.
+  perform public.promote_waitlist(p_id);
+end;
+$$;
 
 -- ---------------------------------------------------------------------------
 -- A sign-up arriving while another event is deleted
