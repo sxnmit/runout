@@ -10,6 +10,7 @@
     "./money": "./src/money.ts",
     "./teams": "./src/teams.ts",
     "./board": "./src/board.ts",
+    "./follow": "./src/follow.ts",
     "./random": "./src/random.ts",
     "./signup": "./src/signup.ts",
     "./sync": "./src/sync.ts",
