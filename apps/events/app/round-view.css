@@ -234,10 +234,11 @@
   gap: var(--sp-2);
 }
 
-.draw-card .pcard,
-.draw-list .pcard {
-  height: var(--control-h-small);
-}
+/* No height here: the cards take .pcard's height from globals.css, which is sized for a
+   name on two lines (#271). Two 15px lines at 1.4 are 42px, so a 52px card with its 1px
+   border keeps 4px above and below. A 44px card would leave none. Keep white-space,
+   overflow and text-overflow off these .pcard-face rules too: .pcard-name wraps and ends
+   the name. */
 
 .draw-card .pcard-face,
 .draw-card .pcard-back,
@@ -251,6 +252,14 @@
 .draw-list .pcard-face {
   padding: 0 var(--sp-2);
   font-size: var(--fs-small);
+}
+
+/* On a 320 px phone the deck's columns are about 123 px. At 15px a 13-letter first name
+   like Krishnamurthy is about 108 px, so slimmer sides keep it on one line (#271). */
+@media (max-width: 359px) {
+  .draw-card .pcard-face {
+    padding: 0 var(--sp-1);
+  }
 }
 
 .draw-card .slot-row,
