@@ -102,6 +102,7 @@ Every migration on `dev` that live doesn't have. Agents can't see live, so this 
 | `0004_matches_games` | Matches and games (racks) tables, public views with names only | Yes | Most likely missing |
 | `0005_venue` | Venue schema: venues, staff, invites, tables and rates, behind row level security | Yes | Most likely missing |
 | `0006_venue_sessions` | Table sessions and bar tabs for venues | Yes | Most likely missing |
+| `0010_event_lifecycle` | Deleting an event (a tombstone and `delete_event`), no sign-ups for a cancelled event, and one lock order for a sign-up coming back (redefines `register_player` and `set_registration_status`). Needs `0002` to `0004` first. It also changes `0001` (`save_tournament`), which the staging job does not re-apply: staging needs a manual `0001_tournaments_rerun_<n>` | Not yet (PR #131) | Missing |
 | `0012_server_role` | The server's database role for logic migration slice 1 | Yes (merged with #189, Dec 14). Also on staging, applied Dec 14 between 05:20 and 05:30 UTC | Missing |
 | `0013_api_limits` | The request limits table for logic migration slice 3A, readable and writable only by the server's role | Yes (merged with #216, Dec 14). Also on staging, applied after the merge | Missing |
 | `0014_server_signups` | Grants and policies so the server's role can sign players up (slice 3B): read and add players and registrations, change only what a sign-up writes, lock the event's sign-up settings row. No new table | Yes (merged with #221, Dec 14). Also on staging, applied at the merge (Dec 14, 16:27 UTC run) | Missing |
