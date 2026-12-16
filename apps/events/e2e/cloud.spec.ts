@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { addPlayer as withPlayer, createTournament, type Tournament } from "@runout/domain/engine";
+import { createTeamEvent } from "@runout/domain/teams";
 import { connect, type Db } from "./fake-db";
+import { seeded } from "./flows";
 
 const playersInDb = (db: Db, id: string) => (db.get(id)!.state as unknown as { players: { name: string }[] }).players.map((p) => p.name);
 
@@ -408,4 +411,235 @@ test("undo takes back the last change, whichever device made it", async ({ brows
 
   await phone.close();
   await laptop.close();
+});
+
+// A save the server refuses for good (#206).
+
+const puts = (calls: string[], id: string) => calls.filter((c) => c === `PUT /api/v1/events/${id}`).length;
+const notice = (page: Page) => page.locator(".save-notice");
+
+test("a save the server refuses says Not saved and what to do, is not sent again, and the next change saves", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  let refuse: ((players: string[]) => { status: number; code: string; message: string } | null) | null = null;
+  const device = await browser.newContext();
+  await connect(device, db, {
+    server: true,
+    calls,
+    saveAnswer: (event) => refuse?.(((event as Tournament).players ?? []).map((p) => p.name)) ?? null,
+  });
+  const page = await device.newPage();
+  const id = await newLivesEvent(page);
+  await addPlayer(page, "Ann");
+  await expect(syncStatus(page)).toHaveText("Live");
+  await expect(notice(page)).toHaveCount(0);
+
+  // 403: this phone's key is not the event's.
+  refuse = () => ({ status: 403, code: "wrong-key", message: "That is not the director key for this event." });
+  const before = puts(calls, id);
+  await addPlayer(page, "Ben");
+  await expect(syncStatus(page)).toHaveText("Not saved");
+  await expect(notice(page)).toHaveText(
+    "That is not the director key for this event. Your changes are kept on this phone. Run this event from the phone that created it.",
+  );
+  expect(puts(calls, id)).toBe(before + 1);
+  // Two follow ticks later it has not been sent again, and the change is still on the phone.
+  await page.waitForTimeout(11_000);
+  expect(puts(calls, id)).toBe(before + 1);
+  await expect(syncStatus(page)).toHaveText("Not saved");
+  await expect(page.locator(".person", { hasText: "Ben" })).toBeVisible();
+  expect(playersInDb(db, id)).toEqual(["Ann"]);
+
+  // The next change is sent, and saves once the server takes it.
+  refuse = null;
+  await addPlayer(page, "Cy");
+  await expect(syncStatus(page)).toHaveText("Live");
+  await expect(notice(page)).toHaveCount(0);
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben", "Cy"]);
+
+  // 413: too big. Undo takes it back to a copy the server takes, as the line says.
+  refuse = (players) => (players.includes("Di") ? { status: 413, code: "too-large", message: "That event is too big to save. Nothing was saved." } : null);
+  await addPlayer(page, "Di");
+  await expect(syncStatus(page)).toHaveText("Not saved");
+  await expect(notice(page)).toHaveText(
+    "That event is too big to save. Nothing was saved. Your changes are kept on this phone. Undo your last change and it will save again.",
+  );
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(syncStatus(page)).toHaveText("Live");
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben", "Cy"]);
+
+  // 422: a save id sent again with other contents. The next change saves again.
+  refuse = (players) =>
+    players.includes("Eve")
+      ? { status: 422, code: "save-id-reused", message: "This change was already sent once with different contents. Nothing was saved. Your next change will save again." }
+      : null;
+  await addPlayer(page, "Eve");
+  await expect(syncStatus(page)).toHaveText("Not saved");
+  await expect(notice(page)).toContainText("Your next change will save again.");
+
+  await device.close();
+});
+
+test("while the server cannot reach its database (503), a save says Saved offline and is tried again with the same save id", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const saveIds: string[] = [];
+  let unavailable = false;
+  const device = await browser.newContext();
+  await connect(device, db, {
+    server: true,
+    calls,
+    saveIds,
+    saveAnswer: () => (unavailable ? { status: 503, code: "unavailable", message: "Could not reach the database. Nothing was saved. Try again in a moment." } : null),
+  });
+  const page = await device.newPage();
+  const id = await newLivesEvent(page);
+  await addPlayer(page, "Ann");
+  await expect(syncStatus(page)).toHaveText("Live");
+
+  unavailable = true;
+  const first = saveIds.length;
+  await addPlayer(page, "Ben");
+  await expect(syncStatus(page)).toHaveText("Saved offline");
+  await expect(notice(page)).toHaveCount(0);
+  await expect.poll(() => saveIds.length - first, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  expect(new Set(saveIds.slice(first)).size).toBe(1);
+
+  unavailable = false;
+  await expect(syncStatus(page)).toHaveText("Live", { timeout: 15_000 });
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben"]);
+  expect(puts(calls, id)).toBeGreaterThanOrEqual(3);
+
+  await device.close();
+});
+
+// Events that are only on this phone are sent when any page opens (#198).
+
+const DEVICE_KEY = "launch-flush-director-key";
+const rng = seeded(198);
+const livesEvent = (name: string, players: string[] = ["Ann"]) => players.reduce((t, p) => withPlayer(t, { name: p, rating: 500 }, rng), createTournament({ name }, rng));
+
+/** Puts copies on this phone as the app stores them, then opens `path` as a fresh load (null: stays put). */
+async function holdThenOpen(page: Page, copies: { t: { id: string; name: string; date: string; updatedAt: number; kind?: string }; rev: number; unsent: boolean }[], path: string | null = "/") {
+  await page.goto("/");
+  await page.evaluate(
+    ([items, index]) => {
+      for (const [k, v] of items) localStorage.setItem(k, v);
+      localStorage.setItem("runout:index", index);
+    },
+    [
+      copies.map((c) => [`runout:t:${c.t.id}`, JSON.stringify({ t: c.t, key: DEVICE_KEY, undo: [], rev: c.rev, unsent: c.unsent })] as [string, string]),
+      JSON.stringify(copies.map(({ t }) => ({ id: t.id, name: t.name, date: t.date, updatedAt: t.updatedAt, kind: t.kind }))),
+    ] as const,
+  );
+  if (path) await page.goto(path);
+}
+
+const unsentHere = (page: Page, id: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).unsent as boolean, `runout:t:${id}`);
+
+test("events only on this phone are sent once each when the home page opens", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const device = await browser.newContext();
+  await connect(device, db, { server: true, calls });
+  const events = [livesEvent("Monday"), { ...createTeamEvent({ name: "Triple Threat" }, rng), updatedAt: Date.now() + 1 }, livesEvent("Wednesday", ["Ann", "Ben"])];
+  const page = await device.newPage();
+  await holdThenOpen(page, events.map((t) => ({ t, rev: 0, unsent: true })));
+
+  await expect.poll(() => events.map((t) => db.get(t.id)?.rev)).toEqual([1, 1, 1]);
+  for (const t of events) {
+    expect(puts(calls, t.id)).toBe(1);
+    expect(db.get(t.id)!.key).toBe(DEVICE_KEY);
+    await expect.poll(() => unsentHere(page, t.id)).toBe(false);
+  }
+  await expect(page.getByText("Not sent")).toHaveCount(0);
+
+  // Opening another page later sends nothing more.
+  await page.goto("/");
+  await page.waitForTimeout(1_000);
+  for (const t of events) expect(puts(calls, t.id)).toBe(1);
+
+  await device.close();
+});
+
+test("the launch flush leaves an event that is newer in the database unsent here and unchanged there, and marks it", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const device = await browser.newContext();
+  await connect(device, db, { server: true, calls });
+  const mine = livesEvent("Thursday", ["Ann", "Ben"]);
+  // The laptop added a player and saved twice since this phone's copy (revision 3).
+  const theirs = withPlayer(mine, { name: "Laptop player", rating: 400 }, rng);
+  db.set(mine.id, { key: DEVICE_KEY, state: theirs, priv: theirs, rev: 5 });
+  const page = await device.newPage();
+  await holdThenOpen(page, [{ t: mine, rev: 3, unsent: true }]);
+
+  await expect(page.getByText("1 event could not be sent. Open the ones marked Not sent to see why.")).toBeVisible();
+  await expect(page.locator(".list-row", { hasText: "Thursday" }).getByText("Not sent")).toBeVisible();
+  expect(puts(calls, mine.id)).toBe(1);
+  expect(db.get(mine.id)!.rev).toBe(5);
+  expect(db.get(mine.id)!.priv).toEqual(theirs);
+  expect(await unsentHere(page, mine.id)).toBe(true);
+
+  await device.close();
+});
+
+test("offline at launch: nothing is lost, and the events are sent when the connection returns", async ({ browser }) => {
+  const db: Db = new Map();
+  let down = true;
+  const device = await browser.newContext();
+  await connect(device, db, { server: true, down: () => down });
+  const events = [livesEvent("One"), livesEvent("Two")];
+  const page = await device.newPage();
+  await holdThenOpen(page, events.map((t) => ({ t, rev: 0, unsent: true })));
+
+  await expect(page.getByText("2 events are only on this phone. They will be sent when the connection is back.")).toBeVisible();
+  for (const t of events) expect(await unsentHere(page, t.id)).toBe(true);
+  expect(db.size).toBe(0);
+
+  down = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => events.map((t) => db.get(t.id)?.rev)).toEqual([1, 1]);
+  await expect(page.getByText("only on this phone")).toHaveCount(0);
+
+  await device.close();
+});
+
+test("two tabs opening at once send each event once", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const device = await browser.newContext();
+  await connect(device, db, { server: true, calls, saveDelayMs: 300 });
+  const events = [livesEvent("One"), livesEvent("Two"), livesEvent("Three")];
+  const first = await device.newPage();
+  // Stored after this page's own launch flush ran, so nothing is sent until both tabs open.
+  await holdThenOpen(first, events.map((t) => ({ t, rev: 0, unsent: true })), null);
+  const second = await device.newPage();
+  await Promise.all([first.goto("/"), second.goto("/")]);
+
+  await expect.poll(() => events.map((t) => db.get(t.id)?.rev), { timeout: 15_000 }).toEqual([1, 1, 1]);
+  await first.waitForTimeout(1_000);
+  for (const t of events) expect(puts(calls, t.id)).toBe(1);
+
+  await device.close();
+});
+
+test("a director screen opened during the launch flush does not send that event again", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const device = await browser.newContext();
+  await connect(device, db, { server: true, calls, saveDelayMs: 1_500 });
+  const t = livesEvent("Opened mid-flush", ["Ann", "Ben"]);
+  const home = await device.newPage();
+  await holdThenOpen(home, [{ t, rev: 0, unsent: true }]);
+  // The flush's save is on its way; the director opens the event in another tab.
+  await expect.poll(() => puts(calls, t.id)).toBe(1);
+  const director = await device.newPage();
+  await director.goto(`/t/${t.id}`);
+  await expect(syncStatus(director)).toHaveText("Live", { timeout: 15_000 });
+  await director.waitForTimeout(6_000);
+  expect(puts(calls, t.id)).toBe(1);
+  expect(db.get(t.id)!.rev).toBe(1);
+
+  await device.close();
 });

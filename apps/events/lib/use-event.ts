@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
+<<<<<<< ours
 import {
   cloudEnabled,
   deleteCloud,
@@ -27,31 +28,23 @@ import {
   type Saved,
   type Stored,
 } from "./store";
+=======
+import { cloudEnabled, fetchEvent, fetchRev, loadLocal, newSaveId, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
+import { kindOf, type KindOptions } from "./kinds";
+import { afterSaved, directorCopy, markOpen, nextChange, refusalNote, sentElsewhere, settleLegacy, upToDate, withEventLock } from "./sync-event";
+>>>>>>> theirs
 
-/** "unsaved" means the change is neither on this device nor in the database yet. */
-export type Sync = "local" | "saving" | "live" | "offline" | "unsaved";
+/**
+ * "unsaved" means the change is neither on this device nor in the database yet.
+ * "refused" means the server will not take the latest change as it is: it is
+ * kept on this device and not sent again until the director changes the event.
+ */
+export type Sync = "local" | "saving" | "live" | "offline" | "unsaved" | "refused";
 export type Apply<T> = (fn: (t: T) => T, opts?: { undoable?: boolean }) => boolean;
 /** The links a director can send out. "register" is for players signing up. */
 export type ShareLink = "public" | "board" | "register" | "director";
 
-type Options<T extends Stored> = {
-  /** Expected kind. Lives tournaments have no `kind` field, so they are "lives". */
-  kind: "lives" | "team";
-  /** Route segment for the director link, e.g. "t" or "team". */
-  route: string;
-  /** What anyone with the public link may see. The full copy is stored privately beside it. */
-  publish: (t: T) => Stored;
-  /** Brings a copy saved by an older version up to date. Returns the same object if nothing changed. */
-  upgrade?: (t: T) => T;
-  /**
-   * For kinds that used to publish their whole state: turns an old public copy
-   * into a director copy, or returns null if the public copy is not enough.
-   */
-  fromLegacyPublic?: (publicCopy: Stored) => T | null;
-};
-
 const FOLLOW_MS = 5000;
-const kindOf = (t: Stored) => (t.kind === "team" ? "team" : "lives");
 
 const CONFLICT = "Another device changed this event first. Your last change was not applied. Check and redo it.";
 const DELETE_UNREACHABLE = "Couldn't reach the server, so nothing was deleted. Check the connection and try again.";
@@ -60,11 +53,15 @@ const DELETE_REFUSED = "The server couldn't delete the event, so nothing was del
 const DELETE_BUSY = "Still saving your last change. Try the delete again in a moment.";
 const FOLLOWED = "Updated from another device";
 
-export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, upgrade, fromLegacyPublic }: Options<T>) {
+/** `options` comes from kinds.ts (LIVES or TEAM), the same settings the launch flush uses. */
+export function useSavedEvent<T extends Stored>(id: string, options: KindOptions<T>) {
+  const { kind, route, publish, upgrade } = options;
   const [saved, setSaved] = useState<Saved<T> | null>(null);
   // "deleted": the database says the event was deleted, from this device or another.
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "wrong-kind" | "deleted">("loading");
   const [sync, setSync] = useState<Sync>(cloudEnabled ? "saving" : "local");
+  // What the director reads while the server refuses the latest change: what is wrong and what to do.
+  const [notice, setNotice] = useState<string | null>(null);
   // False after this device refused to store a change.
   const [storedHere, setStoredHere] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
@@ -74,10 +71,16 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const latest = useRef<Saved<T> | null>(null);
   // Only one conversation with the database at a time.
   const busy = useRef(false);
+<<<<<<< ours
   // Set once the event is deleted. Nothing is sent or followed after that.
   const gone = useRef(false);
   // The copy the server last refused, so its message is shown once, not on every retry.
   const refused = useRef<T | null>(null);
+=======
+  // The copy the server last refused for good, and the line that explains it.
+  // That copy is not sent again: the next change is.
+  const refused = useRef<{ t: T; note: string } | null>(null);
+>>>>>>> theirs
 
   const say = useCallback((msg: string) => {
     setToast(msg);
@@ -96,15 +99,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     return stored;
   }, []);
 
-  /** The director's copy held by the database, brought up to date, or null if it cannot be used. */
-  const fromCloud = useCallback(
-    (event: CloudEvent): T | null => {
-      const raw = (event.priv as T | null) ?? (event.pub && fromLegacyPublic ? fromLegacyPublic(event.pub) : null);
-      if (!raw || kindOf(raw) !== kind) return null;
-      return upgrade ? upgrade(raw) : raw;
-    },
-    [kind, upgrade, fromLegacyPublic],
-  );
+  const fromCloud = useCallback((event: CloudEvent): T | null => directorCopy(event, options), [options]);
 
   /** Replaces this device's copy with the database's. Returns false if it could not be fetched. */
   const takeCloudCopy = useCallback(
@@ -124,31 +119,16 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     [id, fromCloud, keep, say],
   );
 
-  /**
-   * A copy stored before revisions existed has no revision to send. Settle it
-   * once the old way, by which copy is newer, and from then on by revision.
-   * Returns false if the database could not be reached, to try again later.
-   */
-  const settleLegacyCopy = useCallback(
-    async (copy: Saved<T>) => {
-      const rev = await fetchRev(id);
-      if (rev === "error") return false;
-      if (rev === "none" || rev === "unsupported") {
-        keep({ ...copy, rev: 0, unsent: true });
-        return true;
-      }
-      const event = await fetchEvent(id, copy.key);
-      if (!event) return false;
-      const theirs = fromCloud(event);
-      if (theirs && theirs.updatedAt > copy.t.updatedAt) keep(adopt({ ...copy, unsent: false }, theirs, event.rev));
-      else keep({ ...copy, rev: event.rev, unsent: true });
-      return true;
-    },
-    [id, fromCloud, keep],
-  );
+  /** Takes the revision another tab or the launch flush already sent this copy at, instead of sending it again. */
+  const takeSentElsewhere = useCallback(() => {
+    const mine = latest.current;
+    const sent = mine && sentElsewhere(mine, loadLocal<T>(id));
+    if (sent) keep(sent);
+  }, [id, keep]);
 
   /** Sends this device's unsent changes, and follows the database when there are none. */
   const reconcile = useCallback(async (): Promise<void> => {
+<<<<<<< ours
     if (!cloudEnabled || busy.current || gone.current || !latest.current) return;
     busy.current = true;
     let reached = true;
@@ -160,9 +140,25 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       removeLocal(id);
       setStatus("deleted");
     };
+=======
+    const start = latest.current;
+    if (!cloudEnabled || busy.current || !start) return;
+    busy.current = true;
+    // The newest copy. Never null again once a copy is held.
+    const now = () => latest.current ?? start;
+    let end = "live" as "live" | "offline" | "refused";
+>>>>>>> theirs
     try {
-      if (latest.current.rev === undefined) reached = await settleLegacyCopy(latest.current);
+      await withEventLock(id, async () => {
+        takeSentElsewhere();
+        const first = now();
+        if (first.rev === undefined) {
+          const settled = await settleLegacy(id, first, options);
+          if (settled === "error") end = "offline";
+          else keep(settled === "none" ? { ...first, rev: 0, unsent: true } : settled);
+        }
 
+<<<<<<< ours
       // Round again if a tap landed while the database was being checked.
       do {
         while (reached && latest.current.unsent) {
@@ -191,11 +187,32 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
             if (result.status === "refused" && refused.current !== sending.t) {
               refused.current = sending.t;
               say(result.message);
+=======
+        // Round again if a tap landed while the database was being checked.
+        do {
+          while (end === "live" && now().unsent) {
+            // A copy the server refused for good is not sent again until the director changes it.
+            if (refused.current?.t === now().t) {
+              end = "refused";
+              break;
+>>>>>>> theirs
             }
-            reached = false;
+            setSync("saving");
+            // Copies queued before save ids existed get one now, kept with the copy for every retry.
+            const saveId = now().saveId ?? newSaveId();
+            if (now().saveId !== saveId) keep({ ...now(), saveId });
+            const sending = now();
+            const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0, saveId);
+            if (result.status === "saved") keep(afterSaved(now(), sending, result.rev));
+            else if (result.status === "stale") {
+              if (!(await takeCloudCopy(sending.key, CONFLICT))) end = "offline";
+            } else if (result.status === "refused") {
+              refused.current = { t: sending.t, note: refusalNote(result.code, result.message) };
+              end = "refused";
+            } else end = "offline";
           }
-        }
 
+<<<<<<< ours
         if (reached) {
           const before = latest.current;
           const rev = await fetchRev(id);
@@ -206,14 +223,30 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
             // Whatever revision this device holds: a save that waited on the delete can come back "saved"
             // with no revision from a database without 0001's check, which leaves 0 here.
             deletedElsewhere();
+=======
+          if (end === "live") {
+            const before = now();
+            const rev = await fetchRev(id);
+            if (rev === "error") end = "offline";
+            else if (typeof rev === "number" && rev > (before.rev ?? 0) && !(await takeCloudCopy(before.key, FOLLOWED, before))) end = "offline";
+>>>>>>> theirs
           }
-        }
-      } while (reached && latest.current.unsent);
+        } while (end === "live" && now().unsent);
+      });
     } finally {
       busy.current = false;
     }
+<<<<<<< ours
     if (!gone.current) setSync(reached ? "live" : "offline");
   }, [id, publish, keep, say, settleLegacyCopy, takeCloudCopy]);
+=======
+    setSync(end);
+    setNotice(end === "refused" ? (refused.current?.note ?? null) : null);
+  }, [id, options, publish, keep, takeCloudCopy, takeSentElsewhere]);
+
+  // The launch flush (flush.ts) leaves alone an event whose screen is open here: this screen sends it.
+  useEffect(() => markOpen(id), [id]);
+>>>>>>> theirs
 
   useEffect(() => {
     let cancelled = false;
@@ -222,10 +255,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       let local = loadLocal<T>(id);
       if (local) {
         if (kindOf(local.t) !== kind) return setStatus("wrong-kind");
-        const current = upgrade ? upgrade(local.t) : local.t;
-        // Undo steps saved in the old shape cannot be replayed. A copy changed here is a
-        // new change, so it gets a new save id: the server refuses an old id with another body.
-        if (current !== local.t) local = { ...local, t: current, undo: [], saveId: undefined };
+        local = upToDate(local, upgrade);
         keep(local);
         setStatus("ready");
         return void reconcile();
@@ -259,27 +289,31 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     };
   }, [reconcile]);
 
+  /**
+   * Makes the director's change, built by `make` from the newest copy. Returns
+   * false when there is no copy yet. Starts from the revision another tab may
+   * have sent this copy at (nextChange), so the change is not refused as stale.
+   */
   const commit = useCallback(
-    (next: Saved<T>) => {
-      const base = latest.current;
-      // Remember where this device and the database last agreed, in case this change is refused.
-      const synced = !base || base.unsent ? base?.synced : { t: base.t, undo: base.undo.length };
-      if (!keep({ ...next, unsent: true, synced, saveId: newSaveId() })) {
+    (make: (base: Saved<T>) => Saved<T>) => {
+      const held = latest.current;
+      if (!held) return false;
+      const next = nextChange(held, loadLocal<T>(id), make, newSaveId());
+      if (!keep(next)) {
         say("This phone could not save that change. Keep the app open and free up storage.");
       }
+      // A new change is sent even if the last one was refused.
+      setNotice(null);
       void reconcile();
+      return true;
     },
-    [keep, say, reconcile],
+    [id, keep, say, reconcile],
   );
 
   const apply: Apply<T> = useCallback(
     (fn, opts = {}) => {
-      const base = latest.current;
-      if (!base) return false;
       try {
-        const t = fn(base.t);
-        commit({ ...base, t, undo: opts.undoable === false ? base.undo : [...base.undo, base.t] });
-        return true;
+        return commit((base) => ({ ...base, t: fn(base.t), undo: opts.undoable === false ? base.undo : [...base.undo, base.t] }));
       } catch (e) {
         say(e instanceof Error ? e.message : "Something went wrong");
         return false;
@@ -289,10 +323,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   );
 
   const undo = useCallback(() => {
-    const base = latest.current;
-    if (!base || base.undo.length === 0) return;
-    const prev = base.undo[base.undo.length - 1];
-    commit({ ...base, t: { ...prev, updatedAt: Date.now() }, undo: base.undo.slice(0, -1) });
+    if (!latest.current || latest.current.undo.length === 0) return;
+    commit((base) => ({ ...base, t: { ...base.undo[base.undo.length - 1], updatedAt: Date.now() }, undo: base.undo.slice(0, -1) }));
     say("Undone");
   }, [commit, say]);
 
@@ -376,6 +408,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
 
   // A change that reached the database is safe even if this device could not store it.
   const shownSync: Sync = storedHere || sync === "live" ? sync : "unsaved";
+<<<<<<< ours
   return {
     saved,
     status,
@@ -389,4 +422,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     removeHere,
     deleteEverywhere,
   };
+=======
+  return { saved, status, sync: shownSync, notice, toast, say, apply, undo, canUndo: (saved?.undo.length ?? 0) > 0, share };
+>>>>>>> theirs
 }

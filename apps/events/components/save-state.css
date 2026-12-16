@@ -1,0 +1,18 @@
+/* Save states a director needs to act on: a change the server refused
+   (DirectorShell) and events not yet sent from this phone (the home page). */
+.content .save-notice {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--warn);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.content .save-notice.quiet {
+  border-color: var(--line);
+  color: var(--muted);
+  font-weight: 500;
+}

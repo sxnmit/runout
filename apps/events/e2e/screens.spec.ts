@@ -174,7 +174,29 @@ function devices(browser: Browser, device: Device) {
     return page;
   }
 
+<<<<<<< ours
   /** Sign-ups open on an event already in the database, with Ann Lee's private code. */
+=======
+  /** A phone holding `t`, not yet sent to the database, on the home page. `options` as connect's. */
+  async function holding(t: Tournament, options: Options = {}) {
+    const page = await open(options);
+    await page.goto("/");
+    await page.evaluate(
+      ([slot, saved, index]) => {
+        localStorage.setItem(slot, saved);
+        localStorage.setItem("runout:index", index);
+      },
+      [
+        `runout:t:${t.id}`,
+        JSON.stringify({ t, key: DIRECTOR_KEY, undo: [], rev: 0, unsent: true }),
+        JSON.stringify([{ id: t.id, name: t.name, date: t.date, updatedAt: t.updatedAt }]),
+      ],
+    );
+    return page;
+  }
+
+  /** Sign-ups open on an event already in the database. */
+>>>>>>> theirs
   function openSignups(id: string, cap: number, registrations: Registration[] = REGISTRATIONS) {
     const row = db.get(id);
     if (!row) throw new Error("the event never reached the database");
@@ -187,7 +209,11 @@ function devices(browser: Browser, device: Device) {
     deletedIds(db).add(id);
   }
 
+<<<<<<< ours
   return { db, open, director, openSignups, deleted, close: () => Promise.all(contexts.map((c) => c.close())) };
+=======
+  return { open, director, holding, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
+>>>>>>> theirs
 }
 
 type Devices = ReturnType<typeof devices>;
@@ -328,6 +354,34 @@ const SCREENS: Screen[] = [
     open: async (d) => {
       const page = await d.director(runningEvent());
       await expect(page.locator("section.card[aria-label^='Table']").first()).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-not-saved",
+    title: "Director: a change the server refused (Not saved, server path)",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.holding(t, {
+        server: true,
+        saveAnswer: () => ({ status: 413, code: "too-large", message: "That event is too big to save. Nothing was saved." }),
+      });
+      await page.goto(`/t/${t.id}`);
+      await expect(page.locator("header .live-dot")).toHaveText("Not saved");
+      await expect(page.locator(".save-notice")).toHaveText(
+        "That event is too big to save. Nothing was saved. Your changes are kept on this phone. Undo your last change and it will save again.",
+      );
+      return page;
+    },
+  },
+  {
+    name: "home-not-sent",
+    title: "Home: an event only on this phone, while offline",
+    open: async (d) => {
+      const page = await d.holding(setupEvent(), { down: () => true });
+      await page.reload();
+      await expect(page.getByText("1 event is only on this phone. It will be sent when the connection is back.")).toBeVisible();
+      await expect(page.locator(".list-row").getByText("Not sent")).toBeVisible();
       return page;
     },
   },

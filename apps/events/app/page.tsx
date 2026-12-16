@@ -12,7 +12,12 @@ import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@runout/domain/random";
+<<<<<<< ours
 import { cloudEnabled, listLocal, loadLocal, newKey, removeLocal, saveLocal, type IndexEntry } from "@/lib/store";
+=======
+import { listLocal, loadLocal, newKey, saveLocal } from "@/lib/store";
+import { UnsentNote, useFlushStatus } from "@/components/unsent";
+>>>>>>> theirs
 
 const today = () => {
   const d = new Date();
@@ -24,6 +29,7 @@ const STORAGE_PROBLEM = "This phone could not save the event. Free up storage or
 export default function Home() {
   const router = useRouter();
   const hydrated = useHydrated();
+<<<<<<< ours
   // Saved events and today's date only exist in the browser.
   const [removed, setRemoved] = useState<string[]>([]);
   const saved = useMemo(() => (hydrated ? listLocal().filter((s) => !removed.includes(s.id)) : []), [hydrated, removed]);
@@ -36,6 +42,17 @@ export default function Home() {
   // The row whose "Keep it" was just pressed: its Remove button takes the
   // keyboard focus back when it reappears.
   const kept = useRef<string | null>(null);
+=======
+  // Sending events that are only on this phone, which runs on every page load.
+  const flush = useFlushStatus();
+  // Saved events and today's date only exist in the browser. Read again as the flush sends each one;
+  // once it has tried, an event it could not send is marked.
+  const saved = useMemo(() => {
+    if (!hydrated) return [];
+    const tried = flush.state === "done" || flush.state === "offline";
+    return listLocal().map((e) => ({ ...e, notSent: tried && loadLocal(e.id)?.unsent === true }));
+  }, [hydrated, flush]);
+>>>>>>> theirs
   const [dateDraft, setDateDraft] = useState<string | null>(null);
   const date = dateDraft ?? (hydrated ? today() : "");
   const [entryFee, setEntryFee] = useState("30");
@@ -168,7 +185,9 @@ export default function Home() {
         {saved.length > 0 && (
           <div className="stack" style={{ gap: 6 }}>
             <span className="label muted">On this device</span>
+            <UnsentNote status={flush} />
             <div className="list">
+<<<<<<< ours
               {saved.map((s) =>
                 removing === s.id ? (
                   <RemoveRow
@@ -209,6 +228,17 @@ export default function Home() {
                   </div>
                 ),
               )}
+=======
+              {saved.map((s) => (
+                <Link key={s.id} href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`} className="list-row" style={{ color: "inherit", textDecoration: "none" }}>
+                  <span className="stack" style={{ gap: 2 }}>
+                    <strong>{s.name}</strong>
+                    {s.notSent && <span className="tag warn">Not sent</span>}
+                  </span>
+                  <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
+                </Link>
+              ))}
+>>>>>>> theirs
             </div>
           </div>
         )}

@@ -107,7 +107,7 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   "no-key": "This needs the event's director key.",
   "not-found": "There is no such address in the Runout API.",
   "too-large": "That event is too big to save. Nothing was saved.",
-  "unsupported-media-type": "A save has to be sent as JSON. Nothing was saved.",
+  "unsupported-media-type": "This app sent the save in a form the server can't read. Nothing was saved.",
   "use-legacy": "The server cannot save here yet. Save the old way.",
   unavailable: "Could not reach the database. Nothing was saved. Try again in a moment.",
   internal: "Something went wrong on the server. Nothing was saved.",
@@ -249,7 +249,7 @@ async function save(request: Request, rawId: string, ctx: Context) {
   if (!key) refuse({ code: "no-key" });
   const saveIdHeader = request.headers.get(SAVE_ID_HEADER);
   const saveId = saveIdHeader === null ? null : SaveId.safeParse(saveIdHeader);
-  if (saveId && !saveId.success) refuse({ code: "invalid", message: "The save id is not valid.", fields: [{ path: "Idempotency-Key", message: "8 to 100 letters, digits, - or _" }] });
+  if (saveId && !saveId.success) refuse({ code: "invalid", message: "This app sent the save without a usable save id. Nothing was saved.", fields: [{ path: "Idempotency-Key", message: "8 to 100 letters, digits, - or _" }] });
 
   if (!isJson(request.headers.get("content-type"))) refuse({ code: "unsupported-media-type" });
 
@@ -261,7 +261,7 @@ async function save(request: Request, rawId: string, ctx: Context) {
     refuse({ code: "invalid", message: "The request is not valid JSON. Nothing was saved.", fields: [{ path: "", message: "not JSON" }] });
   }
   const body = SaveEventBody.safeParse(json);
-  if (!body.success) refuse({ code: "invalid", message: "The save is not in the expected shape. Nothing was saved.", fields: issues(body.error) });
+  if (!body.success) refuse({ code: "invalid", message: "This app sent a save the server can't read. Nothing was saved.", fields: issues(body.error) });
 
   const blockedUntil = await blockOn(ctx, id);
   const now = ctx.now();
