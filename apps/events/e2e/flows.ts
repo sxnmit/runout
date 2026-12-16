@@ -1,5 +1,5 @@
 import { expect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
-import { connect, type Db } from "./fake-db";
+import { connect, type Db, type Options } from "./fake-db";
 
 // Steps the browser tests share: the director's and players' devices on the stand-in
 // database, adding players, opening sign-ups and getting past a draw. Used by the specs
@@ -70,9 +70,9 @@ export async function directorWithEvent(browser: Browser, db: Db, options: Brows
 }
 
 /** Another device (a player's phone, a stranger, the bar's TV) on the same database. */
-export async function playerDevice(browser: Browser, db: Db, options: BrowserContextOptions = {}) {
+export async function playerDevice(browser: Browser, db: Db, options: BrowserContextOptions = {}, connectOptions: Options = {}) {
   const context = await browser.newContext(options);
-  await connect(context, db);
+  await connect(context, db, connectOptions);
   return context.newPage();
 }
 

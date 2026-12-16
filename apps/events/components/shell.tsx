@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Logo } from "@runout/ui";
 import type { Sync } from "@/lib/use-event";
+import "./save-state.css";
 
 const SYNC_LABEL: Record<Sync, string> = {
   local: "On this device",
@@ -10,11 +11,13 @@ const SYNC_LABEL: Record<Sync, string> = {
   live: "Live",
   offline: "Saved offline",
   unsaved: "Not saved",
+  refused: "Not saved",
 };
 
 /** Header, tab bar and toast shared by every director screen. */
 export function DirectorShell<Tab extends string>({
   sync,
+  notice,
   canUndo,
   onUndo,
   onShare,
@@ -26,6 +29,8 @@ export function DirectorShell<Tab extends string>({
   children,
 }: {
   sync: Sync;
+  /** Why the latest change was not saved and what to do, while the server refuses it. */
+  notice?: string | null;
   canUndo: boolean;
   onUndo: () => void;
   onShare: () => void;
@@ -41,7 +46,7 @@ export function DirectorShell<Tab extends string>({
       <header className="top">
         <Logo />
         <div className="top-actions">
-          <span className={`live-dot${sync === "live" ? "" : sync === "unsaved" ? " warn" : " off"}`}>{SYNC_LABEL[sync]}</span>
+          <span className={`live-dot${sync === "live" ? "" : sync === "unsaved" || sync === "refused" ? " warn" : " off"}`}>{SYNC_LABEL[sync]}</span>
           <button className="icon-btn" onClick={onUndo} disabled={!canUndo}>
             Undo
           </button>
@@ -50,7 +55,14 @@ export function DirectorShell<Tab extends string>({
           </button>
         </div>
       </header>
-      <div className="content">{children}</div>
+      <div className="content">
+        {notice && (
+          <p className="save-notice" role="alert">
+            {notice}
+          </p>
+        )}
+        {children}
+      </div>
       <nav className="tabs" aria-label="Sections">
         {tabs.map((x) => (
           <button key={x.id} onClick={() => onTab(x.id)} aria-current={tab === x.id ? "page" : undefined}>

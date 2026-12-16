@@ -24,7 +24,7 @@ export type JourneyResult = {
 };
 
 const IMPACTS = ["critical", "serious", "moderate", "minor", "unknown"];
-const ORDER = ["director-runs-event", "player-signup", "live-view", "board"];
+const ORDER = ["director-runs-event", "save-states", "player-signup", "live-view", "board"];
 const DEVICES: Device[] = ["phone", "desktop", "tv"];
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

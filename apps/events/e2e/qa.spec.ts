@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type Browser, type ConsoleMessage, type Locator, type Page } from "@playwright/test";
-import { type Db } from "./fake-db";
+import { type Db, type Options } from "./fake-db";
 import type { Device, JourneyResult, Step } from "./qa-report";
 import { addPlayer, createLivesTournament, openSignups, openSignupsTab, playerDevice, signUp, skipDraw, tables, type LivesPlayer } from "./flows";
 
@@ -53,14 +53,19 @@ class Walk {
     readonly db: Db = new Map(),
   ) {}
 
-  /** A new device on the stand-in database, at this walk's size unless one is given. */
-  async open(who: string, device: Device = this.device) {
-    const page = await playerDevice(this.browser, this.db, {
-      viewport: SIZES[device],
-      colorScheme: "light",
-      locale: "en-CA",
-      timezoneId: "America/Toronto",
-    });
+  /** A new device on the stand-in database, at this walk's size unless one is given. `options` as connect's. */
+  async open(who: string, device: Device = this.device, options: Options = {}) {
+    const page = await playerDevice(
+      this.browser,
+      this.db,
+      {
+        viewport: SIZES[device],
+        colorScheme: "light",
+        locale: "en-CA",
+        timezoneId: "America/Toronto",
+      },
+      options,
+    );
     const context = page.context();
     context.on("console", (m: ConsoleMessage) => {
       if (m.type() !== "error") return;
@@ -312,6 +317,44 @@ for (const device of PHONE_AND_DESKTOP) {
     await expect(viewer.getByText("How each round was drawn")).toBeVisible();
     await expect(viewer.getByRole("button", { name: /Confirm|Undo|Add player/ })).toHaveCount(0);
     await w.shot(viewer, "Live view: final result", "viewer");
+
+    expect(w.pageErrors).toEqual([]);
+  });
+}
+
+for (const device of PHONE_AND_DESKTOP) {
+  test(`the director's save states when the server answers 403, 409, 413 and 503, on ${device}`, async ({ walk }) => {
+    const w = walk("save-states", "Director: what each answer of the save route looks like", device);
+    // The server's routes on (the cutover), answering each save as set here.
+    let answer: { status: number; code: string; message: string } | null = null;
+    const director = await w.open("director", device, { server: true, saveAnswer: () => answer });
+    await createEvent(director);
+    const badge = director.locator("header .live-dot");
+    const add = (name: string) => addPlayer(director, { name, rating: "", lives: 3, paid: true });
+    await add("Marcus T.");
+    await expect(badge).toHaveText("Live");
+
+    answer = { status: 403, code: "wrong-key", message: "That is not the director key for this event." };
+    await add("Priya S.");
+    await expect(badge).toHaveText("Not saved");
+    await expect(director.locator(".save-notice")).toBeVisible();
+    await w.shot(director, "403: Not saved, with what to do", "director");
+
+    answer = { status: 413, code: "too-large", message: "That event is too big to save. Nothing was saved." };
+    await add("Dev K.");
+    await expect(director.locator(".save-notice")).toContainText("too big to save");
+    await w.shot(director, "413: Not saved, too big", "director");
+
+    answer = { status: 503, code: "unavailable", message: "Could not reach the database. Nothing was saved. Try again in a moment." };
+    await add("Omar H.");
+    await expect(badge).toHaveText("Saved offline");
+    await expect(director.locator(".save-notice")).toHaveCount(0);
+    await w.shot(director, "503: Saved offline, trying again", "director");
+
+    // The next retry is answered 409: the database's copy comes back, and the director is told.
+    answer = { status: 409, code: "stale", message: "Another device changed this event first. Nothing was changed." };
+    await expect(director.getByText("Another device changed this event first.")).toBeVisible({ timeout: 15_000 });
+    await w.shot(director, "409: another device saved first", "director");
 
     expect(w.pageErrors).toEqual([]);
   });
