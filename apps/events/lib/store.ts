@@ -34,6 +34,13 @@ export type Saved<T extends Stored = Tournament> = {
    * lost is answered again instead of being called a conflict.
    */
   saveId?: string;
+  /**
+   * The last change this device sent with no answer back yet: the copy it
+   * carried, the revision it was based on, its save id and how many undo
+   * steps led to it. It may have been saved even though no reply came. Kept
+   * until a save gets an answer (lost-reply.ts).
+   */
+  unanswered?: { t: T; rev: number; saveId: string; undo: number };
 };
 type IndexEntry = { id: string; name: string; date: string; updatedAt: number; kind?: string };
 
@@ -104,7 +111,7 @@ export function saveLocal<T extends Stored>(saved: Saved<T>): boolean {
   return stored;
 }
 
-type PushOutcome =
+export type PushOutcome =
   | { status: "saved"; rev: number }
   | { status: "stale" }
   /** The server will not take this copy as it is. It stays on the device, unsent; `message` is for the director. */
