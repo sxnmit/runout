@@ -290,7 +290,8 @@ for (const device of PHONE_AND_DESKTOP) {
 
     // Each player's own list of the events they signed up for on their phone (/me).
     await ben.getByRole("link", { name: "My sign-ups" }).click();
-    await expect(ben.locator(".my-row .pill")).toHaveText("You're in");
+    // Ben was told "waiting list", so his name on the confirmed list is a name match, not a certainty.
+    await expect(ben.locator(".my-row .pill")).toHaveText("Name confirmed");
     await w.shot(ben, "Second player: My sign-ups, moved up from the waiting list", "player 2");
     await ann.goto("/me");
     await expect(ann.locator(".my-row .pill")).toHaveText("Not confirmed");

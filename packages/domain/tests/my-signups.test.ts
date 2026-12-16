@@ -18,10 +18,33 @@ test("the name is matched the way the database stores it: spacing, case and Unic
   assert.equal(myState(composed, summary({ confirmed: ["Zoé"] }), null)?.kind, "in");
 });
 
-test("a player on the waiting list sees how many are waiting, and is in once a spot opens", () => {
+test("a player on the waiting list sees how many are waiting; their name on the confirmed list is only a maybe", () => {
   const waiting = { name: "Ann Lee", reply: "waitlisted" as const };
   assert.deepEqual(myState(waiting, summary({ confirmed: ["Bo Diaz"], waitlisted: 3 }), null), { kind: "waiting", phase: "open", waiting: 3 });
-  assert.deepEqual(myState(waiting, summary({ confirmed: ["Bo Diaz", "Ann Lee"], waitlisted: 2 }), null), { kind: "in", phase: "open" });
+  // The host may have moved them up, or another Ann Lee signed up: the page can't tell which.
+  assert.deepEqual(myState(waiting, summary({ confirmed: ["Bo Diaz", "Ann Lee"], waitlisted: 2 }), null), { kind: "maybe", phase: "open" });
+});
+
+test("two players with the same name never see each other's 'You're in'", () => {
+  // Ann was put on the waiting list; another Ann Lee holds a confirmed spot.
+  const waitingAnn = { name: "Ann Lee", reply: "waitlisted" as const };
+  assert.deepEqual(myState(waitingAnn, summary({ confirmed: ["Ann Lee"], waitlisted: 1 }), null), { kind: "maybe", phase: "open" });
+  assert.deepEqual(myState(waitingAnn, summary({ open: false, started: true, confirmed: ["ann  lee"], waitlisted: 1 }), "running"), { kind: "maybe", phase: "started" });
+  // Both were confirmed: the name is on the list twice, so neither is told for sure.
+  assert.deepEqual(myState(ann, summary({ confirmed: ["Ann Lee", "Bo Diaz", "ANN LEE"] }), null), { kind: "maybe", phase: "open" });
+  // Ann was confirmed, the host took her off (this device saw it), then another Ann Lee signed up.
+  const removedAnn = { ...ann, last: { state: { kind: "off" as const, phase: "open" as const } } };
+  assert.deepEqual(myState(removedAnn, summary({ confirmed: ["Ann Lee"] }), null), { kind: "maybe", phase: "open" });
+  // ...and it stays a maybe at the next check, rather than flipping back to "in".
+  const stillUnsure = { ...ann, last: { state: { kind: "maybe" as const, phase: "open" as const } } };
+  assert.deepEqual(myState(stillUnsure, summary({ confirmed: ["Ann Lee"] }), null), { kind: "maybe", phase: "open" });
+});
+
+test("'in' needs this device's own confirmed answer, one match and nothing seen since that says otherwise", () => {
+  const sawIn = { ...ann, last: { state: { kind: "in" as const, phase: "open" as const } } };
+  assert.deepEqual(myState(sawIn, summary({ confirmed: ["Ann Lee", "Bo Diaz"] }), null), { kind: "in", phase: "open" });
+  const sawClosed = { ...ann, last: { state: { kind: "in" as const, phase: "closed" as const } } };
+  assert.deepEqual(myState(sawClosed, summary({ open: false, confirmed: ["Ann Lee"] }), null), { kind: "in", phase: "closed" });
 });
 
 test("a player taken off both lists is told they are not on the list, never that they are in", () => {
@@ -31,10 +54,10 @@ test("a player taken off both lists is told they are not on the list, never that
   assert.deepEqual(myState({ name: "Ann Lee", reply: "waitlisted" }, summary({ confirmed: ["Bo Diaz"], waitlisted: 0 }), null), { kind: "off", phase: "open" });
 });
 
-test("'already on the list' stays unsure unless the name is confirmed", () => {
+test("'already on the list' stays unsure, even with the name on the confirmed list", () => {
   const listed = { name: "Ann Lee", reply: "listed" as const };
   assert.deepEqual(myState(listed, summary({ waitlisted: 1 }), null), { kind: "listed", phase: "open", waiting: 1 });
-  assert.equal(myState(listed, summary({ confirmed: ["Ann Lee"] }), null)?.kind, "in");
+  assert.equal(myState(listed, summary({ confirmed: ["Ann Lee"] }), null)?.kind, "maybe");
 });
 
 test("a finished event says so, whatever the lists say", () => {

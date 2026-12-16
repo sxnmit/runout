@@ -41,7 +41,7 @@ export type MySignupEntry = {
 export type KeyValue = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const REPLIES = new Set<string>(["confirmed", "waitlisted", "listed"]);
-const KINDS = new Set<string>(["gone", "finished", "in", "waiting", "off", "listed"]);
+const KINDS = new Set<string>(["gone", "finished", "in", "maybe", "waiting", "off", "listed"]);
 const PHASES = new Set<string>(["open", "closed", "started"]);
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const isTime = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x > 0;
@@ -53,7 +53,7 @@ function readState(x: unknown): MyState | null {
   if (x.kind === "gone" || x.kind === "finished") return { kind: x.kind };
   if (typeof x.phase !== "string" || !PHASES.has(x.phase)) return null;
   const phase = x.phase as "open" | "closed" | "started";
-  if (x.kind === "in" || x.kind === "off") return { kind: x.kind, phase };
+  if (x.kind === "in" || x.kind === "maybe" || x.kind === "off") return { kind: x.kind, phase };
   const waiting = Number.isInteger(x.waiting) && (x.waiting as number) >= 0 ? (x.waiting as number) : 0;
   return { kind: x.kind as "waiting" | "listed", phase, waiting };
 }

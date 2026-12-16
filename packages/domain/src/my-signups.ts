@@ -2,10 +2,16 @@
 // (the "My sign-ups" page). Pure: the page reads the public sign-up summary
 // and the public copy's status, and this decides what to show.
 //
-// Everything here works from public data and from what the player typed. The
-// public summary lists confirmed names only and a count of people waiting, so:
-// - "in" is found by the name they typed being in the confirmed list. Two
-//   players with the same name can't be told apart this way.
+// Everything here works from public data and from what this device holds for
+// the sign-up: the name typed and the answer the server gave. The public
+// summary lists confirmed names only and a count of people waiting. Names
+// aren't unique in an event (two players can share one, or a typo can match
+// someone else), so a name on the confirmed list is never enough on its own:
+// - "in" needs this device's own answer to have been "confirmed", the name to
+//   be on the confirmed list exactly once, and this device never to have seen
+//   the player off the list since.
+// - any other name match is "maybe": a player with that name is confirmed, and
+//   the page says plainly it may be someone else.
 // - a place in the waiting line is not public, only how many are waiting.
 // PR #137's private code answers both exactly; see MySignupEntry.cancelCode in
 // apps/events/lib/my-signups.ts.
@@ -32,9 +38,20 @@ export type MyState =
   /** The event is not on Runout any more: the host deleted it. */
   | { kind: "gone" }
   | { kind: "finished" }
-  /** On the confirmed list. */
+  /** Confirmed: this device was told "confirmed", and the name is on the confirmed list once. */
   | { kind: "in"; phase: Phase }
-  /** On the waiting list; `waiting` is how many are waiting in all. */
+  /**
+   * A player with this name is on the confirmed list, but it may be someone
+   * else: this device was told "waiting list" or "already on the list", the
+   * name is on the list more than once, or this device saw the player off the
+   * list since.
+   */
+  | { kind: "maybe"; phase: Phase }
+  /**
+   * Was put on the waiting list, and someone is still waiting; `waiting` is
+   * how many in all. Only a count is public, so it can't show the player is
+   * still one of them.
+   */
   | { kind: "waiting"; phase: Phase; waiting: number }
   /** Not on the confirmed list, and not known to be waiting: taken off, or moved to the waiting list. */
   | { kind: "off"; phase: Phase }
@@ -49,9 +66,14 @@ export const sameName = (a: string, b: string) => cleanName(a).toLocaleLowerCase
 /**
  * The player's state, or null when the reads don't say (offline, or the
  * summary is missing and the event's status couldn't be read): the page then
- * keeps showing the last state it knew.
+ * keeps showing the last state it knew. `mine.last` is the state this device
+ * showed before, if any.
  */
-export function myState(mine: { name: string; reply: SignupReplyStatus }, signups: PublicSignups | null, status: PublicStatus): MyState | null {
+export function myState(
+  mine: { name: string; reply: SignupReplyStatus; last?: { state: MyState } },
+  signups: PublicSignups | null,
+  status: PublicStatus,
+): MyState | null {
   if (status === "missing") return { kind: "gone" };
   if (status === "done") return { kind: "finished" };
   if (!signups) {
@@ -62,7 +84,14 @@ export function myState(mine: { name: string; reply: SignupReplyStatus }, signup
     return null;
   }
   const phase: Phase = signups.started ? "started" : signups.open ? "open" : "closed";
-  if (signups.confirmed.some((n) => sameName(n, mine.name))) return { kind: "in", phase };
+  const matches = signups.confirmed.filter((n) => sameName(n, mine.name)).length;
+  if (matches > 0) {
+    // The server's own "confirmed" answer is what makes it this player. Once
+    // this device has seen them off the list (or unsure), a name coming back
+    // may be someone else who signed up with the same name.
+    const seenOff = mine.last?.state.kind === "off" || mine.last?.state.kind === "maybe";
+    return mine.reply === "confirmed" && matches === 1 && !seenOff ? { kind: "in", phase } : { kind: "maybe", phase };
+  }
   if (mine.reply === "listed") return { kind: "listed", phase, waiting: signups.waitlisted };
   // Nobody is waiting, so they were taken off the waiting list.
   if (mine.reply === "waitlisted" && signups.waitlisted > 0) return { kind: "waiting", phase, waiting: signups.waitlisted };

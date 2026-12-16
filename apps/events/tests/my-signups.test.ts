@@ -93,6 +93,11 @@ test("the last state seen and when are kept, so the page can show them offline",
   assert.equal(back.find((e) => e.eventId === "def456")?.last, undefined);
 });
 
+test("an unsure name match is kept as unsure, so the next check doesn't flip it back to 'in'", () => {
+  const list = withState([signup("abc123", 1)], "abc123", { kind: "maybe", phase: "closed" }, 6000);
+  assert.deepEqual(parseMySignups(serializeMySignups(list))[0].last, { state: { kind: "maybe", phase: "closed" }, checkedAt: 6000 });
+});
+
 test("removing an event takes only that row, and removing the last one clears the key", () => {
   const store = memory();
   writeMySignups([signup("abc123", 1), signup("def456", 2)], store);

@@ -8,13 +8,15 @@ import { formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { readMySignups, type MySignupEntry } from "@/lib/my-signups";
 import { useMySignups, type CheckProblem } from "@/lib/use-my-signups";
+import "@/app/my-signups.css";
 
 const PRIVACY = "This list lives only on this device. Runout doesn't keep it anywhere else. Removing an event here doesn't cancel your spot: ask the host for that.";
+const BY_NAME = "Spots are matched by the name you signed up with, so two players with the same name look the same here.";
 
 type Tone = "ok" | "accent" | "warn" | "quiet";
 
-/** The pill and the sentence under it for one state. Public wording: sunny-review. */
-function describe(state: MyState | undefined): { pill: string; tone: Tone; detail: string } {
+/** The pill and the sentence under it for one state. `name`: the name signed up with. Public wording: sunny-review. */
+function describe(state: MyState | undefined, name: string): { pill: string; tone: Tone; detail: string } {
   if (!state) return { pill: "Not checked yet", tone: "quiet", detail: "This device hasn't been able to check this event yet." };
   switch (state.kind) {
     case "gone":
@@ -32,6 +34,15 @@ function describe(state: MyState | undefined): { pill: string; tone: Tone; detai
               ? "Sign-ups are closed. Your spot is held."
               : "Your spot is held. Pay the host when you arrive.",
       };
+    case "maybe":
+      return {
+        pill: "Name confirmed",
+        tone: "accent",
+        detail:
+          state.phase === "started"
+            ? `A player named ${name} is on the confirmed list, and the tournament has started. Ask the host if you're not sure it's you.`
+            : `A player named ${name} is on the confirmed list. If that's you, your spot is held. Ask the host if you're not sure.`,
+      };
     case "waiting":
       return {
         pill: "Waiting list",
@@ -39,7 +50,7 @@ function describe(state: MyState | undefined): { pill: string; tone: Tone; detai
         detail:
           state.phase === "started"
             ? "The tournament started before a spot opened. Ask the host if you still hope to play."
-            : `${state.waiting} waiting. Your place in line isn't shown yet. The host will contact you if a spot opens up.`,
+            : `You were put on the waiting list. ${state.waiting} waiting now. Only a count is shown, so this can't show your place or confirm you're still on it. The host will contact you if a spot opens up.`,
       };
     case "listed":
       return {
@@ -72,6 +83,8 @@ export default function MySignups() {
   const hydrated = useHydrated();
   const { entries, failed, problem, remove, removeAll } = useMySignups();
   const [asking, setAsking] = useState<string | null>(null);
+  // After a removal the row is gone, so focus goes to the heading rather than dropping to the page.
+  const heading = useRef<HTMLHeadingElement>(null);
 
   return (
     <main className="app wide">
@@ -84,7 +97,9 @@ export default function MySignups() {
       <div className="content">
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">Events you signed up for on this device</span>
-          <h1 className="title">My sign-ups</h1>
+          <h1 className="title my-heading" ref={heading} tabIndex={-1}>
+            My sign-ups
+          </h1>
         </div>
         {!hydrated ? (
           <p className="empty">Loading</p>
@@ -112,6 +127,7 @@ export default function MySignups() {
                   onRemove={() => {
                     setAsking(null);
                     remove(e.eventId);
+                    heading.current?.focus();
                   }}
                 />
               ))}
@@ -124,10 +140,12 @@ export default function MySignups() {
               onRemove={() => {
                 setAsking(null);
                 removeAll();
+                heading.current?.focus();
               }}
             />
           </>
         )}
+        {hydrated && entries.length > 0 && <p className="small muted my-privacy">{BY_NAME}</p>}
         <p className="small muted my-privacy">{PRIVACY}</p>
       </div>
     </main>
@@ -157,9 +175,21 @@ function Confirm({ question, yes, onKeep, onRemove }: { question: string; yes: s
   );
 }
 
+/** Puts focus back on the button that asked, once the question closes with Keep. */
+function useFocusBack(asking: boolean) {
+  const button = useRef<HTMLButtonElement>(null);
+  const wasAsking = useRef(asking);
+  useEffect(() => {
+    if (wasAsking.current && !asking) button.current?.focus();
+    wasAsking.current = asking;
+  }, [asking]);
+  return button;
+}
+
 function Row({ entry, stale, asking, onAsk, onKeep, onRemove }: { entry: MySignupEntry; stale: boolean } & Ask) {
   const state = entry.last?.state;
-  const { pill, tone, detail } = describe(state);
+  const { pill, tone, detail } = describe(state, entry.name);
+  const removeButton = useFocusBack(asking);
   const gone = state?.kind === "gone";
   const title = entry.eventName || "Pool tournament";
   const meta = [entry.eventDate && formatDate(entry.eventDate), `Signed up as ${entry.name}`].filter(Boolean).join(" · ");
@@ -177,7 +207,7 @@ function Row({ entry, stale, asking, onAsk, onKeep, onRemove }: { entry: MySignu
       ) : (
         <div className="person-actions my-actions">
           {gone ? (
-            <button type="button" className="btn small" onClick={onAsk}>
+            <button type="button" className="btn small" onClick={onAsk} ref={removeButton}>
               Remove from this device
             </button>
           ) : (
@@ -188,7 +218,7 @@ function Row({ entry, stale, asking, onAsk, onKeep, onRemove }: { entry: MySignu
               <Link className="btn small" href={`/join/${entry.eventId}`}>
                 Sign-up page
               </Link>
-              <button type="button" className="link-btn" onClick={onAsk} aria-label={`Remove ${title} from this device`}>
+              <button type="button" className="link-btn" onClick={onAsk} ref={removeButton} aria-label={`Remove ${title} from this device`}>
                 Remove from this device
               </button>
             </>
@@ -200,11 +230,12 @@ function Row({ entry, stale, asking, onAsk, onKeep, onRemove }: { entry: MySignu
 }
 
 function RemoveAll({ count, asking, onAsk, onKeep, onRemove }: { count: number } & Ask) {
+  const button = useFocusBack(asking);
   if (count < 2) return null;
   return asking ? (
     <Confirm question={`Remove all ${count} events from this device? You stay signed up for each one.`} yes="Remove all" onKeep={onKeep} onRemove={onRemove} />
   ) : (
-    <button type="button" className="link-btn" onClick={onAsk}>
+    <button type="button" className="link-btn" onClick={onAsk} ref={button}>
       Remove all from this device
     </button>
   );

@@ -40,11 +40,13 @@ test("a player finds every event they signed up for on this device, with their s
   expect(await ben.evaluate((k) => localStorage.getItem(k) ?? "", KEY)).not.toContain("Ann");
 
   // The host takes Ann off: Ben moves up, and Ann's list says the spot isn't confirmed.
+  // Ben was told "waiting list", so his name on the confirmed list is shown as a name match, not a certainty.
   await expect(director.getByText("Waiting list (1)")).toBeVisible({ timeout: 12_000 });
   await director.locator(".person", { hasText: "Ann Lee" }).getByRole("button", { name: "Remove" }).click();
   await expect(director.getByText("Confirmed (1)")).toBeVisible();
   await ben.reload();
-  await expect(row(ben, "9-Ball Lives").locator(".pill")).toHaveText("You're in");
+  await expect(row(ben, "9-Ball Lives").locator(".pill")).toHaveText("Name confirmed");
+  await expect(row(ben, "9-Ball Lives")).toContainText("A player named Ben Ortiz is on the confirmed list. If that's you, your spot is held.");
   await ann.reload();
   await expect(row(ann, "9-Ball Lives").locator(".pill")).toHaveText("Not confirmed");
 
@@ -55,6 +57,27 @@ test("a player finds every event they signed up for on this device, with their s
   await row(ben, "9-Ball Lives").getByRole("link", { name: "Sign-up page" }).click();
   await expect(ben).toHaveURL(new RegExp(`/join/${id}$`));
   await expect(ben.getByRole("heading", { name: "9-Ball Lives" })).toBeVisible();
+});
+
+test("two players with the same name don't see each other's 'You're in'", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 1);
+
+  const first = await playerDevice(browser, db);
+  await signUp(first, id, "Ann Lee", "416-555-0101");
+  await expect(first.getByRole("status")).toContainText("You're in");
+  const second = await playerDevice(browser, db);
+  await signUp(second, id, "Ann Lee", "416-555-0102");
+  await expect(second.getByRole("status")).toContainText("You're on the waiting list");
+
+  // The confirmed list says "Ann Lee" once. Only the device that was told "confirmed" says "You're in".
+  await first.goto("/me");
+  await expect(row(first, "9-Ball Lives").locator(".pill")).toHaveText("You're in");
+  await second.goto("/me");
+  await expect(row(second, "9-Ball Lives").locator(".pill")).toHaveText("Name confirmed");
+  await expect(row(second, "9-Ball Lives")).toContainText("A player named Ann Lee is on the confirmed list. If that's you, your spot is held. Ask the host if you're not sure.");
+  await expect(second.getByText("Spots are matched by the name you signed up with")).toBeVisible();
 });
 
 test("with nothing signed up, the page says how to sign up, and the header links to it", async ({ browser }) => {
@@ -80,10 +103,14 @@ test("removing an event from this device asks first and doesn't cancel the sign-
   await expect(ann.getByText("Remove 9-Ball Lives from this device? You stay signed up.")).toBeFocused();
   await ann.getByRole("button", { name: "Keep" }).click();
   await expect(row(ann, "9-Ball Lives")).toBeVisible();
+  // Focus goes back to the button that asked.
+  await expect(row(ann, "9-Ball Lives").getByRole("button", { name: "Remove 9-Ball Lives from this device" })).toBeFocused();
 
   await row(ann, "9-Ball Lives").getByRole("button", { name: "Remove 9-Ball Lives from this device" }).click();
   await ann.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(ann.getByRole("heading", { name: "No sign-ups on this device yet" })).toBeVisible();
+  // The row is gone, so focus moves to the page heading.
+  await expect(ann.getByRole("heading", { name: "My sign-ups" })).toBeFocused();
   expect(await ann.evaluate((k) => localStorage.getItem(k), KEY)).toBeNull();
   // Still signed up with the host.
   expect(db.get(id)?.signup?.registrations.map((r) => [r.name, r.status])).toEqual([["Ann Lee", "confirmed"]]);
