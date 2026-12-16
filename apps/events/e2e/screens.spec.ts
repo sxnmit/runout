@@ -187,6 +187,35 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "director-checkin",
+    title: "Director: check in at the door, one here and paid",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      d.openSignups(t.id, 3);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await page.getByRole("button", { name: /^Check in at the door/ }).click();
+      await expect(page.locator(".checkin-count")).toHaveText("0 of 3 here");
+      await page.locator(".checkin-row", { hasText: "Ann Lee" }).locator(".checkin-tap").click();
+      await page.locator(".checkin-row", { hasText: "Ann Lee" }).getByRole("button", { name: "Not paid" }).click();
+      await page.getByRole("button", { name: "Show waiting list (1)" }).click();
+      await expect(page.locator(".checkin-count")).toHaveText("1 of 3 here");
+      return page;
+    },
+  },
+  {
+    name: "director-start-confirm",
+    title: "Director: Start asks about sign-ups not checked in",
+    open: async (d) => {
+      const t = setupEvent();
+      const page = await d.director(t);
+      d.openSignups(t.id, 3);
+      await page.getByRole("button", { name: /^Start with \d+ players$/ }).click();
+      await expect(page.getByRole("alertdialog")).toContainText("3 signed up but not checked in. Start without them?");
+      return page;
+    },
+  },
+  {
     name: "director-signups-removed",
     title: "Director: Sign-ups tab with a removed player to restore",
     open: async (d) => {

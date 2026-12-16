@@ -3,70 +3,121 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import type { Tournament } from "@runout/domain/engine";
-import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import {
+  addRegistrations,
+  checkInCount,
+  hereLabel,
+  registrationsToAdd,
+  type Registration,
+  type RegistrationStatus,
+} from "@runout/domain/signup";
+import { CheckIn } from "@/components/checkin";
 import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
 
 const POLL_MS = 6000;
 
-/** The director's side of player sign-up: open it, share the link, and bring people into the player list. */
-export function SignupsTab({
-  t,
-  directorKey,
-  apply,
-  share,
-  say,
-}: {
-  t: Tournament;
-  directorKey: string;
-  apply: Apply<Tournament>;
-  share: (which: ShareLink) => void;
-  say: (msg: string) => void;
-}) {
-  const id = t.id;
+/** How often the Sign-ups tab reads the list again while it is open. */
+type ListMode = "poll" | "once" | "off";
+
+export type SignupList = {
+  /** The last list read, kept when a later read fails, so check-in keeps working offline. */
+  data: SignupAdmin | null;
+  problem: { message: string; scriptMissing: boolean } | null;
+  /** The server or the database said this device's key is not the event's. */
+  notDirector: boolean;
+  /** Reads the list now. Null when the read failed. */
+  refresh: () => Promise<SignupAdmin | null>;
+  /** Stops asking until the page is opened again or the device gets another key. */
+  refuse: () => void;
+};
+
+/**
+ * The director's list of sign-ups, held by the director page so the Sign-ups tab, the
+ * check-in view and the Players tab's Start see the same copy. "poll" reads it every few
+ * seconds (the Sign-ups tab), "once" reads it when asked to and when the page comes back
+ * into view (the Players tab before the start), "off" not at all. The phone and email in it
+ * stay in memory only: nothing here is saved on the device.
+ */
+export function useSignupList(id: string, directorKey: string | null, mode: ListMode): SignupList {
   const [data, setData] = useState<SignupAdmin | null>(null);
   const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
   // Set once the server or the database says this device's key is not the event's. Asking again would get
   // the same answer and, on the server path, count one more wrong key a time, so the tab stops asking until
   // the page is opened again or the device gets another key. Held as the key that was refused.
   const [refusedKey, setRefusedKey] = useState<string | null>(null);
-  const notDirector = refusedKey === directorKey;
-  // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
-  const [saving, setSaving] = useState(false);
-  const sending = useRef(false);
+  const notDirector = directorKey != null && refusedKey === directorKey;
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<SignupAdmin | null> => {
+    if (!directorKey) return null;
     const result = await fetchRegistrations(id, directorKey);
     if (result.ok) {
       setData(result.value);
       setProblem(null);
-    } else {
-      setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
-      if (result.notDirector) setRefusedKey(directorKey);
+      return result.value;
     }
+    setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
+    if (result.notDirector) setRefusedKey(directorKey);
+    return null;
   }, [id, directorKey]);
 
   useEffect(() => {
-    if (!cloudEnabled || notDirector) return;
+    if (!cloudEnabled || notDirector || !directorKey || mode === "off") return;
     const tick = () => {
       if (!document.hidden) void refresh();
     };
     const first = setTimeout(tick, 0);
-    const timer = setInterval(tick, POLL_MS);
+    const timer = mode === "poll" ? setInterval(tick, POLL_MS) : undefined;
     document.addEventListener("visibilitychange", tick);
     return () => {
       clearTimeout(first);
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [refresh, notDirector]);
+  }, [refresh, notDirector, directorKey, mode]);
+
+  const refuse = useCallback(() => setRefusedKey(directorKey), [directorKey]);
+  return { data, problem, notDirector, refresh, refuse };
+}
+
+/** The director's side of player sign-up: open it, share the link, and bring people into the player list. */
+export function SignupsTab({
+  t,
+  directorKey,
+  list,
+  apply,
+  share,
+  say,
+  checkingIn,
+  onCheckIn,
+  goPlayers,
+}: {
+  t: Tournament;
+  directorKey: string;
+  list: SignupList;
+  apply: Apply<Tournament>;
+  share: (which: ShareLink) => void;
+  say: (msg: string) => void;
+  /** The check-in view is open in place of the tab. */
+  checkingIn: boolean;
+  onCheckIn: (open: boolean) => void;
+  /** Opens the Players tab's add form, for a walk-in or a late player. */
+  goPlayers: () => void;
+}) {
+  const id = t.id;
+  const { data, problem, refresh, refuse } = list;
+  // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
+  const [saving, setSaving] = useState(false);
+  const sending = useRef(false);
 
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
   }
 
-  if (!data) {
+  // A database without the sign-up script stays that way until someone runs it, so that problem
+  // shows even over a list read earlier. Any other failed read (offline) keeps the last list.
+  if (!data || problem?.scriptMissing) {
     return problem ? (
       <div className="stack">
         <p className="empty">{problem.message}</p>
@@ -90,10 +141,14 @@ export function SignupsTab({
   const locked = t.status !== "setup";
   const toAdd = registrationsToAdd(t, registrations);
 
+  if (checkingIn) {
+    return <CheckIn t={t} registrations={registrations} apply={apply} onBack={() => onCheckIn(false)} onWalkIn={goPlayers} />;
+  }
+
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
     const result = await saveSignup(id, directorKey, nextOpen, nextCap);
     if (!result.ok) {
-      if (result.notDirector) setRefusedKey(directorKey);
+      if (result.notDirector) refuse();
       return say(result.error);
     }
     await refresh();
@@ -106,7 +161,7 @@ export function SignupsTab({
     try {
       const result = await setRegistrationStatus(id, directorKey, registration.id, status);
       if (!result.ok) {
-        if (result.notDirector) setRefusedKey(directorKey);
+        if (result.notDirector) refuse();
         return say(result.error);
       }
       await refresh();
@@ -174,6 +229,11 @@ export function SignupsTab({
         </button>
         <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
+
+      <button className="btn" style={{ justifyContent: "space-between" }} onClick={() => onCheckIn(true)}>
+        Check in at the door
+        <span className="small muted">{hereLabel(checkInCount(t, registrations))}</span>
+      </button>
 
       {toAdd.length > 0 && !locked && (
         <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, toAdd))}>
