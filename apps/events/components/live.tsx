@@ -6,7 +6,7 @@ import { useCallback, useState } from "react";
 import { DrawHistory, DrawReveal, latestDraw, livesDrawView, useEventWithDraws, type DrawView } from "@/components/draw";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { PlayedThisRound, RoundBoard, RoundHead, Sights, Standings, WinnerBanner } from "@/components/ui";
-import { LiveStatus } from "@/components/live-status";
+import { ConnectionStatus } from "@/components/connection";
 import { LoadingShape } from "@/components/kit";
 import TeamPublic from "@/components/team-public";
 import type { PublicTournament } from "@runout/domain/engine";
@@ -25,7 +25,7 @@ export default function Live() {
         <Logo />
         <div className="top-actions">
           {team && <span className="live-dot">Sign-up open</span>}
-          {t && <LiveStatus status={t.status} heardAt={heardAt} />}
+          {t && <ConnectionStatus status={t.status} heardAt={heardAt} />}
           <ThemeToggle />
         </div>
       </header>
@@ -36,6 +36,7 @@ export default function Live() {
           checked ? (
             <p className="empty">This tournament hasn&apos;t been published yet. Check back in a moment.</p>
           ) : (
+            // The page's shape while the event loads, never a bare word (D24).
             <LoadingShape what="Loading the event" />
           )
         ) : (

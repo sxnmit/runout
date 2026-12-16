@@ -1,0 +1,81 @@
+/* TV board, makeover part 7 (D16, D18, D20, D23). Loaded by components/board.tsx after
+   globals.css, and every rule starts with .board so it wins over the base board rules
+   without editing them. Only tokens and the board's own em sizes here.
+
+   D23: nothing on the board is smaller than 1.35 times the board's base size, about 32 px
+   on a 1080p TV, so it reads from across a hall. The base is the same expression as the
+   .board font size in globals.css. */
+.board {
+  --board-base: min(1.25vw, 2.2vh);
+  --board-min: calc(var(--board-base) * 1.35);
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .board {
+    --board-base: 3.2vw;
+  }
+}
+
+/* The event name above the round, and the status in the top right corner. */
+.board .board-event {
+  font-size: 1.35em;
+}
+
+.board .board-status .live-dot,
+.board .board-status .connection-last {
+  font-size: 1.35em;
+}
+
+.board .board-status .connection {
+  gap: 0.2em;
+}
+
+/* "First on a free table": the most useful line on the board, never under the minimum. */
+.board .board-first {
+  font-size: max(0.36em, var(--board-min));
+  line-height: 1.2;
+}
+
+/* Small words inside tiles grow to the minimum where the tile's own type is smaller. */
+.board .board-open {
+  font-size: max(0.7em, var(--board-min));
+}
+
+.board .board-number-word {
+  font-size: max(0.2em, var(--board-min));
+}
+
+.board .board-draw .draw-caption {
+  font-size: 1.35em;
+}
+
+.board .board-draw .deck-count {
+  font-size: max(0.7em, var(--board-min));
+}
+
+.board .board-draw .slot-row .small {
+  font-size: max(0.55em, var(--board-min));
+}
+
+/* D16: an open table's dashed outline in the control edge colour, not the quiet divider,
+   so it shows on a TV. */
+.board .board-table.idle {
+  border-color: var(--edge);
+}
+
+/* D20: the number beside the balls. Same size as the balls' row, in quiet grey, so the
+   name stays the loudest thing on the tile. */
+.board .board-lives {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  flex-shrink: 0;
+}
+
+.board .board-lives-count {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 0.6em;
+  line-height: 1;
+  color: var(--muted);
+}

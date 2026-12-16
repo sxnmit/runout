@@ -2,9 +2,9 @@
 
 import { useParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
-import { NumberField } from "@/components/fields";
 import { DirectorLoading, DirectorShell, EventUnavailable } from "@/components/shell";
 import { SignupsTab } from "@/components/signups";
+import { PayoutsTab } from "@/components/payouts";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { ActionBar, ActionNote, Field, LivesCounter, PaidToggle, SectionTitle } from "@/components/kit";
 import { PlayedThisRound, RoundBoard, RoundHead, Sights, Standings, WinnerBanner } from "@/components/ui";
@@ -12,18 +12,16 @@ import {
   addPlayer,
   adjustLives,
   livesForRating,
-  payouts,
   removePlayer,
   reportWinner,
   setPaid,
   start,
   toPublic,
-  updateSettings,
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
-import { cloudEnabled, type Stored } from "@/lib/store";
-import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
+import type { Stored } from "@/lib/store";
+import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
 type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
@@ -129,7 +127,7 @@ function RoundTab({
   }
   if (playing) return <DrawReveal key={playing.key} view={playing} onDone={onPlayed} />;
   return (
-    <div className="stack">
+    <div className="stack round-layout">
       <WinnerBanner t={t} />
       <RoundBoard t={t} onReport={(matchId, winnerId) => apply((x) => reportWinner(x, matchId, winnerId))} />
       <Standings t={t} />
@@ -201,7 +199,7 @@ function PlayersTab({
 
   return (
     <>
-      <div className="stack">
+      <div className="stack split-layout">
         {t.status !== "done" && (
           <form className="card" onSubmit={add} aria-label={t.status === "setup" ? "Add a player" : "Add a late player"}>
             {t.status === "running" && (
@@ -343,100 +341,5 @@ function PlayersTab({
         </ActionBar>
       )}
     </>
-  );
-}
-
-function PayoutsTab({
-  t,
-  apply,
-  share,
-}: {
-  t: Tournament;
-  apply: Apply;
-  share: (which: ShareLink) => void;
-}) {
-  const p = payouts(t);
-  const deposit = t.depositToHold === true;
-  return (
-    <div className="stack">
-      <WinnerBanner t={t} />
-      <div className="card" style={{ gap: 0 }}>
-        <div className="money big">
-          <span>1st place</span>
-          <b>${p.first}</b>
-        </div>
-        <div className="money big">
-          <span>2nd place</span>
-          <b>${p.second}</b>
-        </div>
-      </div>
-      <div className="list">
-        <div className="money">
-          <span>
-            {p.entrants} players × ${t.entryFee}
-          </span>
-          <b>${p.expected}</b>
-        </div>
-        <div className="money">
-          <span>Your cut</span>
-          <b>${p.house}</b>
-        </div>
-        <div className="money">
-          <span>
-            Collected so far ({p.paidCount} of {p.entrants})
-          </span>
-          <b>${p.collected}</b>
-        </div>
-      </div>
-      {p.unpaid.length > 0 && (
-        <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>
-          Still owing: {p.unpaid.map((x) => x.name).join(", ")}
-        </p>
-      )}
-
-      <span className="label muted">Settings</span>
-      <div className="grid-3">
-        <NumberField label="Entry ($)" value={t.entryFee} onCommit={(n) => apply((x) => updateSettings(x, { entryFee: n }))} />
-        <NumberField
-          label="Your cut each ($)"
-          value={t.houseFee}
-          onCommit={(n) => apply((x) => updateSettings(x, { houseFee: n }))}
-        />
-        <NumberField label="1st gets (%)" value={t.firstPct} onCommit={(n) => apply((x) => updateSettings(x, { firstPct: n }))} />
-      </div>
-      <button
-        className={`btn${deposit ? " primary" : ""}`}
-        style={{ justifyContent: "space-between" }}
-        aria-pressed={deposit}
-        aria-describedby="deposit-note"
-        disabled={t.status !== "setup"}
-        onClick={() => apply((x) => updateSettings(x, { depositToHold: x.depositToHold !== true }))}
-      >
-        Deposit needed to hold a spot
-        <span aria-hidden="true">{deposit ? "On" : "Off"}</span>
-      </button>
-      <p id="deposit-note" className="small muted">
-        Just a note for you. Runout won&apos;t ask players for a deposit or track who paid, and players don&apos;t see this.
-      </p>
-      <NumberField label="Tables" value={t.tables} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
-
-      <span className="label muted">Links</span>
-      <div className="grid-2">
-        <button className="btn" onClick={() => share("public")}>
-          Share live view
-        </button>
-        <button className="btn" onClick={() => share("director")}>
-          Copy director link
-        </button>
-      </div>
-      <button className="btn" onClick={() => share("board")}>
-        Share big-screen board
-      </button>
-      {!cloudEnabled && (
-        <p className="small muted">
-          The live view only works on this device until the database is connected. See the README.
-        </p>
-      )}
-    </div>
   );
 }

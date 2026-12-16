@@ -140,8 +140,8 @@ async function payouts(d: Devices, deposit: boolean) {
   const t = madeEarlier(() => updateSettings(setupEvent(), { depositToHold: deposit }));
   const page = await d.director(t);
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
-  const toggle = page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true });
-  await expect(toggle).toHaveAttribute("aria-pressed", String(deposit));
+  const toggle = page.getByRole("switch", { name: "Deposit needed to hold a spot", exact: true });
+  await expect(toggle).toHaveAttribute("aria-checked", String(deposit));
   return page;
 }
 

@@ -249,8 +249,12 @@ export function watch<T extends Stored = Tournament>(
   onChange: (t: T | null) => void,
   /** Turns the director's local copy into what the public may see. */
   publicView: (local: Stored) => T = (x) => x as T,
-  /** Called with the time each time a copy arrives, changed or not, so a screen can tell when updates stop (D18). */
-  onHeard?: (at: number) => void,
+  /**
+   * Called each time an up-to-date copy is in hand, changed or not: the database answered,
+   * a realtime change arrived, or this device holds the director's own copy. Screens use it
+   * to stop saying "Live" once updates stop arriving (D18).
+   */
+  onHeard?: () => void,
 ): () => void {
   let stopped = false;
   let seen: T | null = null;
@@ -267,11 +271,15 @@ export function watch<T extends Stored = Tournament>(
     if (document.hidden) return;
     // Same device as the director, or no database: local storage has it, show that at once.
     const saved = loadLocal<Stored>(id)?.t ?? null;
-    if (saved) emit(publicView(saved));
+    if (saved) {
+      emit(publicView(saved));
+      if (!stopped) onHeard?.();
+    }
     const remote = await fetchCloud<T>(id);
-    if (remote) emit(remote);
-    else if (!saved) emit(null);
-    if ((remote || saved) && !stopped) onHeard?.(Date.now());
+    if (remote) {
+      emit(remote);
+      if (!stopped) onHeard?.();
+    } else if (!saved) emit(null);
   };
   pull();
   const timer = setInterval(pull, 5000);
@@ -285,8 +293,10 @@ export function watch<T extends Stored = Tournament>(
     ?.channel(`t:${id}`)
     .on("postgres_changes", { event: "*", schema: "public", table: "tournaments", filter: `id=eq.${id}` }, (payload) => {
       const row = payload.new as { state?: T } | null;
-      if (row?.state) emit(row.state);
-      if (row?.state && !stopped) onHeard?.(Date.now());
+      if (row?.state) {
+        emit(row.state);
+        if (!stopped) onHeard?.();
+      }
     })
     .subscribe();
   return () => {

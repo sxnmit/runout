@@ -8,7 +8,8 @@ import { directorWithEvent, openSignups, openSignupsTab, playerDevice, signUp, s
 
 const openPayoutsTab = (page: Page) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Payouts" }).click();
 
-const depositButton = (page: Page) => page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true });
+// A switch since the makeover (D2), with its state in aria-checked, inside the Payouts tab's "Event settings".
+const depositButton = (page: Page) => page.getByRole("switch", { name: "Deposit needed to hold a spot", exact: true });
 
 test("a player signs up from the link and the director brings them into the game", async ({ browser }) => {
   const db: Db = new Map();
@@ -249,11 +250,11 @@ test("the director can say a deposit holds a spot; it is only stored, and player
   // It sits with the money settings, off by default, with the note pointing at it.
   await openPayoutsTab(director);
   const deposit = depositButton(director);
-  await expect(deposit).toHaveAttribute("aria-pressed", "false");
+  await expect(deposit).toHaveAttribute("aria-checked", "false");
   await expect(deposit).toContainText("Off");
   await expect(deposit).toHaveAccessibleDescription(/won't ask players for a deposit or track who paid/);
   await deposit.click();
-  await expect(deposit).toHaveAttribute("aria-pressed", "true");
+  await expect(deposit).toHaveAttribute("aria-checked", "true");
   await expect(deposit).toContainText("On");
 
   // It is saved with the director's private copy, never the published one.
@@ -263,7 +264,7 @@ test("the director can say a deposit holds a spot; it is only stored, and player
   // It survives a reload.
   await director.reload();
   await openPayoutsTab(director);
-  await expect(depositButton(director)).toHaveAttribute("aria-pressed", "true");
+  await expect(depositButton(director)).toHaveAttribute("aria-checked", "true");
 
   // A player signs up as usual: nothing is asked for or charged, and the page does not mention a deposit.
   const player = await playerDevice(browser, db);
@@ -276,7 +277,7 @@ test("the director can say a deposit holds a spot; it is only stored, and player
 
   // The director can turn it off again.
   await depositButton(director).click();
-  await expect(depositButton(director)).toHaveAttribute("aria-pressed", "false");
+  await expect(depositButton(director)).toHaveAttribute("aria-checked", "false");
   await expect.poll(() => (db.get(id)?.priv as { depositToHold?: boolean } | undefined)?.depositToHold).toBe(false);
 
   // Once the tournament has started it can no longer be changed, like opening or closing sign-ups.
@@ -291,6 +292,8 @@ test("the director can say a deposit holds a spot; it is only stored, and player
   await director.getByRole("button", { name: "Start with 2 players" }).click();
   await director.getByRole("button", { name: "Skip" }).click();
   await openPayoutsTab(director);
+  // Once play has started the settings are folded away; open them to check.
+  await director.getByRole("button", { name: "Event settings" }).click();
   await expect(depositButton(director)).toBeDisabled();
 });
 
