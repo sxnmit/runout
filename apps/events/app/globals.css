@@ -516,10 +516,13 @@
   font-size: 15px;
 }
 
-/* The draw: cards face up, turned over, shuffled, then dealt into slots. */
+/* The draw: cards face up, turned over, shuffled, then dealt into slots. A column is at
+   least 128px, so a long first name like Bartholomew fits on one line (it only breaks
+   inside the word when the word is longer than the card). That still gives 3 columns in a
+   480px app, and min() keeps 2 columns on the narrowest phones. */
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(128px, 50% - 4px), 1fr));
   gap: 8px;
 }
 
