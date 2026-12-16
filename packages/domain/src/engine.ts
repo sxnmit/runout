@@ -6,12 +6,8 @@
 // has been played, the survivors are shuffled again for the next round. Losing
 // costs a life, and the last player with a life wins.
 
-<<<<<<< ours
 import { CANCELLED, cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
-=======
 import { isWholeDollars, MAX_ENTRY } from "./money.ts";
->>>>>>> theirs
-
 export type Player = {
   id: string;
   name: string;

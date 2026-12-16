@@ -28,14 +28,10 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
-<<<<<<< ours
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
+import { MAX_ENTRY } from "@runout/domain/money";
 import { cancelledInList, type Registration } from "@runout/domain/signup";
 import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
-=======
-import { MAX_ENTRY } from "@runout/domain/money";
-import { cloudEnabled, type Stored } from "@/lib/store";
->>>>>>> theirs
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 
