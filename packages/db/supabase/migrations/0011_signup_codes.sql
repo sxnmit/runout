@@ -16,6 +16,8 @@
 --                           who took a sign-up off the list ('player' or
 --                           'director') and when. Kept up to date by a
 --                           trigger, so 0002's functions need no change.
+--   forget_old_signup_code  a trigger: signing up again after a cancel or a
+--                           removal drops the old code, on every path.
 --   sign_up(...)            register_player (0002), plus a fresh code for a
 --                           new place on the list. register_player stays as it
 --                           is for older app versions; their sign-ups get no code.
@@ -79,6 +81,34 @@ create trigger stamp_withdrawal
   for each row execute function public.stamp_withdrawal();
 
 revoke all on function public.stamp_withdrawal() from public, anon, authenticated;
+
+-- A withdrawn sign-up that comes back as a new place in line (signed up again,
+-- so its time in line moved) loses its old code, whoever signed it up again:
+-- sign_up below then gives it a new one, and the server's sign-up route
+-- (logic migration slice 3B), which issues no code yet, leaves it with none.
+-- So an old link never opens a later spot. A director's Restore keeps the
+-- sign-up's place and its code. Security definer, because the server's role
+-- has no grant on signup_codes.
+create or replace function public.forget_old_signup_code()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.signup_codes where registration_id = new.id;
+  return null;
+end;
+$$;
+
+drop trigger if exists forget_old_signup_code on public.registrations;
+create trigger forget_old_signup_code
+  after update of status on public.registrations
+  for each row
+  when (old.status = 'withdrawn' and new.status <> 'withdrawn' and new.created_at is distinct from old.created_at)
+  execute function public.forget_old_signup_code();
+
+revoke all on function public.forget_old_signup_code() from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Helpers, for the functions below only

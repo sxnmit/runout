@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { formatWhen } from "@/components/ui";
 import { removePlayer, type Tournament } from "@runout/domain/engine";
@@ -26,7 +27,10 @@ export function SignupsTab({
   say: (msg: string) => void;
 }) {
   const id = t.id;
-  const { data, problem, refresh } = signups;
+  const { data, problem, refresh, refuse } = signups;
+  // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
+  const [saving, setSaving] = useState(false);
+  const sending = useRef(false);
 
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
@@ -52,7 +56,8 @@ export function SignupsTab({
   const { open, cap, registrations } = data;
   const confirmed = registrations.filter((e) => e.status === "confirmed");
   const waiting = registrations.filter((e) => e.status === "waitlisted");
-  // People who cancelled are listed with when; people the director removed are only counted.
+  // People who cancelled are listed apart, with when and no Restore: they chose to leave, and signing up
+  // again sends them to the back of the line. People the director removed are listed with Restore.
   const cancelled = cancelledByPlayers(registrations);
   const removed = registrations.filter((e) => e.status === "withdrawn" && e.cancelledAt == null);
   const locked = t.status !== "setup";
@@ -60,14 +65,28 @@ export function SignupsTab({
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
     const result = await saveSignup(id, directorKey, nextOpen, nextCap);
-    if (!result.ok) return say(result.error);
+    if (!result.ok) {
+      if (result.notDirector) refuse();
+      return say(result.error);
+    }
     await refresh();
   };
 
   const move = async (registration: Registration, status: RegistrationStatus) => {
-    const result = await setRegistrationStatus(id, directorKey, registration.id, status);
-    if (!result.ok) return say(result.error);
-    await refresh();
+    if (sending.current) return;
+    sending.current = true;
+    setSaving(true);
+    try {
+      const result = await setRegistrationStatus(id, directorKey, registration.id, status);
+      if (!result.ok) {
+        if (result.notDirector) refuse();
+        return say(result.error);
+      }
+      await refresh();
+    } finally {
+      sending.current = false;
+      setSaving(false);
+    }
   };
 
   const line = (e: Registration) =>
@@ -91,12 +110,17 @@ export function SignupsTab({
             </button>
           )}
           {e.status === "waitlisted" && (
-            <button className="btn small" onClick={() => move(e, "confirmed")}>
+            <button className="btn small" disabled={saving} onClick={() => move(e, "confirmed")}>
               Confirm
             </button>
           )}
-          {!added && (
-            <button className="btn small danger" onClick={() => move(e, "withdrawn")}>
+          {e.status === "withdrawn" && (
+            <button className="btn small" disabled={saving} onClick={() => move(e, "waitlisted")}>
+              Restore
+            </button>
+          )}
+          {e.status !== "withdrawn" && !added && (
+            <button className="btn small danger" disabled={saving} onClick={() => move(e, "withdrawn")}>
               Remove
             </button>
           )}
@@ -131,7 +155,11 @@ export function SignupsTab({
       )}
 
       <span className="label muted">Confirmed ({confirmed.length})</span>
-      {confirmed.length === 0 ? <p className="empty">Nobody has signed up yet.</p> : <div className="list">{confirmed.map(row)}</div>}
+      {confirmed.length === 0 ? (
+        <p className="empty">{registrations.length === 0 ? "Nobody has signed up yet." : "Nobody is confirmed yet."}</p>
+      ) : (
+        <div className="list">{confirmed.map(row)}</div>
+      )}
 
       {waiting.length > 0 && (
         <>
@@ -170,7 +198,13 @@ export function SignupsTab({
         </>
       )}
 
-      {removed.length > 0 && <p className="small muted">{removed.length} removed</p>}
+      {removed.length > 0 && (
+        <>
+          <span className="label muted">Removed ({removed.length})</span>
+          <p className="small muted">Restore puts a player back on the waiting list in the place they first signed up. If a spot is free, they are confirmed.</p>
+          <div className="list">{removed.map(row)}</div>
+        </>
+      )}
     </div>
   );
 }

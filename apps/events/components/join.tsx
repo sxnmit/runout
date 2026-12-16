@@ -342,10 +342,12 @@ function SignUp({
               {holdsLive && (
                 <p id="replaces-note" className="small muted" style={{ margin: 0 }}>
                   {holder
-                    ? `Copy ${holder}'s private link first: signing someone up here replaces it on this phone.`
-                    : "Signing someone up here replaces the sign-up this phone holds. Copy its private link first."}
+                    ? `Go back to ${holder}'s sign-up to copy its private link first: signing someone up here replaces it on this phone.`
+                    : "This phone holds a sign-up that didn't load just now. Signing someone up here replaces it on this phone, so copy its private link first."}
                 </p>
               )}
+              {/* The sign-up didn't load, so its card with the link isn't on the page: the link is offered here instead. */}
+              {mine.kind === "unknown" && <PrivateLink id={id} code={mine.code} />}
               {clearable &&
                 (askClear ? (
                   <div className="stack" style={{ gap: 8 }} role="group" aria-label="Clear these details">
@@ -417,7 +419,7 @@ function SignUp({
                   {problem}
                 </p>
               )}
-              <button className="btn primary" type="submit" disabled={sending}>
+              <button className="btn primary" type="submit" disabled={sending} aria-describedby={holdsLive ? "replaces-note" : undefined}>
                 {sending ? "Signing up" : left === 0 ? "Join the waiting list" : "Sign up"}
               </button>
             </form>

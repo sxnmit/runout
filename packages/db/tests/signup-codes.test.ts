@@ -249,6 +249,33 @@ test("a director who brings a cancelled sign-up back clears the cancel", async (
   await db.close();
 });
 
+test("signing up again on any path drops the old code; a director's Restore keeps it", async () => {
+  const db = await anon();
+  await event(db, "codes030", 2);
+  const ann = await codeFor(db, "codes030", "Ann", "416-555-0101");
+  const ben = await codeFor(db, "codes030", "Ben", "416-555-0102");
+  // The server's role writes what the slice 3B and 4 routes write. It has no grant on signup_codes.
+  await db.exec("reset role; set role runout_server");
+  await refuses(() => db.query("select count(*) from public.signup_codes"), /permission denied/);
+  // Ann cancels, then signs up again through the route (its rejoin: status and a new time in line).
+  await db.exec("reset role; set role anon");
+  await cancel(db, "codes030", ann);
+  const annId = (await byName(db, "codes030", "Ann")).id;
+  await db.exec("reset role; set role runout_server");
+  await db.query("update public.registrations set status = 'confirmed', created_at = clock_timestamp() where id = $1 and status = 'withdrawn'", [annId]);
+  await db.exec("reset role; set role anon");
+  assert.equal(await mine(db, "codes030", ann), null, "the old link no longer opens the new spot");
+  await refuses(() => cancel(db, "codes030", ann), /does not work/);
+  // Ben is removed and restored by the director's route (status only): his place and his link stay.
+  const benId = (await byName(db, "codes030", "Ben")).id;
+  await db.exec("reset role; set role runout_server");
+  await db.query("update public.registrations set status = 'withdrawn' where id = $1", [benId]);
+  await db.query("update public.registrations set status = 'waitlisted' where id = $1", [benId]);
+  await db.exec("reset role; set role anon");
+  assert.deepEqual(await mine(db, "codes030", ben), { name: "Ben", status: "waitlisted", withdrawnBy: null });
+  await db.close();
+});
+
 test("a cancel after the director added the player leaves the event as the director saved it", async () => {
   const db = await anon();
   const t0 = createTournament({ name: "Thursday 9-Ball" });

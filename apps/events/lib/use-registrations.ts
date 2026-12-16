@@ -11,6 +11,10 @@ export type Registrations = {
   data: SignupAdmin | null;
   problem: { message: string; scriptMissing: boolean } | null;
   refresh: () => Promise<void>;
+  /** True once the server or the database said this device's key is not the event's; nothing is asked again for that key. */
+  notDirector: boolean;
+  /** Marks this device's key as refused, after a change came back with that answer. */
+  refuse: () => void;
 };
 
 /**
@@ -21,6 +25,12 @@ export type Registrations = {
 export function useRegistrations(id: string, directorKey: string, active: boolean): Registrations {
   const [data, setData] = useState<SignupAdmin | null>(null);
   const [problem, setProblem] = useState<Registrations["problem"]>(null);
+  // Set once the server or the database says this device's key is not the event's. Asking again would get
+  // the same answer and, on the server path, count one more wrong key a time, so polling stops until the
+  // page is opened again or the device gets another key. Held as the key that was refused.
+  const [refusedKey, setRefusedKey] = useState<string | null>(null);
+  const notDirector = refusedKey === directorKey;
+  const refuse = useCallback(() => setRefusedKey(directorKey), [directorKey]);
 
   const refresh = useCallback(async () => {
     const result = await fetchRegistrations(id, directorKey);
@@ -29,11 +39,12 @@ export function useRegistrations(id: string, directorKey: string, active: boolea
       setProblem(null);
     } else {
       setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
+      if (result.notDirector) setRefusedKey(directorKey);
     }
   }, [id, directorKey]);
 
   useEffect(() => {
-    if (!cloudEnabled || !active || !directorKey) return;
+    if (!cloudEnabled || !active || !directorKey || notDirector) return;
     const tick = () => {
       if (!document.hidden) void refresh();
     };
@@ -45,7 +56,7 @@ export function useRegistrations(id: string, directorKey: string, active: boolea
       clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [refresh, active, directorKey]);
+  }, [refresh, active, directorKey, notDirector]);
 
-  return { data, problem, refresh };
+  return { data, problem, refresh, notDirector, refuse };
 }

@@ -1,14 +1,14 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { connect, type Db } from "./fake-db";
+import { connect, type Db, type Options } from "./fake-db";
 
 // A player cancels their own sign-up (#81): on the phone they signed up with,
 // on another phone with their private link, and what the director sees.
 // The database is the stand-in in fake-db.ts; packages/db/tests/signup-codes.test.ts
 // checks the real script.
 
-async function directorWithEvent(browser: Browser, db: Db) {
+async function directorWithEvent(browser: Browser, db: Db, options: Options = {}) {
   const context = await browser.newContext();
-  await connect(context, db);
+  await connect(context, db, options);
   const page = await context.newPage();
   await page.goto("/");
   await page.getByRole("button", { name: "Create and add players" }).click();
@@ -259,7 +259,7 @@ test("on a shared phone, someone else can sign up, and the first sign-up is one 
 
   await shared.getByRole("button", { name: "Sign up someone else on this phone" }).click();
   // Signing someone up here replaces Ann's code on this phone, so the form says so.
-  await expect(shared.getByText("Copy Ann Lee's private link first: signing someone up here replaces it on this phone.")).toBeVisible();
+  await expect(shared.getByText("Go back to Ann Lee's sign-up to copy its private link first: signing someone up here replaces it on this phone.")).toBeVisible();
   // Clearing the details would forget Ann's sign-up on this phone too (#146), so it asks first.
   await shared.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
   const clear = shared.getByRole("group", { name: "Clear these details" });
@@ -386,4 +386,55 @@ test("a private link leaves the address bar even when the page cannot load, and 
   await second.unroute("**/rest/v1/rpc/signup_info");
   await second.reload();
   await expect(second.getByRole("status")).toContainText("Signed up as Ann Lee.");
+});
+
+test("when the held sign-up can't load, the form offers its private link before signing someone else up", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 4);
+  const shared = await phone(browser, db);
+  await signUp(shared, id, "Ann Lee", "416-555-0101");
+  await expect(shared.getByRole("status")).toContainText("Signed up as Ann Lee.");
+  const code = await held(shared, id);
+
+  // The check of Ann's sign-up fails, so the page can't show her card, only the form.
+  await shared.route("**/rest/v1/rpc/my_signup", (route) => route.fulfill({ status: 500, body: "{}" }));
+  await shared.reload();
+  const note = "This phone holds a sign-up that didn't load just now. Signing someone up here replaces it on this phone, so copy its private link first.";
+  await expect(shared.getByText(note)).toBeVisible();
+  await shared.getByRole("button", { name: "Copy my private link" }).click();
+  expect(await shared.evaluate(() => navigator.clipboard.readText())).toBe(`${new URL(shared.url()).origin}/join/${id}#c=${code}`);
+  // Someone who tabs straight to the button hears the warning too.
+  await expect(shared.getByRole("button", { name: "Sign up", exact: true })).toHaveAccessibleDescription(note);
+});
+
+test("with the server's routes on, the director still sees who cancelled, and a sign-up through the route has no private link yet", async ({ browser }) => {
+  const db: Db = new Map();
+  // The director's phone talks to the server's routes from the start (save, load, the Sign-ups tab).
+  const { page: director, id } = await directorWithEvent(browser, db, { server: true });
+  await openSignups(director, 1);
+  // Ann signed up earlier through the old path and holds her code.
+  const ann = await phone(browser, db);
+  await signUp(ann, id, "Ann Lee", "416-555-0101");
+  await expect(ann.getByRole("status")).toContainText("Signed up as Ann Lee.");
+
+  // From here the server's routes answer: Ben's sign-up goes through the route, which issues no code yet.
+  const benContext = await browser.newContext();
+  await connect(benContext, db, { server: true });
+  const ben = await benContext.newPage();
+  await signUp(ben, id, "Ben Ortiz", "416-555-0102");
+  await expect(ben.getByRole("status")).toContainText("You're on the waiting list");
+  await expect(ben.getByRole("button", { name: /Cancel my spot/ })).toHaveCount(0);
+  await expect(ben.getByText("Your private link")).toHaveCount(0);
+  expect(await held(ben, id)).toBeNull();
+
+  // Ann cancels with her code (old path: the cancel has no route until slice 8). Ben moves up.
+  await cancelSpot(ann);
+  await expect(ann.getByRole("status")).toContainText("You cancelled your spot");
+
+  // The director's list comes through the route and still shows Ann as cancelled by her, with no Restore.
+  const cancelled = director.locator(".person", { hasText: "Ann Lee" });
+  await expect(director.getByText("Cancelled by the player (1)")).toBeVisible({ timeout: 12_000 });
+  await expect(cancelled.getByRole("button", { name: "Restore" })).toHaveCount(0);
+  await expect(director.locator(".person", { hasText: "Ben Ortiz" }).getByRole("button", { name: "Add to players" })).toBeVisible();
 });

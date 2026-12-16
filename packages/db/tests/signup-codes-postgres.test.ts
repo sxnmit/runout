@@ -2,20 +2,26 @@
 // on a real Postgres server. PGlite has one connection, so it runs every call
 // one after another and cannot show a call waiting on another's lock.
 //
-// Skipped unless RUNOUT_TEST_PG names a throwaway local server, as a libpq
-// connection string for a superuser, for example
+// Runs on a throwaway cluster when RUNOUT_PG_BIN names a Postgres 16 bin
+// folder (src/cluster.ts, as the other race files; CI's races job sets it), or
+// on a server you name with RUNOUT_TEST_PG, as a libpq connection string for a
+// superuser, for example
 //   RUNOUT_TEST_PG="host=/tmp/pg/sock user=postgres" node --test tests/signup-codes-postgres.test.ts
-// with `psql` on the PATH (or RUNOUT_TEST_PSQL). It refuses any server not on
-// this machine, makes its own database there and drops it at the end. The
-// harness is the one in postgres.test.ts (#131).
+// with `psql` on the PATH (or RUNOUT_TEST_PSQL). Skipped with neither. It
+// refuses any server not on this machine, makes its own database there and
+// drops it at the end. The harness is the one in postgres.test.ts (#131).
 
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { MIGRATION, SUPABASE_SETUP } from "../src/local.ts";
+import { startCluster, type Cluster } from "../src/cluster.ts";
 
-const SERVER = process.env.RUNOUT_TEST_PG;
-const PSQL = process.env.RUNOUT_TEST_PSQL ?? "psql";
+const BIN = process.env.RUNOUT_PG_BIN;
+const NAMED = process.env.RUNOUT_TEST_PG;
+let cluster: Cluster | null = null;
+let SERVER = NAMED ?? "";
+let PSQL = process.env.RUNOUT_TEST_PSQL ?? "psql";
 const DB = `runout_codes_${process.pid}`;
 const KEY = "k".repeat(24);
 const BAD_LINK = /this sign-up link does not work/;
@@ -67,8 +73,13 @@ const mine = (id: string, code: string) => `select coalesce(public.my_signup('${
 const statusOf = (id: string, name: string) =>
   value(`select status || '/' || coalesce(withdrawn_by, '-') from public.registrations where event_id = '${id}' and name = '${name}'`);
 
-describe("sign-up code races on a real Postgres server", { skip: !SERVER && "set RUNOUT_TEST_PG to a throwaway local server to run these" }, () => {
+describe("sign-up code races on a real Postgres server", { skip: !NAMED && !BIN && "set RUNOUT_PG_BIN (or RUNOUT_TEST_PG) to run these" }, () => {
   before(async () => {
+    if (!NAMED && BIN) {
+      cluster = startCluster(BIN);
+      SERVER = `host=${cluster.dir} port=${cluster.port} user=postgres`;
+      PSQL = `${BIN}/psql`;
+    }
     // Never anything but a server on this machine: a socket, or the loopback address.
     const where = await psql("select coalesce(host(inet_server_addr()), 'socket')", "postgres");
     assert.equal(where.err, "", where.err);
@@ -80,7 +91,8 @@ describe("sign-up code races on a real Postgres server", { skip: !SERVER && "set
   });
 
   after(async () => {
-    if (SERVER) await psql(`drop database if exists ${DB} with (force);`, "postgres");
+    if (cluster) cluster.stop();
+    else if (SERVER) await psql(`drop database if exists ${DB} with (force);`, "postgres");
   });
 
   test("an old link used while the same player signs up again is refused and leaves the new spot alone", async () => {
@@ -163,5 +175,26 @@ describe("sign-up code races on a real Postgres server", { skip: !SERVER && "set
     assert.equal(await value(`set role anon; select public.sign_up('${id}', 'Dee', '416 555 0404') ->> 'status';`), "waitlisted");
     assert.equal(await statusOf(id, "Ben"), "confirmed/-", "Ben, first in line, keeps the spot");
     assert.equal(await value(`set role anon; select public.signup_info('${id}') ->> 'waitlisted';`), "1");
+  });
+
+  test("an old link used while the same player signs up again through the server's route is refused, and the link stays dead", async () => {
+    const id = await event(4);
+    const oldCode = await value(`set role anon; ${signUp(id, "Ann", "416 555 0101")}`);
+    assert.equal(await value(`set role anon; ${cancel(id, oldCode)}`), "withdrawn");
+    const annId = await value(`select id from public.registrations where event_id = '${id}' and name = 'Ann'`);
+
+    // The route's rejoin (slice 3B, as runout_server): the event's settings row, then the
+    // sign-up back on the list at the back of the line, held open when the old link arrives.
+    const again = psql(`begin; set local role runout_server;
+      select 1 from public.signup_settings where event_id = '${id}' for update;
+      update public.registrations set status = 'confirmed', created_at = clock_timestamp() where id = '${annId}' and status = 'withdrawn';
+      select pg_sleep(0.8);
+      commit;`);
+    const stale = anonAfter(300, cancel(id, oldCode));
+    const [a, s] = await Promise.all([again, stale]);
+    assert.equal(a.err, "", a.err);
+    assert.match(s.err, BAD_LINK, `the old link is refused, not answered with ${s.out || "nothing"}`);
+    assert.equal(await statusOf(id, "Ann"), "confirmed/-", "Ann keeps the spot she signed up for again");
+    assert.equal(await value(`set role anon; ${mine(id, oldCode)}`), "null");
   });
 });

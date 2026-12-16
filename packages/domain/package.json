@@ -11,7 +11,10 @@
     "./random": "./src/random.ts",
     "./signup": "./src/signup.ts",
     "./sync": "./src/sync.ts",
-    "./venue": "./src/venue.ts"
+    "./venue": "./src/venue.ts",
+    "./access": "./src/access.ts",
+    "./save": "./src/save.ts",
+    "./load": "./src/load.ts"
   },
   "scripts": {
     "lint": "eslint",
