@@ -191,6 +191,14 @@ test("runout-dev skips a pull request branch, even when the app changed", () => 
   expect({ env: { VERCEL_GIT_COMMIT_REF: "agent/1-x" } }, SKIP);
 });
 
+test("runout-dev builds a preview/ branch deployed by hand; live and unknown projects skip it", () => {
+  expect({ change: appChange, env: { VERCEL_GIT_COMMIT_REF: "preview/ui-makeover" } }, BUILD);
+  expect({ env: { VERCEL_GIT_COMMIT_REF: "preview/ui-makeover", VERCEL_GIT_PREVIOUS_SHA: undefined } }, BUILD);
+  for (const project of ["runout", "other", undefined]) {
+    expect({ change: appChange, env: { VERCEL_PROJECT_NAME: project, VERCEL_GIT_COMMIT_REF: "preview/ui-makeover" } }, SKIP);
+  }
+});
+
 test("a missing or empty branch is skipped, whatever the project", () => {
   for (const project of ["runout-dev", "runout", undefined]) {
     expect({ change: appChange, env: { VERCEL_PROJECT_NAME: project, VERCEL_GIT_COMMIT_REF: undefined } }, SKIP);
