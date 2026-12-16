@@ -23,11 +23,8 @@ import {
   type TeamInput,
   type TeamStatus,
 } from "@runout/domain/teams";
-<<<<<<< ours
 import { cancelEvent, reopenEvent } from "@runout/domain/lifecycle";
-=======
 import { TEAM } from "@/lib/kinds";
->>>>>>> theirs
 import { cloudEnabled } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
@@ -43,16 +40,7 @@ const STATUS: Record<TeamStatus, { label: string; cls: string }> = {
 
 export default function TeamDirector() {
   const { id } = useParams<{ id: string }>();
-<<<<<<< ours
-  const { saved, status, sync, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<TeamEvent>(id, {
-    kind: "team",
-    route: "team",
-    // The public gets the stripped copy. The full copy is stored behind the director key.
-    publish: toPublic,
-  });
-=======
-  const { saved, status, sync, notice, toast, say, apply, undo, canUndo, share } = useSavedEvent<TeamEvent>(id, TEAM);
->>>>>>> theirs
+  const { saved, status, sync, notice, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<TeamEvent>(id, TEAM);
   const [tab, setTab] = useState<Tab>("teams");
 
   if (status === "loading") return <main className="app" />;

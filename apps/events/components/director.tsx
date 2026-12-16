@@ -27,16 +27,12 @@ import {
   updateSettings,
   type Tournament,
 } from "@runout/domain/engine";
-<<<<<<< ours
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
 import { MAX_ENTRY } from "@runout/domain/money";
 import { cancelledInList, registrationsToAdd, startWithoutMessage, type Registration } from "@runout/domain/signup";
 import type { SignupAdmin } from "@/lib/signup-api";
-import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
-=======
 import { LIVES } from "@/lib/kinds";
-import { cloudEnabled } from "@/lib/store";
->>>>>>> theirs
+import { cloudEnabled, stillPlayingKey } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 
@@ -47,18 +43,7 @@ type Apply = ApplyOf<Tournament>;
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
-<<<<<<< ours
-  const { saved, status, sync, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<Tournament>(id, {
-    kind: "lives",
-    route: "t",
-    // The seed stays behind the director key. Everything else is public.
-    publish: toPublic,
-    upgrade,
-    fromLegacyPublic,
-  });
-=======
-  const { saved, status, sync, notice, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, LIVES);
->>>>>>> theirs
+  const { saved, status, sync, notice, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<Tournament>(id, LIVES);
   // The draw being played back on this screen, if any.
   const [playing, setPlaying] = useState<DrawView | null>(null);
   const stopPlaying = useCallback(() => setPlaying(null), []);

@@ -174,9 +174,6 @@ function devices(browser: Browser, device: Device) {
     return page;
   }
 
-<<<<<<< ours
-  /** Sign-ups open on an event already in the database, with Ann Lee's private code. */
-=======
   /** A phone holding `t`, not yet sent to the database, on the home page. `options` as connect's. */
   async function holding(t: Tournament, options: Options = {}) {
     const page = await open(options);
@@ -195,8 +192,7 @@ function devices(browser: Browser, device: Device) {
     return page;
   }
 
-  /** Sign-ups open on an event already in the database. */
->>>>>>> theirs
+  /** Sign-ups open on an event already in the database, with Ann Lee's private code. */
   function openSignups(id: string, cap: number, registrations: Registration[] = REGISTRATIONS) {
     const row = db.get(id);
     if (!row) throw new Error("the event never reached the database");
@@ -209,11 +205,7 @@ function devices(browser: Browser, device: Device) {
     deletedIds(db).add(id);
   }
 
-<<<<<<< ours
-  return { db, open, director, openSignups, deleted, close: () => Promise.all(contexts.map((c) => c.close())) };
-=======
-  return { open, director, holding, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
->>>>>>> theirs
+  return { db, open, director, holding, openSignups, deleted, close: () => Promise.all(contexts.map((c) => c.close())) };
 }
 
 type Devices = ReturnType<typeof devices>;
