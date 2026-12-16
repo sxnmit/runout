@@ -59,4 +59,5 @@ Keep each record short enough to read in a minute.
 | [0009](0009-non-prod-autonomy.md) | decision | medium | accepted | Non-prod environments are ours; production stays Sunny's |
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
 | [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
-| [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
+| [0012](0012-ci-minutes.md) | process | medium | accepted; step 2 and the walk-through assumption superseded by 0013 | Fit CI into the free plan's Actions minutes |
+| [0013](0013-local-qa-gate.md) | process | medium | proposed | QA runs the full gate on our own machine; CI on pull requests and `dev` only lints and type-checks the affected packages |

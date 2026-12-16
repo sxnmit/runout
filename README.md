@@ -163,15 +163,41 @@ npm run test:e2e                        # builds, then drives the real screens w
 node --test .github/scripts/*.test.mjs  # the process gate's and staging migrations' own tests
 npm run check                           # lint, typecheck, test, then e2e
 npm run qa && npm run qa:report         # in apps/events: the QA walk-through, into apps/events/qa-report (needs Chromium)
+node .github/scripts/qa-local.mjs       # all of the above plus the race files, as QA runs it before a sign-off (Local QA, below)
 ```
 
-The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests and the gate's tests on every pull request that isn't a draft and doesn't change only Markdown files (drafts run it once marked ready); `test:e2e` and the `races` job run after merge into `dev` or `main`, or by hand. The `races` job runs concurrent saves, loads and sign-ups against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/api/tests/races.test.ts`, `packages/api/tests/signup-races.test.ts` and `packages/api/tests/signup-admin-races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
+The unit tests include 300 simulated tournaments. The `races` files run concurrent saves, loads and sign-ups against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/api/tests/races.test.ts`, `packages/api/tests/signup-races.test.ts` and `packages/api/tests/signup-admin-races.test.ts`). Set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
 
 ```bash
 RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts packages/api/tests/signup-admin-races.test.ts
 ```
 
-Two more workflows run on pull requests into `dev` that change app code: `Screenshots` runs `npm run screens` in `apps/events` and `apps/venue` and puts the changed screens in the pull request's description, and `QA walk-through` runs `npm run qa`, which builds `apps/events` in production mode and walks the main journeys (director runs an event, player sign-up through the shared link, live view, bar TV board) at phone and desktop width on test data, with a full-page screenshot, an axe accessibility scan and console errors for every step. Its pictures and report are the run's `qa-walkthrough` artifact and are copied to `pr-<number>/qa/<commit>/` on the `screenshots` branch; UI QA signs off from them.
+### Local QA (the full gate, on our own machine)
+
+Since Dec 16 the full gate runs on our own machine instead of GitHub Actions, to save Actions minutes ([decision 0013](docs/decisions/0013-local-qa-gate.md)). QA runs it on a clean checkout of a pull request's head before signing off:
+
+```bash
+npm ci                                                  # once per worktree; the script installs nothing
+(cd apps/events && npx playwright install chromium)     # once per machine, for the browser steps
+node .github/scripts/qa-local.mjs                       # every step; results in qa-local/<sha7>/
+node .github/scripts/qa-local.mjs --publish --pr 251    # UI QA: also put the pictures and walk-through on the screenshots branch and in the PR
+node .github/scripts/qa-local.mjs --only events,venue --publish-dev   # after a merge, on dev's head: refresh dev's pictures
+node .github/scripts/qa-local.mjs --skip events,venue   # a machine with no Chromium; then run the QA walk-through and Screenshots workflows by hand
+```
+
+It runs, in order: the gate's own tests; `turbo run lint typecheck test` in every package; the race files on a throwaway local Postgres 16 (`RUNOUT_PG_BIN`, or the usual install paths); `next build` of `apps/events` against the stand-in database, then its e2e, screens and QA walk-through specs in one headless Playwright run against the started app (`next start` on port 3210), and the walk-through report; the same for `apps/venue` (e2e and screens, port 3220); and a staging smoke check. Only one run at a time per machine (the ports are fixed); a second run waits for the first.
+
+- **What it writes:** `qa-local/<sha7>/summary.md` and `results.json` (each step's result, counts and time), `logs/<step>.log`, `screenshots/` and `qa/` (`report.md`, `index.html`, `shots/`). `qa-local/` is git-ignored. The summary ends with the `Local run: <sha> <pass counts>` line QA copies into its sign-off ([roles.md](docs/process/roles.md#sign-off-format)).
+- **The specs use the stand-in database, exactly as CI does**, so a local pass means what a CI pass meant. The server path stays off locally (no `RUNOUT_DATABASE_URL`, removed from the run's environment): the race files cover it on local Postgres, and `runout-dev`'s preview of `dev` covers it on staging after merge.
+- **Staging smoke check:** put staging's public URL and publishable key (Supabase project `runout_local`, ref `wqctskqgnrhqljthjxus`; the Supabase connector's `get_project_url` and `get_publishable_keys`) in `.env.qa-local` at the repo root, which is git-ignored and never committed:
+  ```bash
+  NEXT_PUBLIC_SUPABASE_URL=https://wqctskqgnrhqljthjxus.supabase.co
+  NEXT_PUBLIC_SUPABASE_ANON_KEY=<staging's sb_publishable_... key>
+  ```
+  The script refuses any other project (the live ref outright) and any secret key. It builds `apps/events` against them, starts it on port 3230, checks `/api/health` answers ok and the home page loads in Chromium with no page errors, then deletes that build. It only reads. It skips itself (and says so) when the file is missing or staging doesn't answer from the machine; `--staging` makes it required.
+- **Publishing:** `--publish --pr <N>` refuses unless the tree is clean, every step passed and `HEAD` is the pull request's head. It pushes to the orphan `screenshots` branch the same folders the workflows use: `pr-<N>/<sha7>/` (screens compared with `dev/`), `pr-<N>/qa/<sha7>/` (walk-through) and `pr-<N>/local/<sha7>/` (summary), and puts the screenshots block in the description through `gh api`.
+
+CI (`.github/workflows/ci.yml`) is light since Dec 16: on a pull request into `dev` that isn't a draft and doesn't change only Markdown files, the gate's own tests and lint and type-check of the packages the change touches (`turbo run lint typecheck --affected` against `dev`); on a merge into `dev`, lint, type-check and unit tests of the affected packages; on `main` and with Run workflow, everything, including `test:e2e` and the `races` job. The `Screenshots` and `QA walk-through` workflows run only by hand (Actions > Run workflow, on the pull request's branch with its number), as a fallback for the local run's browser steps.
 
 `Staging migrations` (`.github/workflows/staging-migrations.yml`) keeps the staging database in step with `dev`: when a migration merges into `dev`, it applies every migration staging hasn't recorded, in number order, one transaction each, and records it in `supabase_migrations.schema_migrations` with the file's exact text. On a pull request that touches migrations it only does a dry run: it reads staging's history in a read-only session and lists what the merge would apply. It stops without applying anything on a clash (a file whose number staging records under another name). `Staging drift check` (`.github/workflows/staging-drift.yml`) runs daily at 06:00 UTC, read-only: it fails when staging is missing a file on `dev`, and warns about recorded migrations with no file on `dev` or whose stored SQL differs from the file. Neither ever reaches the live project. Their logic and tests are in `.github/scripts/staging-migrations.mjs`.
 

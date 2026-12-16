@@ -16,6 +16,8 @@
 //                      pr-<n>/local/<sha7>/) and the PR description, as screenshots.yml and qa.yml do;
 //                      refuses unless the tree is clean, every step passed and HEAD is the PR's head
 //   --publish-dev      publish the screens to dev/ on the screenshots branch; HEAD must be origin/dev
+//   --concurrency <n>  turbo tasks at once in the checks step (default 2: each PGlite test process takes
+//                      up to 1 GB, and a shared machine kills processes when memory runs out)
 //   --staging          require the staging smoke check (default: run it when .env.qa-local exists
 //                      and staging answers; skip it otherwise)
 //
@@ -62,7 +64,7 @@ export const STAGING_REF = "wqctskqgnrhqljthjxus";
 export const LIVE_REF = "bjoxyyokiughtvhoiijn";
 
 export function parseArgs(argv) {
-  const opts = { out: null, only: null, skip: [], publish: false, publishDev: false, pr: null, staging: false };
+  const opts = { out: null, only: null, skip: [], publish: false, publishDev: false, pr: null, staging: false, concurrency: "2" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => {
@@ -77,10 +79,12 @@ export function parseArgs(argv) {
     else if (a === "--publish-dev") opts.publishDev = true;
     else if (a === "--pr") opts.pr = value();
     else if (a === "--staging") opts.staging = true;
+    else if (a === "--concurrency") opts.concurrency = value();
     else throw new Error(`unknown option ${a}`);
   }
   for (const s of [...(opts.only ?? []), ...opts.skip]) if (!STEPS.includes(s)) throw new Error(`unknown step "${s}"; steps are ${STEPS.join(", ")}`);
   if (opts.pr !== null && !/^[1-9]\d*$/.test(opts.pr)) throw new Error(`--pr must be a pull request number, got "${opts.pr}"`);
+  if (!/^[1-9]\d?$/.test(opts.concurrency)) throw new Error(`--concurrency must be a number from 1 to 99, got "${opts.concurrency}"`);
   if (opts.publish && opts.pr === null) throw new Error("--publish needs --pr <number>");
   if (opts.publish && opts.publishDev) throw new Error("use --publish or --publish-dev, not both");
   if (opts.staging && opts.skip.includes("staging")) throw new Error("--staging and --skip staging contradict each other");
@@ -154,7 +158,7 @@ export function describeStep(r) {
       const total = c.passed + c.failed + c.flaky;
       return `${r.name === "venue" ? "venue " : ""}${p} ${c.passed + c.flaky}/${total}${c.flaky ? ` (${c.flaky} flaky)` : ""}`;
     });
-    return (parts.length ? parts.join(", ") : `${r.name} no tests read`) + bad;
+    return (parts.length ? parts.join(", ") : `${r.name} not run`) + bad;
   }
   if (r.name === "staging") return `staging smoke ${r.status === "passed" ? "ok" : "FAILED"}`;
   return `${r.name} ${r.status}`;
@@ -297,7 +301,8 @@ function chromiumPath() {
   }
 }
 
-const NO_CHROMIUM =
+const NO_CHROMIUM = "no Chromium on this machine";
+const NO_CHROMIUM_HINT =
   "no Playwright Chromium on this machine (`npx playwright install chromium` in apps/events); if the machine can't download it, run with --skip events,venue and dispatch the QA walk-through and Screenshots workflows on the branch instead (docs/process/qa-strategy.md)";
 
 async function reachable(url) {
@@ -343,11 +348,13 @@ const STEP_RUNNERS = {
     return { ok: r.code === 0 && counts.fail === 0 && counts.pass > 0, counts };
   },
 
-  async checks({ log }) {
+  async checks({ log, concurrency }) {
     // node --test writes TAP when its output isn't a terminal, which nodeTestCounts reads.
-    const r = await run("npx", ["turbo", "run", "lint", "typecheck", "test", "--output-logs=full"], { log, timeoutMin: 20 });
+    // --continue: every package reports, even after one fails.
+    const r = await run("npx", ["turbo", "run", "lint", "typecheck", "test", "--output-logs=full", "--continue", `--concurrency=${concurrency}`], { log, timeoutMin: 30 });
     const text = readFileSync(log, "utf8");
-    return { ok: r.code === 0, tasks: turboTasks(text), counts: nodeTestCounts(text) };
+    const killed = /signal: 'SIGKILL'/.test(text);
+    return { ok: r.code === 0, tasks: turboTasks(text), counts: nodeTestCounts(text), ...(killed ? { note: "a test process was killed (SIGKILL), most likely out of memory on a busy machine; run again with --concurrency 1 or when fewer runs share the machine" } : {}) };
   },
 
   async races({ log }) {
@@ -360,7 +367,7 @@ const STEP_RUNNERS = {
   },
 
   async events({ log, out }) {
-    if (!chromiumPath().ok) return { ok: false, note: NO_CHROMIUM };
+    if (!chromiumPath().ok) return { ok: false, note: NO_CHROMIUM, hint: NO_CHROMIUM_HINT };
     const env = baseEnv({ ...STAND_IN, CI: "1", QA_DIR: path.join(out, "qa"), SCREENS_DIR: path.join(out, "screenshots") });
     rmSync(path.join(out, "qa"), { recursive: true, force: true });
     rmSync(path.join(out, "screenshots"), { recursive: true, force: true });
@@ -373,7 +380,7 @@ const STEP_RUNNERS = {
   },
 
   async venue({ log, out }) {
-    if (!chromiumPath().ok) return { ok: false, note: NO_CHROMIUM };
+    if (!chromiumPath().ok) return { ok: false, note: NO_CHROMIUM, hint: NO_CHROMIUM_HINT };
     const env = baseEnv({ CI: "1", SCREENS_DIR: path.join(out, "screenshots") });
     const build = await run("npx", ["next", "build"], { cwd: path.join(ROOT, "apps/venue"), env, log, timeoutMin: 10 });
     if (build.code !== 0) return { ok: false, note: "next build failed" };
@@ -387,7 +394,7 @@ const STEP_RUNNERS = {
     const skip = (note) => (required ? { ok: false, note } : { skip: true, note });
     if (s.missing) return skip("no .env.qa-local (README, Local QA)");
     if (s.problem) return { ok: false, note: s.problem };
-    if (!chromiumPath().ok) return skip(NO_CHROMIUM);
+    if (!chromiumPath().ok) return { ...skip(NO_CHROMIUM), hint: NO_CHROMIUM_HINT };
     if (!(await reachable(s.vars.NEXT_PUBLIC_SUPABASE_URL))) return skip("staging not reachable from this machine");
     const app = path.join(ROOT, "apps/events");
     const env = baseEnv({ ...s.vars, CI: "1" });
@@ -443,6 +450,8 @@ function writeSummary({ out, sha, clean, results, seconds, line }) {
     "| Step | Result | Time | Detail |",
     "|---|---|---|---|",
     ...results.map((r) => `| ${r.name} | ${r.status} | ${Math.round(r.seconds)}s | ${describeStep(r).replace(/\|/g, "/")}${r.note ? `; ${r.note.replace(/\|/g, "/")}` : ""} |`),
+    "",
+    ...results.filter((r) => r.hint).map((r) => `${r.name}: ${r.hint}`),
     "",
     "Specs run against the stand-in database, as in CI. The server path (RUNOUT_DATABASE_URL) is off: the race tests cover it on local Postgres and runout-dev's preview of dev covers it on staging.",
     "",
@@ -570,14 +579,20 @@ async function main() {
   const started = Date.now();
   try {
     console.log(`Local QA run at ${sha.slice(0, 7)}${clean ? "" : " (uncommitted changes)"}; logs in ${path.relative(process.cwd(), out) || "."}/logs`);
-    for (const name of steps) {
+    for (const name of STEPS) {
+      // A step left out still shows in the summary and the Local run line, so the line can't hide it.
+      if (!steps.includes(name)) {
+        results.push({ name, status: "skipped", seconds: 0, note: opts.only ? "not in --only" : "--skip" });
+        console.log(`  ${name.padEnd(8)} skipped (${opts.only ? "not in --only" : "--skip"})`);
+        continue;
+      }
       const t0 = Date.now();
       const log = path.join(out, "logs", `${name}.log`);
       rmSync(log, { force: true });
       process.stdout.write(`  ${name.padEnd(8)} `);
       let r;
       try {
-        r = await STEP_RUNNERS[name]({ log, out, required: opts.staging });
+        r = await STEP_RUNNERS[name]({ log, out, required: opts.staging, concurrency: opts.concurrency });
       } catch (e) {
         r = { ok: false, note: String(e?.message ?? e) };
       }
@@ -585,7 +600,9 @@ async function main() {
       delete result.ok;
       delete result.skip;
       results.push(result);
-      console.log(`${result.status.padEnd(7)} ${Math.round(result.seconds)}s  ${describeStep(result)}${result.note && result.status !== "passed" ? ` (${result.note})` : ""}`);
+      const said = result.status === "skipped" ? "" : result.note && result.status !== "passed" ? ` (${result.note})` : "";
+      console.log(`${result.status.padEnd(7)} ${Math.round(result.seconds)}s  ${describeStep(result)}${said}`);
+      if (result.hint) console.log(`           ${result.hint}`);
       if (result.status === "failed" && existsSync(log)) console.log(tail(log).replace(/^/gm, "      | "));
     }
   } finally {
