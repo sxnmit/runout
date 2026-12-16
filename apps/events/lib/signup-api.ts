@@ -145,7 +145,8 @@ export async function fetchEventStatus(id: string): Promise<Result<Exclude<Publi
   const c = cloud();
   if (!c) return { ok: false, error: NOT_CONNECTED };
   const result = await readPublicEvent(asDb(c), { id });
-  if (!result.ok) return result.reason === "not-found" ? { ok: true, value: "missing" } : { ok: false, error: result.error };
+  // Since #131 the API tells a deleted event ("deleted") apart from one that never existed ("not-found"): both are gone for this list.
+  if (!result.ok) return result.reason === "not-found" || result.reason === "deleted" ? { ok: true, value: "missing" } : { ok: false, error: result.error };
   const status = "status" in result.value.event ? result.value.event.status : undefined;
   return { ok: true, value: status === "setup" || status === "done" ? status : "running" };
 }
