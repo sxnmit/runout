@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { connect, deletedIds, type Db } from "./fake-db";
 
 // The life of an event as a whole (#82): calling it off and opening it again,
@@ -11,6 +11,15 @@ const tabs = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 const syncStatus = (page: Page) => page.locator("header .live-dot");
 const tables = (page: Page) => page.locator("section.card[aria-label^='Table']");
 const drawOnScreen = (page: Page) => page.locator("section.card[aria-label$=' draw']");
+const heading = (page: Page) => page.locator('h1[data-focus="event-heading"]');
+
+/** Whether `button` is on screen and clear of the fixed tab bar (UI QA on #131). */
+async function clearOfTabBar(page: Page, button: Locator) {
+  const box = await button.boundingBox();
+  const bar = await tabs(page).boundingBox();
+  const height = page.viewportSize()?.height ?? 0;
+  return box != null && bar != null && box.y >= 0 && box.y + box.height <= bar.y && box.y + box.height <= height;
+}
 
 async function device(browser: Browser, db: Db | null, opts: { down?: () => boolean } = {}) {
   const context = await browser.newContext();
@@ -71,10 +80,13 @@ test("a cancelled event says so on every public page, closes sign-ups, and reope
   const confirm = director.getByRole("region", { name: "Cancel the event" });
   await expect(confirm).toContainText("Nothing is deleted, and you can reopen it.");
   await confirm.getByLabel("Reason, shown to players (optional)").fill("Venue lost power");
+  await expect.poll(() => clearOfTabBar(director, confirm.getByRole("button", { name: "Yes, cancel it" }))).toBe(true);
   await confirm.getByRole("button", { name: "Yes, cancel it" }).click();
 
+  // The button is gone: focus moves to the banner that says what happened.
   const banner = director.locator(".banner.called-off");
   await expect(banner).toContainText("Venue lost power");
+  await expect(banner).toBeFocused();
   await expect(director.getByRole("heading", { name: "Cancelled" })).toBeVisible();
   await expect(syncStatus(director)).toHaveText("Live");
   await expect.poll(() => db.get(id)!.state.cancelled).toBeTruthy();
@@ -101,6 +113,7 @@ test("a cancelled event says so on every public page, closes sign-ups, and reope
   // Reopen: everything is as it was, and sign-up works again.
   await banner.getByRole("button", { name: "Reopen the event" }).click();
   await expect(banner).toHaveCount(0);
+  await expect(heading(director)).toBeFocused();
   await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeEnabled();
   await expect.poll(() => db.get(id)!.state.cancelled ?? null).toBeNull();
   await signUp(player, id, "Ben Ortiz", "416-555-0102");
@@ -134,9 +147,11 @@ test("a director stops a lives tournament early, the players still in split the 
   await expect(confirm).toContainText("The 4 players still in share first place: Marcus T., Priya S., Dev K. and Jo L.");
   await expect(confirm.locator(".money", { hasText: "Each gets" })).toContainText("$25");
   await confirm.getByLabel("Reason, shown to players (optional)").fill("Bar is closing");
+  await expect.poll(() => clearOfTabBar(director, confirm.getByRole("button", { name: "End it now" }))).toBe(true);
   await confirm.getByRole("button", { name: "End it now" }).click();
 
   await expect(director.getByRole("heading", { name: "Ended early" })).toBeVisible();
+  await expect(director.locator(".banner", { hasText: "Play stopped with 4 players still in" })).toBeFocused();
   await expect(director.locator(".money", { hasText: "Each of 4 gets" })).toContainText("$25");
   await expect(director.locator(".money", { hasText: "1st place" })).toHaveCount(0);
   await expect(director.getByRole("region", { name: "This event" }).getByRole("button", { name: "End early" })).toHaveCount(0);
@@ -246,6 +261,7 @@ test("removing an event from this phone keeps it online, and the director link b
 
   await phone.waitForURL(/\/$/);
   await expect(phone.getByRole("status")).toHaveText(`${NAME} was removed from this phone.`);
+  await expect(phone.getByRole("status")).toBeFocused();
   await expect(phone.getByRole("link", { name: NAME })).toHaveCount(0);
   expect(db.has(id)).toBe(true);
   expect(await phone.evaluate((k) => localStorage.getItem(k), `runout:t:${id}`)).toBeNull();
@@ -263,6 +279,7 @@ test("removing an event from this phone keeps it online, and the director link b
   // The start page can remove it too, after a confirm.
   await phone.getByRole("button", { name: `Remove ${NAME} from this phone` }).click();
   const row = phone.getByRole("group", { name: `Remove ${NAME}` });
+  await expect(row.getByText(`Remove ${NAME} from this phone?`)).toBeFocused();
   await expect(row).toContainText("It stays online");
   await row.getByRole("button", { name: "Keep it" }).click();
   await expect(phone.getByRole("link", { name: NAME })).toBeVisible();
@@ -270,6 +287,8 @@ test("removing an event from this phone keeps it online, and the director link b
   await phone.getByRole("button", { name: `Remove ${NAME} from this phone` }).click();
   await row.getByRole("button", { name: "Remove from this phone" }).click();
   await expect(phone.getByRole("link", { name: NAME })).toHaveCount(0);
+  // It was the only event here, so the page's heading takes the focus.
+  await expect(phone.getByRole("heading", { name: "New event" })).toBeFocused();
   expect(db.has(id)).toBe(true);
 
   await phone.context().close();
@@ -400,6 +419,7 @@ test("a team event can be cancelled and reopened, and its sign-up page says so",
   await section.getByRole("button", { name: "Cancel the event" }).click();
   await page.getByRole("region", { name: "Cancel the event" }).getByRole("button", { name: "Yes, cancel it" }).click();
   await expect(page.getByRole("heading", { name: "Cancelled" })).toBeVisible();
+  await expect(page.locator(".banner.called-off")).toBeFocused();
   await tabs(page).getByRole("button", { name: /^Teams/ }).click();
   await expect(page.getByRole("button", { name: "Add a team" })).toHaveCount(0);
 
@@ -412,6 +432,7 @@ test("a team event can be cancelled and reopened, and its sign-up page says so",
 
   await page.locator(".banner.called-off").getByRole("button", { name: "Reopen the event" }).click();
   await expect(page.getByRole("heading", { name: "Registration" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Registration" })).toBeFocused();
   await expect(page.getByRole("button", { name: "Add a team" })).toBeVisible();
   await pub.reload();
   await expect(pub.getByText("To register")).toBeVisible();

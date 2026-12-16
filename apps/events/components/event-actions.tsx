@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { REASON_MAX, confirmsDelete, type Cancelled } from "@runout/domain/lifecycle";
 import { cloudEnabled } from "@/lib/store";
+import { STATE_BANNER, focusWhatChanged } from "@/lib/focus-change";
 import type { ShareLink } from "@/lib/use-event";
 import { namesList } from "@/components/ui";
 
@@ -49,19 +50,24 @@ function leave(router: ReturnType<typeof useRouter>, message: string) {
 }
 
 /** At the top of every director tab while the event is called off. */
-export function CancelledBanner({ cancelled, onReopen }: { cancelled: Cancelled; onReopen: () => void }) {
+export function CancelledBanner({ cancelled, onReopen }: { cancelled: Cancelled; onReopen: () => unknown }) {
   return (
-    <div className="banner called-off stack" style={{ gap: 6 }} role="status">
+    <div className="banner called-off stack" style={{ gap: 6 }} role="status" tabIndex={-1} data-focus={STATE_BANNER}>
       <span className="label">Cancelled</span>
       <span>
         Players see that it&apos;s cancelled{cancelled.reason ? `: “${cancelled.reason}”` : ""}. Sign-ups are closed and
         play is paused until you reopen it.
       </span>
-      <button className="btn" onClick={onReopen}>
+      <button className="btn" onClick={() => reopenAndFocus(onReopen)}>
         Reopen the event
       </button>
     </div>
   );
+}
+
+/** Reopen, then put the focus on the screen's heading: the banner and its button are gone. */
+function reopenAndFocus(onReopen: () => unknown) {
+  if (onReopen() !== false) focusWhatChanged();
 }
 
 /** What ending a lives tournament now would mean, worked out before the director commits. */
@@ -123,7 +129,8 @@ export function EventActions({
   published: boolean;
   share: (which: ShareLink) => void;
   onCancel: (reason: string) => boolean;
-  onReopen: () => void;
+  /** False when the change didn't go through. */
+  onReopen: () => unknown;
   onEndEarly: (reason: string) => boolean;
   onFinish?: (winner: string, runnerUp: string | null, note: string) => boolean;
   removeHere: () => void;
@@ -154,7 +161,11 @@ export function EventActions({
     setRunnerUp(null);
     setMode(m);
   };
-  const back = () => setMode("menu");
+  /** Back to the menu after a change went through, focus on what changed. */
+  const done = () => {
+    setMode("menu");
+    focusWhatChanged();
+  };
   /** Back to the menu without doing anything, focus on the button that asked. */
   const keep = () => {
     refocus.current = mode;
@@ -173,7 +184,7 @@ export function EventActions({
           <button
             className="btn danger"
             onClick={() => {
-              if (onCancel(reason)) back();
+              if (onCancel(reason)) done();
             }}
           >
             Yes, cancel it
@@ -207,7 +218,7 @@ export function EventActions({
           <button
             className="btn primary"
             onClick={() => {
-              if (onEndEarly(reason)) back();
+              if (onEndEarly(reason)) done();
             }}
           >
             End it now
@@ -276,7 +287,7 @@ export function EventActions({
             className="btn primary"
             disabled={refusal != null || pickWinner == null}
             onClick={() => {
-              if (pickWinner && onFinish(pickWinner, pickRunnerUp, reason)) back();
+              if (pickWinner && onFinish(pickWinner, pickRunnerUp, reason)) done();
             }}
           >
             Finish it
@@ -345,7 +356,7 @@ export function EventActions({
           </p>
         )}
         {unsent && !onlyHere && <p className="small muted">Changes not sent yet are deleted with it.</p>}
-        {!cancelled && <p className="small muted">If you might run it later, cancel it instead.</p>}
+        {!cancelled && canCancel && <p className="small muted">If you might run it later, cancel it instead.</p>}
         <label className="field">
           <span>Type the event name to confirm: {name}</span>
           <input
@@ -382,7 +393,7 @@ export function EventActions({
     <section className="stack" aria-label="This event" style={{ gap: 8 }}>
       <span className="label muted">This event</span>
       {cancelled ? (
-        <button className="btn" onClick={onReopen}>
+        <button className="btn" onClick={() => reopenAndFocus(onReopen)}>
           Reopen the event
         </button>
       ) : (
@@ -417,19 +428,28 @@ export function EventActions({
 /**
  * A question before a step that matters. Its heading takes the keyboard focus
  * when it opens: the button that opened it is gone, and focus would otherwise
- * drop to the top of the page.
+ * drop to the top of the page. The whole card is then scrolled into view, so
+ * its buttons show above the tab bar (the page's scroll-padding-bottom keeps
+ * the bar's height clear).
  */
 function ConfirmCard({ label, heading, children }: { label: string; heading: string; children: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
   const title = useRef<HTMLSpanElement>(null);
-  useEffect(() => title.current?.focus(), []);
+  useEffect(() => showQuestion(box.current, title.current), []);
   return (
-    <section className="card" aria-label={label}>
+    <section className="card" aria-label={label} ref={box}>
       <span className="label" ref={title} tabIndex={-1}>
         {heading}
       </span>
       {children}
     </section>
   );
+}
+
+/** Focus a question's heading and bring the whole question into view. */
+export function showQuestion(box: HTMLElement | null, title: HTMLElement | null) {
+  title?.focus({ preventScroll: true });
+  box?.scrollIntoView({ block: "nearest" });
 }
 
 function ReasonField({

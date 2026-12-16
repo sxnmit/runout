@@ -19,6 +19,14 @@
   border-top: 1px solid var(--line);
 }
 
+/* The tab bar stays over the foot of the page. Whatever the browser scrolls
+   into view (a confirm card as it opens, a button reached with Tab) stops
+   above it, so the bar never hides a focused control. Keep the 64px in step
+   with .tabs height (tests/tab-bar-clearance.test.ts checks). */
+html:has(.tabs) {
+  scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom) + 16px);
+}
+
 .tabs button {
   border: 0;
   background: none;

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { stageTitle, type Stage } from "@runout/domain/board";
 import { leftRunning, type Cancelled } from "@runout/domain/lifecycle";
+import { SCREEN_HEADING, STATE_BANNER } from "@/lib/focus-change";
 import {
   alive,
   currentDraw,
@@ -219,7 +220,9 @@ export function RoundHead({ t }: { t: PublicTournament }) {
           {t.name}
           {t.date ? ` · ${formatDate(t.date)}` : ""}
         </span>
-        <h1 className="title">{stageTitle(t)}</h1>
+        <h1 className="title" tabIndex={-1} data-focus={SCREEN_HEADING}>
+          {stageTitle(t)}
+        </h1>
       </div>
       <div className="stats">
         <span>
@@ -281,7 +284,7 @@ export function WinnerBanner({ t }: { t: PublicTournament }) {
   if (t.ended) {
     const split = rows.filter((r) => r.place === 1).map((r) => r.player.name);
     return (
-      <div className="banner stack" style={{ gap: 4 }} role="status">
+      <div className="banner stack" style={{ gap: 4 }} role="status" tabIndex={-1} data-focus={STATE_BANNER}>
         <span className="label">Ended early</span>
         <span className="title">{namesList(split)}</span>
         <span className="muted">Play stopped with {split.length} players still in. They split the prize.</span>
@@ -292,7 +295,7 @@ export function WinnerBanner({ t }: { t: PublicTournament }) {
   const winner = rows.find((r) => r.place === 1);
   const runnerUp = rows.find((r) => r.place === 2);
   return (
-    <div className="banner stack" style={{ gap: 4 }} role="status" aria-label="Result">
+    <div className="banner stack" style={{ gap: 4 }} role="status" aria-label="Result" tabIndex={-1} data-focus={STATE_BANNER}>
       <span className="label">Winner</span>
       <span className="title">{winner?.player.name}</span>
       {runnerUp && <span className="muted">Runner-up: {runnerUp.player.name}</span>}

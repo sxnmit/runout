@@ -25,6 +25,7 @@ import {
 } from "@runout/domain/teams";
 import { cancelEvent, reopenEvent } from "@runout/domain/lifecycle";
 import { cloudEnabled } from "@/lib/store";
+import { SCREEN_HEADING } from "@/lib/focus-change";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
 type Tab = "teams" | "money" | "settings";
@@ -76,7 +77,9 @@ export default function TeamDirector() {
             {e.name}
             {e.date ? ` · ${formatDate(e.date)}` : ""}
           </span>
-          <h1 className="title">{e.cancelled ? "Cancelled" : "Registration"}</h1>
+          <h1 className="title" tabIndex={-1} data-focus={SCREEN_HEADING}>
+            {e.cancelled ? "Cancelled" : "Registration"}
+          </h1>
         </div>
         <div className="stats">
           <span>
