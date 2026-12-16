@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { formatDate } from "@/components/ui";
-import { FLASH } from "@/components/event-actions";
+import { FLASH, showQuestion } from "@/components/event-actions";
 import { createTournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
@@ -27,12 +27,18 @@ export default function Home() {
   const saved = useMemo(() => (hydrated ? listLocal().filter((s) => !removed.includes(s.id)) : []), [hydrated, removed]);
   // What the last screen wanted said, such as an event that was just deleted. Shown once.
   const flash = useMemo(() => (hydrated ? readFlash() : null), [hydrated]);
+  // The flash is what the director is told after leaving an event's screen
+  // (removed, deleted), so it takes the keyboard focus, as a banner would.
+  const flashRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (flash) clearFlash();
+    if (!flash) return;
+    clearFlash();
+    flashRef.current?.focus();
   }, [flash]);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [removing, setRemoving] = useState<string | null>(null);
-  // The row whose "Keep it" was just pressed: its Remove button takes the
-  // keyboard focus back when it reappears.
+  // The row whose Remove button takes the keyboard focus when next drawn:
+  // the one whose "Keep it" was pressed, or the neighbour of a removed row.
   const kept = useRef<string | null>(null);
   const [dateDraft, setDateDraft] = useState<string | null>(null);
   const date = dateDraft ?? (hydrated ? today() : "");
@@ -76,13 +82,15 @@ export default function Home() {
       </header>
       <div className="content">
         {flash && (
-          <p className="banner" role="status">
+          <p className="banner" role="status" tabIndex={-1} ref={flashRef}>
             {flash}
           </p>
         )}
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">Pool tournaments, run from your phone</span>
-          <h1 className="title">New event</h1>
+          <h1 className="title" tabIndex={-1} ref={titleRef}>
+            New event
+          </h1>
         </div>
         <form className="card" onSubmit={create}>
           <div className="seg" role="group" aria-label="Event type">
@@ -139,6 +147,12 @@ export default function Home() {
                     key={s.id}
                     entry={s}
                     onRemove={() => {
+                      // Its button is gone: focus the next row's Remove (the one
+                      // before when it was last), or the heading when none are left.
+                      const i = saved.findIndex((x) => x.id === s.id);
+                      const neighbour = saved[i + 1] ?? saved[i - 1];
+                      if (neighbour) kept.current = neighbour.id;
+                      else titleRef.current?.focus();
                       removeLocal(s.id);
                       setRemoved((r) => [...r, s.id]);
                       setRemoving(null);
@@ -202,9 +216,15 @@ function RemoveRow({ entry, onRemove, onKeep }: { entry: IndexEntry; onRemove: (
   const copy = loadLocal(entry.id);
   // Never sent to the database: this phone holds the only copy.
   const onlyHere = !cloudEnabled || !copy || (copy.rev ?? 0) === 0;
+  // Its question takes the focus, like every confirm card: the Remove button that opened it is gone.
+  const box = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLElement>(null);
+  useEffect(() => showQuestion(box.current, title.current), []);
   return (
-    <div className="card" role="group" aria-label={`Remove ${entry.name}`}>
-      <strong>Remove {entry.name} from this phone?</strong>
+    <div className="card" role="group" aria-label={`Remove ${entry.name}`} ref={box}>
+      <strong tabIndex={-1} ref={title}>
+        Remove {entry.name} from this phone?
+      </strong>
       {onlyHere ? (
         <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>
           This event is only on this phone. Removing it here loses it for good.
