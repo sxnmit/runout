@@ -1,6 +1,6 @@
-# 0015: What "Run again" copies, and what it leaves behind
+# 0020: What "Run again" copies, and what it leaves behind
 
-- **id:** 0015
+- **id:** 0020
 - **date:** 2026-12-16
 - **role:** Engineer
 - **type:** decision
