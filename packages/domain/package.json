@@ -19,7 +19,11 @@
     "./access": "./src/access.ts",
     "./save": "./src/save.ts",
     "./load": "./src/load.ts",
+<<<<<<< ours
     "./my-signups": "./src/my-signups.ts"
+=======
+    "./repeat": "./src/repeat.ts"
+>>>>>>> theirs
   },
   "scripts": {
     "lint": "eslint",
