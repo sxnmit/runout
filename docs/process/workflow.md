@@ -163,6 +163,7 @@ Read the diff against AGENTS.md and the journey in #41. Cancel and delete both c
 - First line: `Sign-off: <role>: approved` or `Sign-off: <role>: changes requested`. Roles: `Reviewer`, `UI QA`, `Backend QA`. Engineer, PM and Coordinator never sign off.
 - Second line: `Head:` and the **full** 40-character SHA of the commit that was checked.
 - Then at least one line saying what was checked and where the evidence is.
+- On a **UI QA or Backend QA approval**, a `Local run: <head sha> <pass counts>` line, copied unchanged from the summary of `node .github/scripts/qa-local.mjs` run on the head; UI QA adds `Screenshots: <link>` for a change people see. The gate refuses an approval without that line, or whose sha isn't the head, with no counts, from a dirty tree, or with a `FAILED` step ([decision 0013](../decisions/0013-local-qa-gate.md), [roles.md](roles.md#sign-off-format)).
 - Then, optionally, one `Lesson (<role>): ...` line: something the next ticket in this role should know, with the evidence. The weekly retro collects these; nobody edits `.claude/agent-memory/` during a ticket.
 - Last, for session agents, `Role: <role>`, the same role as the first line. The automated roles end with their run link instead.
 
@@ -202,7 +203,7 @@ See [decision 0002](../decisions/0002-sign-offs-are-comments.md).
 1. Every template section (`Ticket`, `Before`, `After`, `How`, `Decisions and assumptions`, `Test evidence`, `Sign-offs`) is there as a `##` heading (case and a trailing colon don't matter, so `## before:` counts), and none but `Sign-offs` is still a placeholder (empty, only the template's comment, `TODO`, `TBD`, `N/A` and the like). `None` is accepted only under `Decisions and assumptions`.
 2. `## Ticket` names a real issue in this repo (`#N` or its link; a pull request number doesn't count). `Process` is accepted instead only when every file is one that needs no QA (see below) and nothing under `apps/` or `packages/` changes.
 3. There is a `Reviewer: approved` sign-off for the head commit.
-4. UI QA and Backend QA sign-offs for the head commit, as the path rules ask.
+4. UI QA and Backend QA sign-offs for the head commit, as the path rules ask, each approval with a `Local run:` line for that head (decision 0013).
 
 **Path rules fail closed.** A changed file needs both UI QA and Backend QA unless a rule says otherwise. In order:
 

@@ -214,7 +214,7 @@ function git(...args) {
 
 /** The environment every step gets: the server path off and no telemetry. */
 function baseEnv(extra = {}) {
-  const env = { ...process.env, TURBO_TELEMETRY_DISABLED: "1", NEXT_TELEMETRY_DISABLED: "1", ...extra };
+  const env = { ...process.env, TURBO_TELEMETRY_DISABLED: "1", NEXT_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1", ...extra };
   for (const k of Object.keys(env)) if (k.startsWith("RUNOUT_DATABASE_URL")) delete env[k];
   delete env.NEXT_PUBLIC_SUPABASE_URL;
   delete env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
