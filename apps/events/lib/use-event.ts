@@ -142,17 +142,29 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
           setSync("saving");
           // A save whose reply was lost is sent again before a newer change (lost-reply.ts).
           const result = await sendNext({ current, keep, push: pushCloud, publish, newSaveId });
-          if (result.status === "stale") {
-            reached = await takeCloudCopy(latest.current.key, CONFLICT);
-          } else if (result.status === "refused") {
-            // The copy stays here, unsent, and the director is told why once.
-            if (refused.current !== result.t) {
-              refused.current = result.t;
-              say(result.message);
+          switch (result.status) {
+            case "saved":
+            case "again":
+              break;
+            case "stale":
+              reached = await takeCloudCopy(latest.current.key, CONFLICT);
+              break;
+            case "refused":
+              // The copy stays here, unsent, and the director is told why once.
+              if (refused.current !== result.t) {
+                refused.current = result.t;
+                say(result.message);
+              }
+              reached = false;
+              break;
+            case "offline":
+              reached = false;
+              break;
+            default: {
+              // A new SendResult needs a case here, or the loop would spin on it.
+              const unmapped: never = result;
+              throw new Error(`unmapped send result ${JSON.stringify(unmapped)}`);
             }
-            reached = false;
-          } else if (result.status === "offline") {
-            reached = false;
           }
         }
 

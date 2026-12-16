@@ -90,6 +90,8 @@ function phone(cloud: Server) {
   const deps = { current: () => held, keep, push, publish: (t: Ev) => t, newSaveId: randomUUID };
   return {
     copy: () => held,
+    /** Stores a copy exactly as given, the way another app version would. */
+    keepAsIs: keep,
     /** The app closed and opened again: only what was stored is left. */
     reopen: () => void (held = JSON.parse(stored) as Saved<Ev>),
     /** A director's change, as useSavedEvent's apply and commit make it. */
@@ -181,6 +183,8 @@ test("another device saving before the lost save is retried: the retry is stale,
   assert.equal(cloud.row()?.priv.name, "Renamed elsewhere");
 });
 
+// This pins the new two-step order (the earlier save, then the newer change).
+// The old code sent one combined save here, which was also correct.
 test("a save that never reached the server is sent first, then the change made after it", async () => {
   const { cloud, device } = await savedOnce();
   cloud.goOffline();
@@ -242,4 +246,82 @@ test("a change made while a save is in flight whose reply is then lost: the save
   assert.deepEqual(await device.send(), ["saved", "saved"]);
   assert.deepEqual(cloud.decisions.slice(-2), ["replay", "update"]);
   assert.deepEqual([cloud.row()?.rev, cloud.row()?.priv.players], [3, ["Ann", "Ben"]]);
+});
+
+/**
+ * What the app's send step did before #267, and still does in an older
+ * version (a rollback, or a bundle cached from before the deploy): it knows
+ * nothing of `unanswered`, so every copy it keeps spreads the record along.
+ */
+async function oldAppSends(device: ReturnType<typeof phone>, cloud: Server, keep: (copy: Saved<Ev>) => void) {
+  while (device.copy().unsent) {
+    const sending = device.copy();
+    const saveId = sending.saveId ?? randomUUID();
+    const result = await cloud.push(sending.t, sending.key, sending.t, sending.rev ?? 0, saveId);
+    if (result.status !== "saved") return result.status;
+    const now = device.copy();
+    const more = now.t !== sending.t;
+    keep({ ...now, rev: result.rev, unsent: more, synced: more ? { t: sending.t, undo: sending.undo.length } : undefined, saveId: more ? now.saveId : undefined });
+  }
+  return "saved";
+}
+
+test("a record an older app version left behind is dropped quietly, and the newer change is sent the usual way", async () => {
+  const { cloud, device } = await savedOnce();
+  device.add("Ann");
+  cloud.loseReply();
+  assert.deepEqual(await device.send(), ["offline"]);
+  const left = device.copy().unanswered;
+  assert.equal(left?.rev, 1, "Ann's save is recorded as based on revision 1");
+
+  // The older app opens the stored copy: it resends Ann by save id, then saves Ben.
+  device.reopen();
+  assert.equal(await oldAppSends(device, cloud, device.keepAsIs), "saved");
+  device.add("Ben");
+  assert.equal(await oldAppSends(device, cloud, device.keepAsIs), "saved");
+  assert.deepEqual(cloud.decisions.slice(-2), ["replay", "update"]);
+  assert.equal(cloud.row()?.rev, 3);
+  assert.deepEqual(device.copy().unanswered, left, "the older app kept the record it does not know");
+  assert.equal(device.copy().rev, 3);
+
+  // The new app again: the director makes another change.
+  device.reopen();
+  device.add("Cy");
+  assert.deepEqual(await device.send(), ["saved"], "never stale, so no conflict message and nothing thrown away");
+  assert.deepEqual(cloud.decisions.slice(-1), ["update"], "the old record is not resent");
+  assert.deepEqual([cloud.row()?.rev, cloud.row()?.priv.players], [4, ["Ann", "Ben", "Cy"]]);
+  assert.deepEqual([device.copy().rev, device.copy().unsent, device.copy().unanswered], [4, false, undefined]);
+});
+
+test("a stored record that does not fit the copy is never resent", async () => {
+  const misfits: Record<string, (copy: Saved<Ev>) => unknown> = {
+    "another event": (copy) => ({ t: { ...copy.t, id: "other" }, rev: copy.rev, saveId: "lost-save-other", undo: 0 }),
+    "an older revision": (copy) => ({ t: copy.t, rev: (copy.rev ?? 0) - 1, saveId: "lost-save-older", undo: 0 }),
+    "a newer revision": (copy) => ({ t: copy.t, rev: (copy.rev ?? 0) + 1, saveId: "lost-save-newer", undo: 0 }),
+    "no save id": (copy) => ({ t: copy.t, rev: copy.rev, undo: 0 }),
+    "no copy of the event": (copy) => ({ rev: copy.rev, saveId: "lost-save-empty", undo: 0 }),
+  };
+  for (const [name, plant] of Object.entries(misfits)) {
+    const { cloud, device } = await savedOnce();
+    device.add("Ann");
+    device.keepAsIs({ ...device.copy(), unanswered: plant(device.copy()) as Saved<Ev>["unanswered"] });
+    device.reopen();
+    assert.deepEqual(await device.send(), ["saved"], name);
+    assert.deepEqual(cloud.decisions.slice(1), ["update"], `${name}: only the newer change is sent`);
+    assert.deepEqual([cloud.row()?.rev, cloud.row()?.priv.players], [2, ["Ann"]], name);
+    assert.equal(device.copy().unanswered, undefined, name);
+  }
+});
+
+test("a save outcome the send step does not know is an error, not a reason to retry forever", async () => {
+  const { device } = await savedOnce();
+  device.add("Ann");
+  const deps = {
+    current: device.copy,
+    keep: device.keepAsIs,
+    push: async () => ({ status: "deleted" }) as unknown as PushOutcome,
+    publish: (t: Ev) => t,
+    newSaveId: randomUUID,
+  };
+  await assert.rejects(sendNext(deps), /unmapped save outcome/);
 });

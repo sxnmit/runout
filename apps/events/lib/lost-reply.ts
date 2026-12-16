@@ -11,8 +11,16 @@
 // arrived. The newer change then goes on top, at the revision that answer
 // gives. If another device saved in between, the earlier save is stale and the
 // director is told of the conflict as before.
+//
+// A stored record is resent only when it fits the copy held now: same event,
+// same base revision, a save id. An older app version keeps the copy but not
+// this record, and can save newer revisions on top; resending a record left
+// from before that would be refused as stale and throw away the newer change.
+// Such a record is dropped quietly. Decision record: docs/decisions/0019-lost-reply.md.
 
 import type { PushOutcome, Saved, Stored } from "./store";
+
+type Unanswered<T extends Stored> = NonNullable<Saved<T>["unanswered"]>;
 
 export type SendDeps<T extends Stored> = {
   /** The copy held now. Read again after every await: the director may have tapped meanwhile. */
@@ -35,7 +43,14 @@ export type SendResult<T> = { status: "saved" } | { status: "again" } | { status
 
 export async function sendNext<T extends Stored>(deps: SendDeps<T>): Promise<SendResult<T>> {
   let copy = deps.current();
-  const earlier = copy.unanswered;
+  let earlier = copy.unanswered;
+  if (earlier && !fits(earlier, copy)) {
+    // Left by another app version, or based on a revision this copy has moved past:
+    // it no longer describes a save this copy is waiting on. Let it go quietly.
+    copy = { ...copy, unanswered: undefined };
+    deps.keep(copy);
+    earlier = undefined;
+  }
   if (earlier && earlier.saveId !== copy.saveId) return sendEarlier(earlier, deps);
 
   // Copies queued before save ids existed get one now, kept with the copy for every retry.
@@ -48,43 +63,76 @@ export async function sendNext<T extends Stored>(deps: SendDeps<T>): Promise<Sen
   const sending = copy;
   const result = await deps.push(deps.publish(sending.t), sending.key, sending.t, sending.rev ?? 0, saveId);
   const now = deps.current();
-  if (result.status === "saved") {
-    // A change made while that save was in flight is still unsent, under its own save id.
-    const more = now.saveId !== saveId;
-    deps.keep({
-      ...now,
-      rev: result.rev,
-      unsent: more,
-      synced: more ? { t: sending.t, undo: sending.undo.length } : undefined,
-      saveId: more ? now.saveId : undefined,
-      unanswered: undefined,
-    });
-    return { status: "saved" };
+  switch (result.status) {
+    case "saved": {
+      // A change made while that save was in flight is still unsent, under its own save id.
+      const more = now.saveId !== saveId;
+      deps.keep({
+        ...now,
+        rev: result.rev,
+        unsent: more,
+        synced: more ? { t: sending.t, undo: sending.undo.length } : undefined,
+        saveId: more ? now.saveId : undefined,
+        unanswered: undefined,
+      });
+      return { status: "saved" };
+    }
+    case "stale":
+      deps.keep({ ...now, unanswered: undefined });
+      return { status: "stale" };
+    case "refused":
+      deps.keep({ ...now, unanswered: undefined });
+      return { status: "refused", message: result.message, t: sending.t };
+    case "error":
+    case "off":
+      return { status: "offline" };
+    default:
+      return unknownOutcome(result);
   }
-  if (result.status === "stale" || result.status === "refused") {
-    deps.keep({ ...now, unanswered: undefined });
-    return result.status === "stale" ? { status: "stale" } : { status: "refused", message: result.message, t: sending.t };
-  }
-  return { status: "offline" };
+}
+
+/** True if a stored record is a save this copy is waiting on: same event, same base revision. */
+function fits<T extends Stored>(earlier: Unanswered<T>, copy: Saved<T>): boolean {
+  return (
+    typeof earlier.saveId === "string" &&
+    earlier.saveId !== "" &&
+    earlier.rev === (copy.rev ?? 0) &&
+    typeof earlier.undo === "number" &&
+    typeof earlier.t === "object" &&
+    earlier.t !== null &&
+    earlier.t.id === copy.t.id
+  );
 }
 
 /** Sends again the save whose reply was lost, before the change made after it. */
-async function sendEarlier<T extends Stored>(earlier: NonNullable<Saved<T>["unanswered"]>, deps: SendDeps<T>): Promise<SendResult<T>> {
+async function sendEarlier<T extends Stored>(earlier: Unanswered<T>, deps: SendDeps<T>): Promise<SendResult<T>> {
   const result = await deps.push(deps.publish(earlier.t), deps.current().key, earlier.t, earlier.rev, earlier.saveId);
   const now = deps.current();
-  if (result.status === "saved") {
-    // The database holds the earlier change now: the newer one goes on top of it.
-    deps.keep({ ...now, rev: result.rev, synced: { t: earlier.t, undo: earlier.undo }, unanswered: undefined });
-    return { status: "saved" };
+  switch (result.status) {
+    case "saved":
+      // The database holds the earlier change now: the newer one goes on top of it.
+      deps.keep({ ...now, rev: result.rev, synced: { t: earlier.t, undo: earlier.undo }, unanswered: undefined });
+      return { status: "saved" };
+    case "stale":
+      deps.keep({ ...now, unanswered: undefined });
+      return { status: "stale" };
+    case "refused":
+      // Refused as it is now: let it go and send the newer change, which carries it, the usual way.
+      deps.keep({ ...now, unanswered: undefined });
+      return { status: "again" };
+    case "error":
+    case "off":
+      return { status: "offline" };
+    default:
+      return unknownOutcome(result);
   }
-  if (result.status === "stale") {
-    deps.keep({ ...now, unanswered: undefined });
-    return { status: "stale" };
-  }
-  // Refused as it is now: let it go and send the newer change, which carries it, the usual way.
-  if (result.status === "refused") {
-    deps.keep({ ...now, unanswered: undefined });
-    return { status: "again" };
-  }
-  return { status: "offline" };
+}
+
+/**
+ * Every PushOutcome needs its own case above. A new one (#131 and #250 add
+ * "deleted") is a type error here until it is mapped, so it can never pass as
+ * offline and be retried forever.
+ */
+function unknownOutcome(result: never): never {
+  throw new Error(`lost-reply: unmapped save outcome ${JSON.stringify(result)}`);
 }
