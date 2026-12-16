@@ -203,3 +203,109 @@ test("a change the phone cannot store is called out, not hidden", async ({ page 
   await expect(page.locator("form [role=alert]")).toContainText("This phone could not save the event.");
   await expect(page).toHaveURL(/\/$/);
 });
+
+test("run it again next week: same settings, a new event, and last time's players in one tap", async ({ page, context }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await page.evaluate(() => navigator.serviceWorker.ready);
+
+  // Last week's event, with settings changed from the defaults.
+  await page.getByLabel("Name").fill("Friday 9-Ball Lives");
+  await page.getByLabel("Date").fill("2030-01-03");
+  await page.getByLabel("Entry fee ($)").fill("25");
+  await page.getByLabel("Tables").fill("3");
+  await page.getByRole("button", { name: "Create and add players" }).click();
+  await page.waitForURL(/\/t\/[a-z0-9]+$/);
+  const oldId = page.url().split("/t/")[1];
+  await addPlayer(page, PLAYERS[0]);
+  await addPlayer(page, PLAYERS[1]);
+  await addPlayer(page, PLAYERS[2]);
+  await addPlayer(page, { ...PLAYERS[5], lives: 5 });
+  // No "Last time" list on an event made from scratch.
+  await expect(page.getByRole("region", { name: "Last time" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Payouts" }).click();
+  await page.getByLabel("Your cut each ($)").fill("4");
+  await page.getByLabel("1st gets (%)").fill("65");
+  await page.getByLabel("1st gets (%)").blur();
+  await page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true }).click();
+  await page.getByRole("button", { name: /^Players/ }).click();
+  await page.getByRole("button", { name: "Start with 4 players" }).click();
+  await skipDraw(page);
+  const oldBefore = await page.evaluate((id) => localStorage.getItem(`runout:t:${id}`), oldId);
+
+  // From the home screen's list.
+  await page.goto("/");
+  await page.getByRole("button", { name: "Run again: Friday 9-Ball Lives" }).click();
+  await page.waitForURL(/\/t\/[a-z0-9]+$/);
+  const newId = page.url().split("/t/")[1];
+  expect(newId).not.toBe(oldId);
+
+  const stored = await page.evaluate(
+    ([a, b]) => [localStorage.getItem(`runout:t:${a}`), localStorage.getItem(`runout:t:${b}`)],
+    [oldId, newId],
+  );
+  const [oldNow, fresh] = stored.map((s) => JSON.parse(s ?? "null"));
+  // The old event itself is exactly as it was (its sync fields may have moved on).
+  expect(oldNow.t).toEqual(JSON.parse(oldBefore ?? "null").t);
+  expect(fresh.key).not.toBe(oldNow.key);
+  expect(fresh.t.seed).not.toBe(oldNow.t.seed);
+  expect([fresh.t.name, fresh.t.date, fresh.t.entryFee, fresh.t.houseFee, fresh.t.firstPct, fresh.t.tables, fresh.t.depositToHold]).toEqual([
+    "Friday 9-Ball Lives",
+    "2030-01-10",
+    25,
+    4,
+    65,
+    3,
+    true,
+  ]);
+  expect([fresh.t.status, fresh.t.players, fresh.t.matches, fresh.t.draws]).toEqual(["setup", [], [], []]);
+
+  // The new event opens on its Players tab, with last time's players by name and rating only.
+  const last = page.getByRole("region", { name: "Last time" });
+  await expect(last).toBeVisible();
+  await expect(last.locator(".list-row")).toHaveCount(4);
+  await expect(last.locator(".list-row", { hasText: "Marcus T." })).toContainText("650");
+  await expect(last.locator(".list-row", { hasText: "Alex W." })).toContainText("No rating");
+  await expect(page.locator(".person")).toHaveCount(0);
+
+  // It keeps working with no connection.
+  await expect
+    .poll(() => page.evaluate(async () => Boolean(await caches.match(window.location.pathname))))
+    .toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(last).toBeVisible();
+
+  // One tap adds one player, with lives from the chart, not paid.
+  await last.getByRole("button", { name: "Add Marcus T." }).click();
+  const marcus = page.locator(".person", { hasText: "Marcus T." });
+  await expect(marcus.locator(".ball")).toHaveCount(1);
+  await expect(marcus.getByRole("button", { name: "Not paid" })).toBeVisible();
+  await expect(last.locator(".list-row", { hasText: "Marcus T." })).toContainText("Added");
+
+  // A name already in the list is never added twice: typed by hand, then Add all.
+  await page.getByLabel("Name").fill("priya s.");
+  await page.getByLabel("Fargo rating").fill("560");
+  await page.getByRole("button", { name: "Add player" }).click();
+  await expect(page.locator(".person")).toHaveCount(2);
+  await last.getByRole("button", { name: "Add all 2" }).click();
+  await expect(page.locator(".person")).toHaveCount(4);
+  await expect(page.locator(".person", { hasText: /priya/i })).toHaveCount(1);
+  await expect(page.locator(".person", { hasText: "Alex W." }).locator(".ball")).toHaveCount(5);
+  await expect(page.locator(".person", { hasText: "Dev K." }).locator(".ball")).toHaveCount(3);
+  await expect(last).toContainText("Everyone from last time is in the player list.");
+  await expect(last.getByRole("button", { name: /^Add/ })).toHaveCount(0);
+
+  // Only during setup.
+  await page.getByRole("button", { name: "Start with 4 players" }).click();
+  await skipDraw(page);
+  await page.getByRole("button", { name: /^Players/ }).click();
+  await expect(last).toHaveCount(0);
+
+  // The Payouts tab offers it too.
+  await page.getByRole("button", { name: "Payouts" }).click();
+  await expect(page.getByRole("button", { name: "Run again", exact: true })).toBeVisible();
+
+  expect(errors).toEqual([]);
+});

@@ -9,6 +9,7 @@ import { createTournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@runout/domain/random";
+import { startRunAgain } from "@/lib/repeat";
 import { listLocal, newKey, saveLocal } from "@/lib/store";
 
 const today = () => {
@@ -29,6 +30,7 @@ export default function Home() {
   const [tables, setTables] = useState("2");
   const [kind, setKind] = useState<"lives" | "team">("lives");
   const [problem, setProblem] = useState<string | null>(null);
+  const [againProblem, setAgainProblem] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const name = nameDraft ?? (kind === "team" ? "Team tournament" : "9-Ball Lives");
 
@@ -55,6 +57,13 @@ export default function Home() {
     const key = newKey();
     if (!saveLocal({ t, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
     router.push(`/t/${t.id}`);
+  };
+
+  // Next week's event from one on this device: same settings, new id and key, no players yet.
+  const runAgain = (id: string) => {
+    const result = startRunAgain(id, today());
+    if (!result.ok) return setAgainProblem(result.error);
+    router.push(`/t/${result.id}`);
   };
 
   return (
@@ -118,12 +127,29 @@ export default function Home() {
             <span className="label muted">On this device</span>
             <div className="list">
               {saved.map((s) => (
-                <Link key={s.id} href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`} className="list-row" style={{ color: "inherit", textDecoration: "none" }}>
-                  <strong>{s.name}</strong>
-                  <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
-                </Link>
+                <div key={s.id} className="list-row">
+                  <Link
+                    href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`}
+                    className="list-row"
+                    style={{ color: "inherit", textDecoration: "none", flex: 1, minWidth: 0 }}
+                  >
+                    <strong>{s.name}</strong>
+                    <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
+                  </Link>
+                  {/* Lives tournaments only: a team event has its own setup. */}
+                  {s.kind !== "team" && (
+                    <button type="button" className="btn small" aria-label={`Run again: ${s.name}`} onClick={() => runAgain(s.id)}>
+                      Run again
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
+            {againProblem && (
+              <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+                {againProblem}
+              </p>
+            )}
           </div>
         )}
       </div>

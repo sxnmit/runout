@@ -1,9 +1,10 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { LastTime } from "@/components/regulars";
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
@@ -21,6 +22,7 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
+import { startRunAgain } from "@/lib/repeat";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
@@ -36,6 +38,11 @@ const fromLegacyPublic = (copy: Stored): Tournament | null => {
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
+  // Keyed by the event, so moving to another event (Run again) starts on that event's own default tab.
+  return <DirectorFor key={id} id={id} />;
+}
+
+function DirectorFor({ id }: { id: string }) {
   const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
     kind: "lives",
     route: "t",
@@ -96,7 +103,7 @@ export default function Director() {
       )}
       {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
       {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
-      {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
+      {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} say={say} />}
     </DirectorShell>
   );
 }
@@ -200,6 +207,8 @@ function PlayersTab({
           {t.players.length < 2 ? "Add at least 2 players to start" : `Start with ${t.players.length} players`}
         </button>
       )}
+
+      <LastTime t={t} apply={apply} />
 
       {t.status !== "done" && (
         <form className="card" onSubmit={add}>
@@ -330,11 +339,14 @@ function PayoutsTab({
   t,
   apply,
   share,
+  say,
 }: {
   t: Tournament;
   apply: Apply;
   share: (which: ShareLink) => void;
+  say: (msg: string) => void;
 }) {
+  const router = useRouter();
   const p = payouts(t);
   const deposit = t.depositToHold === true;
   return (
@@ -417,6 +429,22 @@ function PayoutsTab({
           The live view only works on this device until the database is connected. See the README.
         </p>
       )}
+
+      <span className="label muted">Next week</span>
+      <button
+        className="btn"
+        aria-describedby="run-again-note"
+        onClick={() => {
+          const result = startRunAgain(t.id);
+          if (!result.ok) return say(result.error);
+          router.push(`/t/${result.id}`);
+        }}
+      >
+        Run again
+      </button>
+      <p id="run-again-note" className="small muted">
+        Makes a new event with these settings, dated a week later, and offers this event&apos;s players to add in one tap.
+      </p>
     </div>
   );
 }
