@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import type { Registration } from "@runout/domain/signup";
+import { runAgain } from "@runout/domain/repeat";
 import { connect, type Db, type Options } from "./fake-db";
 import { seeded } from "./flows";
 
@@ -239,6 +240,26 @@ const SCREENS: Screen[] = [
     name: "director-payouts-deposit-on",
     title: "Director: Payouts tab, deposit note on",
     open: (d) => payouts(d, true),
+  },
+  {
+    name: "director-setup-last-time",
+    title: "Director: Players tab of an event made with Run again, last time's players to add",
+    open: async (d) => {
+      const old = runningEvent();
+      const t = madeEarlier(() => runAgain(old, "2026-12-10", seeded(5)));
+      const page = await d.director(t);
+      // Last week's event is on this phone too, and the new one remembers it came from there.
+      await page.evaluate(
+        ([slot, saved, link, oldId]) => {
+          localStorage.setItem(slot, saved);
+          localStorage.setItem(link, oldId);
+        },
+        [`runout:t:${old.id}`, JSON.stringify({ t: old, key: "screens-old-key", undo: [], rev: 0 }), `runout:again:${t.id}`, old.id],
+      );
+      await page.reload();
+      await expect(page.getByRole("region", { name: "Last time" }).getByRole("button", { name: `Add ${NAMES[0]}` })).toBeVisible();
+      return page;
+    },
   },
   {
     name: "join",
