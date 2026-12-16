@@ -91,3 +91,94 @@ export const deckGrid = (cards: number) => fitGrid(cards, DRAW_AREA_SHAPE, 2.85)
 
 /** The slots a draw is dealt into: a label and two cards side by side. */
 export const slotGrid = (slots: number) => fitGrid(slots, DRAW_AREA_SHAPE, 6.5);
+
+// Calls: a match that has just gone onto a table, shown big on the board so
+// the two players and the room see it. Worked out by comparing two copies of
+// the event, because the event records where each match is, not when it got
+// there.
+
+/** A match the board saw go onto a table. */
+export type Call = { matchId: string; table: number; names: string[] };
+/** A call and when this screen saw it, by the screen's own clock. */
+export type HeardCall = Call & { heardAt: number };
+
+/** How long a call stays in the banner. */
+export const CALL_BANNER_MS = 45_000;
+/** How long the table's tile keeps its "just called" mark. */
+export const CALL_MARK_MS = 3 * 60_000;
+/** Calls named in the banner; any more are counted. */
+export const CALLS_SHOWN = 3;
+
+const onTable = (t: PublicTournament, matchId: string, table: number) =>
+  matchesOnTables(t).some((m) => m.id === matchId && m.table === table);
+
+const finishedIds = (t: PublicTournament) => new Set(t.matches.filter((m) => m.winner).map((m) => m.id));
+
+/**
+ * The matches that went onto a table between two copies of the event, lowest
+ * table first. Nothing counts on the first copy a screen sees, or when the
+ * event isn't running.
+ *
+ * One change by the director calls at most what one result or one draw
+ * calls. When a copy brings several results at once (this screen missed some
+ * copies, or the director's phone was offline and sent them together), only
+ * the calls of the latest change count, so a burst of old calls never plays:
+ * the new round's draw when no result of that round is in yet, or else the
+ * one match called last.
+ */
+export function spotCalls(prev: PublicTournament | null, next: PublicTournament): Call[] {
+  if (!prev || next.status !== "running") return [];
+  const name = (id: string) => playerById(next, id)?.name ?? "?";
+  const before = matchesOnTables(prev);
+  let called = matchesOnTables(next).filter((m) => !before.some((b) => b.id === m.id && b.table === m.table));
+  const wasFinished = finishedIds(prev);
+  const results = next.matches.filter((m) => m.winner && !wasFinished.has(m.id)).length;
+  const freshDraw = next.round !== prev.round && !next.matches.some((m) => m.round === next.round && m.winner);
+  if (results > 1 && called.length > 1 && !freshDraw) {
+    // Tables are filled in queue order, so the match latest in the list was called last.
+    const order = (id: string) => next.matches.findIndex((m) => m.id === id);
+    called = [called.reduce((a, b) => (order(b.id) > order(a.id) ? b : a))];
+  }
+  return called.map((m) => ({ matchId: m.id, table: m.table ?? 0, names: [name(m.a), name(m.b)] }));
+}
+
+/**
+ * The calls a screen keeps after a new copy arrives at `now`. Calls whose match
+ * has left that table, or whose mark has run out, are dropped. A copy whose
+ * last change is older than the banner's time came in late (the screen was cut
+ * off or asleep), so its calls are old news and only become the new baseline.
+ */
+export function trackCalls(
+  heard: HeardCall[],
+  prev: PublicTournament | null,
+  next: PublicTournament,
+  now: number,
+): { heard: HeardCall[]; fresh: Call[] } {
+  const late = now - next.updatedAt > CALL_BANNER_MS;
+  const fresh = late ? [] : spotCalls(prev, next);
+  const kept = heard.filter((c) => now - c.heardAt < CALL_MARK_MS && onTable(next, c.matchId, c.table) && !fresh.some((f) => f.matchId === c.matchId));
+  return { heard: [...kept, ...fresh.map((c) => ({ ...c, heardAt: now }))], fresh };
+}
+
+export type CallView = {
+  /** The banner's calls, lowest table first, or null when there is no banner. */
+  banner: { shown: Call[]; more: number } | null;
+  /** Tables that keep the "just called" mark. */
+  marked: number[];
+  /** When the banner or a mark next runs out, so the screen knows when to look again. */
+  nextChange: number | null;
+};
+
+/** What the board shows of the calls it has heard, at `now`. Only a running event has a banner or marks. */
+export function callView(heard: HeardCall[], stage: Stage, now: number): CallView {
+  if (stage !== "running") return { banner: null, marked: [], nextChange: null };
+  const byTable = [...heard].sort((a, b) => a.table - b.table);
+  const inBanner = byTable.filter((c) => now - c.heardAt < CALL_BANNER_MS);
+  const marked = byTable.filter((c) => now - c.heardAt < CALL_MARK_MS);
+  const ends = [...inBanner.map((c) => c.heardAt + CALL_BANNER_MS), ...marked.map((c) => c.heardAt + CALL_MARK_MS)];
+  return {
+    banner: inBanner.length ? { shown: inBanner.slice(0, CALLS_SHOWN), more: Math.max(0, inBanner.length - CALLS_SHOWN) } : null,
+    marked: marked.map((c) => c.table),
+    nextChange: ends.length ? Math.min(...ends) : null,
+  };
+}
