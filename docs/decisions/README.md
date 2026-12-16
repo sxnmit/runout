@@ -60,3 +60,4 @@ Keep each record short enough to read in a minute.
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
 | [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
+| [0020](0020-board-now-calling.md) | decision | small | proposed | "Now calling" on the TV board: what counts as a call, how long it shows, sound |

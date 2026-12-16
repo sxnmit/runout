@@ -20,6 +20,7 @@ const SIZES = {
   phone: { width: 390, height: 844 },
   desktop: { width: 1440, height: 900 },
   tv: { width: 1920, height: 1080 },
+  tv720: { width: 1280, height: 720 },
 } as const;
 type Device = keyof typeof SIZES;
 
@@ -142,6 +143,20 @@ async function payouts(d: Devices, deposit: boolean) {
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
   const toggle = page.getByRole("button", { name: "Deposit needed to hold a spot", exact: true });
   await expect(toggle).toHaveAttribute("aria-pressed", String(deposit));
+  return page;
+}
+
+/** The board just after the director reports table 1: the next match in line is called in the banner. */
+async function boardCalling(d: Devices, dark: boolean) {
+  const t = runningEvent();
+  const director = await d.director(t);
+  const page = await d.open();
+  if (dark) await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(`/live/${t.id}/board`);
+  await expect(page.getByRole("region", { name: "Table 1", exact: true })).toBeVisible();
+  await director.locator("section.card[aria-label='Table 1'] button.player").first().click();
+  await director.getByRole("button", { name: /^Confirm .+ wins$/ }).click();
+  await expect(page.getByRole("status").getByText("Now calling")).toBeVisible({ timeout: 15_000 });
   return page;
 }
 
@@ -325,6 +340,18 @@ const SCREENS: Screen[] = [
       await expect(page.getByRole("region", { name: /^Table \d+$/ }).first()).toBeVisible();
       return page;
     },
+  },
+  {
+    name: "board-calling",
+    title: "Big-screen board: a match called to a table",
+    devices: ["tv", "tv720"],
+    open: (d) => boardCalling(d, false),
+  },
+  {
+    name: "board-calling-dark",
+    title: "Big-screen board: a match called to a table, dark",
+    devices: ["tv", "tv720"],
+    open: (d) => boardCalling(d, true),
   },
 ];
 

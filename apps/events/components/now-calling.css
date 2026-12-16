@@ -1,0 +1,169 @@
+/* "Now calling" on the big-screen board. It lies over the top of the board for
+   45 seconds and is the loudest thing on screen while it shows: the table and
+   both names, sized from the screen like the tiles. Kept plain so the TV
+   board's restyle can take it over. Nothing here is smaller than 32 px on a
+   1920 x 1080 screen. */
+
+.board {
+  position: relative;
+}
+
+.board-calls {
+  position: absolute;
+  top: 2.6vh;
+  left: 2.6vw;
+  right: 2.6vw;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.board-calls-banner {
+  /* One call gets the biggest type; each more call shares the height. */
+  --call-size: min(5vw, calc(62vh / var(--calls) / 2.9));
+  display: flex;
+  flex-direction: column;
+  gap: 1.4vh;
+  max-height: calc(100dvh - 5.2vh);
+  overflow: hidden;
+  padding: 2.4vh 2.4vw;
+  border: max(4px, 0.4vh) solid var(--accent);
+  border-radius: 2.4vh;
+  background: var(--card);
+  box-shadow: 0 2vh 6vh rgb(0 0 0 / 0.35);
+}
+
+.board-calls-title,
+.board-calls-more {
+  font-size: max(3vh, 0.5 * var(--call-size));
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.board-calls-title {
+  color: var(--accent-strong);
+}
+
+.board-calls-more {
+  color: var(--muted);
+}
+
+.board-calls-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4vh;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--call-size);
+}
+
+.board-call {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1.6vw;
+}
+
+.board-call-table {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25em;
+  padding: 0.1em 0.35em;
+  border-radius: 0.2em;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+.board-call-table-word {
+  font-family: var(--text);
+  font-size: max(3vh, 0.45em);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* Names in full: a long one wraps rather than being cut. */
+.board-call-names {
+  min-width: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.board-call-vs {
+  font-family: var(--text);
+  font-size: max(3vh, 0.45em);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* A short slide in as a call lands; nothing loops. */
+@media (prefers-reduced-motion: no-preference) {
+  .board-call {
+    animation: board-call-in 400ms ease-out both;
+  }
+}
+
+@keyframes board-call-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2vh);
+  }
+}
+
+/* The tile of a table that was just called keeps a thick ring for a few minutes.
+   The ring is drawn inside the tile, so the grid's spacing doesn't change. */
+.board-table.called {
+  outline: max(4px, 0.08em) solid var(--accent);
+  outline-offset: min(-4px, -0.08em);
+}
+
+.board-called-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Only on a board opened with ?sound=on. */
+.board-foot-end {
+  display: flex;
+  align-items: center;
+  gap: 1.2vw;
+}
+
+.board-sound,
+.board-sound-on {
+  font-size: max(3vh, 1em);
+  font-weight: 600;
+}
+
+.board-sound {
+  min-height: 48px;
+  padding: 0.3em 0.9em;
+  border: 2px solid var(--accent);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+
+.board-sound-on {
+  color: var(--muted);
+}
+
+/* A phone or a screen turned on its side: the board scrolls, so the banner sits at the top of the page. */
+@media (max-aspect-ratio: 1/1) {
+  .board-calls-banner {
+    --call-size: min(8vw, calc(50vh / var(--calls) / 2.9));
+  }
+}
