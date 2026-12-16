@@ -250,8 +250,10 @@ export class StoreUnavailable extends Error {
 
 // Postgres error classes and codes that mean "not now", not "this is wrong":
 // connection failures (08), too many connections (53300), shutting down (57P0x),
-// a statement or lock timeout (57014, 55P03), a transaction left idle too
-// long (25P03), a refused login (28P01 wrong password, 28000 no such role or
+// a statement or lock timeout (57014, 55P03), a transaction Postgres rolled
+// back because it waited on another in a circle (40P01, deadlock) or could
+// not be put in order with it (40001, serialization), which goes through when
+// asked again, a transaction left idle too long (25P03), a refused login (28P01 wrong password, 28000 no such role or
 // not allowed), a database that does not exist (3D000), a server that offers
 // no TLS when we require it (SSL_NOT_SUPPORTED) or whose certificate does not
 // pass verify-full (Node's TLS codes below), all setup mistakes like a refused
@@ -259,7 +261,7 @@ export class StoreUnavailable extends Error {
 // address family this machine cannot reach, such as IPv6 on an IPv4-only
 // host), and the server's own time limit (server.ts).
 const UNAVAILABLE =
-  /^(08|53|57P0|57014$|55P03$|25P03$|28P01$|28000$|3D000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAFNOSUPPORT$|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|UNABLE_TO_GET_ISSUER_CERT_LOCALLY$|UNABLE_TO_GET_ISSUER_CERT$|UNABLE_TO_VERIFY_LEAF_SIGNATURE$|ERR_TLS_CERT_ALTNAME_INVALID$|CERT_HAS_EXPIRED$|CERT_NOT_YET_VALID$|CERT_UNTRUSTED$)/;
+  /^(08|53|57P0|57014$|55P03$|40P01$|40001$|25P03$|28P01$|28000$|3D000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAFNOSUPPORT$|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|UNABLE_TO_GET_ISSUER_CERT_LOCALLY$|UNABLE_TO_GET_ISSUER_CERT$|UNABLE_TO_VERIFY_LEAF_SIGNATURE$|ERR_TLS_CERT_ALTNAME_INVALID$|CERT_HAS_EXPIRED$|CERT_NOT_YET_VALID$|CERT_UNTRUSTED$)/;
 // Supabase's pooler (Supavisor) refuses an unknown project or user with the
 // generic internal error XX000 and this message. Only that message counts:
 // any other XX000 is a bug, not an outage.
@@ -385,6 +387,17 @@ const READ_SIGNUP_SUMMARY = `
 
 /** Locks the event's sign-up settings row, as register_player does, and reads it. No row: the event takes no sign-ups. */
 const LOCK_SIGNUP_SETTINGS = "select open, cap from public.signup_settings where event_id = $1::text for update";
+
+/**
+ * Holds the event's row for share, right after the settings row and before
+ * any registration row. 0010's trigger takes this lock when a withdrawn
+ * sign-up comes back; a save holds the same row for update and then writes
+ * the registration rows (0003). Taking it here first keeps one order for
+ * everyone (settings, then event, then registrations), so a rejoin and a save
+ * that drops the same player wait in line instead of deadlocking. A save in
+ * progress makes this wait for it, as the trigger's lock would.
+ */
+const LOCK_EVENT_FOR_SIGNUP = "select 1 from public.tournaments where id = $1::text for share";
 
 /**
  * The event as a sign-up needs it, in one statement after the lock (a new
@@ -585,11 +598,13 @@ function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
   return {
     async lockSettings() {
       const { rows } = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
+      await sql.query(LOCK_EVENT_FOR_SIGNUP, [id]);
       return settingsOf(rows[0]);
     },
     async putSettings(open, cap) {
       await sql.query(ADD_SIGNUP_SETTINGS, [id, open, cap]);
       await sql.query(LOCK_SIGNUP_SETTINGS, [id]);
+      await sql.query(LOCK_EVENT_FOR_SIGNUP, [id]);
       const { count } = await sql.query(PUT_SIGNUP_SETTINGS, [id, open, cap]);
       if (count !== 1) throw new Error("the sign-up settings row is missing under the lock");
     },
@@ -717,6 +732,7 @@ export function storeOver(connection: Connection): Store {
         const settings = locked.rows[0] ? { open: locked.rows[0].open, cap: locked.rows[0].cap ?? null } : null;
         const write = signupWriter(sql, id);
         if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null }, write);
+        await sql.query(LOCK_EVENT_FOR_SIGNUP, [id]);
         const { rows } = await sql.query<SignupReadRow>(READ_SIGNUP, [id, phoneKey]);
         const row = rows[0];
         const existing = row?.existing ?? null;

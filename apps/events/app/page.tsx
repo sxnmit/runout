@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { formatDate } from "@/components/ui";
+import { FLASH } from "@/components/event-actions";
 import { createTournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@runout/domain/random";
-import { listLocal, newKey, saveLocal } from "@/lib/store";
+import { cloudEnabled, listLocal, loadLocal, newKey, removeLocal, saveLocal, type IndexEntry } from "@/lib/store";
 
 const today = () => {
   const d = new Date();
@@ -22,7 +23,17 @@ export default function Home() {
   const router = useRouter();
   const hydrated = useHydrated();
   // Saved events and today's date only exist in the browser.
-  const saved = useMemo(() => (hydrated ? listLocal() : []), [hydrated]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const saved = useMemo(() => (hydrated ? listLocal().filter((s) => !removed.includes(s.id)) : []), [hydrated, removed]);
+  // What the last screen wanted said, such as an event that was just deleted. Shown once.
+  const flash = useMemo(() => (hydrated ? readFlash() : null), [hydrated]);
+  useEffect(() => {
+    if (flash) clearFlash();
+  }, [flash]);
+  const [removing, setRemoving] = useState<string | null>(null);
+  // The row whose "Keep it" was just pressed: its Remove button takes the
+  // keyboard focus back when it reappears.
+  const kept = useRef<string | null>(null);
   const [dateDraft, setDateDraft] = useState<string | null>(null);
   const date = dateDraft ?? (hydrated ? today() : "");
   const [entryFee, setEntryFee] = useState("30");
@@ -64,6 +75,11 @@ export default function Home() {
         <ThemeToggle />
       </header>
       <div className="content">
+        {flash && (
+          <p className="banner" role="status">
+            {flash}
+          </p>
+        )}
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">Pool tournaments, run from your phone</span>
           <h1 className="title">New event</h1>
@@ -117,16 +133,96 @@ export default function Home() {
           <div className="stack" style={{ gap: 6 }}>
             <span className="label muted">On this device</span>
             <div className="list">
-              {saved.map((s) => (
-                <Link key={s.id} href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`} className="list-row" style={{ color: "inherit", textDecoration: "none" }}>
-                  <strong>{s.name}</strong>
-                  <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
-                </Link>
-              ))}
+              {saved.map((s) =>
+                removing === s.id ? (
+                  <RemoveRow
+                    key={s.id}
+                    entry={s}
+                    onRemove={() => {
+                      removeLocal(s.id);
+                      setRemoved((r) => [...r, s.id]);
+                      setRemoving(null);
+                    }}
+                    onKeep={() => {
+                      kept.current = s.id;
+                      setRemoving(null);
+                    }}
+                  />
+                ) : (
+                  <div key={s.id} className="list-row">
+                    <Link
+                      href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`}
+                      style={{ color: "inherit", textDecoration: "none", flex: 1, display: "flex", justifyContent: "space-between", gap: 8 }}
+                    >
+                      <strong>{s.name}</strong>
+                      <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
+                    </Link>
+                    <button
+                      className="btn small"
+                      ref={(b) => {
+                        if (b && kept.current === s.id) {
+                          kept.current = null;
+                          b.focus();
+                        }
+                      }}
+                      onClick={() => setRemoving(s.id)}
+                      aria-label={`Remove ${s.name} from this phone`}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ),
+              )}
             </div>
           </div>
         )}
       </div>
     </main>
+  );
+}
+
+function readFlash(): string | null {
+  try {
+    return sessionStorage.getItem(FLASH);
+  } catch {
+    return null;
+  }
+}
+
+function clearFlash() {
+  try {
+    sessionStorage.removeItem(FLASH);
+  } catch {
+    // Nothing was stored.
+  }
+}
+
+/** The confirm step for taking one saved event off this phone, in place of its row. */
+function RemoveRow({ entry, onRemove, onKeep }: { entry: IndexEntry; onRemove: () => void; onKeep: () => void }) {
+  const copy = loadLocal(entry.id);
+  // Never sent to the database: this phone holds the only copy.
+  const onlyHere = !cloudEnabled || !copy || (copy.rev ?? 0) === 0;
+  return (
+    <div className="card" role="group" aria-label={`Remove ${entry.name}`}>
+      <strong>Remove {entry.name} from this phone?</strong>
+      {onlyHere ? (
+        <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>
+          This event is only on this phone. Removing it here loses it for good.
+        </p>
+      ) : (
+        <p className="small">
+          It stays online and its links keep working. Open the director link to bring it back here.
+          {copy?.unsent ? " Your latest changes haven't reached the server yet and will be lost." : ""}
+        </p>
+      )}
+      <div className="confirm">
+        <button className="btn danger" onClick={onRemove}>
+          Remove from this phone
+        </button>
+        <button className="btn" onClick={onKeep}>
+          Keep it
+        </button>
+      </div>
+    </div>
   );
 }

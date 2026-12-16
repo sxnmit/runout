@@ -28,6 +28,8 @@ import {
 export type ServerSave =
   | { status: "saved"; rev: number }
   | { status: "stale"; rev: number | null }
+  /** 410: the event was deleted. Nothing was saved; the copy should not be sent again. */
+  | { status: "deleted" }
   | { status: "use-legacy" }
   | { status: "refused"; code: string; message: string }
   | { status: "error" };
@@ -62,6 +64,7 @@ export async function saveEventOnServer(request: SaveRequest, opts: { origin?: s
   const error = reply && "error" in reply ? reply.error : null;
   if (response.status === 503 && error?.code === "use-legacy") return { status: "use-legacy" };
   if (response.status === 409) return { status: "stale", rev: Number.isInteger(error?.rev) ? (error?.rev as number) : null };
+  if (response.status === 410 && error?.code === "deleted") return { status: "deleted" };
   if ([400, 401, 403, 413, 415, 422].includes(response.status) && error) return { status: "refused", code: error.code, message: error.message };
   return { status: "error" };
 }

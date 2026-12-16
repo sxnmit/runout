@@ -6,6 +6,8 @@
 // has been played, the survivors are shuffled again for the next round. Losing
 // costs a life, and the last player with a life wins.
 
+import { cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
+
 export type Player = {
   id: string;
   name: string;
@@ -64,6 +66,13 @@ export type Tournament = {
    */
   depositToHold?: boolean;
   status: "setup" | "running" | "done";
+  /** Set while the director has called the tournament off. Public. */
+  cancelled?: Cancelled;
+  /**
+   * Set when the director stopped play before one player was left. The
+   * tournament is "done" and the players still alive split the prize. Public.
+   */
+  ended?: Ended;
   round: number;
   players: Player[];
   matches: Match[];
@@ -71,6 +80,14 @@ export type Tournament = {
   draws: Draw[];
   outSeq: number;
   updatedAt: number;
+};
+
+/** How a tournament stopped early. */
+export type Ended = {
+  /** When play was stopped, in milliseconds since 1970. */
+  at: number;
+  /** What the director typed, "" when nothing. Shown to players. */
+  reason: string;
 };
 
 export type Rng = () => number;
@@ -132,7 +149,10 @@ type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
  * until it is added here. The cut, the split, who has paid and the seed are
  * never in it.
  */
-export type PublicTournament = Pick<Tournament, "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "round" | "matches" | "draws" | "updatedAt"> & {
+export type PublicTournament = Pick<
+  Tournament,
+  "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "cancelled" | "ended" | "round" | "matches" | "draws" | "updatedAt"
+> & {
   players: PublicPlayer[];
 };
 
@@ -145,6 +165,8 @@ export function toPublic(t: Tournament): PublicTournament {
     entryFee: t.entryFee,
     tables: t.tables,
     status: t.status,
+    ...(t.cancelled ? { cancelled: { at: t.cancelled.at, reason: t.cancelled.reason } } : {}),
+    ...(t.ended ? { ended: { at: t.ended.at, reason: t.ended.reason } } : {}),
     round: t.round,
     players: t.players.map((p) => ({ id: p.id, name: p.name, lives: p.lives, out: p.out })),
     matches: t.matches,
@@ -183,6 +205,7 @@ export function addPlayer(
   const name = input.name.trim();
   if (!name) throw new Error("Player needs a name");
   if (t0.status === "done") throw new Error("This tournament is finished");
+  refuseIfCancelled(t0);
   const t = clone(t0);
   const rating = input.rating ?? null;
   const lives = Math.max(1, input.lives ?? livesForRating(rating));
@@ -206,6 +229,7 @@ export function addPlayer(
 
 export function removePlayer(t0: Tournament, id: string): Tournament {
   if (t0.status !== "setup") throw new Error("Players cannot be removed once the tournament starts");
+  refuseIfCancelled(t0);
   const t = clone(t0);
   t.players = t.players.filter((p) => p.id !== id);
   return touch(t);
@@ -221,6 +245,7 @@ export function setPaid(t0: Tournament, id: string, paid: boolean): Tournament {
 
 /** Manual lives change: corrections, rebuys, withdrawals. */
 export function adjustLives(t0: Tournament, id: string, delta: number): Tournament {
+  refuseIfCancelled(t0);
   const t = clone(t0);
   const p = playerById(t, id);
   if (!p) throw new Error("No such player");
@@ -330,6 +355,7 @@ function drawRound(t: Tournament, rng: Rng): void {
 
 export function start(t0: Tournament, rng: Rng = Math.random): Tournament {
   if (t0.status !== "setup") throw new Error("Already started");
+  refuseIfCancelled(t0);
   if (t0.players.length < 2) throw new Error("Need at least 2 players");
   const t = clone(t0);
   t.status = "running";
@@ -339,6 +365,7 @@ export function start(t0: Tournament, rng: Rng = Math.random): Tournament {
 
 export function reportWinner(t0: Tournament, matchId: string, winnerId: string, rng: Rng = Math.random): Tournament {
   if (t0.status !== "running") throw new Error("Tournament is not running");
+  refuseIfCancelled(t0);
   const t = clone(t0);
   const m = currentMatches(t).find((x) => x.id === matchId);
   if (!m) throw new Error("No such match in this round");
@@ -357,13 +384,16 @@ export function reportWinner(t0: Tournament, matchId: string, winnerId: string, 
 
 type Standing<P extends PublicPlayer = Player> = { player: P; place: number | null };
 
-/** Alive players first (most lives on top), then eliminated, latest out first. */
-export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tournament, "status">): Standing<P>[] {
+/**
+ * Alive players first (most lives on top), then eliminated, latest out first.
+ * When play was stopped early, everyone still alive shares first place.
+ */
+export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tournament, "status" | "ended">): Standing<P>[] {
   const live = alive(t).sort((a, b) => b.lives - a.lives || a.name.localeCompare(b.name));
   const dead = t.players.filter((p) => p.lives === 0).sort((a, b) => (b.out ?? 0) - (a.out ?? 0));
   const done = t.status === "done";
   return [
-    ...live.map((player, i) => ({ player, place: done && i === 0 ? 1 : null })),
+    ...live.map((player, i) => ({ player, place: done && (i === 0 || t.ended != null) ? 1 : null })),
     ...dead.map((player, i) => ({ player, place: live.length + i + 1 })),
   ];
 }
@@ -378,6 +408,12 @@ export type Payouts = {
   first: number;
   second: number;
   unpaid: Player[];
+  /**
+   * Only when play was stopped early: the prize split evenly between the
+   * players still alive, in whole dollars. Dollars that don't divide evenly
+   * are left over for the director to settle by hand.
+   */
+  split: { players: Player[]; each: number; leftover: number } | null;
 };
 
 export function payouts(t: Tournament): Payouts {
@@ -397,7 +433,36 @@ export function payouts(t: Tournament): Payouts {
     first,
     second: prize - first,
     unpaid: t.players.filter((p) => !p.paid),
+    split: t.ended ? splitPrize(prize, alive(t)) : null,
   };
+}
+
+/** `prize` whole dollars shared evenly between `players`. */
+export function splitPrize(prize: number, players: Player[]): { players: Player[]; each: number; leftover: number } {
+  const n = players.length;
+  const each = n > 0 ? Math.floor(prize / n) : 0;
+  return { players, each, leftover: prize - each * n };
+}
+
+/**
+ * Stops a running tournament now: the matches still on a table or waiting are
+ * not played, nobody loses a life for them, and everyone still alive shares
+ * first place. Undo takes it back.
+ */
+export function endEarly(t0: Tournament, reason: string, now = Date.now()): Tournament {
+  if (t0.status !== "running") throw new Error(t0.status === "setup" ? "The tournament hasn't started" : "This tournament is finished");
+  refuseIfCancelled(t0);
+  const t = clone(t0);
+  t.status = "done";
+  t.ended = { at: now, reason: cleanReason(reason) };
+  t.updatedAt = now;
+  return t;
+}
+
+/** Calls the tournament off. A finished tournament has nothing left to call off. */
+export function cancelTournament(t0: Tournament, reason: string, now = Date.now()): Tournament {
+  if (t0.status === "done") throw new Error("This tournament is finished. Delete it instead if it should go");
+  return cancelEvent(t0, reason, now);
 }
 
 export function updateSettings(

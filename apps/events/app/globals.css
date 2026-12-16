@@ -509,6 +509,16 @@
   z-index: 10;
 }
 
+/* A called-off event: the warning colour rather than the accent, so it never reads as good news. */
+.banner.called-off {
+  background: transparent;
+  border-color: var(--warn);
+}
+
+.banner.called-off .label {
+  color: var(--warn);
+}
+
 .empty {
   padding: 28px 16px;
   text-align: center;
