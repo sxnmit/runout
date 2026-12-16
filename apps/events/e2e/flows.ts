@@ -65,7 +65,7 @@ export async function directorWithEvent(browser: Browser, db: Db, options: Brows
   await page.waitForURL(/\/t\/[a-z0-9]+$/);
   const id = page.url().split("/t/")[1];
   // The event has to reach the database before anyone can sign up for it.
-  await expect(page.locator("header .live-dot")).toHaveText("Live");
+  await expect(page.locator("header .sync")).toHaveText("Saved");
   return { page, id };
 }
 
@@ -76,14 +76,17 @@ export async function playerDevice(browser: Browser, db: Db, options: BrowserCon
   return context.newPage();
 }
 
+/** The director's on/off switch for player sign-ups on the Sign-ups tab. Its state is aria-checked. */
+export const signupSwitch = (page: Page) => page.getByRole("switch", { name: "Player sign-ups" });
+
 export const openSignupsTab = (page: Page) =>
   page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: "Sign-ups" }).click();
 
 /** Opens sign-ups from the director's Sign-ups tab, with a limit on spots if given. */
 export async function openSignups(page: Page, spots?: number) {
   await openSignupsTab(page);
-  await page.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
-  await expect(page.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await signupSwitch(page).click();
+  await expect(signupSwitch(page)).toHaveAttribute("aria-checked", "true");
   if (spots != null) {
     await page.getByLabel("Spots (0 for no limit)").fill(String(spots));
     await page.getByLabel("Spots (0 for no limit)").blur();

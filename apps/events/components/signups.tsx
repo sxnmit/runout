@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
+import { ActionBar, Pill, SectionTitle, Switch } from "@/components/kit";
 import type { Tournament } from "@runout/domain/engine";
 import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
@@ -123,85 +124,93 @@ export function SignupsTab({
 
   const row = (e: Registration) => {
     const added = t.players.some((p) => p.registrationId === e.id);
+    const actions = (
+      <>
+        {e.status === "confirmed" && !added && !locked && (
+          <button className="btn small" onClick={() => apply((x) => addRegistrations(x, [e]))}>
+            Add to players
+          </button>
+        )}
+        {e.status === "waitlisted" && (
+          <button className="btn small" disabled={saving} onClick={() => move(e, "confirmed")}>
+            Confirm
+          </button>
+        )}
+        {e.status === "withdrawn" && (
+          <button className="btn small" disabled={saving} onClick={() => move(e, "waitlisted")}>
+            Restore
+          </button>
+        )}
+        {e.status !== "withdrawn" && !added && (
+          <button className="btn small quiet danger" disabled={saving} onClick={() => move(e, "withdrawn")}>
+            Remove
+          </button>
+        )}
+      </>
+    );
     return (
       <div key={e.id} className="person">
         <div className="person-top">
-          <strong>{e.name}</strong>
-          {added && <span className="small muted">In the player list</span>}
+          <span className="person-name">
+            <strong>{e.name}</strong>
+            <span className="person-detail">{line(e)}</span>
+          </span>
+          {added && <Pill tone="ok">In the player list</Pill>}
         </div>
-        <span className="small muted">{line(e)}</span>
-        <div className="person-actions">
-          {e.status === "confirmed" && !added && !locked && (
-            <button className="btn small" onClick={() => apply((x) => addRegistrations(x, [e]))}>
-              Add to players
-            </button>
-          )}
-          {e.status === "waitlisted" && (
-            <button className="btn small" disabled={saving} onClick={() => move(e, "confirmed")}>
-              Confirm
-            </button>
-          )}
-          {e.status === "withdrawn" && (
-            <button className="btn small" disabled={saving} onClick={() => move(e, "waitlisted")}>
-              Restore
-            </button>
-          )}
-          {e.status !== "withdrawn" && !added && (
-            <button className="btn small danger" disabled={saving} onClick={() => move(e, "withdrawn")}>
-              Remove
-            </button>
-          )}
-        </div>
+        {!added && <div className="person-actions">{actions}</div>}
       </div>
     );
   };
 
   return (
-    <div className="stack">
-      <div className="card">
-        <span className="label">Player sign-up</span>
-        <button
-          className={`btn${open ? " primary" : ""}`}
-          aria-pressed={open}
-          disabled={locked}
-          onClick={() => configure(!open, cap)}
-        >
-          {locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
-        </button>
-        <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
-        <button className="btn" onClick={() => share("register")}>
-          Share the register link
-        </button>
-        <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
+    <>
+      <div className="stack">
+        <div className="card">
+          <Switch
+            label="Player sign-ups"
+            checked={open && !locked}
+            disabled={locked}
+            onChange={(next) => configure(next, cap)}
+            onText="Open: players can sign up with the link"
+            offText={locked ? "Closed: the tournament has started" : "Closed: nobody can sign up"}
+          />
+          <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
+          <button className="btn" onClick={() => share("register")}>
+            Share the sign-up link
+          </button>
+          <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
+        </div>
+
+        <SectionTitle count={confirmed.length}>Confirmed</SectionTitle>
+        {confirmed.length === 0 ? (
+          <p className="empty">{registrations.length === 0 ? "Nobody has signed up yet." : "Nobody is confirmed yet."}</p>
+        ) : (
+          <div className="list">{confirmed.map(row)}</div>
+        )}
+
+        {waiting.length > 0 && (
+          <>
+            <SectionTitle count={waiting.length}>Waiting list</SectionTitle>
+            <div className="list">{waiting.map(row)}</div>
+          </>
+        )}
+
+        {removed.length > 0 && (
+          <>
+            <SectionTitle count={removed.length}>Removed</SectionTitle>
+            <p className="small muted">Restore puts a player back on the waiting list in the place they first signed up. If a spot is free, they are confirmed.</p>
+            <div className="list">{removed.map(row)}</div>
+          </>
+        )}
       </div>
 
       {toAdd.length > 0 && !locked && (
-        <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, toAdd))}>
-          Add {toAdd.length} to the player list
-        </button>
+        <ActionBar>
+          <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, toAdd))}>
+            Add {toAdd.length} to the player list
+          </button>
+        </ActionBar>
       )}
-
-      <span className="label muted">Confirmed ({confirmed.length})</span>
-      {confirmed.length === 0 ? (
-        <p className="empty">{registrations.length === 0 ? "Nobody has signed up yet." : "Nobody is confirmed yet."}</p>
-      ) : (
-        <div className="list">{confirmed.map(row)}</div>
-      )}
-
-      {waiting.length > 0 && (
-        <>
-          <span className="label muted">Waiting list ({waiting.length})</span>
-          <div className="list">{waiting.map(row)}</div>
-        </>
-      )}
-
-      {removed.length > 0 && (
-        <>
-          <span className="label muted">Removed ({removed.length})</span>
-          <p className="small muted">Restore puts a player back on the waiting list in the place they first signed up. If a spot is free, they are confirmed.</p>
-          <div className="list">{removed.map(row)}</div>
-        </>
-      )}
-    </div>
+    </>
   );
 }

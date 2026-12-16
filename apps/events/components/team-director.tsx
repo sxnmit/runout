@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { NumberField, TextField } from "@/components/fields";
-import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { DirectorLoading, DirectorShell, EventUnavailable } from "@/components/shell";
 import { Sights, formatDate } from "@/components/ui";
 import {
   addTeam,
@@ -45,7 +45,7 @@ export default function TeamDirector() {
   });
   const [tab, setTab] = useState<Tab>("teams");
 
-  if (status === "loading") return <main className="app" />;
+  if (status === "loading") return <DirectorLoading />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/t/${id}`} />;
 
   const e = saved.t;

@@ -4,7 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type Browser, type ConsoleMessage, type Locator, type Page } from "@playwright/test";
 import { type Db } from "./fake-db";
 import type { Device, JourneyResult, Step } from "./qa-report";
-import { addPlayer, createLivesTournament, openSignups, openSignupsTab, playerDevice, signUp, skipDraw, tables, type LivesPlayer } from "./flows";
+import { addPlayer, createLivesTournament, openSignups, openSignupsTab, playerDevice, signUp, signupSwitch, skipDraw, tables, type LivesPlayer } from "./flows";
 
 // The QA walk-through: the main journeys on a production build (next build + next start)
 // against the stand-in database, at phone and desktop width, with a full-page screenshot
@@ -144,7 +144,7 @@ const FOUR: LivesPlayer[] = [
 /** Creates the event on the director's device and waits until it has reached the database. */
 async function createEvent(page: Page) {
   const id = await createLivesTournament(page);
-  await expect(page.locator("header .live-dot")).toHaveText("Live");
+  await expect(page.locator("header .sync")).toHaveText("Saved");
   return id;
 }
 
@@ -232,7 +232,7 @@ for (const device of PHONE_AND_DESKTOP) {
     const director = await w.open("director");
     const id = await createEvent(director);
     await openSignupsTab(director);
-    await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+    await expect(signupSwitch(director)).toHaveAttribute("aria-checked", "false");
     await w.shot(director, "Director: Sign-ups tab, closed", "director");
 
     const ann = await w.open("player 1");
@@ -282,8 +282,8 @@ for (const device of PHONE_AND_DESKTOP) {
     await expect(benRow).toContainText("In the player list");
     await w.shot(director, "Director: sign-up added to the player list", "director");
 
-    await director.getByRole("button", { name: "Sign-ups are open" }).click();
-    await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+    await signupSwitch(director).click();
+    await expect(signupSwitch(director)).toHaveAttribute("aria-checked", "false");
     await ann.reload();
     await expect(ann.getByText("Sign-ups are closed for now.")).toBeVisible();
     await w.shot(ann, "Player: sign-ups closed", "player 1");

@@ -204,23 +204,28 @@ export function StandingsList({ t }: { t: PublicTournament }) {
   );
 }
 
-export function RoundHead({ t }: { t: PublicTournament }) {
+/**
+ * The top of an event screen: what stage it's at, and the counts. On the director's screens
+ * before the start, the event's name is the title, since "Sign-up" read like the Sign-ups tab (D12).
+ */
+export function RoundHead({ t, director = false }: { t: PublicTournament; director?: boolean }) {
   const left = alive(t).length;
   const pot = t.players.length * t.entryFee;
+  const nameAsTitle = director && t.status === "setup";
+  const date = t.date ? formatDate(t.date) : null;
   return (
     <div className="round-head">
-      <div className="stack" style={{ gap: 2 }}>
+      <div className="stack" style={{ gap: "var(--sp-1)" }}>
         <span className="eyebrow">
-          {t.name}
-          {t.date ? ` · ${formatDate(t.date)}` : ""}
+          {nameAsTitle ? [date, "Not started yet"].filter(Boolean).join(" · ") : `${t.name}${date ? ` · ${date}` : ""}`}
         </span>
-        <h1 className="title">{stageTitle(t)}</h1>
+        <h1 className="title">{nameAsTitle ? t.name : stageTitle(t)}</h1>
       </div>
       <div className="stats">
         <span>
           {t.status === "setup" ? (
             <>
-              <strong>{t.players.length}</strong> signed up
+              <strong>{t.players.length}</strong> {t.players.length === 1 ? "player" : "players"}
             </>
           ) : (
             <>

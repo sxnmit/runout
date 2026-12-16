@@ -1,19 +1,24 @@
-/* The theme, the type classes (.title, .label, .muted, ...) and .card come from @runout/ui/theme. */
+/* The tokens (--fs-*, --sp-*, --r-*, colour roles), the type classes (.title, .subhead,
+   .label, .muted, ...) and .card come from @runout/ui/theme. Use the tokens here, never a
+   typed number. The shared pieces built on them (buttons, the switch, pills, fields,
+   section titles, list rows, the action bar) are below, and their React side is in
+   components/kit.tsx. */
 .content {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-4);
   flex: 1;
-  padding: 4px 16px 24px;
+  padding: var(--sp-1) var(--sp-4) var(--sp-5);
 }
 
 .tabs {
   position: sticky;
   bottom: 0;
+  z-index: 5;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  height: calc(64px + env(safe-area-inset-bottom));
+  height: calc(var(--tabs-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--card);
   border-top: 1px solid var(--line);
@@ -22,7 +27,7 @@
 .tabs button {
   border: 0;
   background: none;
-  font-size: 13px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   color: var(--muted);
 }
@@ -30,34 +35,35 @@
 .tabs button[aria-current="page"] {
   font-weight: 700;
   color: var(--accent);
+  box-shadow: inset 0 3px 0 var(--accent);
 }
 
 .round-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 
 .round-head .stats {
   display: flex;
-  gap: 16px;
-  font-size: 13px;
+  gap: var(--sp-4);
+  font-size: var(--fs-caption);
   color: var(--muted);
   white-space: nowrap;
 }
 
 .round-head .stats strong {
   color: var(--ink);
-  font-size: 16px;
+  font-size: var(--fs-small);
 }
 
 .live-dot {
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--sp-2);
+  font-size: var(--fs-caption);
   font-weight: 600;
   color: var(--accent);
 }
@@ -78,13 +84,44 @@
   color: var(--warn);
 }
 
+/* The director's save status in the header. Quiet text while all is well; a coloured
+   dot only when the change is not on the database yet. */
+.sync {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sync[data-sync="offline"],
+.sync[data-sync="unsaved"] {
+  color: var(--attention);
+}
+
+.sync[data-sync="unsaved"] {
+  color: var(--warn);
+}
+
+.sync[data-sync="offline"]::before,
+.sync[data-sync="unsaved"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 /* Rail sights */
 .sights {
   display: flex;
   justify-content: space-between;
   align-items: center;
   height: 8px;
-  padding: 0 20px;
+  padding: 0 var(--sp-5);
 }
 
 .sights span {
@@ -121,19 +158,19 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
   width: 100%;
-  min-height: 48px;
-  padding: 0 14px;
+  min-height: var(--control-h);
+  padding: 0 var(--sp-4);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-control);
   background: var(--card);
   text-align: left;
 }
 
 .player .name {
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--fs-body);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -142,13 +179,13 @@
 .player .meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-shrink: 0;
 }
 
 .player.picked {
   border: 2px solid var(--accent);
-  padding: 0 13px;
+  padding: 0 calc(var(--sp-4) - 1px);
   background: var(--accent-soft);
 }
 
@@ -157,7 +194,7 @@
 }
 
 .tag {
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 700;
   letter-spacing: 0.3px;
   text-transform: uppercase;
@@ -170,8 +207,8 @@
 .balls {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 13px;
+  gap: var(--sp-1);
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -179,6 +216,8 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
+  /* A thin darker ring in light mode, so the yellow ball holds 3:1 on white (D20). */
+  box-shadow: inset 0 0 0 1px var(--ball-ring);
 }
 
 .ball.b1 { background: var(--ball-1); }
@@ -189,22 +228,24 @@
 .confirm {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 
-/* Buttons and inputs */
+/* Buttons. One filled .primary per screen: the next step. Everything else is an
+   outline .btn, a .quiet text button, or a .danger text button for deleting. */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 0 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  gap: var(--sp-2);
+  min-height: var(--control-h);
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
   background: var(--card);
   font-weight: 600;
-  font-size: 15px;
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
   text-decoration: none;
   color: var(--ink);
 }
@@ -216,9 +257,9 @@
 }
 
 .btn.small {
-  min-height: 44px;
-  padding: 0 12px;
-  font-size: 13px;
+  min-height: var(--control-h-small);
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-caption);
 }
 
 .btn:disabled {
@@ -230,18 +271,51 @@
   color: var(--warn);
 }
 
+/* A text button: no box, for a lesser action beside a row or a form. */
+.btn.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--accent-strong);
+}
+
+.btn.quiet.danger {
+  color: var(--warn);
+}
+
+.btn.block {
+  width: 100%;
+}
+
+/* Fields: label, an optional tag, the control, a hint, and the error right under it. */
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 
 .field > span:first-child,
-.field > label {
-  font-size: 12px;
+.field > label,
+.field-label {
+  font-size: var(--fs-small);
   font-weight: 600;
+  color: var(--ink);
+}
+
+.field-optional {
+  font-weight: 500;
   color: var(--muted);
+}
+
+.field-hint {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.field-error {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--warn);
 }
 
 /* A quiet text link under a field, like "Forgot your password?". */
@@ -249,13 +323,13 @@
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  min-height: 44px;
+  min-height: var(--control-h-small);
   padding: 0;
   border: 0;
   background: none;
-  font-size: 14px;
+  font-size: var(--fs-small);
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-strong);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -264,9 +338,9 @@
 .stepper {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr) 56px;
-  height: 48px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  height: var(--control-h);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
   background: var(--card);
   overflow: hidden;
 }
@@ -274,8 +348,14 @@
 .stepper button {
   border: 0;
   background: none;
-  font-size: 22px;
+  font-size: var(--fs-subhead);
   color: var(--accent);
+}
+
+/* The box clips anything outside it, so the focus ring is drawn inside (D26). */
+.stepper button:focus-visible,
+.stepper input:focus-visible {
+  outline-offset: -4px;
 }
 
 .stepper button:first-child {
@@ -292,7 +372,7 @@
   border: 0;
   background: none;
   text-align: center;
-  font-size: 18px;
+  font-size: var(--fs-subhead);
   font-weight: 600;
 }
 
@@ -301,12 +381,22 @@
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  height: 48px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
   background: var(--card);
-  font-size: 16px;
+  font-size: var(--fs-body);
+}
+
+.input[aria-invalid="true"],
+.stepper[data-invalid="true"] {
+  border: 2px solid var(--warn);
+  padding: 0 calc(var(--sp-3) - 1px);
+}
+
+.stepper[data-invalid="true"] {
+  padding: 0;
 }
 
 /* iPhone Safari gives date fields their own width and centred text, which
@@ -325,23 +415,23 @@
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--sp-3);
 }
 
 .grid-3 {
   display: grid;
   align-items: end;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--sp-3);
 }
 
 .check {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 48px;
+  gap: var(--sp-3);
+  min-height: var(--control-h);
   font-weight: 600;
-  font-size: 15px;
+  font-size: var(--fs-small);
 }
 
 .check input {
@@ -350,23 +440,185 @@
   accent-color: var(--accent);
 }
 
+/* The on/off switch: a setting, never an action. The row is the tap target. */
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switch-label {
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+.switch-state {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.switch-track {
+  position: relative;
+  flex-shrink: 0;
+  width: 52px;
+  height: 32px;
+  border: 2px solid var(--edge);
+  border-radius: var(--r-pill);
+  background: var(--card);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--edge);
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+.switch[aria-checked="true"] .switch-track {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.switch[aria-checked="true"] .switch-track::after {
+  transform: translateX(20px);
+  background: var(--accent-ink);
+}
+
+.switch:disabled {
+  cursor: default;
+}
+
+.switch:disabled .switch-track,
+.switch:disabled .switch-label {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch-track,
+  .switch-track::after {
+    transition: none;
+  }
+}
+
+/* Status pills: a small word with a tint, never a filled button. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 28px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-pill);
+  background: var(--ground);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.attention { background: var(--attention-soft); color: var(--attention); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.accent { background: var(--accent-soft); color: var(--accent-strong); }
+
+/* A pill you can tap to flip it, like Paid. The 44px tap area is bigger than the pill. */
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h-small);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.pill-tick {
+  width: 12px;
+  height: 12px;
+}
+
+/* Section titles are real headings, so screen readers can jump between them (D26). */
+.section-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  font-family: var(--display);
+  font-size: var(--fs-subhead);
+  font-weight: 700;
+  letter-spacing: -0.3px;
+}
+
+.section-title .count {
+  font-family: var(--text);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* The one main action of a director tab, fixed just above the tabs, in thumb reach (D19). */
+.action-bar {
+  position: sticky;
+  bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom));
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: auto calc(-1 * var(--sp-4)) calc(-1 * var(--sp-5));
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.action-bar .btn {
+  width: 100%;
+}
+
+.action-note {
+  min-height: var(--control-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
 .seg {
   display: flex;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
   background: var(--ground);
 }
 
 .seg button {
   flex: 1;
-  min-height: 44px;
-  padding: 0 8px;
+  min-height: var(--control-h-small);
+  padding: 0 var(--sp-2);
   border: 0;
-  border-radius: 8px;
+  border-radius: calc(var(--r-control) - 4px);
   background: none;
-  font-size: 14px;
+  font-size: var(--fs-small);
   font-weight: 600;
   color: var(--muted);
 }
@@ -374,30 +626,30 @@
 .seg button[aria-pressed="true"] {
   background: var(--card);
   color: var(--ink);
-  box-shadow: 0 0 0 1px var(--line);
+  box-shadow: 0 0 0 1px var(--edge);
 }
 
 .player-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 72px;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 
 .roster {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--card);
-  font-size: 14px;
+  font-size: var(--fs-small);
 }
 
 .chip.total {
@@ -413,14 +665,14 @@
   display: none !important;
 }
 
-/* Lists */
+/* Lists: one box, rows split by quiet dividers. Never a box inside the box. */
 .list {
   display: flex;
   flex-direction: column;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 0 14px;
+  border-radius: var(--r-box);
+  padding: 0 var(--box-pad);
 }
 
 .list > * + * {
@@ -431,9 +683,9 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  font-size: 15px;
+  gap: var(--sp-3);
+  min-height: var(--control-h-small);
+  font-size: var(--fs-small);
 }
 
 .list-row strong {
@@ -443,21 +695,82 @@
 .person {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 0;
+  gap: var(--sp-2);
+  padding: var(--sp-3) 0;
 }
 
 .person-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-2) var(--sp-3);
 }
 
 .person-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
+}
+
+/* A row's name with its quiet detail under it. */
+.person-name {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.person-name strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.person-detail {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+/* The lives counter on a player row: the balls, the number, and small minus and plus buttons. */
+.lives {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.lives-count {
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+.lives-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h-small);
+  height: var(--control-h-small);
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+  background: var(--card);
+  font-size: var(--fs-subhead);
+  line-height: 1;
+  color: var(--accent);
+}
+
+.lives-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Remove sits apart from the other actions, at the end of the row, so it is hard to hit by mistake. */
+.person-actions .btn.danger {
+  margin-left: auto;
 }
 
 .out {
@@ -468,22 +781,22 @@
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  min-height: 44px;
-  font-size: 15px;
+  min-height: var(--control-h-small);
+  font-size: var(--fs-small);
 }
 
 .money b {
   font-family: var(--display);
-  font-size: 20px;
+  font-size: var(--fs-subhead);
 }
 
 .money.big b {
-  font-size: 28px;
+  font-size: var(--fs-title);
 }
 
 .banner {
-  padding: 16px;
-  border-radius: 16px;
+  padding: var(--box-pad);
+  border-radius: var(--r-box);
   background: var(--accent-soft);
   border: 2px solid var(--accent);
 }
@@ -493,28 +806,43 @@
   /* Pinned to both edges and centred by its margins. Centring with left: 50%
      left the box only half the screen to size itself in, so short messages
      wrapped early and sat off to one side. */
-  left: 16px;
-  right: 16px;
-  bottom: calc(80px + env(safe-area-inset-bottom));
+  left: var(--sp-4);
+  right: var(--sp-4);
+  bottom: calc(var(--tabs-h) + var(--sp-4) + env(safe-area-inset-bottom));
   width: fit-content;
   margin-inline: auto;
-  padding: 12px 16px;
+  padding: var(--sp-3) var(--sp-4);
   text-align: center;
   text-wrap: balance;
-  border-radius: 12px;
+  border-radius: var(--r-control);
   background: var(--ink);
   color: var(--ground);
-  font-size: 14px;
+  font-size: var(--fs-small);
   font-weight: 600;
   z-index: 10;
 }
 
+/* Above the action bar too, when the tab has one. */
+.app:has(.action-bar) .toast {
+  bottom: calc(var(--tabs-h) + var(--control-h) + var(--sp-6) + var(--sp-2) + env(safe-area-inset-bottom));
+}
+
 .empty {
-  padding: 28px 16px;
+  padding: var(--sp-6) var(--sp-4);
   text-align: center;
   color: var(--muted);
-  font-size: 15px;
+  font-size: var(--fs-small);
 }
+
+/* Loading: the page's shape in grey, with a line saying what is loading (D24). */
+.skeleton {
+  border-radius: var(--r-control);
+  background: var(--line);
+}
+
+.skeleton.line { height: 14px; width: 40%; }
+.skeleton.heading { height: 28px; width: 70%; }
+.skeleton.box { height: 120px; border-radius: var(--r-box); }
 
 /* The draw: cards face up, turned over, shuffled, then dealt into slots. */
 .cards-grid {
@@ -700,7 +1028,7 @@
 
 .draw-history summary::after {
   content: "Show";
-  font-size: 13px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   color: var(--accent);
 }
@@ -739,7 +1067,7 @@
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     align-items: start;
   }
-  .app.wide .title { font-size: 44px; }
+  .app.wide .title { font-size: var(--fs-display); }
   .app.wide .player { min-height: 64px; }
   .app.wide .player .name { font-size: 22px; }
   .app.wide .ball { width: 16px; height: 16px; }

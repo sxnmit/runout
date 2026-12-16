@@ -3,10 +3,11 @@
 import { useParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
-import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { DirectorLoading, DirectorShell, EventUnavailable } from "@/components/shell";
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
-import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
+import { ActionBar, ActionNote, Field, LivesCounter, PaidToggle, SectionTitle } from "@/components/kit";
+import { RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
@@ -62,7 +63,7 @@ export default function Director() {
   };
   const [picked, setPicked] = useState<Tab | null>(null);
 
-  if (status === "loading") return <main className="app" />;
+  if (status === "loading") return <DirectorLoading />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
@@ -89,7 +90,7 @@ export default function Director() {
       onTab={setPicked}
       toast={toast}
     >
-      <RoundHead t={t} />
+      <RoundHead t={t} director />
       <Sights />
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
@@ -156,16 +157,23 @@ function PlayersTab({
   const [problem, setProblem] = useState<string | null>(null);
   const [paidNow, setPaidNow] = useState(true);
   const nameRef = useRef<HTMLInputElement>(null);
+  const ratingRef = useRef<HTMLInputElement>(null);
+  const livesRef = useRef<HTMLInputElement>(null);
 
   const ratingNum = rating === "" ? null : Number(rating);
   const livesNum = Number(livesText);
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
+    // The error shows under its field, and focus moves there (D17).
     if (!unrated && ratingNum == null) {
-      return setProblem("Enter a Fargo rating, or tap “Don't have a Fargo rating?”");
+      setProblem("Enter a Fargo rating, or tap “Don't have a Fargo rating?”");
+      return ratingRef.current?.focus();
     }
-    if (unrated && !(livesNum >= 1)) return setProblem("Lives must be at least 1");
+    if (unrated && !(livesNum >= 1)) {
+      setProblem("Lives must be at least 1");
+      return livesRef.current?.focus();
+    }
     const ok = apply((x) =>
       addPlayer(x, {
         name,
@@ -187,142 +195,154 @@ function PlayersTab({
     setProblem(null);
   };
 
+  // One filled button on the screen (D1): "Add player" until there are enough players to
+  // start, then "Start" in the bar above the tabs (D19) and "Add player" steps back to an outline.
+  const canStart = t.status === "setup" && t.players.length >= 2;
+
   return (
-    <div className="stack">
-      {t.status === "setup" && (
-        <button
-          className="btn primary"
-          disabled={t.players.length < 2}
-          onClick={() => {
-            if (apply((x) => start(x))) goRound();
-          }}
-        >
-          {t.players.length < 2 ? "Add at least 2 players to start" : `Start with ${t.players.length} players`}
-        </button>
-      )}
-
-      {t.status !== "done" && (
-        <form className="card" onSubmit={add}>
-          <span className="label">{t.status === "setup" ? "Add a player" : "Add a late player"}</span>
-          {t.status === "running" && <p className="small muted">They sit out round {t.round} and are in the next draw.</p>}
-          <label className="field">
-            <span>Name</span>
-            <input
-              ref={nameRef}
-              className="input"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-              autoCapitalize="words"
-              required
-            />
-          </label>
-          {unrated ? (
-            <div className="field">
-              <label htmlFor="lives">Lives</label>
-              <div className="stepper">
-                <button type="button" onClick={() => setLivesText(String(Math.max(1, (livesNum || 1) - 1)))} aria-label="One less life">
-                  −
-                </button>
+    <>
+      <div className="stack">
+        {t.status !== "done" && (
+          <form className="card" onSubmit={add} aria-label={t.status === "setup" ? "Add a player" : "Add a late player"}>
+            {t.status === "running" && (
+              <p className="small muted">Adding a late player: they sit out round {t.round} and are in the next draw.</p>
+            )}
+            <Field label="Name">
+              {(control) => (
                 <input
-                  id="lives"
-                  inputMode="numeric"
-                  value={livesText}
-                  onChange={(e) => setLivesText(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
-                  onFocus={(e) => e.target.select()}
+                  {...control}
+                  ref={nameRef}
+                  className="input"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  autoComplete="off"
+                  autoCapitalize="words"
+                  required
                 />
-                <button type="button" onClick={() => setLivesText(String((livesNum || 0) + 1))} aria-label="One more life">
-                  +
-                </button>
-              </div>
-              <button type="button" className="link-btn" onClick={() => switchMode(false)}>
-                Have a Fargo rating?
-              </button>
-            </div>
-          ) : (
-            <div className="field">
-              <label htmlFor="rating">Fargo rating</label>
-              <input
-                id="rating"
-                className="input"
-                inputMode="numeric"
-                value={rating}
-                onChange={(e) => setRating(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
-                aria-describedby="rating-lives"
-              />
-              <span id="rating-lives" className="small muted">
-                {ratingNum == null
-                  ? "Lives are set from the rating chart."
-                  : `Gives you ${livesForRating(ratingNum)} ${livesForRating(ratingNum) === 1 ? "life" : "lives"} based on the rating chart.`}
-              </span>
-              <button type="button" className="link-btn" onClick={() => switchMode(true)}>
-                Don&apos;t have a Fargo rating?
-              </button>
-            </div>
-          )}
-          {problem && (
-            <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
-              {problem}
-            </p>
-          )}
-          <label className="check">
-            <input type="checkbox" checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />
-            Paid ${t.entryFee}
-          </label>
-          <button className="btn primary" type="submit">
-            Add player
-          </button>
-        </form>
-      )}
-
-      {t.players.length > 0 && (
-        <div className="list">
-          {t.players.map((p) => (
-            <div key={p.id} className={`person${p.lives === 0 ? " out" : ""}`}>
-              <div className="person-top">
-                <span>
-                  <strong>{p.name}</strong>
-                  {p.rating != null && <span className="small muted"> · {p.rating}</span>}
-                </span>
-                {p.lives > 0 ? <Balls lives={p.lives} /> : <span className="small">Out</span>}
-              </div>
-              <div className="person-actions">
-                <button
-                  className={`btn small${p.paid ? "" : " danger"}`}
-                  onClick={() => apply((x) => setPaid(x, p.id, !p.paid), { undoable: false })}
-                  aria-pressed={p.paid}
-                >
-                  {p.paid ? "Paid" : "Not paid"}
-                </button>
-                {t.status !== "done" && (
-                  <>
-                    <button
-                      className="btn small"
-                      onClick={() => apply((x) => adjustLives(x, p.id, -1))}
-                      aria-label={`Remove a life from ${p.name}`}
-                    >
-                      − life
-                    </button>
-                    <button
-                      className="btn small"
-                      onClick={() => apply((x) => adjustLives(x, p.id, 1))}
-                      aria-label={`Add a life to ${p.name}`}
-                    >
-                      + life
-                    </button>
-                  </>
-                )}
-                {t.status === "setup" && (
-                  <button className="btn small danger" onClick={() => apply((x) => removePlayer(x, p.id))}>
-                    Remove
+              )}
+            </Field>
+            {unrated ? (
+              <Field
+                label="Lives"
+                error={problem}
+                after={
+                  <button type="button" className="link-btn" onClick={() => switchMode(false)}>
+                    Have a Fargo rating?
                   </button>
+                }
+              >
+                {({ id, ...aria }) => (
+                  <div className="stepper" data-invalid={aria["aria-invalid"] ? "true" : undefined}>
+                    <button type="button" onClick={() => setLivesText(String(Math.max(1, (livesNum || 1) - 1)))} aria-label="One less life">
+                      −
+                    </button>
+                    <input
+                      id={id}
+                      {...aria}
+                      ref={livesRef}
+                      inputMode="numeric"
+                      value={livesText}
+                      onChange={(e) => setLivesText(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
+                      onFocus={(e) => e.target.select()}
+                    />
+                    <button type="button" onClick={() => setLivesText(String((livesNum || 0) + 1))} aria-label="One more life">
+                      +
+                    </button>
+                  </div>
                 )}
-              </div>
+              </Field>
+            ) : (
+              <Field
+                label="Fargo rating"
+                error={problem}
+                hintId="rating-lives"
+                hint={
+                  ratingNum == null
+                    ? "Lives are set from the rating chart."
+                    : `Gives you ${livesForRating(ratingNum)} ${livesForRating(ratingNum) === 1 ? "life" : "lives"} based on the rating chart.`
+                }
+                after={
+                  <button type="button" className="link-btn" onClick={() => switchMode(true)}>
+                    Don&apos;t have a Fargo rating?
+                  </button>
+                }
+              >
+                {(control) => (
+                  <input
+                    {...control}
+                    ref={ratingRef}
+                    className="input rating-input"
+                    inputMode="numeric"
+                    value={rating}
+                    onChange={(e) => setRating(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
+                  />
+                )}
+              </Field>
+            )}
+            <label className="check">
+              <input type="checkbox" checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />
+              Paid ${t.entryFee}
+            </label>
+            <button className={`btn${canStart ? "" : " primary"}`} type="submit">
+              Add player
+            </button>
+          </form>
+        )}
+
+        {t.players.length > 0 && (
+          <>
+            <SectionTitle count={t.players.length}>Players</SectionTitle>
+            <div className="list">
+              {t.players.map((p) => (
+                <div key={p.id} className={`person${p.lives === 0 ? " out" : ""}`}>
+                  <div className="person-top">
+                    <span className="person-name">
+                      <strong>{p.name}</strong>
+                      <span className="person-detail">{p.rating != null ? `Fargo ${p.rating}` : "No rating"}</span>
+                    </span>
+                    <PaidToggle
+                      paid={p.paid}
+                      name={p.name}
+                      onToggle={() => apply((x) => setPaid(x, p.id, !p.paid), { undoable: false })}
+                    />
+                  </div>
+                  <div className="person-top">
+                    <LivesCounter
+                      lives={p.lives}
+                      name={p.name}
+                      onMinus={t.status !== "done" ? () => apply((x) => adjustLives(x, p.id, -1)) : undefined}
+                      onPlus={t.status !== "done" ? () => apply((x) => adjustLives(x, p.id, 1)) : undefined}
+                    />
+                    {t.status === "setup" && (
+                      <button className="btn small quiet danger" onClick={() => apply((x) => removePlayer(x, p.id))}>
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </>
+        )}
+      </div>
+
+      {t.status === "setup" && (
+        <ActionBar>
+          {canStart ? (
+            <button
+              className="btn primary"
+              onClick={() => {
+                if (apply((x) => start(x))) goRound();
+              }}
+            >
+              Start with {t.players.length} players
+            </button>
+          ) : (
+            <ActionNote>Add at least 2 players to start.</ActionNote>
+          )}
+        </ActionBar>
       )}
-    </div>
+    </>
   );
 }
 

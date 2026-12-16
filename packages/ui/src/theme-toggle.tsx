@@ -15,10 +15,29 @@ function readTheme(): Theme {
   }
 }
 
+/** The page colour behind the phone's top bar, per theme. Matches --ground. */
+const BAR = { light: "#F6F7F9", dark: "#0C0E12" } as const;
+
+/** Points the phone's top bar at the chosen theme, or back at the device's own setting on auto. */
+function paintBar(theme: Theme): void {
+  document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((meta) => {
+    const own = meta.media.includes("dark") ? BAR.dark : BAR.light;
+    meta.content = theme === "auto" ? own : BAR[theme];
+  });
+}
+
 function paintTheme(theme: Theme): void {
   if (theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
+  paintBar(theme);
 }
+
+/**
+ * Runs in the page's head before anything draws, so a saved Light or Dark choice never
+ * flashes the device's own theme first. Put it in a <script> in each app's root layout.
+ * ThemeInit repeats the top bar part once the meta tags exist.
+ */
+export const themeScript = `(function(){try{var t=localStorage.getItem(${JSON.stringify(THEME_KEY)});if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}})();`;
 
 function writeTheme(theme: Theme): void {
   try {

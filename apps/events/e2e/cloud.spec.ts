@@ -10,7 +10,7 @@ async function newLivesEvent(page: Page) {
   return page.url().split("/t/")[1];
 }
 
-const syncStatus = (page: Page) => page.locator("header .live-dot");
+const syncStatus = (page: Page) => page.locator("header .sync");
 
 async function directorLink(page: Page, route: "t" | "team", id: string) {
   const key = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).key as string, `runout:t:${id}`);
@@ -39,7 +39,7 @@ test("the live view follows the director from another device", async ({ browser 
   const id = director.url().split("/t/")[1];
   await addPlayer(director, "Ann");
   await addPlayer(director, "Ben");
-  await expect(syncStatus(director)).toHaveText("Live");
+  await expect(syncStatus(director)).toHaveText("Saved");
 
   const fan = await fanDevice.newPage();
   await fan.goto(`/live/${id}`);
@@ -74,7 +74,7 @@ test("the draw seed stays private, and a second director device can still run th
   await a.waitForURL(/\/t\/[a-z0-9]+$/);
   const id = a.url().split("/t/")[1];
   for (const name of ["Ann", "Ben", "Cy", "Di"]) await addPlayer(a, name);
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
 
   // The published copy has no seed in it, so nobody can work out future draws.
   const seed = await a.evaluate((k) => JSON.parse(localStorage.getItem(k)!).t.seed as string, `runout:t:${id}`);
@@ -91,7 +91,7 @@ test("the draw seed stays private, and a second director device can still run th
   await b.getByRole("button", { name: "Start with 4 players" }).click();
   await b.getByRole("button", { name: "Skip" }).click();
   const onLaptop = await b.locator("section.card[aria-label^='Table'] .name").allInnerTexts();
-  await expect(syncStatus(b)).toHaveText("Live");
+  await expect(syncStatus(b)).toHaveText("Saved");
 
   // The phone is still open on the sign-up list. It follows the laptop on its own.
   await expect(a.locator("section.card[aria-label^='Table'] .name").first()).toBeVisible({ timeout: 15_000 });
@@ -113,7 +113,7 @@ test("changes made offline are published once the connection returns", async ({ 
   await page.waitForURL(/\/t\/[a-z0-9]+$/);
   const id = page.url().split("/t/")[1];
   await addPlayer(page, "Ann");
-  await expect(syncStatus(page)).toHaveText("Live");
+  await expect(syncStatus(page)).toHaveText("Saved");
 
   down = true;
   await addPlayer(page, "Ben");
@@ -123,7 +123,7 @@ test("changes made offline are published once the connection returns", async ({ 
 
   down = false;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(syncStatus(page)).toHaveText("Live");
+  await expect(syncStatus(page)).toHaveText("Saved");
   expect((db.get(id)!.state as unknown as { players: unknown[] }).players).toHaveLength(3);
 
   await device.close();
@@ -152,7 +152,7 @@ test("a second director device picks up the event, and the first sees its change
   await a.getByLabel("Phone or email (private)").fill("555-0100");
   await a.getByRole("button", { name: /^Deposit \$100$/ }).click();
   await a.getByRole("button", { name: "Add team" }).click();
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
 
   // What the database holds publicly has no private fields in it.
   expect(JSON.stringify(db.get(id)!.state)).not.toContain("555-0100");
@@ -164,7 +164,7 @@ test("a second director device picks up the event, and the first sees its change
   await expect(onLaptop).toContainText("555-0100");
   await onLaptop.getByRole("button", { name: "Take balance $80" }).click();
   await expect(onLaptop).toContainText("Paid in full");
-  await expect(syncStatus(b)).toHaveText("Live");
+  await expect(syncStatus(b)).toHaveText("Saved");
 
   // Back on the phone, a reload shows the laptop's change instead of overwriting it.
   await a.reload();
@@ -195,17 +195,17 @@ test("with the server's routes on, a second director device opens and follows th
   const a = await phone.newPage();
   const id = await newLivesEvent(a);
   await addPlayer(a, "Ann");
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
 
   // The second device opens from the director link: a load through the server.
   const b = await laptop.newPage();
   await b.goto(await directorLink(a, "t", id));
   await expect(b.locator(".person", { hasText: "Ann" })).toBeVisible();
-  await expect(syncStatus(b)).toHaveText("Live");
+  await expect(syncStatus(b)).toHaveText("Saved");
 
   // A change on the phone reaches the laptop through the revision route and a load.
   await addPlayer(a, "Ben");
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
   await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible({ timeout: 15_000 });
   await expect(b.getByText("Updated from another device")).toBeVisible();
 
@@ -236,19 +236,19 @@ test("when the server cannot reach the database for a load, a second director de
   const a = await phone.newPage();
   const id = await newLivesEvent(a);
   await addPlayer(a, "Ann");
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
 
   // The load route answers 503 unavailable, so the laptop asks load_event and opens as usual.
   const b = await laptop.newPage();
   await b.goto(await directorLink(a, "t", id));
   await expect(b.locator(".person", { hasText: "Ann" })).toBeVisible();
-  await expect(syncStatus(b)).toHaveText("Live");
+  await expect(syncStatus(b)).toHaveText("Saved");
   expect(calls).toContain(`GET /api/v1/events/${id}`);
   expect(calls).toContain("POST /rest/v1/rpc/load_event");
 
   // The screen works: a change made on the laptop is saved.
   await addPlayer(b, "Cy");
-  await expect(syncStatus(b)).toHaveText("Live");
+  await expect(syncStatus(b)).toHaveText("Saved");
   expect(playersInDb(db, id)).toEqual(["Ann", "Cy"]);
 
   for (const ctx of [phone, laptop]) await ctx.close();
@@ -264,7 +264,7 @@ test("two director devices open at once both keep their changes", async ({ brows
   const a = await phone.newPage();
   const id = await newLivesEvent(a);
   await addPlayer(a, "Ann");
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
 
   const b = await laptop.newPage();
   await b.goto(await directorLink(a, "t", id));
@@ -279,7 +279,7 @@ test("two director devices open at once both keep their changes", async ({ brows
   await expect(a.locator(".person", { hasText: "Cy" })).toBeVisible({ timeout: 15_000 });
 
   await addPlayer(a, "Di");
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
   await expect(b.locator(".person", { hasText: "Di" })).toBeVisible({ timeout: 15_000 });
   expect(playersInDb(db, id)).toEqual(["Ann", "Ben", "Cy", "Di"]);
 
@@ -298,16 +298,16 @@ test("a device that fell behind is told its change did not go through, and nothi
   const a = await phone.newPage();
   const id = await newLivesEvent(a);
   await addPlayer(a, "Ann");
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
   const b = await laptop.newPage();
   await b.goto(await directorLink(a, "t", id));
   await expect(b.locator(".person", { hasText: "Ann" })).toBeVisible();
-  await expect(syncStatus(b)).toHaveText("Live");
+  await expect(syncStatus(b)).toHaveText("Saved");
 
   // The laptop loses its connection. Both devices then change the event.
   laptopDown = true;
   await addPlayer(a, "Ben");
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
   await addPlayer(b, "Cy");
   await expect(syncStatus(b)).toHaveText("Saved offline");
 
@@ -317,7 +317,7 @@ test("a device that fell behind is told its change did not go through, and nothi
   await expect(b.getByText("Another device changed this event first.")).toBeVisible({ timeout: 15_000 });
   await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible();
   await expect(b.locator(".person", { hasText: "Cy" })).toHaveCount(0);
-  await expect(syncStatus(b)).toHaveText("Live");
+  await expect(syncStatus(b)).toHaveText("Saved");
   expect(playersInDb(db, id)).toEqual(["Ann", "Ben"]);
 
   // Redoing the change now works, and reaches the phone.
@@ -336,7 +336,7 @@ test("an event saved by the app before revisions carries on after the update", a
   const page = await device.newPage();
   const id = await newLivesEvent(page);
   await addPlayer(page, "Ann");
-  await expect(syncStatus(page)).toHaveText("Live");
+  await expect(syncStatus(page)).toHaveText("Saved");
 
   // Put the saved copy back into the shape the older app left it in.
   await page.evaluate((k) => {
@@ -346,7 +346,7 @@ test("an event saved by the app before revisions carries on after the update", a
   await page.reload();
   await expect(page.locator(".person", { hasText: "Ann" })).toBeVisible();
   await addPlayer(page, "Ben");
-  await expect(syncStatus(page)).toHaveText("Live");
+  await expect(syncStatus(page)).toHaveText("Saved");
   expect(playersInDb(db, id)).toEqual(["Ann", "Ben"]);
 
   await device.close();
@@ -360,7 +360,7 @@ test("the app still saves to a database where the script has not been re-run", a
   const id = await newLivesEvent(page);
   await addPlayer(page, "Ann");
   await addPlayer(page, "Ben");
-  await expect(syncStatus(page)).toHaveText("Live");
+  await expect(syncStatus(page)).toHaveText("Saved");
   expect(playersInDb(db, id)).toEqual(["Ann", "Ben"]);
 
   // A second device can still open it from the director link.
@@ -385,7 +385,7 @@ test("undo takes back the last change, whichever device made it", async ({ brows
   const id = await newLivesEvent(a);
   await addPlayer(a, "Ann");
   await addPlayer(a, "Ben");
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
   const b = await laptop.newPage();
   await b.goto(await directorLink(a, "t", id));
   await expect(b.locator(".person", { hasText: "Ben" })).toBeVisible();
@@ -403,7 +403,7 @@ test("undo takes back the last change, whichever device made it", async ({ brows
   await a.getByRole("button", { name: "Undo" }).click();
   await expect(a.locator(".person", { hasText: "Ben" })).toHaveCount(0);
   await expect(b.locator(".person", { hasText: "Ben" })).toHaveCount(0, { timeout: 15_000 });
-  await expect(syncStatus(a)).toHaveText("Live");
+  await expect(syncStatus(a)).toHaveText("Saved");
   expect(playersInDb(db, id)).toEqual(["Ann"]);
 
   await phone.close();

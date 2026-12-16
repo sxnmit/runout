@@ -178,7 +178,7 @@ test("unknown links fail politely", async ({ page }) => {
 test("a change the phone cannot store is called out, not hidden", async ({ page }) => {
   await createLivesTournament(page);
   await addPlayer(page, PLAYERS[0]);
-  await expect(page.locator("header .live-dot")).not.toHaveText("Not saved");
+  await expect(page.locator("header .sync")).not.toHaveText("Not saved");
 
   // From here the browser refuses every write, as it does when storage is full.
   await page.evaluate(() => {
@@ -188,7 +188,7 @@ test("a change the phone cannot store is called out, not hidden", async ({ page 
   });
   await addPlayer(page, PLAYERS[1]);
   await expect(page.getByRole("status")).toHaveText("This phone could not save that change. Keep the app open and free up storage.");
-  await expect(page.locator("header .live-dot")).toHaveText("Not saved");
+  await expect(page.locator("header .sync")).toHaveText("Not saved");
   // The change is still on screen, so the night can go on while the director sorts it out.
   await expect(page.locator(".person")).toHaveCount(2);
 

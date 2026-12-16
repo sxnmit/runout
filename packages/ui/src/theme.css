@@ -1,33 +1,87 @@
-/* Runout paper theme, shared by the web apps: colours, fonts, base elements, the page column, its header, type and cards.
-   Light by default, dark follows the device unless overridden. */
+/* Runout paper theme, shared by the web apps: the design tokens (colour roles, type
+   scale, spacing scale, corners, focus ring), fonts, base elements, the page column,
+   its header, type and cards. Light by default, dark follows the device unless overridden.
+
+   Use the tokens, never a typed number, for colour, text size, spacing and corners.
+   Contrast (WCAG 2.2 AA) was measured from these values; see the makeover notes.
+     Light: ink on card 18.91:1, muted on card 5.98:1 and on ground 5.58:1,
+            edge on card 3.31:1 and on ground 3.09:1 (controls need 3:1),
+            accent on card 5.17:1, white on accent 5.17:1, warn on card 6.57:1,
+            ok on ok-soft 5.40:1, attention on attention-soft 6.62:1.
+     Dark:  ink on card 14.57:1, muted on card 6.54:1, edge on card 3.36:1 and
+            on ground 3.94:1, accent on card 6.07:1, ground on accent 7.11:1,
+            warn on card 7.20:1, ok on ok-soft 10.38:1, attention on attention-soft 8.61:1. */
 :root {
+  /* Colour roles. --line divides list rows and is quiet on purpose; --edge outlines
+     anything you tap or type in (fields, outline buttons, the switch). */
   --ground: #f6f7f9;
   --card: #ffffff;
   --line: #e3e6eb;
+  --edge: #868e9a;
   --ink: #0e1116;
   --muted: #5b6472;
   --accent: #2f5bff;
   --accent-ink: #ffffff;
   --accent-soft: #eef2ff;
   --accent-strong: #1e3fcc;
+  /* Red is only for deleting and real problems. */
   --warn: #b42318;
+  --warn-soft: #fef3f2;
   --ok: #067647;
+  --ok-soft: #ecfdf3;
+  /* Amber, for a status that needs attention but is not an error (Not paid). */
+  --attention: #93370d;
+  --attention-soft: #fef0c7;
   --pocket: #c9ced6;
   --ball-1: #f2b705;
   --ball-2: #2f5bff;
   --ball-3: #d92d20;
   --ball-4: #6941c6;
   --ball-5: #e8590c;
+  /* A thin ring so the yellow and orange balls hold 3:1 on white (muted on yellow is 3.29:1). */
+  --ball-ring: #5b6472;
+  --focus: var(--accent);
+
+  /* Type scale: six sizes, about 1.15 to 1.4 apart. Nothing under 13px. */
   --display: "Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif;
   --text: "Inter Variable", Inter, system-ui, sans-serif;
+  --fs-caption: 13px;
+  --fs-small: 15px;
+  --fs-body: 17px;
+  --fs-subhead: 20px;
+  --fs-title: 28px;
+  --fs-display: 40px;
+  --lh-body: 1.5;
+  --lh-tight: 1.15;
+
+  /* Spacing scale, and the one inner padding every box uses so text edges line up. */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --box-pad: var(--sp-4);
+
+  /* Two corner sizes plus round pills. */
+  --r-control: 10px;
+  --r-box: 16px;
+  --r-pill: 999px;
+
+  /* Heights. Every tap target is at least 44px. */
+  --control-h: 48px;
+  --control-h-small: 44px;
+  --tabs-h: 64px;
+
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --ground: #0c0e12;
-    --card: #151922;
-    --line: #272d38;
+    --card: #1a1f2a;
+    --line: #2e3542;
+    --edge: #687183;
     --ink: #eef1f6;
     --muted: #9aa4b2;
     --accent: #7c97ff;
@@ -35,19 +89,25 @@
     --accent-soft: #1b2445;
     --accent-strong: #a9bbff;
     --warn: #ff8a7a;
+    --warn-soft: #2d1614;
     --ok: #6ce9a6;
+    --ok-soft: #12271d;
+    --attention: #fdb022;
+    --attention-soft: #2a2113;
     --pocket: #3a4250;
     --ball-2: #7c97ff;
     --ball-3: #f97066;
     --ball-4: #a78bfa;
+    --ball-ring: transparent;
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
   --ground: #0c0e12;
-  --card: #151922;
-  --line: #272d38;
+  --card: #1a1f2a;
+  --line: #2e3542;
+  --edge: #687183;
   --ink: #eef1f6;
   --muted: #9aa4b2;
   --accent: #7c97ff;
@@ -55,11 +115,16 @@
   --accent-soft: #1b2445;
   --accent-strong: #a9bbff;
   --warn: #ff8a7a;
+  --warn-soft: #2d1614;
   --ok: #6ce9a6;
+  --ok-soft: #12271d;
+  --attention: #fdb022;
+  --attention-soft: #2a2113;
   --pocket: #3a4250;
   --ball-2: #7c97ff;
   --ball-3: #f97066;
   --ball-4: #a78bfa;
+  --ball-ring: transparent;
   color-scheme: dark;
 }
 
@@ -73,7 +138,8 @@ body {
   background: var(--ground);
   color: var(--ink);
   font-family: var(--text);
-  font-size: 16px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }
@@ -90,14 +156,21 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
 h1,
 h2,
+h3,
 p {
   margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  line-height: var(--lh-tight);
 }
 
 /* Shell */
@@ -114,9 +187,9 @@ p {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-2);
   height: 60px;
-  padding: 0 16px;
+  padding: 0 var(--sp-4);
   padding-top: env(safe-area-inset-top);
   box-sizing: content-box;
 }
@@ -124,34 +197,34 @@ p {
 .logo {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   color: var(--ink);
   text-decoration: none;
   font-family: var(--display);
   font-weight: 700;
-  font-size: 22px;
+  font-size: var(--fs-subhead);
   letter-spacing: -0.5px;
 }
 
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 
 .icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--sp-2);
   min-width: 44px;
-  height: 44px;
-  padding: 0 10px;
+  height: var(--control-h-small);
+  padding: 0 var(--sp-3);
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-control);
   background: none;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -160,24 +233,34 @@ p {
   cursor: default;
 }
 
-/* Type */
+/* Type: one class per step of the scale. */
 .eyebrow {
-  font-size: 13px;
+  font-size: var(--fs-caption);
   color: var(--muted);
 }
 
 .title {
   font-family: var(--display);
   font-weight: 700;
-  font-size: 30px;
-  letter-spacing: -0.8px;
-  line-height: 1.1;
+  font-size: var(--fs-title);
+  letter-spacing: -0.6px;
+  line-height: var(--lh-tight);
 }
 
-.label {
-  font-size: 12px;
+.subhead {
+  font-family: var(--display);
   font-weight: 700;
-  letter-spacing: 0.8px;
+  font-size: var(--fs-subhead);
+  letter-spacing: -0.3px;
+  line-height: var(--lh-tight);
+}
+
+/* A small capital label. Use it only to name a list or a group, never above a button
+   or title that says the same thing. Section headings use .section-title instead. */
+.label {
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  letter-spacing: 0.6px;
   text-transform: uppercase;
 }
 
@@ -186,17 +269,17 @@ p {
 }
 
 .small {
-  font-size: 13px;
+  font-size: var(--fs-caption);
 }
 
-/* Cards */
+/* Cards: one box, one padding. */
 .card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: var(--sp-3);
+  padding: var(--box-pad);
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--r-box);
 }

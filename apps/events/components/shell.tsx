@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import { Logo } from "@runout/ui";
+import { LoadingShape } from "@/components/kit";
 import type { Sync } from "@/lib/use-event";
 
+// "Saved" when all is well, in quiet grey: it says the change reached the database, not
+// that the event is live (D13). Colour only when a change has not reached it yet.
 const SYNC_LABEL: Record<Sync, string> = {
   local: "On this device",
   saving: "Saving",
-  live: "Live",
+  live: "Saved",
   offline: "Saved offline",
   unsaved: "Not saved",
 };
@@ -41,7 +44,9 @@ export function DirectorShell<Tab extends string>({
       <header className="top">
         <Logo />
         <div className="top-actions">
-          <span className={`live-dot${sync === "live" ? "" : sync === "unsaved" ? " warn" : " off"}`}>{SYNC_LABEL[sync]}</span>
+          <span className="sync" data-sync={sync}>
+            {SYNC_LABEL[sync]}
+          </span>
           <button className="icon-btn" onClick={onUndo} disabled={!canUndo}>
             Undo
           </button>
@@ -63,6 +68,20 @@ export function DirectorShell<Tab extends string>({
           {toast}
         </div>
       )}
+    </main>
+  );
+}
+
+/** While the director's event loads: the header and the page's shape, never a blank screen (D24). */
+export function DirectorLoading() {
+  return (
+    <main className="app">
+      <header className="top">
+        <Logo />
+      </header>
+      <div className="content">
+        <LoadingShape what="Loading the event" />
+      </div>
     </main>
   );
 }

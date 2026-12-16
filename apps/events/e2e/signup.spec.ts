@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { connect, type Db } from "./fake-db";
-import { directorWithEvent, openSignups, openSignupsTab, playerDevice, signUp } from "./flows";
+import { directorWithEvent, openSignups, openSignupsTab, playerDevice, signUp, signupSwitch } from "./flows";
 
 // Player sign-up from two devices: the director's phone and a player's phone.
 // The database is the in-memory stand-in in fake-db.ts; packages/db/tests/db.test.ts checks
@@ -160,15 +160,15 @@ test("the register page explains when sign-ups are not open", async ({ browser }
   await expect(player.getByLabel("Name", { exact: true })).toBeVisible();
 
   // Closed again.
-  await director.getByRole("button", { name: "Sign-ups are open" }).click();
-  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await signupSwitch(director).click();
+  await expect(signupSwitch(director)).toHaveAttribute("aria-checked", "false");
   await player.reload();
   await expect(player.getByText("Sign-ups are closed for now.")).toBeVisible();
   await expect(player.getByLabel("Name", { exact: true })).toHaveCount(0);
 
   // Open, but the tournament has started.
-  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
-  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await signupSwitch(director).click();
+  await expect(signupSwitch(director)).toHaveAttribute("aria-checked", "true");
   const row = db.get(id);
   if (!row) throw new Error("the event never reached the database");
   row.state.status = "running";
@@ -223,17 +223,17 @@ test("the director's sign-up controls wait for the saved settings, so an early t
   await openSignupsTab(director);
   await expect(director.getByText("Loading sign-ups")).toBeVisible();
   // Nothing to tap that could send a closed list with no limit.
-  await expect(director.getByRole("button", { name: /^Sign-ups are/ })).toHaveCount(0);
+  await expect(signupSwitch(director)).toHaveCount(0);
   await expect(director.getByLabel("Spots (0 for no limit)")).toHaveCount(0);
 
   release();
-  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect(signupSwitch(director)).toHaveAttribute("aria-checked", "true");
   await expect(director.getByLabel("Spots (0 for no limit)")).toHaveValue("5");
   expect(sent).toEqual([]);
 
   // Closing keeps the 5 spots it loaded.
-  await director.getByRole("button", { name: "Sign-ups are open" }).click();
-  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await signupSwitch(director).click();
+  await expect(signupSwitch(director)).toHaveAttribute("aria-checked", "false");
   expect(sent).toEqual([{ p_id: id, p_key: expect.any(String), p_open: false, p_cap: 5 }]);
   expect(db.get(id)?.signup).toMatchObject({ open: false, cap: 5 });
 });
@@ -422,7 +422,7 @@ async function directorDevice(browser: Browser, db: Db, opts: Parameters<typeof 
   await page.goto("/");
   await page.getByRole("button", { name: "Create and add players" }).click();
   await page.waitForURL(/\/t\/[a-z0-9]+$/);
-  await expect(page.locator("header .live-dot")).toHaveText("Live");
+  await expect(page.locator("header .sync")).toHaveText("Saved");
   return { page, id: page.url().split("/t/")[1], context };
 }
 
@@ -447,8 +447,8 @@ test("with the server on, the director's Sign-ups tab works through /api/v1 and 
   await expect(director.getByText("Waiting list (1)")).toBeVisible();
   await ann.getByRole("button", { name: "Confirm" }).click();
   await expect(director.getByText("Confirmed (2)")).toBeVisible();
-  await director.getByRole("button", { name: "Sign-ups are open" }).click();
-  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await signupSwitch(director).click();
+  await expect(signupSwitch(director)).toHaveAttribute("aria-checked", "false");
 
   expect(calls).toContain(`GET /api/v1/events/${id}/signups`);
   expect(calls).toContain(`PUT /api/v1/events/${id}/signup-settings`);

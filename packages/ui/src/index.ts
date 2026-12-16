@@ -1,2 +1,2 @@
 export { Logo } from "./logo";
-export { ThemeInit, ThemeToggle } from "./theme-toggle";
+export { ThemeInit, ThemeToggle, themeScript } from "./theme-toggle";

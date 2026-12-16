@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "@runout/ui/theme";
 import "./globals.css";
-import { ThemeInit } from "@runout/ui";
+import { ThemeInit, themeScript } from "@runout/ui";
 import { ServiceWorker } from "@/components/service-worker";
 
 export const metadata: Metadata = {
@@ -23,6 +23,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* A saved Light or Dark choice applies before the page draws, so it never flashes. */}
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body>
         <ThemeInit />
         <ServiceWorker />

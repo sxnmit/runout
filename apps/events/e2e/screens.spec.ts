@@ -110,7 +110,7 @@ function devices(browser: Browser, device: Device) {
       ],
     );
     await page.goto(`/t/${t.id}`);
-    await expect(page.locator("header .live-dot")).toHaveText("Live");
+    await expect(page.locator("header .sync")).toHaveText("Saved");
     return page;
   }
 
