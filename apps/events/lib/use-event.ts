@@ -13,12 +13,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
 import { cloudEnabled, fetchEvent, fetchRev, loadLocal, newSaveId, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
+import { shareLink, type ShareLink } from "./share-links";
 
 /** "unsaved" means the change is neither on this device nor in the database yet. */
 export type Sync = "local" | "saving" | "live" | "offline" | "unsaved";
 export type Apply<T> = (fn: (t: T) => T, opts?: { undoable?: boolean }) => boolean;
-/** The links a director can send out. "register" is for players signing up. */
-export type ShareLink = "public" | "board" | "register" | "director";
+export type { ShareLink };
 
 type Options<T extends Stored> = {
   /** Expected kind. Lives tournaments have no `kind` field, so they are "lives". */
@@ -261,13 +261,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const share = useCallback(
     async (which: ShareLink) => {
       if (!saved) return;
-      const live = `${window.location.origin}/live/${saved.t.id}`;
-      const link = {
-        public: live,
-        board: `${live}/board`,
-        register: `${window.location.origin}/join/${saved.t.id}`,
-        director: `${window.location.origin}/${route}/${saved.t.id}#k=${saved.key}`,
-      }[which];
+      const link = shareLink(which, { origin: window.location.origin, route, id: saved.t.id, key: saved.key });
       const copied = {
         public: "Public link copied",
         board: "Board link copied",

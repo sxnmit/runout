@@ -7,6 +7,7 @@ import { addRegistrations, registrationsToAdd, type Registration, type Registrat
 import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
+import { ShowQr } from "@/components/qr/qr-share";
 
 const POLL_MS = 6000;
 
@@ -169,9 +170,12 @@ export function SignupsTab({
           {locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
         </button>
         <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
-        <button className="btn" onClick={() => share("register")}>
-          Share the register link
-        </button>
+        <div className="grid-2">
+          <button className="btn" onClick={() => share("register")}>
+            Share the register link
+          </button>
+          <ShowQr name={t.name} kind="lives" id={id} />
+        </div>
         <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
 
