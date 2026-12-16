@@ -231,7 +231,7 @@ export function SignupsTab({
       </div>
 
       <button className="btn" style={{ justifyContent: "space-between" }} onClick={() => onCheckIn(true)}>
-        Check in at the door
+        Check in at the door{" "}
         <span className="small muted">{hereLabel(checkInCount(t, registrations))}</span>
       </button>
 

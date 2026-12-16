@@ -15,11 +15,19 @@ async function eventWithSignups(browser: Parameters<typeof directorWithEvent>[0]
   const { page: director, id } = await directorWithEvent(browser, db);
   // Three spots, four sign-ups: the fourth waits.
   await openSignups(director, 3);
-  const player = await playerDevice(browser, db);
-  await signUp(player, id, "José Álvarez", "416-555-0101", { email: "jose@example.com", rating: "640", fargoId: "12410" });
-  await signUp(player, id, "Ann Lee", "416-555-0102", { rating: "480" });
-  await signUp(player, id, "Ben Ortiz", "416-555-0103");
-  await signUp(player, id, "Dee Park", "416-555-0104");
+  // Each on their own phone, so no device remembers someone else's details.
+  const people: [string, string, Parameters<typeof signUp>[4]][] = [
+    ["José Álvarez", "416-555-0101", { email: "jose@example.com", rating: "640", fargoId: "12410" }],
+    ["Ann Lee", "416-555-0102", { rating: "480" }],
+    ["Ben Ortiz", "416-555-0103", {}],
+    ["Dee Park", "416-555-0104", {}],
+  ];
+  for (const [name, phone, extra] of people) {
+    const player = await playerDevice(browser, db);
+    await signUp(player, id, name, phone, extra);
+    await expect(player.getByRole("status")).toContainText(/You're in|waiting list/);
+    await player.context().close();
+  }
   await expect(director.getByText("Waiting list (1)")).toBeVisible({ timeout: 12_000 });
   return { db, director, id };
 }
@@ -46,7 +54,7 @@ test("the director checks players in at the door, and Start asks about anyone no
 
   // Paid on the same row is the existing paid flag.
   await row(director, "José Álvarez").getByRole("button", { name: "Not paid" }).click();
-  await expect(row(director, "José Álvarez").getByRole("button", { name: "Paid" })).toBeVisible();
+  await expect(row(director, "José Álvarez").getByRole("button", { name: "Paid", exact: true })).toBeVisible();
 
   // A double tap on Ann checks her in once: it neither adds her twice nor takes her straight off.
   await director.getByRole("searchbox", { name: "Search sign-ups by name" }).fill("");
@@ -57,7 +65,7 @@ test("the director checks players in at the door, and Start asks about anyone no
   // The player list holds them once each, with the sign-up's rating.
   await sections(director).getByRole("button", { name: "Players (2)" }).click();
   await expect(director.locator(".person", { hasText: "José Álvarez" })).toContainText("640");
-  await expect(director.locator(".person", { hasText: "José Álvarez" }).getByRole("button", { name: "Paid" })).toBeVisible();
+  await expect(director.locator(".person", { hasText: "José Álvarez" }).getByRole("button", { name: "Paid", exact: true })).toBeVisible();
   await expect(director.locator(".person", { hasText: "Ann Lee" })).toHaveCount(1);
   const saved = () => (db.get(id)?.state as { players?: { name: string; registrationId?: string }[] } | undefined)?.players ?? [];
   await expect.poll(() => saved().map((p) => p.name).sort()).toEqual(["Ann Lee", "José Álvarez"]);
