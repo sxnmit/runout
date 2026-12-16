@@ -1,7 +1,28 @@
 # Backend QA lessons
 
-Rules this role learned from real misses. Read them before every ticket and apply each one. Each lesson says when it was learned and where. Only the weekly retro changes this file (see `.claude/README.md`); during a ticket, propose a lesson with a `Lesson (Backend QA):` line in your sign-off or comment.
+Rules this role learned from real misses. Read them before every ticket and apply each one. Each lesson says when it was learned and where. Only the weekly retro and the lead's end-of-run merge change this file (see `.claude/README.md`); during a ticket, propose a lesson with a `Lesson (Backend QA):` line in your sign-off or comment. Extra agents of a role write new lessons to a shared scratch file during a run, and the lead (or the lead Reviewer or lead QA) merges them into this file at the end of the run.
 
 - **Race the cap.** For anything with a limit (spots, team slots, tables), fire parallel calls at the last place and assert exactly one wins and the rest get a plain-language error. Say how many calls you ran. (docs/process/qa-strategy.md; seeded 2026-12-13.)
 - **Re-run every migration.** Apply the migration folder twice on PGlite and assert nothing changes the second time. (AGENTS.md.)
 - **Say what you didn't check.** If you couldn't reach Sentry or the preview, write that in the sign-off rather than leaving it out. (2026-12-13, Sunny asked for a trail that shows which part of the team is failing.)
+- **Race-test callers.** Give each sign-up its own IPv4 x-real-ip, or the per-network limit (429) decides the race; the limit groups IPv6 by /64. (Dec 16, #249, #131.)
+- **Force the order.** Hold the event lock and watch pg_stat_activity (`wait_event_type = 'Lock'`). Routes read before they lock, so to test route-first, start the route and wait for one waiter before the other caller. (Dec 16, #137.)
+- **Deadlocks:** a new lock in a trigger can deadlock with older triggers' row updates. Test save-vs-sign-up interleavings; 0003 shows it as `rows_error = 40P01`, the server as 500. Run the same on dev's migrations as a control. (Dec 16, #131.)
+- **Migration snapshots.** Run in number order and in staging's order. Snapshot table md5s, ACLs, md5 of prosrc, policies, triggers and indexes; run twice and once inside begin/commit. Order every json_agg by a real column. (Dec 16, #229, #131.)
+- **Default privileges:** staging grants new public functions to anon, authenticated and service_role; revoke all three by name. Locally, create service_role and an `alter default privileges` line first. (Dec 16, #229.)
+- **Security definer role matrix:** test as the server login (wrong role, cross-venue, right role) and say what the login can do by passing any user id. Size the risk with has_column_privilege over uuid columns. (Dec 16, #229.)
+- **SQL traps:** a failed query in postgres.js `begin()` aborts the transaction even if caught; use one transaction or a savepoint per refused call. A stable function sees the snapshot from before a volatile call in the same select. (Dec 16, #137.)
+- **Public leaks:** check with a select on tournaments; GET /api/v1/events/:id needs the director key. (Dec 16, #137.)
+- **Timing:** report the margin, not pass/fail; raise latency until it breaks. (Dec 16, #249.)
+- **Staging's real versions** (Postgres 17; tests use 16): check read-only with `select version()` before trusting docs. The pooler's version can't be read from SQL. (Dec 16, #249.)
+- **Before calling a regression:** check NOTES.md flakes ("555" in request ids, 503 lock timeouts at high load), rerun alone, report both. SIGKILL means out of memory. Run DB files one at a time or turbo --concurrency=2. (Dec 16.)
+- **postgresStore keeps node alive:** timed process.exit in after(), wrap in `timeout`, or heavy.lock stays held. (Dec 16, #131.)
+- **Read the latest Reviewer sign-off on the same head** first; an env change can turn a gap into a blocker. (Dec 16, #137.)
+- **Realtime leaks:** turn on logical decoding in a throwaway cluster, add a pgoutput slot for `supabase_realtime` and a test_decoding control slot, save on both paths, grep the bytes. The control must see the field or the check proves nothing. (Dec 16, #178.)
+- **Postgres and the lock:** start anything that may launch Postgres with `flock -o`, and give pg_ctl `-l <log>` with stdio ignored, never a pipe execFileSync waits on. Otherwise an orphan postmaster holds heavy.lock. (Dec 16, #178.)
+- **"No maths change" claims:** run dev's module and the branch's on the same grid of inputs, and count the cases that differ by design so the comparison has teeth. (Dec 16, #178, #260.)
+- **Turbo cache is shared across worktrees:** pass --force on the run you sign off on and check for "Cached: 0 cached". (Dec 16, #131, #250, #137, #229.)
+- **Prove a fix's tests have teeth:** put the previous commit's fixed files back under the new tests; they should fail. (Dec 16, #131: 0/4 without the fix, 4/4 with it.)
+- **Overlapping migrations in two PRs:** apply both sets in both merge orders on one throwaway cluster and diff the catalog snapshots. (Dec 16, #131, #137.)
+- **"Written in this transaction" checks** (`xmin = current xact`) are beaten by a no-op `update set col = col` from any role with update rights. Test it as the server login. (Dec 16, #137 0018.)
+- **Disk near full:** hardlink node_modules (`cp -al`) from a worktree with the same lockfile instead of npm ci. Never symlink the whole folder: it resolves into the other worktree's packages. (Dec 16.)
