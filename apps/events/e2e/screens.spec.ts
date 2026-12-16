@@ -1,11 +1,17 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+<<<<<<< ours
 import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import { addRegistrations, type Registration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, type TeamEvent } from "@runout/domain/teams";
 import { connect, deletedIds, type Db, type Options } from "./fake-db";
+=======
+import { addPlayer, createTournament, reportWinner, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
+import type { Registration } from "@runout/domain/signup";
+import { connect, type Db, type Options } from "./fake-db";
+>>>>>>> theirs
 import { seeded } from "./flows";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
@@ -181,6 +187,7 @@ function devices(browser: Browser, device: Device) {
     row.signup = { open: true, cap, registrations: structuredClone(registrations), codes: { [ANN_CODE]: "reg-1" } };
   }
 
+<<<<<<< ours
   /** An event deleted from the database: only its tombstone is left. */
   function deleted(id: string) {
     db.delete(id);
@@ -188,6 +195,9 @@ function devices(browser: Browser, device: Device) {
   }
 
   return { open, director, openSignups, deleted, close: () => Promise.all(contexts.map((c) => c.close())) };
+=======
+  return { db, open, director, openSignups, close: () => Promise.all(contexts.map((c) => c.close())) };
+>>>>>>> theirs
 }
 
 type Devices = ReturnType<typeof devices>;
@@ -222,6 +232,7 @@ async function payouts(d: Devices, deposit: boolean) {
   return page;
 }
 
+<<<<<<< ours
 /** The "This event" section at the foot of the Payouts tab of a round in play. */
 async function eventActions(d: Devices) {
   const page = await d.director(runningEvent());
@@ -243,6 +254,49 @@ async function payoutsOf(d: Devices, t: Tournament) {
   const page = await d.director(t);
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
   await expect(page.getByLabel("Entry ($)")).toBeVisible();
+=======
+/** An event published straight into the stand-in database, with sign-ups as given. */
+function published(d: Devices, t: Tournament, registrations: Registration[], cap: number | null) {
+  d.db.set(t.id, { key: DIRECTOR_KEY, state: toPublic(t), priv: t, rev: 1, signup: { open: true, cap, registrations: structuredClone(registrations) } });
+}
+
+/**
+ * A player's device that signed up for four events: in, waiting, finished, and
+ * one the host deleted. `offline`: the database can't be reached, and the list
+ * shows what the device saw two hours ago.
+ */
+async function mySignups(d: Devices, offline: boolean) {
+  const lives = (name: string, date: string, seed: number) => madeEarlier(() => createTournament({ name, date, entryFee: 30, tables: 2 }, seeded(seed)));
+  const thursday = setupEvent();
+  const saturday = lives("Saturday 9-Ball Lives", "2026-12-12", 3);
+  const lastWeek = madeEarlier(() => ({ ...runningEvent(), id: "lastweek1", name: "Thursday 9-Ball Lives", date: "2026-12-03", status: "done" as const }));
+  published(d, thursday, REGISTRATIONS, 16);
+  published(d, saturday, [registration(1, "Ben Ortiz"), registration(2, "Cara Diaz"), registration(3, "Ann Lee", { status: "waitlisted" }), registration(4, "Eli Park", { status: "waitlisted" })], 2);
+  published(d, lastWeek, [registration(1, "Ann Lee")], 16);
+  const entry = (t: { id: string; name: string; date: string }, hoursAgo: number, reply: string, seen: Record<string, unknown>) => ({
+    eventId: t.id,
+    eventName: t.name,
+    eventDate: t.date,
+    name: "Ann Lee",
+    signedUpAt: NOW - hoursAgo * 3_600_000,
+    reply,
+    ...(offline ? { last: { state: seen, checkedAt: NOW - 2 * 3_600_000 } } : {}),
+  });
+  const entries = [
+    entry(thursday, 30, "confirmed", { kind: "in", phase: "open" }),
+    entry(saturday, 20, "waitlisted", { kind: "waiting", phase: "open", waiting: 3 }),
+    entry(lastWeek, 170, "confirmed", { kind: "finished" }),
+    entry({ id: "gone1234", name: "Sunday 8-Ball", date: "2026-12-06" }, 100, "confirmed", { kind: "in", phase: "closed" }),
+  ];
+  const page = await d.open(offline ? { down: () => true } : {});
+  await page.goto("/");
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), ["runout:me:signups", JSON.stringify({ v: 1, entries })]);
+  await page.goto("/me");
+  if (offline) await expect(page.getByRole("status")).toContainText("This shows what this device saw last.");
+  await expect(page.locator(".my-row .pill")).toHaveText(
+    offline ? ["You're in", "Waiting list", "You're in", "Finished"] : ["You're in", "Waiting list", "Event deleted", "Finished"],
+  );
+>>>>>>> theirs
   return page;
 }
 
@@ -538,6 +592,42 @@ const SCREENS: Screen[] = [
       await page.context().route("**/rest/v1/rpc/signup_info", (route) => route.abort("internetdisconnected"));
       await page.goto(`/join/${setupEvent().id}`);
       await expect(page.getByText("Could not reach the server. Check your connection and try again.")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "my-signups",
+    title: "Player: My sign-ups (in, waiting, deleted, finished)",
+    open: (d) => mySignups(d, false),
+  },
+  {
+    name: "my-signups-offline",
+    title: "Player: My sign-ups offline, with when it last checked",
+    open: (d) => mySignups(d, true),
+  },
+  {
+    name: "my-signups-empty",
+    title: "Player: My sign-ups with nothing signed up",
+    open: async (d) => {
+      const page = await d.open();
+      await page.goto("/me");
+      await expect(page.getByRole("heading", { name: "No sign-ups on this device yet" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "join-signed-up",
+    title: "Player sign-up page: signed up, with the way to My sign-ups",
+    open: async (d) => {
+      const t = setupEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      const page = await d.open();
+      await page.goto(`/join/${t.id}`);
+      await page.getByLabel("Name", { exact: true }).fill("Eve Park");
+      await page.getByLabel("Phone", { exact: true }).fill("416-555-0199");
+      await page.getByRole("button", { name: "Sign up", exact: true }).click();
+      await expect(page.getByRole("link", { name: "See all my sign-ups" })).toBeVisible();
       return page;
     },
   },
