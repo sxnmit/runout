@@ -11,6 +11,8 @@ name: Staging migrations
 # - pull_request (dev): DRY RUN. Reads staging's history in a read-only session and lists what the
 #                       merge would apply, then the drift report against the branch's files
 #                       (information only). It never runs a migration file from the pull request.
+#                       It connects as the read-only runout_ci_reader login
+#                       (STAGING_READONLY_DATABASE_URL); only the apply job uses STAGING_DATABASE_URL.
 # - workflow_dispatch:  re-runs the apply on dev (Actions > Staging migrations > Run workflow, branch dev).
 #                       dev is the repository's default branch, so GitHub offers it.
 #
@@ -71,7 +73,7 @@ jobs:
       - name: Is the staging secret available?
         id: secret
         env:
-          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_READONLY_DATABASE_URL }}
         run: |
           if [ -n "$STAGING_DATABASE_URL" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
       - name: No secret (fork, or not set yet) - list the files only
@@ -80,14 +82,14 @@ jobs:
           {
             echo "## Staging migrations (dry run: nothing applied)"
             echo
-            echo "STAGING_DATABASE_URL isn't available to this run, so staging wasn't read. Migration files on this branch:"
+            echo "STAGING_READONLY_DATABASE_URL isn't available to this run, so staging wasn't read. Migration files on this branch:"
             echo
             ls "$MIGRATIONS" | sed 's/^/- /'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Refuse anything but staging
         if: steps.secret.outputs.present == 'true'
         env:
-          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_READONLY_DATABASE_URL }}
         run: node "$SCRIPT" guard
       - name: psql
         if: steps.secret.outputs.present == 'true'
@@ -99,7 +101,7 @@ jobs:
       - name: Read staging's history (read-only session and transaction)
         if: steps.secret.outputs.present == 'true'
         env:
-          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_READONLY_DATABASE_URL }}
         run: |
           node "$SCRIPT" sql read > "$RUNNER_TEMP/read.sql"
           psql -X -q -A -t -d "$STAGING_DATABASE_URL" -f "$RUNNER_TEMP/read.sql" > "$RUNNER_TEMP/recorded.json"
@@ -111,7 +113,7 @@ jobs:
       - name: Drift report against this branch (read-only)
         if: steps.secret.outputs.present == 'true'
         env:
-          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_READONLY_DATABASE_URL }}
         run: |
           node "$SCRIPT" sql drift > "$RUNNER_TEMP/drift.sql"
           psql -X -q -A -t -d "$STAGING_DATABASE_URL" -f "$RUNNER_TEMP/drift.sql" > "$RUNNER_TEMP/rows.json"

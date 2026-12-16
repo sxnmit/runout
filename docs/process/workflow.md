@@ -79,7 +79,7 @@ Labels from AGENTS.md still apply: `sunny-review` merges into `dev` and waits fo
 
 The Coordinator reads the latest drift check each round (end-of-round step 3) and fixes a failure, or files an issue for an unexpected warning.
 
-Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). Both workflows use the `STAGING_DATABASE_URL` repository secret Sunny added on Dec 14 (#150); without it, the apply and drift jobs fail with "STAGING_DATABASE_URL is empty or not set" and the dry run lists files only.
+Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema. Sign-offs don't depend on it (the walk-through runs on the fake database, Backend QA on PGlite); a check that needs staging says so in the sign-off, naming the missing migration, and waits. The pull request template's merge checklist has a box for this step ("Migration applied to staging after merge (coordinator), or no migration"). The apply job uses the `STAGING_DATABASE_URL` repository secret Sunny added on Dec 14 (#150); the dry run and the drift check use `STAGING_READONLY_DATABASE_URL` (Dec 15), the read-only `runout_ci_reader` login. Without its secret, the apply or drift job fails with "STAGING_DATABASE_URL is empty or not set" (the variable's name inside the job) and the dry run lists files only.
 
 ### 7. dev to main
 

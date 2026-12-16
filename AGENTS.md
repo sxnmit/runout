@@ -140,7 +140,7 @@ Checklist when `dev` goes to `main`:
 
 Sunny finished the audit setup on Dec 14. What exists now, by name only (never print a value):
 
-- **GitHub repository secrets:** `STAGING_DATABASE_URL` (staging's session pooler, used by the `Staging migrations` and `Staging drift check` workflows) and `VERCEL_AUTOMATION_BYPASS_SECRET`. Repository settings and secrets stay Sunny's.
+- **GitHub repository secrets:** `STAGING_DATABASE_URL` (staging's session pooler, used by the `Staging migrations` apply job), `STAGING_READONLY_DATABASE_URL` (the read-only `runout_ci_reader` login, used by the dry run and the `Staging drift check`) and `VERCEL_AUTOMATION_BYPASS_SECRET`. Repository settings and secrets stay Sunny's.
 - **`runout-dev` Vercel project** (Preview and Development): `SENTRY_AUTH_TOKEN`, `STRIPE_SECRET_KEY` (test mode) and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`. Ours to change under [decision 0009](docs/decisions/0009-non-prod-autonomy.md), each change logged.
 - **Branches:** `dev` is the repository's default branch. The live `runout` Vercel project tracks `main`.
 - **Supabase connector:** reaches only staging (`runout_local`). Live is out of reach for agents by any route.
@@ -158,7 +158,7 @@ Sunny finished the audit setup on Dec 14. What exists now, by name only (never p
 - **Applying ahead of a pull request is allowed on staging** (for example to test a slice on `runout-dev`, as `0012_server_role` was on Dec 14): apply the file exactly as it is in the pull request and record it under the file's name. The push job then skips it by name when the pull request merges. Say so in the pull request.
 - **Drift check.** The `Staging drift check` workflow runs every day at 06:00 UTC (and by hand from Actions) and reads staging in a read-only session. It fails when a file on `dev` isn't recorded on staging, and warns when a recorded name has no file on `dev` (applied ahead of its pull request, or by hand) or when the newest stored statements for a file (its own row or a re-run of it) differ from the file on `dev`. A pull request that touches migrations gets the same report against its own files in its dry run, for information. Whoever sees a failure or an unexpected warning fixes it or files an issue ([workflow](docs/process/workflow.md#6-merge-to-dev)).
 - **Until staging matches `dev`, the `runout-dev` deployment of `dev` can't show a change that needs the new schema.** Sign-offs on pull requests don't depend on it (UI QA works from the QA walk-through on the fake database, Backend QA from PGlite); a check that needs real Postgres on staging says so in the sign-off, naming the missing migration, and waits for staging.
-- Both workflows use the `STAGING_DATABASE_URL` repository secret Sunny added on Dec 14 ([#150](https://github.com/sxnmit/runout/issues/150)). The merge checklist in the pull request template still has the box for the coordinator's check.
+- The apply job uses the `STAGING_DATABASE_URL` repository secret Sunny added on Dec 14 ([#150](https://github.com/sxnmit/runout/issues/150)); the dry run and the drift check use `STAGING_READONLY_DATABASE_URL` (Dec 15), the read-only `runout_ci_reader` login. The merge checklist in the pull request template still has the box for the coordinator's check.
 
 ## Error monitoring
 
