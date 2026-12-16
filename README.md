@@ -137,6 +137,8 @@ The routes are on only when the server has both `RUNOUT_DATABASE_URL` and `RUNOU
 
 **Limits on the connection.** Each save's or load's transaction sets `statement_timeout` 3 s, `lock_timeout` 2 s and `idle_in_transaction_session_timeout` 10 s (with one `set_config(..., true)` call, the same as `set local`, because through the transaction pooler a connection setting would reach a backend other than ours), and the server ends any save past 6 s itself. After a failed connection attempt the driver waits at most about 1 s before trying again.
 
+**Round trips.** The server sends a transaction's statements in as few round trips as it can (issue #222): the `begin` and those time limits go with the first statements, the `commit` with the last, several statements go together with postgres.js's `sql.batch`, and every parameter is sent as text with its type given, so no statement waits on a describe round trip. A sign-up or a director's sign-up change holds the event's lock for one round trip: lock and read, then the rule decides in TypeScript, then the writes and the commit. So a burst for one event finishes inside the 2 s `lock_timeout` as long as the callers waiting at once, times the round trip, stay under about 2 s (measured: 30 sign-ups and 10 director changes at once all succeed with the database 10, 20 and 40 ms away; at 40 ms with little to spare). Keep the functions in the region next to the database. This needs a pooler that answers pipelined statements (Supavisor 2.10 or later); check it on staging before the server path is switched on (decision 0006, "Sign-up bursts and the event's lock").
+
 **Request limits (slice 3A).** Counted in the `api_limits` table (migration `0013_api_limits.sql`), which only `runout_server` can read or write. Every number is in `packages/api/src/server/limit-numbers.ts`; the reasons are in [decision 0006](docs/decisions/0006-logic-in-repo.md), "Slice 3A notes".
 
 | What | Counted per | Limit |
@@ -185,10 +187,17 @@ npm run check                           # lint, typecheck, test, then e2e
 npm run qa && npm run qa:report         # in apps/events: the QA walk-through, into apps/events/qa-report (needs Chromium)
 ```
 
+<<<<<<< ours
 The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests and the gate's tests on every pull request that isn't a draft and doesn't change only Markdown files (drafts run it once marked ready); `test:e2e` and the `races` job run after merge into `dev` or `main`, or by hand. The `races` job runs concurrent saves, loads, sign-ups, self-cancels, the director's sign-up changes, event deletes and venue access against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/db/tests/signup-codes-postgres.test.ts` (self-cancel), `packages/api/tests/races.test.ts`, `packages/api/tests/signup-races.test.ts`, `packages/api/tests/signup-admin-races.test.ts`, `packages/api/tests/lifecycle-races.test.ts` and `packages/api/tests/venue-races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
 
 ```bash
 RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/db/tests/signup-codes-postgres.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts packages/api/tests/signup-admin-races.test.ts packages/api/tests/lifecycle-races.test.ts packages/api/tests/venue-races.test.ts
+=======
+The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests and the gate's tests on every pull request that isn't a draft and doesn't change only Markdown files (drafts run it once marked ready); `test:e2e` and the `races` job run after merge into `dev` or `main`, or by hand. The `races` job runs concurrent saves, loads and sign-ups against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/api/tests/races.test.ts`, `packages/api/tests/signup-races.test.ts`, `packages/api/tests/signup-admin-races.test.ts`, and `packages/api/tests/signup-burst-races.test.ts`, a burst of sign-ups and director changes through a proxy that puts the database 10, 20 and 40 ms away). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
+
+```bash
+RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts packages/api/tests/signup-admin-races.test.ts packages/api/tests/signup-burst-races.test.ts
+>>>>>>> theirs
 ```
 
 Two more workflows run on pull requests into `dev` that change app code: `Screenshots` runs `npm run screens` in `apps/events` and `apps/venue` and puts the changed screens in the pull request's description, and `QA walk-through` runs `npm run qa`, which builds `apps/events` in production mode and walks the main journeys (director runs an event, player sign-up through the shared link, live view, bar TV board) at phone and desktop width on test data, with a full-page screenshot, an axe accessibility scan and console errors for every step. Its pictures and report are the run's `qa-walkthrough` artifact and are copied to `pr-<number>/qa/<commit>/` on the `screenshots` branch; UI QA signs off from them.

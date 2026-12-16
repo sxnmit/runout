@@ -5,13 +5,33 @@
 
 export type Row = Record<string, unknown>;
 
+/** One statement and its parameters. Parameters only, never string building. */
+export type Statement = { text: string; params?: unknown[] };
+
+/** What a statement answered: its rows, and how many rows it wrote or read. */
+export type Result<T extends Row = Row> = { rows: T[]; count: number };
+
 /**
- * One statement at a time, inside a transaction the store opened. Parameters
- * only, never string building. A jsonb parameter is passed as the value itself,
- * not as JSON text: both drivers serialize it once from the parameter's type.
+ * Statements inside a transaction the store opened. Parameters only, never
+ * string building. A jsonb parameter is passed as the value itself, not as
+ * JSON text: each driver serializes it once. Every parameter is cast in the
+ * SQL ($1::text, $2::jsonb), so the server never has to guess its type.
  */
 export interface Sql {
-  query<T extends Row = Row>(text: string, params?: unknown[]): Promise<{ rows: T[]; count: number }>;
+  query<T extends Row = Row>(text: string, params?: unknown[]): Promise<Result<T>>;
+  /**
+   * Optional: sends `statements` together and gets every answer back in one
+   * round trip, in order. None of them can use another's result. With
+   * `commit`, the transaction's commit goes in the same round trip, right
+   * after them, and the transaction is over: nothing more may be sent. So a
+   * lock taken earlier in the transaction is let go as soon as these have
+   * run, without waiting for the answer to travel back first (issue #222).
+   * If one of them fails, the transaction fails as with `query`, and nothing
+   * is committed. A driver without it (PGlite in tests, a test's recording
+   * connection) gets the statements one by one, and the transaction commits
+   * when the store's function returns; the outcome is the same.
+   */
+  batch?(statements: Statement[], options?: { commit?: boolean }): Promise<Result[]>;
 }
 
 /** Where the store gets a transaction from: a Postgres pool or a PGlite database. */
@@ -155,24 +175,39 @@ export type SignupList = { open: boolean; cap: number | null; registrations: Reg
 /** What a director's change needs to know about the event before it locks anything: the `kind` in its public copy (absent for a lives tournament). */
 export type SignupAdminEvent = { kind: unknown };
 
+/** The confirmed count and the waiting list, each waiting sign-up with when it joined the line in microseconds. */
+export type SignupLine = { confirmed: number; waiting: { id: string; at: number }[] };
+
 /**
  * What a director's sign-up change may do inside its transaction. The
  * settings row lock is the one register_player and the sign-up route take,
- * so a change, a promotion and every sign-up for the event take turns.
+ * so a change, a promotion and every sign-up for the event take turns. A
+ * change is two round trips under the lock's reach: one that locks, changes
+ * and reads the line, and `finish`, which promotes and commits. So the lock
+ * is held for one round trip, not one per statement (issue #222).
  */
 export interface SignupAdminWriter {
-  /** Locks the event's sign-up settings row and reads it. Null when the event has never taken sign-ups. */
-  lockSettings(): Promise<{ open: boolean; cap: number | null } | null>;
-  /** Makes the settings row if there is none, locks it, and sets both values. */
-  putSettings(open: boolean, cap: number | null): Promise<void>;
-  /** Sets one sign-up's status. False when the event has no sign-up with that id (a typed-in player is not a sign-up). */
-  setStatus(registrationId: string, status: "confirmed" | "waitlisted" | "withdrawn"): Promise<boolean>;
-  /** The confirmed count and the waiting list, read after the lock, each waiting sign-up with when it joined the line in microseconds. */
-  line(): Promise<{ confirmed: number; waiting: { id: string; at: number }[] }>;
-  /** Confirms these waitlisted sign-ups. Throws if any of them is no longer waitlisted (it cannot be, under the lock). */
-  promote(ids: string[]): Promise<void>;
-  /** The public summary as it stands in this transaction (signup_info's read). */
-  summary(): Promise<SignupSummaryRow | null>;
+  /**
+   * Locks the event's sign-up settings row, sets one sign-up's status and
+   * reads the line after, in one round trip. `settings` is null when the
+   * event has never taken sign-ups; `changed` is false when the event has no
+   * sign-up with that id (a typed-in player is not a sign-up).
+   */
+  setStatus(
+    registrationId: string,
+    status: "confirmed" | "waitlisted" | "withdrawn",
+  ): Promise<{ settings: { open: boolean; cap: number | null } | null; changed: boolean; line: SignupLine }>;
+  /** Makes the settings row if there is none, locks it, sets both values and reads the line after, in one round trip. */
+  putSettings(open: boolean, cap: number | null): Promise<SignupLine>;
+  /**
+   * The change's last step: confirms these waitlisted sign-ups, reads the
+   * public summary after them when `summary` is asked for (signup_info's
+   * read; null otherwise), and commits, all in one round trip, so the event's
+   * lock is let go as soon as they have run. Nothing may be sent after it.
+   * Throws if a promoted sign-up was no longer waitlisted, which cannot
+   * happen under the lock (the check is read after the commit).
+   */
+  finish(promote: string[], options?: { summary?: boolean }): Promise<SignupSummaryRow | null>;
 }
 
 /**
@@ -526,31 +561,34 @@ const READ_SIGNUP = `
  * The player a phone belongs to, added when the phone is new. A returning
  * phone keeps its row as it is: anyone can type any phone. When another
  * transaction adds the same phone at the same moment (a sign-up for another
- * event), the insert waits for it and does nothing, and this statement's
- * snapshot cannot see that row: it then answers no row, and the caller reads
- * it again (FIND_PLAYER).
+ * event), the insert waits for it and does nothing; this statement's snapshot
+ * cannot see that row, so the sign-up finds the player in the next statement
+ * (ADD_REGISTRATION), whose snapshot can.
  */
 const ADD_PLAYER = `
-  with added as (
-    insert into public.players (name, phone, phone_key, email) values ($1::text, $2::text, $3::text, $4::text)
-    on conflict (phone_key) do nothing
-    returning id)
-  select id from added
-  union all
-  select id from public.players where phone_key = $3::text`;
-
-const FIND_PLAYER = "select id from public.players where phone_key = $1::text";
+  insert into public.players (name, phone, phone_key, email) values ($1::text, $2::text, $3::text, $4::text)
+  on conflict (phone_key) do nothing`;
 
 /**
- * A new sign-up. `source` is left to its default, 'signup'. The time is the
- * database's clock when the row is written (clock_timestamp, not the
- * transaction's start), so the line follows the order sign-ups got through
- * the lock.
+ * A new sign-up, for the player the phone belongs to. Sent right after
+ * ADD_PLAYER in the same round trip, as a statement of its own: its snapshot
+ * is new, so it finds the player whether ADD_PLAYER added them or another
+ * sign-up (for another event) added them at the same moment and ADD_PLAYER
+ * waited for it to commit. If the player were somehow not there, player_id
+ * would be null and the insert would fail (not null), so the transaction
+ * commits nothing rather than a sign-up without a player. `source` is left to
+ * its default, 'signup'. The time is the database's clock when the row is
+ * written (clock_timestamp, not the transaction's start), so the line follows
+ * the order sign-ups got through the lock.
  */
 const ADD_REGISTRATION = `
   insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status, created_at)
+<<<<<<< ours
   values ($1::text, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::int, $8::int, $9::text, clock_timestamp())
   returning id`;
+=======
+  values ($1::text, (select id from public.players where phone_key = $9::text), $2::text, $3::text, $4::text, $5::text, $6::int, $7::int, $8::text, clock_timestamp())`;
+>>>>>>> theirs
 
 /** A withdrawn sign-up coming back, to the back of the line. Only a withdrawn row is changed. */
 const REJOIN = `
@@ -647,8 +685,8 @@ async function count(sql: Sql, counters: Counter[]): Promise<number[]> {
   return countsOf(counters, Object.fromEntries(rows.map((r) => [r.bucket, r.count])));
 }
 
-/** One limit check (LIMIT) on the transaction `sql`. */
-async function runLimit(sql: Sql, check: LimitCheck): Promise<LimitState> {
+/** One limit check (LIMIT) on the transaction `sql`; with `commit`, its last step (see Sql.batch). */
+async function runLimit(sql: Sql, check: LimitCheck, commit = false): Promise<LimitState> {
   const param = {
     counters: counterParam(check.counters),
     blocks: check.blocks,
@@ -656,12 +694,13 @@ async function runLimit(sql: Sql, check: LimitCheck): Promise<LimitState> {
     sweepBefore: check.sweepBefore.toISOString(),
     sweepBatch: check.sweepBatch,
   };
-  const { rows } = await sql.query<{ counts: Record<string, unknown> | null; blocked_until: Date | string | null }>(LIMIT, [param]);
-  const row = rows[0];
+  const [{ rows }] = await send(sql, [{ text: LIMIT, params: [param] }], commit);
+  const row = rows[0] as { counts: Record<string, unknown> | null; blocked_until: Date | string | null } | undefined;
   const until = row?.blocked_until ?? null;
   return { counts: countsOf(check.counters, row?.counts ?? {}), blockedUntil: until === null ? null : new Date(until) };
 }
 
+<<<<<<< ours
 // ---------------------------------------------------------------------------
 // Venue access (slice 5). Box 8 (decision log RUNDEC-55, #48): the server's
 // login has no table in the venue schema. Every read and write here is a call
@@ -815,9 +854,36 @@ function signupWriter(sql: Sql, id: string): SignupWriter {
       const registrationId = added.rows[0]?.id;
       if (!registrationId) throw new Error("the registration was not added");
       return registrationId;
+=======
+/**
+ * A sign-up's writes. Each is the transaction's last step: its statements and
+ * the commit go in one round trip, so the event's lock is held for one round
+ * trip in all (the read's answer coming back, and these going out), not one
+ * per statement.
+ */
+function signupWriter(sql: Sql, id: string): SignupWriter {
+  return {
+    async add(person, status) {
+      const [, added] = await send(
+        sql,
+        [
+          { text: ADD_PLAYER, params: [person.name, person.phone, person.phoneKey, person.email] },
+          {
+            text: ADD_REGISTRATION,
+            params: [id, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill, status, person.phoneKey],
+          },
+        ],
+        true,
+      );
+      if (added.count !== 1) throw new Error("the sign-up was not added");
+>>>>>>> theirs
     },
     async rejoin(registrationId, person, status) {
-      const { count } = await sql.query(REJOIN, [registrationId, status, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill]);
+      const [{ count }] = await send(
+        sql,
+        [{ text: REJOIN, params: [registrationId, status, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill] }],
+        true,
+      );
       if (count !== 1) throw new Error("the withdrawn sign-up changed under the lock");
     },
     async issueCode(registrationId) {
@@ -851,7 +917,11 @@ type SummaryReadRow = {
 /** signup_info's read (READ_SIGNUP_SUMMARY) on the transaction `sql`. */
 async function readSummary(sql: Sql, id: string): Promise<SignupSummaryRow | null> {
   const { rows } = await sql.query<SummaryReadRow>(READ_SIGNUP_SUMMARY, [id]);
-  const row = rows[0];
+  return summaryOf(rows[0]);
+}
+
+/** A READ_SIGNUP_SUMMARY row as the summary, or null when the event takes no sign-ups. */
+function summaryOf(row: SummaryReadRow | undefined): SignupSummaryRow | null {
   if (!row) return null;
   return {
     open: row.open,
@@ -867,8 +937,16 @@ async function readSummary(sql: Sql, id: string): Promise<SignupSummaryRow | nul
 
 const settingsOf = (row: { open: boolean; cap: number | null } | undefined) => (row ? { open: row.open, cap: row.cap ?? null } : null);
 
+type LineRow = { confirmed: number; waiting: { id: string; at: number | string }[] };
+
+const lineOf = (row: LineRow | undefined): SignupLine => ({
+  confirmed: Number(row?.confirmed ?? 0),
+  waiting: (row?.waiting ?? []).map((w) => ({ id: w.id, at: Number(w.at) })),
+});
+
 function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
   return {
+<<<<<<< ours
     async lockSettings() {
       const { rows } = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
       await sql.query(LOCK_EVENT_FOR_SIGNUP, [id]);
@@ -881,21 +959,38 @@ function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
       const { count } = await sql.query(PUT_SIGNUP_SETTINGS, [id, open, cap]);
       if (count !== 1) throw new Error("the sign-up settings row is missing under the lock");
     },
+=======
+>>>>>>> theirs
     async setStatus(registrationId, status) {
-      const { count } = await sql.query(SET_STATUS, [id, registrationId, status]);
-      return count === 1;
+      const [locked, set, line] = await send(sql, [
+        { text: LOCK_SIGNUP_SETTINGS, params: [id] },
+        { text: SET_STATUS, params: [id, registrationId, status] },
+        { text: READ_LINE, params: [id] },
+      ]);
+      return {
+        settings: settingsOf(locked.rows[0] as { open: boolean; cap: number | null } | undefined),
+        changed: set.count === 1,
+        line: lineOf(line.rows[0] as LineRow | undefined),
+      };
     },
-    async line() {
-      const { rows } = await sql.query<{ confirmed: number; waiting: { id: string; at: number | string }[] }>(READ_LINE, [id]);
-      const row = rows[0];
-      return { confirmed: Number(row?.confirmed ?? 0), waiting: (row?.waiting ?? []).map((w) => ({ id: w.id, at: Number(w.at) })) };
+    async putSettings(open, cap) {
+      const [, , put, line] = await send(sql, [
+        { text: ADD_SIGNUP_SETTINGS, params: [id, open, cap] },
+        { text: LOCK_SIGNUP_SETTINGS, params: [id] },
+        { text: PUT_SIGNUP_SETTINGS, params: [id, open, cap] },
+        { text: READ_LINE, params: [id] },
+      ]);
+      if (put.count !== 1) throw new Error("the sign-up settings row is missing under the lock");
+      return lineOf(line.rows[0] as LineRow | undefined);
     },
-    async promote(ids) {
-      if (ids.length === 0) return;
-      const { count } = await sql.query(PROMOTE, [id, { ids }]);
-      if (count !== ids.length) throw new Error("a sign-up left the waiting list under the lock");
+    async finish(promote, options = {}) {
+      const statements: Statement[] = [];
+      if (promote.length > 0) statements.push({ text: PROMOTE, params: [id, { ids: promote }] });
+      if (options.summary) statements.push({ text: READ_SIGNUP_SUMMARY, params: [id] });
+      const results = await send(sql, statements, true);
+      if (promote.length > 0 && results[0].count !== promote.length) throw new Error("a sign-up left the waiting list under the lock");
+      return options.summary ? summaryOf(results.at(-1)?.rows[0] as SummaryReadRow | undefined) : null;
     },
-    summary: () => readSummary(sql, id),
   };
 }
 
@@ -949,13 +1044,43 @@ function rethrow(e: unknown): never {
   throw e;
 }
 
-/** Runs `fn` in a transaction with the same limits as a save. */
+/**
+ * Sends `statements` in one round trip where the driver can (Sql.batch), and
+ * one by one where it can't. `commit` ends the transaction with them (see
+ * Sql.batch); without batch the transaction commits when the store's
+ * function returns, which is the same outcome.
+ */
+async function send(sql: Sql, statements: Statement[], commit = false): Promise<Result[]> {
+  if (sql.batch) return sql.batch(statements, { commit });
+  const results: Result[] = [];
+  for (const s of statements) results.push(await sql.query(s.text, s.params));
+  return results;
+}
+
+/**
+ * The transaction `sql` with LIMITS sent first: in the same round trip as the
+ * first statements (and the begin, in server.ts), not one of its own.
+ */
+function limited(sql: Sql): Sql {
+  let first = true;
+  const run = async (statements: Statement[], commit: boolean): Promise<Result[]> => {
+    if (!first) return send(sql, statements, commit);
+    first = false;
+    return (await send(sql, [{ text: LIMITS }, ...statements], commit)).slice(1);
+  };
+  return {
+    async query<T extends Row = Row>(text: string, params?: unknown[]) {
+      const [result] = await run([{ text, params }], false);
+      return result as Result<T>;
+    },
+    batch: (statements, options) => run(statements, options?.commit === true),
+  };
+}
+
+/** Runs `fn` in a transaction with the same limits as a save, set in the same round trip as its first statement. */
 async function guarded<T>(connection: Connection, fn: (sql: Sql) => Promise<T>): Promise<T> {
   try {
-    return await connection.transaction(async (sql) => {
-      await sql.query(LIMITS);
-      return fn(sql);
-    });
+    return await connection.transaction((sql) => fn(limited(sql)));
   } catch (e) {
     rethrow(e);
   }
@@ -963,8 +1088,8 @@ async function guarded<T>(connection: Connection, fn: (sql: Sql) => Promise<T>):
 
 export function storeOver(connection: Connection): Store {
   const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
-    connection.transaction(async (sql) => {
-      await sql.query(LIMITS);
+    connection.transaction(async (raw) => {
+      const sql = limited(raw);
       if (beforeLock) {
         // A plain read never waits on a row lock, so this answers at once even while a save holds the row.
         const early = beforeLock(await read(sql, id));
@@ -993,7 +1118,9 @@ export function storeOver(connection: Connection): Store {
       });
     },
     limit(check) {
-      return guarded(connection, (sql) => runLimit(sql, check));
+      // A request's own limit check (the wrong-key block before a director's
+      // change, for one): the statement and the commit in one round trip.
+      return guarded(connection, (sql) => runLimit(sql, check, true));
     },
     readSignupSummary(id) {
       return guarded(connection, (sql) => readSummary(sql, id));
@@ -1001,13 +1128,25 @@ export function storeOver(connection: Connection): Store {
     withSignupLocked(id, phoneKey, fn, beforeLock) {
       return guarded(connection, async (sql) => {
         if (beforeLock) await beforeLock((check) => runLimit(sql, check));
-        const locked = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
-        const settings = locked.rows[0] ? { open: locked.rows[0].open, cap: locked.rows[0].cap ?? null } : null;
+        // The lock and the read in one round trip: the read is its own
+        // statement, after the lock, so it sees every sign-up committed before
+        // the lock was ours. The writes and the commit are the next and last
+        // round trip (signupWriter).
+        const [locked, read] = await send(sql, [
+          { text: LOCK_SIGNUP_SETTINGS, params: [id] },
+          { text: READ_SIGNUP, params: [id, phoneKey] },
+        ]);
+        const lockedRow = locked.rows[0] as { open: boolean; cap: number | null } | undefined;
+        const settings = lockedRow ? { open: lockedRow.open, cap: lockedRow.cap ?? null } : null;
         const write = signupWriter(sql, id);
         if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null }, write);
+<<<<<<< ours
         await sql.query(LOCK_EVENT_FOR_SIGNUP, [id]);
         const { rows } = await sql.query<SignupReadRow>(READ_SIGNUP, [id, phoneKey]);
         const row = rows[0];
+=======
+        const row = read.rows[0] as SignupReadRow | undefined;
+>>>>>>> theirs
         const existing = row?.existing ?? null;
         return fn(
           {
