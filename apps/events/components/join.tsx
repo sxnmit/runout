@@ -1,12 +1,16 @@
 "use client";
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
-import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
+import { checkSignup, cleanName, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { fetchSignupInfo, register, type SignupInfo, type SignupReply } from "@/lib/signup-api";
+import { updateMySignups, withSignup } from "@/lib/my-signups";
+import { stateAtSignup } from "@runout/domain/my-signups";
+import { MySignupsLink } from "@/components/my-signups";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -80,6 +84,7 @@ export default function Join() {
       <header className="top">
         <Logo />
         <div className="top-actions">
+          <MySignupsLink always />
           <ThemeToggle />
         </div>
       </header>
@@ -141,6 +146,11 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
     setSending(false);
     if (!result.ok) return setProblem(result.error);
     writeMe(form);
+    // This device's list of sign-ups (/me) keeps the event, the name typed and the answer; never the phone or email.
+    const reply = result.value.status;
+    const at = Date.now();
+    const last = { state: stateAtSignup(reply, info.waitlisted), checkedAt: at };
+    updateMySignups((now) => withSignup(now, { eventId: id, eventName: info.name, eventDate: info.date, name: cleanName(input.name), signedUpAt: at, reply, last }));
     setJoined(result.value);
     // Show the new name straight away rather than at the next refresh.
     const fresh = await fetchSignupInfo(id);
@@ -184,6 +194,9 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
                     ? `Entry is $${info.entryFee}. Pay the host when you arrive.`
                     : "The host will contact you if a spot opens up."}
               </span>
+              <Link href="/me" className="link-btn">
+                See all my sign-ups
+              </Link>
             </div>
           ) : closedReason ? (
             <p className="empty">{closedReason}</p>

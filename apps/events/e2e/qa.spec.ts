@@ -288,6 +288,19 @@ for (const device of PHONE_AND_DESKTOP) {
     await expect(ann.getByText("Sign-ups are closed for now.")).toBeVisible();
     await w.shot(ann, "Player: sign-ups closed", "player 1");
 
+    // Each player's own list of the events they signed up for on their phone (/me).
+    await ben.getByRole("link", { name: "My sign-ups" }).click();
+    await expect(ben.locator(".my-row .pill")).toHaveText("You're in");
+    await w.shot(ben, "Second player: My sign-ups, moved up from the waiting list", "player 2");
+    await ann.goto("/me");
+    await expect(ann.locator(".my-row .pill")).toHaveText("Not confirmed");
+    await w.shot(ann, "Player: My sign-ups after the host took the spot back", "player 1");
+    await ann.getByRole("button", { name: /^Remove .* from this device$/ }).click();
+    await w.shot(ann, "Player: removing an event from this device asks first", "player 1");
+    await ann.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(ann.getByRole("heading", { name: "No sign-ups on this device yet" })).toBeVisible();
+    await w.shot(ann, "Player: My sign-ups, empty", "player 1");
+
     expect(w.pageErrors).toEqual([]);
   });
 

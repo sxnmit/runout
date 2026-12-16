@@ -7,6 +7,7 @@ import { DrawHistory, DrawReveal, latestDraw, livesDrawView, useEventWithDraws, 
 import { Logo, ThemeToggle } from "@runout/ui";
 import { RoundBoard, RoundHead, Sights, StandingsList, StatusDot, WinnerBanner } from "@/components/ui";
 import TeamPublic from "@/components/team-public";
+import { MySignupsLink } from "@/components/my-signups";
 import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
 
@@ -24,6 +25,7 @@ export default function Live() {
         <div className="top-actions">
           {team && <span className="live-dot">Sign-up open</span>}
           {t && <StatusDot status={t.status} />}
+          <MySignupsLink />
           <ThemeToggle />
         </div>
       </header>
