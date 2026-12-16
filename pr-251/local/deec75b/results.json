@@ -1,0 +1,58 @@
+{
+  "sha": "deec75b992dd0aa907e3f6a19ef1dbe7e9f4340c",
+  "clean": true,
+  "seconds": 22,
+  "results": [
+    {
+      "name": "gate",
+      "status": "passed",
+      "seconds": 0.345,
+      "counts": {
+        "pass": 81,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0,
+        "runs": 1
+      }
+    },
+    {
+      "name": "checks",
+      "status": "skipped",
+      "seconds": 0,
+      "note": "not in --only"
+    },
+    {
+      "name": "races",
+      "status": "passed",
+      "seconds": 21.498,
+      "counts": {
+        "pass": 32,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0,
+        "runs": 1
+      }
+    },
+    {
+      "name": "events",
+      "status": "skipped",
+      "seconds": 0,
+      "note": "not in --only"
+    },
+    {
+      "name": "venue",
+      "status": "skipped",
+      "seconds": 0,
+      "note": "not in --only"
+    },
+    {
+      "name": "staging",
+      "status": "skipped",
+      "seconds": 0,
+      "note": "not in --only"
+    }
+  ],
+  "line": "Local run: deec75b992dd0aa907e3f6a19ef1dbe7e9f4340c gate 81/81, checks skipped (not in --only), races 32/32, events skipped (not in --only), venue skipped (not in --only), staging skipped (not in --only); 0 min"
+}
