@@ -12,13 +12,9 @@ import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@runout/domain/random";
-<<<<<<< ours
+import { startRunAgain } from "@/lib/repeat";
 import { cloudEnabled, listLocal, loadLocal, newKey, removeLocal, saveLocal, type IndexEntry } from "@/lib/store";
 import { UnsentNote, useFlushStatus } from "@/components/unsent";
-=======
-import { startRunAgain } from "@/lib/repeat";
-import { listLocal, newKey, saveLocal } from "@/lib/store";
->>>>>>> theirs
 
 const today = () => {
   const d = new Date();
@@ -193,7 +189,6 @@ export default function Home() {
             <span className="label muted">On this device</span>
             <UnsentNote status={flush} />
             <div className="list">
-<<<<<<< ours
               {saved.map((s) =>
                 removing === s.id ? (
                   <RemoveRow
@@ -221,6 +216,12 @@ export default function Home() {
                       </span>
                       <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
                     </Link>
+                    {/* Lives tournaments only: a team event has its own setup. */}
+                    {s.kind !== "team" && (
+                      <button type="button" className="btn small" aria-label={`Run again: ${s.name}`} onClick={() => runAgain(s.id)}>
+                        Run again
+                      </button>
+                    )}
                     <button
                       className="btn small"
                       ref={(b) => {
@@ -237,26 +238,6 @@ export default function Home() {
                   </div>
                 ),
               )}
-=======
-              {saved.map((s) => (
-                <div key={s.id} className="list-row">
-                  <Link
-                    href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`}
-                    className="list-row"
-                    style={{ color: "inherit", textDecoration: "none", flex: 1, minWidth: 0 }}
-                  >
-                    <strong>{s.name}</strong>
-                    <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
-                  </Link>
-                  {/* Lives tournaments only: a team event has its own setup. */}
-                  {s.kind !== "team" && (
-                    <button type="button" className="btn small" aria-label={`Run again: ${s.name}`} onClick={() => runAgain(s.id)}>
-                      Run again
-                    </button>
-                  )}
-                </div>
-              ))}
->>>>>>> theirs
             </div>
             {againProblem && (
               <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>

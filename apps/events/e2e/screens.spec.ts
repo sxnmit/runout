@@ -1,18 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-<<<<<<< ours
 import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, matchesWaiting, reportWinner, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import { addRegistrations, type Registration } from "@runout/domain/signup";
+import { runAgain } from "@runout/domain/repeat";
 import { addTeam, createTeamEvent, type TeamEvent } from "@runout/domain/teams";
 import { connect, deletedIds, type Db, type Options } from "./fake-db";
-=======
-import { addPlayer, createTournament, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
-import type { Registration } from "@runout/domain/signup";
-import { runAgain } from "@runout/domain/repeat";
-import { connect, type Db, type Options } from "./fake-db";
->>>>>>> theirs
 import { seeded } from "./flows";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
@@ -481,7 +475,6 @@ const SCREENS: Screen[] = [
     open: (d) => payouts(d, true),
   },
   {
-<<<<<<< ours
     name: "director-payouts-entry-typo",
     title: "Director: Payouts tab, an entry with a typo is refused",
     open: async (d) => {
@@ -515,7 +508,10 @@ const SCREENS: Screen[] = [
       await page.getByLabel("Spots (0 for no limit)").fill("2O");
       await page.getByLabel("Spots (0 for no limit)").press("Enter");
       await expect(page.getByText("Enter a whole number, like 2")).toBeVisible();
-=======
+      return page;
+    },
+  },
+  {
     name: "director-setup-last-time",
     title: "Director: Players tab of an event made with Run again, last time's players to add",
     open: async (d) => {
@@ -532,7 +528,6 @@ const SCREENS: Screen[] = [
       );
       await page.reload();
       await expect(page.getByRole("region", { name: "Last time" }).getByRole("button", { name: `Add ${NAMES[0]}` })).toBeVisible();
->>>>>>> theirs
       return page;
     },
   },
