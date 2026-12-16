@@ -19,10 +19,15 @@
 -- name written out in full, as 0017 does for venue access. It gives a code
 -- only for a sign-up written in the caller's own transaction: the row's xmin
 -- is this transaction's id, which a row written by any other transaction
--- never has. So the server's login can hand a code to the sign-up it just
--- made or brought back, and cannot replace the code of anyone already on the
--- list. Anything else raises insufficient_privilege (42501); the route never
--- asks for anything else, so that is a bug guard, not an answer people see.
+-- never has. So the route can hand a code only to the sign-up it just made
+-- or brought back. That guards against the server's own bugs, not against
+-- the login itself: runout_server may update any registration (0014), and a
+-- row it updates in its own transaction passes this check too, so a holder
+-- of that login could give anyone a new code and end their old link. It
+-- could already withdraw anyone the same way, so this adds little; a
+-- separate login or a signed token would close both. Anything else raises
+-- insufficient_privilege (42501); the route never asks for anything else, so
+-- that is a bug guard, not an answer people see.
 --
 -- The code goes back to the route in the function's answer and from there
 -- to the player, as sign_up's does. Nothing here logs it.
