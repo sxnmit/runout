@@ -212,7 +212,7 @@ test("once team sign-ups exist (0009), a delete takes the event's team sign-up s
   const t = await liveEvent(db, 13);
   const teamRows = () => asOwner(db, async () => (await db.query<{ n: number }>("select count(*)::int as n from public.team_signup_settings where event_id = $1", [t.id])).rows[0].n);
   await asOwner(db, async () => {
-    await db.exec(`create table public.team_signup_settings (
+    await db.exec(`create table if not exists public.team_signup_settings (
       event_id text primary key references public.tournaments (id) on delete cascade,
       open boolean not null default false
     )`);

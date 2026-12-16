@@ -25,6 +25,8 @@ export const ERROR_STATUS = {
   "save-id-reused": 422,
   /** A rule said no (slice 3B: sign-ups not open, closed, started, or the event's sign-up limit). The message says which, in the words players have always read. */
   refused: 422,
+  /** The event was deleted (0010_event_lifecycle.sql): nothing was saved, and it can't come back under this id. */
+  deleted: 410,
   /** Body over the limit. */
   "too-large": 413,
   /** The body is not sent as application/json. */

@@ -1,6 +1,10 @@
 -- Runout v10: deleting an event, and refusing sign-ups for a cancelled one.
--- Run 0001 to 0009 first, then this. Whenever any of them changes, run all of
--- them again in number order. Safe to run more than once.
+-- Run the scripts numbered below it first, then this, in number order (some
+-- numbers may still be waiting on open pull requests; the staging job applies
+-- them in number order as they land). Whenever any of them changes, run all of
+-- them again in number order. Safe to run more than once. It needs nothing
+-- from 0012 and up: the server's role (0012) reaches the triggers below
+-- through its own grants, and they run as their owner.
 --
 -- Cancelling is not stored here: it is a field in the event JSON
 -- (`cancelled`), set on the director's device like every other change and

@@ -167,6 +167,7 @@ export async function pushCloud(state: Stored, key: string, priv: Stored | undef
     const result = await saveEventOnServer({ id: priv.id, key, event: priv, baseRev, saveId }, { timeoutMs: REQUEST_TIMEOUT_MS });
     if (result.status === "saved") return { status: "saved", rev: result.rev };
     if (result.status === "stale") return { status: "stale" };
+    if (result.status === "deleted") return { status: "deleted" };
     if (result.status === "refused") return { status: "refused", message: result.message };
     if (result.status === "error") return { status: "error" };
     pauseServer();
