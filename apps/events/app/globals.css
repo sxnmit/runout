@@ -1276,3 +1276,106 @@
     font-size: 5vw;
   }
 }
+
+/* QR code for the sign-up link. The code itself is always black modules on
+   white with a 4-module quiet zone (components/qr/svg.ts), whatever the theme,
+   so phones can read it; only the frame around it follows the theme. */
+.qr-sheet {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--ground);
+  color: var(--ink);
+}
+
+.qr-sheet::backdrop {
+  background: var(--ground);
+}
+
+.qr-sheet-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 100%;
+  padding: 24px 20px calc(24px + env(safe-area-inset-bottom));
+  text-align: center;
+}
+
+.qr-sheet-title {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.qr-image {
+  display: block;
+  width: min(86vw, 62dvh, 560px);
+  height: auto;
+  border-radius: 8px;
+}
+
+.qr-link {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.qr-close {
+  width: min(100%, 360px);
+  min-height: 56px;
+  font-size: 18px;
+}
+
+/* The board's corner panel while sign-ups are open: big enough to scan from a
+   few metres, out of the way of the names in the middle. */
+.board-qr {
+  position: fixed;
+  right: 2.6vw;
+  bottom: 7vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4em;
+  width: min(24vh, 20vw);
+  padding: 1.2vh;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  text-align: center;
+}
+
+.board-qr-code {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.board-qr-title {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.5em;
+  line-height: 1.1;
+}
+
+.board-qr-link {
+  font-size: 0.95em;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.board[data-qr] .board-centre {
+  padding-inline: calc(min(24vh, 20vw) + 2vw);
+}

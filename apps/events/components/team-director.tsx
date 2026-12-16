@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { NumberField, TextField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { ShowQr } from "@/components/qr/qr-share";
 import { Sights, formatDate } from "@/components/ui";
 import {
   addTeam,
@@ -439,10 +440,11 @@ function SettingsTab({ e, apply, share }: { e: TeamEvent; apply: Apply; share: (
         <button className="btn" onClick={() => share("public")}>
           Share sign-up page
         </button>
-        <button className="btn" onClick={() => share("director")}>
-          Copy director link
-        </button>
+        <ShowQr name={e.name} kind="team" id={e.id} />
       </div>
+      <button className="btn" onClick={() => share("director")}>
+        Copy director link
+      </button>
       <p className="small muted">
         The sign-up page shows team names, players and skill levels. Captains, contacts, notes, payments and your
         budget stay private.

@@ -243,6 +243,16 @@ for (const device of PHONE_AND_DESKTOP) {
     await openSignups(director, 1);
     await w.shot(director, "Director: sign-ups open, one spot", "director");
 
+    // The sign-up link as a big QR code, for players at the venue to scan off the director's phone.
+    await director.getByRole("button", { name: "Show QR" }).click();
+    await expect(director.getByRole("dialog")).toBeVisible();
+    await w.shot(director, "Director: sign-up QR, full screen", "director");
+    await director.emulateMedia({ colorScheme: "dark" });
+    await w.shot(director, "Director: sign-up QR, dark theme", "director");
+    await director.emulateMedia({ colorScheme: "light" });
+    await director.getByRole("button", { name: "Close" }).click();
+    await expect(director.getByRole("dialog")).toHaveCount(0);
+
     await ann.reload();
     await expect(ann.getByLabel("Name", { exact: true })).toBeVisible();
     await w.shot(ann, "Player: register page", "player 1");
@@ -318,6 +328,24 @@ for (const device of PHONE_AND_DESKTOP) {
 }
 
 for (const device of ["tv", "desktop"] as Device[]) {
+  test(`the bar's TV shows the sign-up QR while sign-ups are open, on ${device}`, async ({ walk }) => {
+    const w = walk("board-signup-qr", "Bar TV board: sign-up QR", device);
+    const director = await w.open("director", "phone");
+    const id = await createEvent(director);
+
+    const tv = await w.open("tv");
+    await tv.goto(`/live/${id}/board`);
+    await expect(tv.getByText("Tables and next calls show here when the first round is drawn.")).toBeVisible();
+    await expect(tv.getByRole("complementary", { name: "Scan to sign up" })).toHaveCount(0);
+    await w.shot(tv, "Board: sign-ups closed, no QR", "tv");
+
+    await openSignups(director);
+    await expect(tv.getByRole("complementary", { name: "Scan to sign up" })).toBeVisible({ timeout: 20_000 });
+    await w.shot(tv, "Board: sign-ups open, QR in the corner", "tv");
+
+    expect(w.pageErrors).toEqual([]);
+  });
+
   test(`the bar's TV shows the board, on ${device}`, async ({ walk }) => {
     const w = walk("board", "Bar TV board", device);
     const director = await w.open("director", "phone");

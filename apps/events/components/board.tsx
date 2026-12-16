@@ -6,15 +6,21 @@
 // way phones show it, and then the tables appear.
 
 import { useParams } from "next/navigation";
-import { useCallback, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { DrawReveal, latestDraw, useEventWithDraws } from "@/components/draw";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { Balls, StatusDot } from "@/components/ui";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@runout/domain/board";
 import { isTeam } from "@/lib/use-public-event";
+import { fetchSignupInfo } from "@/lib/signup-api";
+import { shortLink, signupLink } from "@/lib/share-links";
+import { useHydrated } from "@/lib/hydrated";
+import { QrImage } from "@/components/qr/qr-code";
 
 /** The next calls that fit beside the tables at a size worth reading. The rest are counted. */
 const NEXT_SHOWN = 5;
+/** How often the board asks whether sign-ups are still open. */
+const SIGNUP_POLL_MS = 10_000;
 
 export default function BoardScreen() {
   const { id } = useParams<{ id: string }>();
@@ -25,9 +31,11 @@ export default function BoardScreen() {
   const latestKey = latest?.key ?? "";
   const drawing = latest && latestKey !== seenDraw ? latest : null;
   const drawn = useCallback(() => setSeenDraw(latestKey), [latestKey, setSeenDraw]);
+  const signupOpen = useSignupOpen(id, t?.status === "setup");
+  const qr = signupOpen && t?.status === "setup" && !drawing;
 
   return (
-    <main className="board">
+    <main className="board" data-qr={qr ? "" : undefined}>
       <header className="board-top">
         <div className="board-heading">
           <span className="board-event">{event?.name ?? "Runout"}</span>
@@ -53,11 +61,55 @@ export default function BoardScreen() {
               : "Loading"}
         </p>
       )}
+      {qr && <SignupQr id={id} />}
       <footer className="board-foot">
         <Logo />
         <ThemeToggle />
       </footer>
     </main>
+  );
+}
+
+/**
+ * Whether players can sign up right now: asked of the same public sign-up
+ * summary the register page reads, while the tournament is still in setup.
+ */
+function useSignupOpen(id: string, setup: boolean): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!setup) return;
+    let stopped = false;
+    const pull = async () => {
+      if (document.hidden) return;
+      const result = await fetchSignupInfo(id);
+      if (stopped) return;
+      // A blip keeps what is on screen; a clear answer replaces it.
+      if (result.ok) setOpen(Boolean(result.value && result.value.open && !result.value.started));
+    };
+    void pull();
+    const timer = setInterval(pull, SIGNUP_POLL_MS);
+    document.addEventListener("visibilitychange", pull);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", pull);
+    };
+  }, [id, setup]);
+  return setup && open;
+}
+
+/** The corner panel players scan from across the room. Only the public sign-up page is encoded. */
+function SignupQr({ id }: { id: string }) {
+  // The page's own address is known only in the browser, so the server draws nothing here.
+  const hydrated = useHydrated();
+  if (!hydrated) return null;
+  const link = signupLink(window.location.origin, "lives", id);
+  return (
+    <aside className="board-qr" aria-label="Scan to sign up">
+      <QrImage className="board-qr-code" link={link} label={`QR code for the sign-up page, ${shortLink(link)}`} />
+      <span className="board-qr-title">Scan to sign up</span>
+      <span className="board-qr-link">{shortLink(link)}</span>
+    </aside>
   );
 }
 

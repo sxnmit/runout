@@ -18,7 +18,7 @@ What is built, what is next and what waits on a decision is in [Runout HQ](https
 
 **For players**
 
-- `/join/<id>`: player sign-up through a shared link, with a cap and a waitlist.
+- `/join/<id>`: player sign-up through a shared link, with a cap and a waitlist. The director can also show the link as a big QR code (Show QR beside Share), and the board puts one in a corner while sign-ups are open. The QR code only ever holds the public sign-up page, never the director link.
 - `/live/<id>`: read-only live view.
 - `/live/<id>/board`: the big-screen board for a bar TV, sized to read from across the room, with nothing to tap.
 
@@ -47,6 +47,7 @@ An npm workspaces monorepo run with Turborepo.
 - **PGlite** to run the real migrations on an in-process Postgres in tests, so nothing touches a hosted database.
 - **Playwright** for browser tests of every flow, the screenshots in pull requests, and the QA walk-through of each pull request (with `@axe-core/playwright` for accessibility).
 - **Expo** for the native app, sharing rules with the web through `packages/domain`.
+- **QR codes** from Project Nayuki's QR Code generator (MIT), vendored in `apps/events/components/qr/qrcodegen.ts` rather than added as a dependency, drawn as SVG. Licence and changes: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Sentry** for errors, traces and logs in `apps/events`, off until a DSN is set, with player names, phones and director keys kept out.
 - **Vercel** for hosting, two branches only: the `runout-dev` project builds `dev` against the staging Supabase project, so Sunny can see what is on `dev`, and the live `runout` project builds only `main`. Pull requests get no Vercel preview; GitHub Actions builds and walks through each one instead (see Tests and QA).
 
