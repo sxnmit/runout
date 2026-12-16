@@ -5,6 +5,7 @@
 // today, so both paths answer the same while both exist.
 
 import { sameKey } from "./access.ts";
+import { newSameNames } from "./names.ts";
 import { toPublic as toPublicTournament, type PublicTournament, type Tournament } from "./engine.ts";
 import { toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "./teams.ts";
 
@@ -139,4 +140,25 @@ export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
   } catch {
     return refuse("event", "That event is missing parts a saved event needs. Nothing was saved.");
   }
+}
+
+/** A player in the stored director's copy, as the save reads it under the lock: only what the same-name rule needs. */
+export type StoredPlayer = { id: string | null; name: string | null };
+
+/** What a save is told when it would put two players with the same name on the list. */
+export const sameNameSaveMessage = (name: string) =>
+  `Two players are named ${name}. Give one of them a note to tell them apart, or remove one. Nothing was saved.`;
+
+/**
+ * The same-name rule (#166, names.ts) on the copy a save sends: refused when
+ * two of its players' names look the same and at least one of them is new or
+ * renamed since `stored`, the players of the copy stored before (null when
+ * the save makes the event). Names that were already shared in the stored
+ * copy are left alone, so an event saved before the rule can still be saved
+ * and run. A team event's players are checked by validateTeam, not here.
+ */
+export function refuseSameNames(stored: readonly StoredPlayer[] | null, event: DirectorEvent): { field: string; message: string } | null {
+  if ((event as { kind?: unknown }).kind === "team") return null;
+  const shared = newSameNames(stored, (event as Tournament).players);
+  return shared.length > 0 ? { field: "event.players", message: sameNameSaveMessage(shared[0]) } : null;
 }

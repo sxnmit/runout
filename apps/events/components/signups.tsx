@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import type { Tournament } from "@runout/domain/engine";
-import { addRegistrations, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import { findSameName, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
+import { addRegistrations, registrationsToAdd, sameNameSignups, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
@@ -35,6 +36,8 @@ export function SignupsTab({
   // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
   const [saving, setSaving] = useState(false);
   const sending = useRef(false);
+  // Notes, by sign-up id, for sign-ups whose name is already on the player list (#166).
+  const [notes, setNotes] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
     const result = await fetchRegistrations(id, directorKey);
@@ -89,6 +92,9 @@ export function SignupsTab({
   const removed = registrations.filter((e) => e.status === "withdrawn");
   const locked = t.status !== "setup";
   const toAdd = registrationsToAdd(t, registrations);
+  // Sign-ups whose name is already on the player list, or on an earlier sign-up: each needs a note first.
+  const held = new Set(sameNameSignups(t, registrations).map((h) => h.registration.id));
+  const clear = toAdd.filter((e) => !held.has(e.id));
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
     const result = await saveSignup(id, directorKey, nextOpen, nextCap);
@@ -123,6 +129,12 @@ export function SignupsTab({
 
   const row = (e: Registration) => {
     const added = t.players.some((p) => p.registrationId === e.id);
+    const addable = e.status === "confirmed" && !added && !locked;
+    // Same name as a player already on the list: added only with a note that tells them apart.
+    const needsNote = addable && findSameName(t.players, e.name) !== undefined;
+    const note = notes[e.id] ?? "";
+    const clash = needsNote ? findSameName(t.players, withNote(e.name, note)) : undefined;
+    const noteId = `note-${e.id}`;
     return (
       <div key={e.id} className="person">
         <div className="person-top">
@@ -130,9 +142,29 @@ export function SignupsTab({
           {added && <span className="small muted">In the player list</span>}
         </div>
         <span className="small muted">{line(e)}</span>
+        {needsNote && (
+          <>
+            <p id={`${noteId}-same`} className="small" aria-live="polite" style={clash ? { color: "var(--warn)", fontWeight: 600 } : undefined}>
+              {clash ? sameNameMessage(clash.name, tidyName(note) !== "") : `Listed as ${withNote(e.name, note)}.`}
+            </p>
+            <label className="field">
+              <span>Note to tell them apart</span>
+              <input
+                id={noteId}
+                className="input"
+                value={note}
+                onChange={(ev) => setNotes((n) => ({ ...n, [e.id]: ev.target.value }))}
+                placeholder="Last initial or nickname"
+                maxLength={30}
+                autoComplete="off"
+                aria-describedby={`${noteId}-same`}
+              />
+            </label>
+          </>
+        )}
         <div className="person-actions">
-          {e.status === "confirmed" && !added && !locked && (
-            <button className="btn small" onClick={() => apply((x) => addRegistrations(x, [e]))}>
+          {addable && (
+            <button className="btn small" disabled={Boolean(clash)} onClick={() => apply((x) => addRegistrations(x, [e], needsNote ? { [e.id]: note } : {}))}>
               Add to players
             </button>
           )}
@@ -175,10 +207,16 @@ export function SignupsTab({
         <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
 
-      {toAdd.length > 0 && !locked && (
-        <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, toAdd))}>
-          Add {toAdd.length} to the player list
+      {clear.length > 0 && !locked && (
+        <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, clear))}>
+          Add {clear.length} to the player list
         </button>
+      )}
+      {held.size > 0 && !locked && (
+        <p className="small muted">
+          {held.size === 1 ? "1 sign-up shares a name" : `${held.size} sign-ups share a name`} with another player, so{" "}
+          {held.size === 1 ? "it is" : "they are"} not added with the rest. Add each one below: a name already on the player list needs a note to tell them apart.
+        </p>
       )}
 
       <span className="label muted">Confirmed ({confirmed.length})</span>

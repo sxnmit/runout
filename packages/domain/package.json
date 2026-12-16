@@ -14,7 +14,8 @@
     "./venue": "./src/venue.ts",
     "./access": "./src/access.ts",
     "./save": "./src/save.ts",
-    "./load": "./src/load.ts"
+    "./load": "./src/load.ts",
+    "./names": "./src/names.ts"
   },
   "scripts": {
     "lint": "eslint",

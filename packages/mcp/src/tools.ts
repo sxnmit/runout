@@ -106,11 +106,13 @@ export const TOOLS: RunoutTool[] = [
   },
   {
     name: "add_player",
-    description: "Adds a player by hand. Lives come from the Fargo rating unless given. Needs the key.",
+    description:
+      "Adds a player by hand. Lives come from the Fargo rating unless given. A name already on the player list (case, spaces and look-alike letters aside) is refused unless a note tells the two apart. Needs the key.",
     inputSchema: object(
       {
         ...ref,
         name: { type: "string" },
+        note: { type: "string", description: "Tells two players with the same name apart, shown after the name: Alex Smith (blue shirt)." },
         rating: { type: ["integer", "null"], description: "Fargo rating, 100 to 999." },
         lives: { type: "integer", description: "1 to 9. Needed when there is no rating." },
         paid: { type: "boolean" },
@@ -122,10 +124,21 @@ export const TOOLS: RunoutTool[] = [
   },
   {
     name: "add_registrations",
-    description: "Adds every confirmed sign-up that is not in the player list yet. Needs the key.",
-    inputSchema: object(ref, ["id", "key"]),
+    description:
+      "Adds every confirmed sign-up that is not in the player list yet. If one has a name already on the list, nothing is added until notes gives it a note. Needs the key.",
+    inputSchema: object(
+      {
+        ...ref,
+        notes: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description: "A note by sign-up id, for a sign-up whose name is already on the player list: Alex Smith (blue shirt).",
+        },
+      },
+      ["id", "key"],
+    ),
     annotations: { ...writes, idempotentHint: true },
-    run: (db, args) => addRegistrations(db, args as EventRef),
+    run: (db, args) => addRegistrations(db, args as Parameters<typeof addRegistrations>[1]),
   },
   {
     name: "start_event",

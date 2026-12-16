@@ -21,6 +21,7 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
+import { findSameName, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
@@ -155,13 +156,23 @@ function PlayersTab({
   const [livesText, setLivesText] = useState("3");
   const [problem, setProblem] = useState<string | null>(null);
   const [paidNow, setPaidNow] = useState(true);
+  // A note tells two players with the same name apart on the board (#166).
+  const [note, setNote] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLInputElement>(null);
 
   const ratingNum = rating === "" ? null : Number(rating);
   const livesNum = Number(livesText);
+  // The name as typed is already on the list: ask for a note. The note field
+  // stays while it is needed, and the warning stays until the note makes the
+  // name one the board can tell apart.
+  const needsNote = tidyName(name) !== "" && findSameName(t.players, name) !== undefined;
+  const listedAs = withNote(name, needsNote ? note : "");
+  const clash = needsNote ? findSameName(t.players, listedAs) : undefined;
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
+    if (clash) return noteRef.current?.focus();
     if (!unrated && ratingNum == null) {
       return setProblem("Enter a Fargo rating, or tap “Don't have a Fargo rating?”");
     }
@@ -169,6 +180,7 @@ function PlayersTab({
     const ok = apply((x) =>
       addPlayer(x, {
         name,
+        note: needsNote ? note : "",
         rating: unrated ? null : ratingNum,
         lives: unrated ? livesNum : livesForRating(ratingNum),
         paid: paidNow,
@@ -176,6 +188,7 @@ function PlayersTab({
     );
     if (!ok) return;
     setName("");
+    setNote("");
     setRating("");
     setLivesText("3");
     setProblem(null);
@@ -214,9 +227,30 @@ function PlayersTab({
               onChange={(e) => setName(e.target.value)}
               autoComplete="off"
               autoCapitalize="words"
+              aria-invalid={clash ? true : undefined}
+              aria-describedby={needsNote ? "name-same" : undefined}
               required
             />
           </label>
+          {needsNote && (
+            <>
+              <p id="name-same" className="small" aria-live="polite" style={clash ? { color: "var(--warn)", fontWeight: 600 } : undefined}>
+                {clash ? sameNameMessage(clash.name, tidyName(note) !== "") : `Listed as ${listedAs}.`}
+              </p>
+              <label className="field">
+                <span>Note to tell them apart</span>
+                <input
+                  ref={noteRef}
+                  className="input"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Last initial or nickname"
+                  maxLength={30}
+                  autoComplete="off"
+                />
+              </label>
+            </>
+          )}
           {unrated ? (
             <div className="field">
               <label htmlFor="lives">Lives</label>

@@ -13,6 +13,7 @@ import {
   type Tournament,
 } from "@runout/domain/engine";
 import { toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "@runout/domain/teams";
+import { withNote } from "@runout/domain/names";
 import { addRegistrations as addRegistrationsRule } from "@runout/domain/signup";
 import { newKey, secureRandom } from "@runout/domain/random";
 import { call, fail, ok, refusal, sentence, UNREACHABLE, type Db, type DbReply, type Failure, type Result } from "./db.ts";
@@ -170,23 +171,32 @@ async function change(db: Db, ref: EventRef, rule: (t: Tournament) => Tournament
 /** Adds a player by hand. Lives follow the rating unless given. */
 export async function addPlayer(
   db: Db,
-  input: EventRef & { name: string; rating?: number | null; lives?: number; paid?: boolean },
+  input: EventRef & { name: string; note?: string; rating?: number | null; lives?: number; paid?: boolean },
 ): Promise<Result<AtRev<Tournament>>> {
   const bad = checkRef(input);
   if (bad) return bad;
-  const { name, rating, lives, paid } = input;
+  const { name, note, rating, lives, paid } = input;
   if (typeof name !== "string" || !name.trim() || name.trim().length > 60) return fail("invalid", "Enter the player's name, up to 60 characters.");
+  if (note != null && (typeof note !== "string" || withNote(name, note).length > 60)) return fail("invalid", "The name and its note together are at most 60 characters.");
   if (!isWholeOrNone(rating, 100, 999)) return fail("invalid", "A Fargo rating is a number from 100 to 999.");
   if (!isWholeOrNone(lives, 1, 9)) return fail("invalid", "Lives is a number from 1 to 9.");
   if (paid != null && typeof paid !== "boolean") return fail("invalid", "Paid is yes or no.");
-  return change(db, input, (t) => addPlayerRule(t, { name, rating, lives, paid }, secureRandom));
+  return change(db, input, (t) => addPlayerRule(t, { name, note, rating, lives, paid }, secureRandom));
 }
 
-/** Adds every confirmed sign-up that is not in the player list yet. */
-export async function addRegistrations(db: Db, input: EventRef): Promise<Result<AtRev<Tournament>>> {
+/**
+ * Adds every confirmed sign-up that is not in the player list yet. A sign-up
+ * whose name is already on the list needs a note in `notes`, by its id, or
+ * nothing is added.
+ */
+export async function addRegistrations(db: Db, input: EventRef & { notes?: Record<string, string> }): Promise<Result<AtRev<Tournament>>> {
+  const { notes } = input;
+  if (notes != null && (typeof notes !== "object" || Array.isArray(notes) || Object.values(notes).some((n) => typeof n !== "string" || n.length > 40))) {
+    return fail("invalid", "Notes are short text, by sign-up id.");
+  }
   const signups = await loadRegistrations(db, input);
   if (!signups.ok) return signups;
-  return change(db, input, (t) => addRegistrationsRule(t, signups.value.registrations));
+  return change(db, input, (t) => addRegistrationsRule(t, signups.value.registrations, notes ?? {}));
 }
 
 /** Starts the tournament and draws the first round. */

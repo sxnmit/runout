@@ -4,7 +4,7 @@
 
 import { createHash } from "node:crypto";
 import type { DirectorKey } from "@runout/domain/access";
-import { checkSnapshot, decideSave, refuseBeforeLock } from "@runout/domain/save";
+import { checkSnapshot, decideSave, refuseBeforeLock, refuseSameNames } from "@runout/domain/save";
 import type { Store } from "@runout/db/server";
 import type { ErrorCode, SaveEventBody } from "../contract.ts";
 import { OverLimit, type Limit, type RateLimited } from "./limits.ts";
@@ -52,6 +52,12 @@ export async function saveEvent(store: Store, input: SaveInput): Promise<SaveOut
       const decision = decideSave(row, presented);
       // Counted by the caller (handle.ts), outside this transaction.
       if (decision.kind === "wrong-key") return wrongKey;
+      // Two players whose names look the same, one of them new since the
+      // stored copy: refused before anything is counted or written (#166).
+      if (decision.kind === "create" || decision.kind === "update") {
+        const same = refuseSameNames(decision.kind === "create" ? null : (row?.players ?? []), checked.event);
+        if (same) return { ok: false, code: "invalid", message: same.message, field: same.field };
+      }
       // Every save the key allows is counted, in the save's own transaction
       // and before its write, so a save over its limit is refused before it
       // writes either copy (it holds the event's row lock only for this one
