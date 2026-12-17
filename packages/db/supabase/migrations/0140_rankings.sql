@@ -104,10 +104,8 @@ grant select, insert on public.rating_corrections to runout_server;
 grant select, insert on public.rating_appeals to runout_server;
 grant update (status, decided_at, decided_by, note) on public.rating_appeals to runout_server;
 grant select, insert, update on public.rating_privacy to runout_server;
--- Names for leaderboards and profiles, the account link, and a sign-up's Fargo
--- rating as a starting point. Never a phone or an email.
-grant select (id, name, account_id, only_in_event) on public.players to runout_server;
-grant select (event_id, player_id, entry_id, fargo_rating, created_at) on public.registrations to runout_server;
+-- Players and registrations are already the server's to read (0014): names
+-- for leaderboards, the account link, and a sign-up's Fargo rating as a seed.
 
 drop policy if exists "server runs rankings" on public.rated_matches;
 create policy "server runs rankings" on public.rated_matches for all to runout_server using (true) with check (true);
@@ -117,10 +115,6 @@ drop policy if exists "server runs rankings" on public.rating_appeals;
 create policy "server runs rankings" on public.rating_appeals for all to runout_server using (true) with check (true);
 drop policy if exists "server runs rankings" on public.rating_privacy;
 create policy "server runs rankings" on public.rating_privacy for all to runout_server using (true) with check (true);
-drop policy if exists "server reads players for rankings" on public.players;
-create policy "server reads players for rankings" on public.players for select to runout_server using (true);
-drop policy if exists "server reads registrations for rankings" on public.registrations;
-create policy "server reads registrations for rankings" on public.registrations for select to runout_server using (true);
 
 -- A venue's name, for a leaderboard's heading. Venue names are public. Null: no such venue.
 create or replace function public.server_rankings_venue(p_venue uuid)
