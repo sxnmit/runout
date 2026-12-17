@@ -6,6 +6,7 @@ import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPreview, type FinishPreview } from "@/components/event-actions";
 import { SignupsTab } from "@/components/signups";
+import { ResultsPanel } from "@/components/results";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, formatWhen, useNow } from "@/components/ui";
 import { directorPot } from "@/lib/pot";
@@ -175,6 +176,7 @@ export default function Director() {
           }
         />
       )}
+      {(tab === "payouts" || (tab === "round" && t.status === "done" && !playing)) && <ResultsPanel t={t} directorKey={saved.key} say={say} />}
     </DirectorShell>
   );
 }
