@@ -11,6 +11,7 @@ import TeamPublic from "@/components/team-public";
 import { MySignupsLink } from "@/components/my-signups";
 import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
+import { FollowPlayer } from "@/components/follow";
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
@@ -60,6 +61,7 @@ function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw
   return (
     <>
       <RoundHead t={t} />
+      <FollowPlayer t={t} hidden={Boolean(playing)} />
       <Sights />
       {playing ? (
         <DrawReveal key={playing.key} view={playing} onDone={finish} />
