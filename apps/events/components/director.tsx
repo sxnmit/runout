@@ -8,6 +8,7 @@ import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPre
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, formatWhen, useNow } from "@/components/ui";
+import { directorPot } from "@/lib/pot";
 import {
   addPlayer,
   adjustLives,
@@ -29,6 +30,7 @@ import {
   type Tournament,
 } from "@runout/domain/engine";
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
+import { MAX_ENTRY } from "@runout/domain/money";
 import { cancelledInList, type Registration } from "@runout/domain/signup";
 import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
@@ -126,7 +128,7 @@ export default function Director() {
       onTab={setPicked}
       toast={toast}
     >
-      <RoundHead t={t} />
+      <RoundHead t={t} pot={directorPot(t)} />
       {t.cancelled && <CancelledBanner cancelled={t.cancelled} onReopen={reopen} />}
       {leftRunning(t, now, stillPlaying) && (
         <LeftRunningBanner onFinish={() => askFor("finish")} onEndEarly={() => askFor("end")} onStillPlaying={() => setStillPlaying(Date.now())} />
@@ -484,6 +486,7 @@ function PayoutsTab({
 }) {
   const p = payouts(t);
   const deposit = t.depositToHold === true;
+  const finished = t.status === "done";
   return (
     <div className="stack">
       <WinnerBanner t={t} />
@@ -512,9 +515,7 @@ function PayoutsTab({
       )}
       <div className="list">
         <div className="money">
-          <span>
-            {p.entrants} players × ${t.entryFee}
-          </span>
+          <span>{p.paidOtherFee > 0 ? `Entries (${p.entrants} players)` : `${p.entrants} players × $${t.entryFee}`}</span>
           <b>${p.expected}</b>
         </div>
         <div className="money">
@@ -528,6 +529,12 @@ function PayoutsTab({
           <b>${p.collected}</b>
         </div>
       </div>
+      {p.paidOtherFee > 0 && (
+        <p className="small muted">
+          {p.paidOtherFee} {p.paidOtherFee === 1 ? "player" : "players"} paid before the entry changed to ${t.entryFee}. Collected counts what each
+          player paid.
+        </p>
+      )}
       {p.unpaid.length > 0 && (
         <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>
           Still owing: {p.unpaid.map((x) => x.name).join(", ")}
@@ -536,14 +543,42 @@ function PayoutsTab({
 
       <span className="label muted">Settings</span>
       <div className="grid-3">
-        <NumberField label="Entry ($)" value={t.entryFee} onCommit={(n) => apply((x) => updateSettings(x, { entryFee: n }))} />
+        <NumberField
+          label="Entry ($)"
+          value={t.entryFee}
+          money
+          max={MAX_ENTRY}
+          disabled={finished}
+          describedBy={finished ? "money-locked-note" : undefined}
+          onCommit={(n) => apply((x) => updateSettings(x, { entryFee: n }))}
+        />
         <NumberField
           label="Your cut each ($)"
           value={t.houseFee}
+          money
+          max={MAX_ENTRY}
+          disabled={finished}
+          describedBy={finished ? "money-locked-note" : undefined}
           onCommit={(n) => apply((x) => updateSettings(x, { houseFee: n }))}
         />
-        <NumberField label="1st gets (%)" value={t.firstPct} onCommit={(n) => apply((x) => updateSettings(x, { firstPct: n }))} />
+        <NumberField
+          label="1st gets (%)"
+          value={t.firstPct}
+          min={50}
+          max={100}
+          disabled={finished}
+          describedBy={finished ? "money-locked-note" : undefined}
+          onCommit={(n) => apply((x) => updateSettings(x, { firstPct: n }))}
+        />
       </div>
+      {finished && (
+        <p id="money-locked-note" className="small muted">
+          The event is finished, so the entry, your cut and the split are locked. Undo the last result to change them.
+        </p>
+      )}
+      {!finished && p.paidCount > 0 && (
+        <p className="small muted">A new entry applies to players who pay from now on. Anyone already paid stays at what they paid.</p>
+      )}
       <button
         className={`btn${deposit ? " primary" : ""}`}
         style={{ justifyContent: "space-between" }}
@@ -558,7 +593,7 @@ function PayoutsTab({
       <p id="deposit-note" className="small muted">
         Just a note for you. Runout won&apos;t ask players for a deposit or track who paid, and players don&apos;t see this.
       </p>
-      <NumberField label="Tables" value={t.tables} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
+      <NumberField label="Tables" value={t.tables} min={1} max={100} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
 
       <span className="label muted">Links</span>
       <div className="grid-2">

@@ -7,7 +7,7 @@
 // costs a life, and the last player with a life wins.
 
 import { CANCELLED, cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
-
+import { isWholeDollars, MAX_ENTRY } from "./money.ts";
 export type Player = {
   id: string;
   name: string;
@@ -15,6 +15,15 @@ export type Player = {
   lives: number;
   startLives: number;
   paid: boolean;
+  /**
+   * What they paid, in whole dollars: the entry fee at the moment they were
+   * marked paid. A later change to the entry fee applies to new payments only,
+   * so money already taken stays as it was recorded. Missing on unpaid
+   * players, and on players marked paid before it was kept, who count at the
+   * current entry fee until the fee changes; then the fee before the change is
+   * recorded for them. Private: never published.
+   */
+  paidAmount?: number;
   byes: number;
   /** Elimination order (1 = first out). null while still alive. */
   out: number | null;
@@ -112,6 +121,13 @@ export type Rng = () => number;
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
+/** Refuses an entry fee or cut that is not a whole number of dollars, instead of saving it as some other amount. */
+function checkFee(n: number, what: string): number {
+  if (!isWholeDollars(n)) throw new Error(`The ${what} must be a whole number of dollars, $0 or more`);
+  if (n > MAX_ENTRY) throw new Error(`The ${what} can be at most $${MAX_ENTRY}`);
+  return n;
+}
+
 export function uid(len = 8, rng: Rng = Math.random): string {
   const chars = "abcdefghjkmnpqrstuvwxyz23456789";
   let s = "";
@@ -139,8 +155,8 @@ export function createTournament(
     id: uid(8, rng),
     name: init.name?.trim() || "9-Ball Lives",
     date: init.date ?? "",
-    entryFee: init.entryFee ?? 30,
-    houseFee: init.houseFee ?? 5,
+    entryFee: checkFee(init.entryFee ?? 30, "entry fee"),
+    houseFee: checkFee(init.houseFee ?? 5, "cut"),
     firstPct: init.firstPct ?? 70,
     tables: Math.max(1, init.tables ?? 2),
     status: "setup",
@@ -239,6 +255,7 @@ export function addPlayer(
     lives,
     startLives: lives,
     paid: input.paid ?? false,
+    ...(input.paid ? { paidAmount: t.entryFee } : {}),
     byes,
     out: null,
     ...(input.registrationId ? { registrationId: input.registrationId } : {}),
@@ -258,6 +275,9 @@ export function setPaid(t0: Tournament, id: string, paid: boolean): Tournament {
   const t = clone(t0);
   const p = playerById(t, id);
   if (!p) throw new Error("No such player");
+  // Marking someone paid who already is keeps what they paid the first time.
+  if (paid && !p.paid) p.paidAmount = t.entryFee;
+  if (!paid) delete p.paidAmount;
   p.paid = paid;
   return touch(t);
 }
@@ -428,8 +448,12 @@ export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tourn
 export type Payouts = {
   entrants: number;
   paidCount: number;
+  /** The sum of what each paid player paid. */
   collected: number;
+  /** What is collected, plus the current entry fee for each player still owing. */
   expected: number;
+  /** Paid players whose payment differs from the current entry fee, because the fee changed after they paid. */
+  paidOtherFee: number;
   house: number;
   prize: number;
   first: number;
@@ -443,18 +467,24 @@ export type Payouts = {
   split: { players: Player[]; each: number; leftover: number } | null;
 };
 
+/** What a paid player paid. One marked paid before amounts were kept counts at the current fee, which `updateSettings` records before it changes. */
+const amountPaid = (t: Tournament, p: Player) => p.paidAmount ?? t.entryFee;
+
 export function payouts(t: Tournament): Payouts {
   const entrants = t.players.length;
-  const paidCount = t.players.filter((p) => p.paid).length;
-  const expected = entrants * t.entryFee;
+  const paid = t.players.filter((p) => p.paid);
+  const paidCount = paid.length;
+  const collected = paid.reduce((sum, p) => sum + amountPaid(t, p), 0);
+  const expected = collected + (entrants - paidCount) * t.entryFee;
   const house = Math.min(expected, entrants * t.houseFee);
   const prize = expected - house;
   const first = Math.round((prize * t.firstPct) / 100);
   return {
     entrants,
     paidCount,
-    collected: paidCount * t.entryFee,
+    collected,
     expected,
+    paidOtherFee: paid.filter((p) => amountPaid(t, p) !== t.entryFee).length,
     house,
     prize,
     first,
@@ -540,10 +570,24 @@ export function updateSettings(
   t0: Tournament,
   patch: Partial<Pick<Tournament, "name" | "date" | "entryFee" | "houseFee" | "firstPct" | "tables" | "depositToHold">>,
 ): Tournament {
+  // A finished event's payouts are the record of what was handed out, so the
+  // settings they come from stay as they were. Undoing the last result reopens them.
+  const moneyChanged = (["entryFee", "houseFee", "firstPct"] as const).some((k) => k in patch && patch[k] !== t0[k]);
+  if (t0.status === "done" && moneyChanged) {
+    throw new Error("This event is finished, so the entry, your cut and the split are locked. Undo the last result to change them");
+  }
   const t = { ...clone(t0), ...patch };
   if ("depositToHold" in patch) t.depositToHold = patch.depositToHold === true;
-  t.entryFee = Math.max(0, Math.round(t.entryFee) || 0);
-  t.houseFee = Math.max(0, Math.round(t.houseFee) || 0);
+  // Only what changed is checked, so a deposit or tables change never trips on an old save.
+  if ("entryFee" in patch) {
+    t.entryFee = checkFee(t.entryFee, "entry fee");
+    // A player marked paid before amounts were kept paid the fee as it stood
+    // until now, so that is recorded before the new fee takes over.
+    if (t.entryFee !== t0.entryFee && isWholeDollars(t0.entryFee)) {
+      for (const p of t.players) if (p.paid) p.paidAmount ??= t0.entryFee;
+    }
+  }
+  if ("houseFee" in patch) t.houseFee = checkFee(t.houseFee, "cut");
   t.firstPct = Math.min(100, Math.max(50, Math.round(t.firstPct) || 70));
   t.tables = Math.max(1, Math.round(t.tables) || 1);
   if (t.status === "running") assignTables(t);

@@ -7,6 +7,7 @@ import { Logo, ThemeToggle } from "@runout/ui";
 import { formatDate } from "@/components/ui";
 import { FLASH, showQuestion } from "@/components/event-actions";
 import { createTournament } from "@runout/domain/engine";
+import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@runout/domain/random";
@@ -45,6 +46,12 @@ export default function Home() {
   const [entryFee, setEntryFee] = useState("30");
   const [tables, setTables] = useState("2");
   const [kind, setKind] = useState<"lives" | "team">("lives");
+  // A field's reason shows once the field has been left or create was tapped.
+  const [checked, setChecked] = useState({ entryFee: false, tables: false });
+  const fee = parseWhole(entryFee, { money: true, max: MAX_ENTRY });
+  const tableCount = parseWhole(tables, { min: 1, max: 100 });
+  const feeError = checked.entryFee && !fee.ok ? fee.error : null;
+  const tablesError = checked.tables && !tableCount.ok ? tableCount.error : null;
   const [problem, setProblem] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const name = nameDraft ?? (kind === "team" ? "Team tournament" : "9-Ball Lives");
@@ -59,16 +66,14 @@ export default function Home() {
       router.push(`/team/${ev.id}`);
       return;
     }
+    // A typo is never turned into a number: "2O" is not a free event.
+    if (!fee.ok || !tableCount.ok) {
+      setChecked({ entryFee: true, tables: true });
+      document.getElementById(fee.ok ? "new-tables" : "new-entry-fee")?.focus();
+      return;
+    }
     // The seed that fixes every round's shuffle comes from the phone's secure random source.
-    const t = createTournament(
-      {
-        name,
-        date,
-        entryFee: Math.max(0, Math.round(Number(entryFee)) || 0),
-        tables: Math.max(1, Math.round(Number(tables)) || 1),
-      },
-      secureRandom,
-    );
+    const t = createTournament({ name, date, entryFee: fee.value, tables: tableCount.value }, secureRandom);
     const key = newKey();
     if (!saveLocal({ t, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
     router.push(`/t/${t.id}`);
@@ -113,19 +118,46 @@ export default function Home() {
             <p className="small muted">Team size, fees, cap and prizes are set on the next screen.</p>
           )}
           <div className="grid-2" hidden={kind === "team"}>
-            <label className="field">
-              <span>Entry fee ($)</span>
+            <div className="field">
+              <label htmlFor="new-entry-fee">Entry fee ($)</label>
               <input
+                id="new-entry-fee"
                 className="input"
                 inputMode="numeric"
                 value={entryFee}
                 onChange={(e) => setEntryFee(e.target.value)}
+                onBlur={() => setChecked((c) => ({ ...c, entryFee: true }))}
+                aria-invalid={feeError ? true : undefined}
+                aria-describedby={feeError ? "new-entry-fee-error" : "new-entry-fee-hint"}
               />
-            </label>
-            <label className="field">
-              <span>Tables</span>
-              <input className="input" inputMode="numeric" value={tables} onChange={(e) => setTables(e.target.value)} />
-            </label>
+              {feeError ? (
+                <span id="new-entry-fee-error" className="field-error" role="alert">
+                  {feeError}
+                </span>
+              ) : (
+                <span id="new-entry-fee-hint" className="small muted">
+                  0 for a free event
+                </span>
+              )}
+            </div>
+            <div className="field">
+              <label htmlFor="new-tables">Tables</label>
+              <input
+                id="new-tables"
+                className="input"
+                inputMode="numeric"
+                value={tables}
+                onChange={(e) => setTables(e.target.value)}
+                onBlur={() => setChecked((c) => ({ ...c, tables: true }))}
+                aria-invalid={tablesError ? true : undefined}
+                aria-describedby={tablesError ? "new-tables-error" : undefined}
+              />
+              {tablesError && (
+                <span id="new-tables-error" className="field-error" role="alert">
+                  {tablesError}
+                </span>
+              )}
+            </div>
           </div>
           {problem && (
             <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>

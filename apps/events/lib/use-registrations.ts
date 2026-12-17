@@ -10,7 +10,8 @@ export type Registrations = {
   /** Null until the first answer. */
   data: SignupAdmin | null;
   problem: { message: string; scriptMissing: boolean } | null;
-  refresh: () => Promise<void>;
+  /** Asks again now; answers what came back, or null when it failed. */
+  refresh: () => Promise<SignupAdmin | null>;
   /** True once the server or the database said this device's key is not the event's; nothing is asked again for that key. */
   notDirector: boolean;
   /** Marks this device's key as refused, after a change came back with that answer. */
@@ -37,10 +38,11 @@ export function useRegistrations(id: string, directorKey: string, active: boolea
     if (result.ok) {
       setData(result.value);
       setProblem(null);
-    } else {
-      setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
-      if (result.notDirector) setRefusedKey(directorKey);
+      return result.value;
     }
+    setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
+    if (result.notDirector) setRefusedKey(directorKey);
+    return null;
   }, [id, directorKey]);
 
   useEffect(() => {

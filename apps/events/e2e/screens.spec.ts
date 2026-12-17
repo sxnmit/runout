@@ -102,6 +102,20 @@ function cancelledTeamEvent(): TeamEvent {
   });
 }
 
+/** Played to the end, every result going to the first player of the match on table 1. Named playedOutEvent since #197's finishedEvent (finished by the director) came first. */
+function playedOutEvent(): Tournament {
+  return madeEarlier(() => {
+    const rng = seeded(7);
+    let t = start(setupEvent(), rng);
+    while (t.status === "running") {
+      const next = t.matches.find((m) => m.round === t.round && m.table != null && !m.winner);
+      if (!next) break;
+      t = reportWinner(t, next.id, next.a, rng);
+    }
+    return t;
+  });
+}
+
 const registration = (n: number, name: string, extra: Partial<Registration> = {}): Registration => ({
   id: `reg-${n}`,
   playerId: `player-${n}`,
@@ -224,6 +238,14 @@ async function publicPage(d: Devices, t: Tournament | TeamEvent, path: string) {
   return page;
 }
 
+/** The Payouts tab of the given event. */
+async function payoutsOf(d: Devices, t: Tournament) {
+  const page = await d.director(t);
+  await tabs(page).getByRole("button", { name: "Payouts" }).click();
+  await expect(page.getByLabel("Entry ($)")).toBeVisible();
+  return page;
+}
+
 const SCREENS: Screen[] = [
   {
     name: "home",
@@ -232,6 +254,18 @@ const SCREENS: Screen[] = [
       const page = await d.open();
       await page.goto("/");
       await expect(page.getByRole("button", { name: "Create and add players" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "home-entry-fee-typo",
+    title: "Home: an entry fee with a typo is refused",
+    open: async (d) => {
+      const page = await d.open();
+      await page.goto("/");
+      await page.getByLabel("Entry fee ($)").fill("2O");
+      await page.getByRole("button", { name: "Create and add players" }).click();
+      await expect(page.getByText("Enter a whole dollar amount, like 20")).toBeVisible();
       return page;
     },
   },
@@ -319,6 +353,43 @@ const SCREENS: Screen[] = [
     name: "director-payouts-deposit-on",
     title: "Director: Payouts tab, deposit note on",
     open: (d) => payouts(d, true),
+  },
+  {
+    name: "director-payouts-entry-typo",
+    title: "Director: Payouts tab, an entry with a typo is refused",
+    open: async (d) => {
+      const page = await payoutsOf(d, setupEvent());
+      await page.getByLabel("Entry ($)").fill("2O");
+      await page.getByLabel("Entry ($)").press("Enter");
+      await expect(page.getByText("Enter a whole dollar amount, like 20")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-payouts-entry-changed",
+    title: "Director: Payouts tab after the entry changed, collected stays as paid",
+    open: (d) => payoutsOf(d, madeEarlier(() => updateSettings(setupEvent(), { entryFee: 40 }))),
+  },
+  {
+    name: "director-payouts-finished",
+    title: "Director: Payouts tab of a finished event, money settings locked",
+    open: async (d) => {
+      const page = await payoutsOf(d, playedOutEvent());
+      await expect(page.getByLabel("Entry ($)")).toBeDisabled();
+      return page;
+    },
+  },
+  {
+    name: "director-signups-spots-typo",
+    title: "Director: Sign-ups tab, spots with a typo are refused",
+    open: async (d) => {
+      const page = await d.director(setupEvent());
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await page.getByLabel("Spots (0 for no limit)").fill("2O");
+      await page.getByLabel("Spots (0 for no limit)").press("Enter");
+      await expect(page.getByText("Enter a whole number, like 2")).toBeVisible();
+      return page;
+    },
   },
   {
     name: "join",
