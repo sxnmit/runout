@@ -46,6 +46,13 @@ export type AccountDeps = {
   limits: LimitsConfig | null;
   /** Null without RUNOUT_SUPABASE_URL: every route answers use-legacy, never "let everyone in". */
   auth: StaffAuthConfig | null;
+  /**
+   * Runs before an account is deleted, once the deletion is confirmed and
+   * allowed: the app passes memberships.ts's endMembershipsOf, so a deleted
+   * account leaves no Stripe subscription running. A throw leaves the account
+   * as it is (StoreUnavailable answers unavailable).
+   */
+  beforeDelete?: (userId: string) => Promise<unknown>;
   now?: () => number;
   log?: (line: AccountRequestLog) => void;
   report?: (error: AccountErrorReport) => void;
@@ -201,7 +208,7 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
       }
       case "DELETE /api/v1/account": {
         const { confirm } = await body(request, DeleteAccountBody, 'Deleting an account needs { "confirm": "delete my account" }.');
-        data = settle(await deleteAccount(accounts, { userId, confirm }));
+        data = settle(await deleteAccount(accounts, { userId, confirm }, deps.beforeDelete));
         break;
       }
       case "GET /api/v1/account/export":

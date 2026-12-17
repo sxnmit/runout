@@ -13,6 +13,7 @@ import { fetchSignupInfo, fetchStanding, register, type MySignup, type SignupInf
 import { updateMySignups, withSignup } from "@/lib/my-signups";
 import { stateAtSignup } from "@runout/domain/my-signups";
 import { MySignupsLink } from "@/components/my-signups";
+import { useMemberPrice } from "@/lib/use-member-price";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -177,6 +178,8 @@ function SignUp({
   }, [askClear]);
 
   const left = spotsLeft(info.cap, info.confirmed.length);
+  // A signed-in member of the venue this event is at sees the member price.
+  const memberPrice = useMemberPrice(id, info.entryFee);
   const set = (key: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => setEdits((x) => ({ ...x, [key]: e.target.value }));
   const digits = (key: keyof Form, max: number) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setEdits((x) => ({ ...x, [key]: e.target.value.replace(/[^0-9]/g, "").slice(0, max) }));
@@ -277,6 +280,7 @@ function SignUp({
               ? `Entry is $${info.entryFee}. Pay the host when you arrive.`
               : "The host will contact you if a spot opens up."}
         </span>
+        {joined.status === "confirmed" && memberPrice && <span>{memberPrice}</span>}
         {/* No private code came to this phone. Point to a link only where one was
             given (lib/no-code-hint.ts); otherwise say who can take the spot off. */}
         <span className="small muted">{noCodeHint(joined)}</span>
@@ -291,6 +295,7 @@ function SignUp({
       <div className="banner stack" style={{ gap: 4 }}>
         <span className="label">{confirmed ? "You're in" : "You're on the waiting list"}</span>
         <span>{confirmed ? `Entry is $${info.entryFee}. Pay the host when you arrive.` : "The host will contact you if a spot opens up."}</span>
+        {confirmed && memberPrice && <span>{memberPrice}</span>}
         <span className="small muted">Signed up as {held.name}.</span>
         <Link href="/me" className="link-btn">
           See all my sign-ups
@@ -322,6 +327,7 @@ function SignUp({
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">{when || "Pool tournament"}</span>
           <h1 className="title">{info.name}</h1>
+          {memberPrice && <p className="small muted">{memberPrice}</p>}
         </div>
         <div className="stats">
           {left == null ? (

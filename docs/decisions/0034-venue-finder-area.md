@@ -1,6 +1,6 @@
-# D-V: Venue finder area (build scope Dec 17)
+# 0034: Venue finder area (build scope Dec 17)
 
-Status: assumed (medium items marked), carried out in the three venue finder pull requests (schema and domain, routes, pages). The Merger renumbers this record at merge time.
+Status: assumed (medium items marked), carried out in the three venue finder pull requests (schema and domain, routes, pages).
 
 Sunny's scope (Dec 17): venue profiles (name, address, hours, tables, photos as addresses only, contact), staff edit their own profile gated by the venue staff role, a public finder by city and by distance with the browser location opt-in and a city fallback, each venue's upcoming events, hide or delete a venue. No paid map or geocoding service, no new accounts.
 

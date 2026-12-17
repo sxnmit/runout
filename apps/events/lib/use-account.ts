@@ -19,8 +19,8 @@ export type AccountState =
   | { kind: "off" }
   | { kind: "loading" }
   | { kind: "signed-out" }
-  | { kind: "new"; email: string; client: AccountClient }
-  | { kind: "ready"; email: string; account: AccountReply; client: AccountClient }
+  | { kind: "new"; email: string; client: AccountClient; token: string }
+  | { kind: "ready"; email: string; account: AccountReply; client: AccountClient; token: string }
   | { kind: "error"; message: string };
 
 export function useAccount() {
@@ -42,7 +42,8 @@ export function useAccount() {
       return setState({ kind: "error", message: got.code === "use-legacy" ? "Accounts aren't switched on here yet." : got.message });
     }
     const email = session.user.email ?? "";
-    setState(got.data.account ? { kind: "ready", email, account: got.data.account, client } : { kind: "new", email, client });
+    const token = session.access_token;
+    setState(got.data.account ? { kind: "ready", email, account: got.data.account, client, token } : { kind: "new", email, client, token });
   }, []);
 
   useEffect(() => {
@@ -63,7 +64,8 @@ export function useAccount() {
   const show = useCallback((account: AccountReply | null) => {
     setState((now) => {
       if (now.kind !== "ready" && now.kind !== "new") return now;
-      return account ? { kind: "ready", email: now.email, account, client: now.client } : { kind: "new", email: now.email, client: now.client };
+      const { email, client, token } = now;
+      return account ? { kind: "ready", email, account, client, token } : { kind: "new", email, client, token };
     });
   }, []);
 

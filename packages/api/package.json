@@ -12,8 +12,12 @@
     "./account-client": "./src/account-client.ts",
     "./venue-finder-contract": "./src/venue-finder-contract.ts",
     "./venue-finder-client": "./src/venue-finder-client.ts",
+    "./membership-client": "./src/membership-client.ts",
     "./client": "./src/client.ts",
-    "./server": "./src/server/index.ts"
+    "./server": "./src/server/index.ts",
+    "./rankings": "./src/rankings-contract.ts",
+    "./rankings-client": "./src/rankings-client.ts",
+    "./venue-staff-client": "./src/venue-staff-client.ts"
   },
   "scripts": {
     "lint": "eslint",

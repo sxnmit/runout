@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { storeOver, type Connection, type Store } from "./store.ts";
 import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
+import { membershipsStoreOver, type MembershipsStore } from "./memberships-store.ts";
 
 const folder = new URL("../supabase/migrations/", import.meta.url);
 
@@ -140,7 +141,13 @@ export function pgliteRankingsStore(pg: PGlite, role: "runout_server" | "anon" |
   return rankingsStoreOver(pgliteConnection(pg, role));
 }
 
-function pgliteConnection(pg: PGlite, role: string): Connection {
+/** The memberships routes' store over a local PGlite database, run as `role` as pgliteStore is. */
+export function pgliteMembershipsStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): MembershipsStore {
+  return membershipsStoreOver(pgliteConnection(pg, role));
+}
+
+/** pgliteStore's transactions, for stores kept in their own files (packages/db/src/league). */
+export function pgliteConnection(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): Connection {
   return {
     transaction: (fn) =>
       pg.transaction(async (tx) => {
@@ -153,4 +160,35 @@ function pgliteConnection(pg: PGlite, role: string): Connection {
         });
       }),
   };
+}
+
+/** Made-up accounts and venues for the memberships tests: what membershipsTestStore and the Postgres checks start from. */
+export type MembershipsSeed = {
+  users: { id: string; name: string }[];
+  venues: { id: string; name: string; currency?: string; staff: { userId: string; role: "owner" | "manager" | "staff" }[] }[];
+  /** Runout events, with the SHA-256 (hex) of each one's director key. */
+  events?: { id: string; name: string; keyHash: string }[];
+};
+
+const sqlText = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+/** The SQL that writes a MembershipsSeed: auth users, their accounts, venues and venue staff. Run as the database owner. */
+export function membershipsSeedSql(seed: MembershipsSeed): string {
+  const lines: string[] = [];
+  for (const u of seed.users) {
+    lines.push(`insert into auth.users (id) values (${sqlText(u.id)}) on conflict do nothing;`);
+    lines.push(`insert into public.accounts (user_id, display_name) values (${sqlText(u.id)}, ${sqlText(u.name)}) on conflict do nothing;`);
+  }
+  for (const v of seed.venues) {
+    lines.push(
+      `insert into venue.venues (id, name, timezone, currency) values (${sqlText(v.id)}, ${sqlText(v.name)}, 'America/Toronto', ${sqlText(v.currency ?? "CAD")});`,
+    );
+    for (const s of v.staff) lines.push(`insert into venue.staff (venue_id, user_id, role) values (${sqlText(v.id)}, ${sqlText(s.userId)}, ${sqlText(s.role)});`);
+  }
+  for (const e of seed.events ?? []) {
+    const state = JSON.stringify({ id: e.id, name: e.name, date: "2027-02-06", entryFee: 30 });
+    lines.push(`insert into public.tournaments (id, state) values (${sqlText(e.id)}, ${sqlText(state)}::jsonb);`);
+    lines.push(`insert into public.tournament_keys (id, key_hash) values (${sqlText(e.id)}, ${sqlText(e.keyHash)});`);
+  }
+  return lines.join("\n");
 }

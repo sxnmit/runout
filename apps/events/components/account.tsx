@@ -17,9 +17,10 @@ import type { AccountClient } from "@runout/api/account-client";
 import { authClient, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type Step } from "@/lib/auth";
 import { linkableSignups, type Linkable } from "@/lib/account-links";
 import { useAccount } from "@/lib/use-account";
+import { waitingInvite } from "@/lib/venue-invite";
 import "@/app/account.css";
 
-function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
+export function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   return (
@@ -40,7 +41,7 @@ function Page({ eyebrow, title, children }: { eyebrow: string; title: string; ch
   );
 }
 
-const OFF = "Accounts aren't switched on here yet.";
+export const OFF = "Accounts aren't switched on here yet.";
 
 /** What a sent form says: a status line when it went, the message by its field when it didn't. */
 function Said({ step, field }: { step: Step | null; field?: "email" | "password" | null }) {
@@ -295,6 +296,7 @@ function Profile({ client, email, account, onChange }: { client: AccountClient; 
   const [name, setName] = useState(account.displayName);
   const [note, setNote] = useState<string | null>(null);
   const [linkable, setLinkable] = useState<Linkable[]>([]);
+  const [invited, setInvited] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
@@ -304,6 +306,7 @@ function Profile({ client, email, account, onChange }: { client: AccountClient; 
     const t = setTimeout(() => {
       try {
         setLinkable(linkableSignups(window.localStorage));
+        setInvited(waitingInvite(window.localStorage, Date.now()) !== null);
       } catch {
         setLinkable([]);
       }
@@ -387,6 +390,16 @@ function Profile({ client, email, account, onChange }: { client: AccountClient; 
         ))}
       </section>
 
+      <section className="card stack" aria-labelledby="venues-h">
+        <h2 id="venues-h" className="account-h2">Venues</h2>
+        {invited && (
+          <p className="banner" role="status">
+            A venue invited you to its staff. <Link href="/venue-invite">See the invite</Link>
+          </p>
+        )}
+        <Link href="/account/venues">Your venues and their staff</Link>
+      </section>
+
       <section className="card stack" aria-labelledby="privacy-h">
         <h2 id="privacy-h" className="account-h2">Privacy</h2>
         <label className="check">
@@ -418,7 +431,7 @@ function Profile({ client, email, account, onChange }: { client: AccountClient; 
       <section className="card stack" aria-labelledby="delete-h">
         <h2 id="delete-h" className="account-h2">Delete your account</h2>
         <p className="small muted">
-          This removes your account, your sign-in and your consent history now. Sign-ups you made stay with their events, unlinked, so directors keep their results. It can&apos;t be undone.
+          This removes your account, your sign-in and your consent history now. Sign-ups you made stay with their events, unlinked, so directors keep their results. Venue memberships you pay for stop now, and the time already paid isn&apos;t refunded. It can&apos;t be undone.
         </p>
         <label className="field">
           <span>Type &quot;{DELETE_CONFIRMATION}&quot; to confirm</span>

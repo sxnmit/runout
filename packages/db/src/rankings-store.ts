@@ -23,7 +23,7 @@ export type RatedMatchRow = {
   recordedAt: number;
 };
 
-export type RankingsPlayer = { id: string; name: string; accountId: string | null; public: boolean };
+export type RankingsPlayer = { id: string; name: string; public: boolean };
 
 export type AppealRow = {
   id: string;
@@ -50,16 +50,20 @@ export interface RankingsTx {
   match(id: string, lock?: boolean): Promise<RatedMatchRow | null>;
   /** Names, account links and leaderboard choice of these players. */
   players(ids: string[]): Promise<RankingsPlayer[]>;
-  /** Players who opted out of public leaderboards. */
-  hidden(): Promise<Set<string>>;
+  /** Players who chose to be on public leaderboards (opt-in: everyone else is hidden). */
+  shown(): Promise<Set<string>>;
   /** Each player's latest Fargo rating typed on a sign-up, as a starting point. */
   seeds(): Promise<Record<string, number>>;
   /** A venue's name, or null when there is no such venue. */
   venueName(venueId: string): Promise<string | null>;
   /** The user's role at the venue, or null. */
   venueRole(venueId: string, userId: string): Promise<string | null>;
-  /** The player linked to this account, or null. */
-  playerOfAccount(userId: string): Promise<string | null>;
+  /**
+   * The player records linked to this account in account_players (0100), the
+   * one account-to-player link, oldest link first; empty without an account
+   * or links. players.account_id (0140's old hook) is not read.
+   */
+  playersOfAccount(userId: string): Promise<string[]>;
   setPublic(playerId: string, isPublic: boolean, at: Date): Promise<void>;
   /** Changes a match and keeps the record of why. */
   correct(matchId: string, change: { winner: string; scoreA?: number; scoreB?: number; voided: boolean }, record: CorrectionRecord): Promise<void>;
@@ -167,16 +171,17 @@ function rankingsTx(sql: Sql): RankingsTx {
     },
     async players(ids) {
       if (ids.length === 0) return [];
-      const { rows } = await sql.query<{ id: string; name: string; account_id: string | null; public: boolean | null }>(
-        `select p.id::text as id, p.name, p.account_id::text as account_id, r.public
+      const { rows } = await sql.query<{ id: string; name: string; public: boolean | null }>(
+        `select p.id::text as id, p.name, r.public
            from public.players p left join public.rating_privacy r on r.player_id = p.id
-          where p.id = any($1::uuid[])`,
+          where p.id in (select jsonb_array_elements_text($1::jsonb)::uuid)`,
         [ids],
       );
-      return rows.map((r) => ({ id: r.id, name: r.name, accountId: r.account_id, public: r.public !== false }));
+      // Opt-in: only a row saying true lists a player; no row is hidden.
+      return rows.map((r) => ({ id: r.id, name: r.name, public: r.public === true }));
     },
-    async hidden() {
-      const { rows } = await sql.query<{ id: string }>("select player_id::text as id from public.rating_privacy where not public");
+    async shown() {
+      const { rows } = await sql.query<{ id: string }>("select player_id::text as id from public.rating_privacy where public");
       return new Set(rows.map((r) => r.id));
     },
     async seeds() {
@@ -202,25 +207,33 @@ function rankingsTx(sql: Sql): RankingsTx {
       const { rows } = await sql.query<{ role: string | null }>("select public.server_venue_role($1::uuid, $2::uuid) as role", [venueId, userId]);
       return rows[0]?.role ?? null;
     },
-    async playerOfAccount(userId) {
-      const { rows } = await sql.query<{ id: string }>("select id::text as id from public.players where account_id = $1::uuid", [userId]);
-      return rows[0]?.id ?? null;
+    async playersOfAccount(userId) {
+      // runout_server can't read account_players; accounts' own
+      // server_account_get (security definer, granted to runout_server) lists
+      // the links in linked_at order, so rankings adds no grant.
+      const { rows } = await sql.query<{ id: string }>(
+        `select x.p ->> 'playerId' as id
+           from jsonb_array_elements(coalesce(public.server_account_get($1::uuid) -> 'players', '[]'::jsonb)) with ordinality as x(p, i)
+          order by x.i`,
+        [userId],
+      );
+      return rows.map((r) => r.id);
     },
     async setPublic(playerId, isPublic, at) {
       await sql.query(
-        `insert into public.rating_privacy (player_id, public, updated_at) values ($1::uuid, $2, $3)
+        `insert into public.rating_privacy (player_id, public, updated_at) values ($1::uuid, $2::boolean, $3::timestamptz)
          on conflict (player_id) do update set public = excluded.public, updated_at = excluded.updated_at`,
         [playerId, isPublic, at],
       );
     },
     async correct(matchId, change, record) {
       await sql.query(
-        `update public.rated_matches set winner = $2::uuid, score_a = $3, score_b = $4, voided = $5, corrected = true where id = $1::uuid`,
+        `update public.rated_matches set winner = $2::uuid, score_a = $3::int, score_b = $4::int, voided = $5::boolean, corrected = true where id = $1::uuid`,
         [matchId, change.winner, change.scoreA ?? null, change.scoreB ?? null, change.voided],
       );
       await sql.query(
         `insert into public.rating_corrections (match_id, kind, old_winner, new_winner, reason, made_by, appeal_id)
-         values ($1::uuid, $2, $3::uuid, $4::uuid, $5, $6::uuid, $7::uuid)`,
+         values ($1::uuid, $2::text, $3::uuid, $4::uuid, $5::text, $6::uuid, $7::uuid)`,
         [matchId, record.kind, record.oldWinner, record.newWinner, record.reason, record.madeBy, record.appealId],
       );
     },
@@ -230,7 +243,7 @@ function rankingsTx(sql: Sql): RankingsTx {
     },
     async addAppeal({ matchId, playerId, reason, at }) {
       const { rows } = await sql.query<AppealSqlRow>(
-        `insert into public.rating_appeals as a (match_id, player_id, reason, opened_at) values ($1::uuid, $2::uuid, $3, $4)
+        `insert into public.rating_appeals as a (match_id, player_id, reason, opened_at) values ($1::uuid, $2::uuid, $3::text, $4::timestamptz)
          returning ${APPEAL_COLUMNS}`,
         [matchId, playerId, reason, at],
       );
@@ -242,7 +255,7 @@ function rankingsTx(sql: Sql): RankingsTx {
     },
     async decideAppeal(id, { status, by, note, at }) {
       const { rows } = await sql.query<AppealSqlRow>(
-        `update public.rating_appeals as a set status = $2, decided_by = $3::uuid, note = $4, decided_at = $5 where a.id = $1::uuid
+        `update public.rating_appeals as a set status = $2::text, decided_by = $3::uuid, note = $4::text, decided_at = $5::timestamptz where a.id = $1::uuid
          returning ${APPEAL_COLUMNS}`,
         [id, status, by, note, at],
       );
@@ -288,14 +301,14 @@ function rankingsTx(sql: Sql): RankingsTx {
       // resend, so its history stays.
       await sql.query(
         `delete from public.rated_matches m
-          where m.event_id = $1::text and not (m.event_match_id = any($2::text[]))
+          where m.event_id = $1::text and m.event_match_id not in (select jsonb_array_elements_text($2::jsonb))
             and not m.corrected and not exists (select 1 from public.rating_appeals a where a.match_id = m.id)`,
         [eventId, keep],
       );
       for (const m of matches) {
         await sql.query(
           `insert into public.rated_matches (event_id, event_match_id, venue_id, game_type, player_a, player_b, winner, played_at, recorded_at)
-           values ($1::text, $2, $3::uuid, $4, $5::uuid, $6::uuid, $7::uuid, to_timestamp($8::double precision / 1000), to_timestamp($9::double precision / 1000))
+           values ($1::text, $2::text, $3::uuid, $4::text, $5::uuid, $6::uuid, $7::uuid, to_timestamp($8::double precision / 1000), to_timestamp($9::double precision / 1000))
            on conflict (event_id, event_match_id) do update
              set game_type = case when rated_matches.corrected then rated_matches.game_type else excluded.game_type end,
                  played_at = case when rated_matches.corrected then rated_matches.played_at else excluded.played_at end,

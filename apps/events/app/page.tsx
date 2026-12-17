@@ -89,6 +89,9 @@ export default function Home() {
             Venues
           </Link>
           <MySignupsLink always />
+          <Link href="/practice" className="icon-btn">
+            Practice
+          </Link>
           <ThemeToggle />
         </div>
       </header>

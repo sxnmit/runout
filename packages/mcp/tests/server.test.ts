@@ -72,7 +72,10 @@ test("an assistant runs a whole night through the tools", async () => {
 
   const shown = await value<{ event: PublicEvent }>(call(client, "read_public_event", { id: ref.id }));
   const text = JSON.stringify(shown);
-  for (const secret of [live.event.seed, "555", key]) assert.ok(!text.includes(secret), `public copy leaks ${secret}`);
+  // The players' phones, in the forms they were typed and stored. Not a bare "555": random ids and
+  // millisecond timestamps in the public copy contain it by chance, which failed this test now and then.
+  const phones = ["416-555-0101", "416-555-0102", "4165550101", "4165550102", "5550101", "5550102"];
+  for (const secret of [live.event.seed, key, ...phones]) assert.ok(!text.includes(secret), `public copy leaks ${secret}`);
   await pg.close();
 });
 

@@ -27,6 +27,26 @@ const VENUE_FUNCTIONS = [
   "public.server_venue_set_role",
 ];
 
+/** 0102's venue staff functions (Accounts area): email invites, the staff and invite lists, an invite's preview. */
+const VENUE_STAFF_FUNCTIONS = [
+  "public.server_invite_email_check",
+  "public.server_invite_peek",
+  "public.server_my_venues",
+  "public.server_venue_add_email_invite",
+  "public.server_venue_invite_list",
+  "public.server_venue_staff_list",
+];
+
+/** 0102's helpers and triggers: run only from inside 0102's functions and triggers, by nobody directly. */
+const VENUE_STAFF_HELPERS = [
+  "public.account_joined_venues",
+  "venue.invite_changed",
+  "venue.staff_actor",
+  "venue.staff_changed",
+  "venue.sync_staff_role",
+  "venue.user_email",
+];
+
 /** 0100's accounts functions (Accounts area): the server's only way into the accounts tables and the audit log. */
 const ACCOUNT_FUNCTIONS = [
   "public.server_account_consent",
@@ -80,7 +100,7 @@ async function updatableColumns(db: PGlite, role: string) {
   const { rows } = await db.query<{ col: string }>(
     `select n.nspname || '.' || c.relname || '.' || a.attname as col
        from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname in ('public', 'venue', 'league') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+      where n.nspname in ('public', 'venue', 'league', 'practice') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
         and has_column_privilege($1, c.oid, a.attnum, 'UPDATE')
       order by 1`,
     [role],
@@ -113,7 +133,17 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.roster: DELETE, INSERT, SELECT",
       "league.seasons: DELETE, INSERT, SELECT",
       "league.teams: DELETE, INSERT, SELECT",
+      // Drills (0160): a player's own drills, sessions and scores, read, added and deleted only through the server.
+      "practice.drills: DELETE, INSERT, SELECT",
+      "practice.scores: DELETE, INSERT, SELECT",
+      "practice.sessions: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
+      // Memberships 2 (0181): which venue an event is at, for member prices on its sign-up page. Relinking is a column-limited update, listed below.
+      "public.event_venues: DELETE, INSERT, SELECT",
+      // Memberships (0180): plans, memberships, their history and the Stripe events seen. Plan edits and status changes are column-limited updates, listed below.
+      "public.membership_history: INSERT, SELECT",
+      "public.membership_plans: INSERT, SELECT",
+      "public.memberships: DELETE, INSERT, SELECT",
       "public.players: INSERT, SELECT",
       // Rankings (0140): matches, corrections, appeals and leaderboard choices. Ratings are worked out by the server.
       "public.rated_matches: DELETE, INSERT, SELECT",
@@ -122,6 +152,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.rating_privacy: INSERT, SELECT, UPDATE",
       "public.registrations: INSERT, SELECT",
       "public.signup_settings: SELECT",
+      "public.stripe_events: INSERT, SELECT",
       "public.tournament_keys: INSERT, SELECT",
       "public.tournaments: INSERT, SELECT",
       // Slice 5 (0017): nothing in the venue schema (box 8). Venue access is the functions below.
@@ -146,7 +177,6 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.results.home_games",
       "league.results.rev",
       "league.results.state",
-      "league.roster.account_id",
       "league.roster.display_name",
       "league.roster.left_at",
       "league.roster.player_id",
@@ -173,7 +203,37 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.teams.join_code_hash",
       "league.teams.name",
       "league.teams.withdrawn_at",
+      // Drills (0160): editing a drill or a session. Owner, ids and scores never change in place.
+      "practice.drills.goal",
+      "practice.drills.level",
+      "practice.drills.name",
+      "practice.drills.out_of",
+      "practice.drills.score_kind",
+      "practice.drills.setup",
+      "practice.drills.share_token",
+      "practice.drills.skill",
+      "practice.drills.updated_at",
+      "practice.sessions.notes",
+      "practice.sessions.practised_on",
+      "practice.sessions.updated_at",
       "public.api_limits.count",
+      // Memberships 2 (0181): relinking an event to another venue.
+      "public.event_venues.set_at",
+      "public.event_venues.set_by",
+      "public.event_venues.venue_id",
+      // Memberships (0180): what a plan edit or a status change writes; never a venue, a player or a price paid.
+      "public.membership_plans.active",
+      "public.membership_plans.event_discount_pct",
+      "public.membership_plans.name",
+      "public.membership_plans.price_cents",
+      "public.membership_plans.updated_at",
+      "public.memberships.cancel_at",
+      "public.memberships.period_end",
+      "public.memberships.started_at",
+      "public.memberships.status",
+      "public.memberships.stripe_checkout_id",
+      "public.memberships.stripe_subscription_id",
+      "public.memberships.updated_at",
       "public.rated_matches.corrected",
       "public.rated_matches.game_type",
       "public.rated_matches.played_at",
@@ -210,8 +270,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
-      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0140's rankings venue name and 0190's venue finder functions: the other rules are in the server",
+      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions and 0190's venue finder functions: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }
@@ -491,11 +551,8 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the sign-up code, 0100 the accounts functions and 0140 the rankings venue name: held to the same rules.
-    assert.deepEqual(
-      fns.rows.map((f) => `public.${f.name}`),
-      [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
-    );
+    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions and 0190 the venue finder functions: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
@@ -556,7 +613,7 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
 test("0017's functions are for runout_server alone: anon and authenticated can't run them", async () => {
   const db = await freshDatabase();
   for (const role of ["anon", "authenticated"]) {
-    const theirs = (await executable(db, role)).filter((f) => VENUE_FUNCTIONS.includes(f) || f === "venue.server_require_role");
+    const theirs = (await executable(db, role)).filter((f) => VENUE_FUNCTIONS.includes(f) || VENUE_STAFF_FUNCTIONS.includes(f) || VENUE_STAFF_HELPERS.includes(f) || f === "venue.server_require_role");
     assert.deepEqual(theirs, [], role);
   }
   assert.ok(!(await executable(db, "runout_server")).includes("venue.server_require_role"), "the role check is only called from inside the functions");

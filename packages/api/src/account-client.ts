@@ -26,7 +26,7 @@ export type AccountClientOptions = { origin?: string; fetch?: typeof fetch; time
 
 const OFFLINE = "Couldn't reach Runout. Check your connection and try again.";
 
-async function call<T>(token: string, method: string, path: string, body: unknown, opts: AccountClientOptions): Promise<AccountCall<T>> {
+export async function call<T>(token: string, method: string, path: string, body: unknown, opts: AccountClientOptions): Promise<AccountCall<T>> {
   const send = opts.fetch ?? fetch;
   let response: Response;
   try {
