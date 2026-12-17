@@ -12,7 +12,16 @@ function lives(names: string[], tables: number): Tournament {
   const rng = seeded(names.length * 7 + tables);
   let t = createTournament({ name: "Thursday 9-Ball Lives", tables }, rng);
   names.forEach((name, i) => {
-    t = addPlayer(t, { name, rating: 380 + i * 35, paid: i !== 3 }, rng);
+    const input = { name, rating: 380 + i * 35, paid: i !== 3 };
+    if (!t.players.some((p) => p.name === name)) {
+      t = addPlayer(t, input, rng);
+      return;
+    }
+    // addPlayer refuses a second Alex W. without a note (#166), but an event
+    // saved before that rule can hold two, so the second is spliced in. Same
+    // random draws as a plain add, so ids and the draw don't move.
+    const added = addPlayer({ ...t, players: t.players.filter((p) => p.name !== name) }, input, rng);
+    t = { ...added, players: [...t.players, added.players[added.players.length - 1]] };
   });
   return t;
 }
