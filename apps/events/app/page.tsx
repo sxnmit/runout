@@ -92,6 +92,9 @@ export default function Home() {
           <Link href="/practice" className="icon-btn">
             Practice
           </Link>
+          <Link href="/leagues" className="icon-btn">
+            Leagues
+          </Link>
           <ThemeToggle />
         </div>
       </header>
