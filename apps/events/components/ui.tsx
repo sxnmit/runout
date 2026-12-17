@@ -16,11 +16,8 @@ import {
   type Match,
   type PublicTournament,
 } from "@runout/domain/engine";
-<<<<<<< HEAD
 import { publicPot } from "@/lib/pot";
-=======
 import { LongMatches, TableClockTag } from "@/components/match-clock";
->>>>>>> d37fad055d848265b29967c594c3b58c420f6540
 
 export function Balls({ lives }: { lives: number }) {
   const label = `${lives} ${lives === 1 ? "life" : "lives"}`;

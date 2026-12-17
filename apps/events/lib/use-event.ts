@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
-<<<<<<< HEAD
+import { noteHeard } from "./heard.ts";
 import { sendNext } from "./lost-reply";
 import {
   cloudEnabled,
@@ -31,10 +31,6 @@ import {
 } from "./store";
 import { kindOf, type KindOptions } from "./kinds";
 import { directorCopy, markOpen, nextChange, refusalNote, sentElsewhere, settleLegacy, upToDate, withEventLock } from "./sync-event";
-=======
-import { noteHeard } from "./heard.ts";
-import { cloudEnabled, fetchEvent, fetchRev, loadLocal, newSaveId, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
->>>>>>> d37fad055d848265b29967c594c3b58c420f6540
 
 /**
  * "unsaved" means the change is neither on this device nor in the database yet.
@@ -151,7 +147,6 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
           else keep(settled === "none" ? { ...first, rev: 0, unsent: true } : settled);
         }
 
-<<<<<<< HEAD
         // Round again if a tap landed while the database was being checked.
         do {
           while (end === "live" && now().unsent) {
@@ -161,10 +156,14 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
               break;
             }
             setSync("saving");
+            const asked = Date.now();
             // A save whose reply was lost is sent again before a newer change (lost-reply.ts).
             const result = await sendNext({ current: now, keep, push: pushCloud, publish, newSaveId });
             switch (result.status) {
               case "saved":
+                // The database took a save asked for when it was asked (the match clock, #276).
+                noteHeard(id, asked);
+                break;
               case "again":
                 break;
               case "stale":
@@ -185,42 +184,12 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
                 const unmapped: never = result;
                 throw new Error(`unmapped send result ${JSON.stringify(unmapped)}`);
               }
-=======
-      // Round again if a tap landed while the database was being checked.
-      do {
-        while (reached && latest.current.unsent) {
-          setSync("saving");
-          // Copies queued before save ids existed get one now, kept with the copy for every retry.
-          if (!latest.current.saveId) keep({ ...latest.current, saveId: newSaveId() });
-          const sending = latest.current;
-          const asked = Date.now();
-          const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0, sending.saveId ?? newSaveId());
-          if (result.status === "saved") {
-            noteHeard(id, asked);
-            // A change made while that save was in flight is still unsent, under its own save id.
-            const now = latest.current;
-            const more = now.t !== sending.t;
-            keep({
-              ...now,
-              rev: result.rev,
-              unsent: more,
-              synced: more ? { t: sending.t, undo: sending.undo.length } : undefined,
-              saveId: more ? now.saveId : undefined,
-            });
-          } else if (result.status === "stale") {
-            reached = await takeCloudCopy(sending.key, CONFLICT);
-          } else {
-            // Refused: the copy stays here, unsent, and the director is told why once.
-            if (result.status === "refused" && refused.current !== sending.t) {
-              refused.current = sending.t;
-              say(result.message);
->>>>>>> d37fad055d848265b29967c594c3b58c420f6540
             }
           }
 
-<<<<<<< HEAD
           if (end === "live") {
             const before = now();
+            const asked = Date.now();
             const rev = await fetchRev(id);
             if (rev === "error") end = "offline";
             else if (typeof rev === "number" && rev > (before.rev ?? 0)) {
@@ -229,19 +198,10 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
               // Whatever revision this device holds: a save that waited on the delete can come back "saved"
               // with no revision from a database without 0001's check, which leaves 0 here.
               deletedElsewhere();
+            } else if (rev !== "unsupported") {
+              // The database has nothing newer than this copy.
+              noteHeard(id, asked);
             }
-=======
-        if (reached) {
-          const before = latest.current;
-          const asked = Date.now();
-          const rev = await fetchRev(id);
-          if (rev === "error") reached = false;
-          else if (typeof rev === "number" && rev > (before.rev ?? 0)) {
-            reached = await takeCloudCopy(before.key, FOLLOWED, before);
-          } else if (rev !== "unsupported") {
-            // The database has nothing newer than this copy.
-            noteHeard(id, asked);
->>>>>>> d37fad055d848265b29967c594c3b58c420f6540
           }
         } while (end === "live" && now().unsent);
       });

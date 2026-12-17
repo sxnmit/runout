@@ -37,12 +37,9 @@ import { LIVES } from "@/lib/kinds";
 import { startRunAgain } from "@/lib/repeat";
 import { cloudEnabled, stillPlayingKey } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
-<<<<<<< HEAD
 import { useRegistrations } from "@/lib/use-registrations";
-=======
 import { LongMatchSetting } from "@/components/match-clock";
 import { useWatchTables } from "@/lib/match-clock";
->>>>>>> d37fad055d848265b29967c594c3b58c420f6540
 
 type Tab = "round" | "players" | "signups" | "payouts";
 /** The longest Start waits for a fresh sign-up list before going by the last one read. */

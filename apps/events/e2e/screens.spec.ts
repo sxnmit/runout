@@ -351,7 +351,6 @@ const SCREENS: Screen[] = [
     },
   },
   {
-<<<<<<< HEAD
     name: "director-not-saved",
     title: "Director: a change the server refused (Not saved, server path)",
     open: async (d) => {
@@ -376,7 +375,10 @@ const SCREENS: Screen[] = [
       await page.reload();
       await expect(page.getByText("1 event is only on this phone. It will be sent when the connection is back.")).toBeVisible();
       await expect(page.locator(".list-row").getByText("Not sent")).toBeVisible();
-=======
+      return page;
+    },
+  },
+  {
     name: "director-running-long",
     title: "Director: round in play, one match on its table past the limit (#255)",
     open: async (d) => {
@@ -390,7 +392,6 @@ const SCREENS: Screen[] = [
       await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [`runout:tables-seen:${t.id}`, JSON.stringify(watch)]);
       await page.reload();
       await expect(page.locator(".long-matches")).toHaveText(`1 match running long: table ${long.table}`);
->>>>>>> d37fad055d848265b29967c594c3b58c420f6540
       return page;
     },
   },
