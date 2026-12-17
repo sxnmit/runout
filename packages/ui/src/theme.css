@@ -30,6 +30,9 @@
   --raised: #1d2330;
   --edge: #6b7587;
   --ball-ring: #9aa4b2;
+  /* Amber for "go and look" (match time on table, #255), kept apart from --warn. */
+  --amber: #fdb022;
+  --amber-soft: #2a1f0b;
   --display: "Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif;
   --text: "Inter Variable", Inter, system-ui, sans-serif;
   color-scheme: light;

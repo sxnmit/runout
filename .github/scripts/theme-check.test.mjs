@@ -102,6 +102,7 @@ test("dark theme token pairs meet WCAG AA contrast", async () => {
     ["muted", "ground", 4.5], ["muted", "card", 4.5], ["muted", "raised", 4.5],
     ["accent", "ground", 4.5], ["accent", "card", 4.5], ["accent-ink", "accent", 4.5], ["accent", "accent-soft", 4.5],
     ["edge", "card", 3], ["edge", "ground", 3], ["ball-ink", "ball-face", 4.5], ["ball-ring", "card", 3], ["ball-ring", "raised", 3],
+    ["amber", "amber-soft", 4.5], ["amber", "card", 4.5],
   ];
   const low = pairs.filter(([a, b, bar]) => !(tokens[a] && tokens[b]) || ratio(a, b) < bar).map(([a, b, bar]) => `${a} on ${b} under ${bar}`);
   assert.deepEqual(low, []);

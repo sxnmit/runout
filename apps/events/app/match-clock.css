@@ -1,22 +1,5 @@
-/* How long each match has been on its table (#255). Amber for "go and look", kept apart from
-   --warn (red), which means something is wrong. The words always say it too. */
-:root {
-  --clock-amber: #b54708;
-  --clock-amber-soft: #fffaeb;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --clock-amber: #fdb022;
-    --clock-amber-soft: #2a1f0b;
-  }
-}
-
-:root[data-theme="dark"] {
-  --clock-amber: #fdb022;
-  --clock-amber-soft: #2a1f0b;
-}
-
+/* How long each match has been on its table (#255). Amber (--amber) for "go and look", kept apart
+   from --warn (red), which means something is wrong. The words always say it too. */
 .card-head-start {
   display: flex;
   align-items: baseline;
@@ -33,24 +16,24 @@
 }
 
 .match-clock.long {
-  color: var(--clock-amber);
+  color: var(--amber);
   font-weight: 700;
 }
 
 /* The whole table card turns amber, not just the words. */
 .card:has(> .card-head .match-clock.long) {
-  border-color: var(--clock-amber);
-  box-shadow: 0 0 0 1px var(--clock-amber);
-  background: var(--clock-amber-soft);
+  border-color: var(--amber);
+  box-shadow: 0 0 0 1px var(--amber);
+  background: var(--amber-soft);
 }
 
 .long-matches {
   margin: 0;
   padding: 8px 12px;
   border-radius: 12px;
-  border: 1px solid var(--clock-amber);
-  color: var(--clock-amber);
-  background: var(--clock-amber-soft);
+  border: 1px solid var(--amber);
+  color: var(--amber);
+  background: var(--amber-soft);
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
