@@ -19,6 +19,7 @@ import * as teams from "@runout/db/league/teams";
 import * as schedule from "@runout/db/league/schedule";
 import * as results from "@runout/db/league/results";
 import * as playoffs from "@runout/db/league/playoffs";
+import * as privacy from "@runout/db/league/privacy";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real Postgres checks";
@@ -175,6 +176,18 @@ test("every league store call runs on real Postgres: casts on every parameter, l
   const t = await teamCalls(ids);
   const fixtureId = await scheduleCalls(ids, t);
   await resultCalls(ids, t, fixtureId);
+  // Issue 320: an account's league rows, read through accounts' account_players.
+  const ADA = "0b000000-0000-4000-8000-0000000000a1";
+  (cluster as Cluster).psqlFile(
+    "leagues",
+    `insert into auth.users (id) values ('${ADA}');
+     insert into public.accounts (user_id, display_name) values ('${ADA}', 'Ada');
+     insert into public.account_players (user_id, player_id) select '${ADA}', id from public.players where phone_key = '+14165550101';`,
+  );
+  const mine = await store.transaction((tx) => privacy.accountLeagueRows(tx, ADA));
+  assert.deepEqual(mine.players.map((p) => p.name), ["Ada"]);
+  assert.deepEqual(mine.rows.map((r) => [r.displayName, r.role, r.team.id, r.leftAt]), [["Ada", "captain", t.home, null]]);
+  assert.deepEqual(await store.transaction((tx) => privacy.accountLeagueRows(tx, "0b000000-0000-4000-8000-0000000000ff")), { players: [], rows: [] });
   // L6: playoffs.
   await store.transaction((tx) =>
     playoffs.insertPlayoffFixtures(tx, ids.seasonId, [{ divisionId: ids.divisionId, week: 3, playDate: "2027-01-19", slot: 1, home: t.home, away: t.away }]),
