@@ -4,7 +4,8 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { storeOver, type Store } from "./store.ts";
+import { storeOver, type Connection, type Store } from "./store.ts";
+import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
 
 const folder = new URL("../supabase/migrations/", import.meta.url);
 
@@ -20,7 +21,17 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
  * and 0017 are on dev only "0015" stays; a number in it that is present
  * changes nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", ...blockNumbers(19, 199)];
+
+/**
+ * 0019 to 0199 are handed out in blocks to the crews building in parallel
+ * (Accounts 0100-0119, Leagues 0120-0139, Rankings 0140-0159, Drills
+ * 0160-0179, Memberships 0180-0199; build-scope, Dec 17), so each block may
+ * start before the numbers under it exist.
+ */
+function blockNumbers(from: number, to: number): string[] {
+  return Array.from({ length: to - from + 1 }, (_, i) => String(from + i).padStart(4, "0"));
+}
 
 /**
  * The migration files in the order Supabase runs them (by file name). Throws,
@@ -118,7 +129,16 @@ export async function freshDatabase(before = "", script = MIGRATION): Promise<PG
  * transactions run one after another; the real races are in the race tests.
  */
 export function pgliteStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): Store {
-  return storeOver({
+  return storeOver(pgliteConnection(pg, role));
+}
+
+/** The rankings routes' store over a local PGlite database, run as `role` as pgliteStore is. */
+export function pgliteRankingsStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): RankingsStore {
+  return rankingsStoreOver(pgliteConnection(pg, role));
+}
+
+function pgliteConnection(pg: PGlite, role: string): Connection {
+  return {
     transaction: (fn) =>
       pg.transaction(async (tx) => {
         await tx.query(`set local role ${role}`);
@@ -129,5 +149,5 @@ export function pgliteStore(pg: PGlite, role: "runout_server" | "anon" | "authen
           },
         });
       }),
-  });
+  };
 }
