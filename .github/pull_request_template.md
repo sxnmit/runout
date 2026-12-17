@@ -27,6 +27,22 @@
 <!-- What you ran and what passed: unit, PGlite, API/MCP contract, Playwright specs (by file), load or race tests.
      Each acceptance criterion in the issue maps to a test or a QA step. Say what is not covered and why. -->
 
+## Local gate
+
+<!-- Required. Paste the block that `.github/scripts/local-gate.sh <this PR's number>` printed, unchanged:
+       Sign-off: Local gate: passed
+       Head: <full 40-character sha>
+       <counts and the log path>
+     The Head line must be this pull request's head: after every push, run it again and paste the new block.
+     It must say passed. The local gate is the check for dev (LEAD.md, "The local gate"). Into main, GitHub Actions
+     checks it instead: write "Into main: GitHub Actions". -->
+
+## Browser proof
+
+<!-- Required. For a change people see or use: before and after screenshots at phone and desktop width, and what you
+     saw happen when you used it (clicked, typed, reloaded, went offline), on the runout-dev preview or the local run.
+     Otherwise write "No UI change". -->
+
 ## Sign-offs
 
 <!-- Sign-offs are PR comments, never written here. The process gate reads them (docs/process/roles.md):

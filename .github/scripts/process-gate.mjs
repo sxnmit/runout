@@ -29,6 +29,8 @@ export const REQUIRED_SECTIONS = [
   "How",
   "Decisions and assumptions",
   "Test evidence",
+  "Local gate",
+  "Browser proof",
   "Sign-offs",
 ];
 
@@ -192,6 +194,21 @@ export function isPlaceholder(text, section) {
   return /^(todo|tbd|tbc|wip|tk|n\/?a|-+|\.{2,}|_+|\?+|xxx+|fill (this )?in\b.*)$/i.test(left);
 }
 
+/**
+ * Whether the "Local gate" section carries a passing local gate block for this exact head
+ * (.github/scripts/local-gate.sh prints it; LEAD.md, "The local gate"). Returns a problem, or null.
+ */
+export function localGateProblem(text, headSha) {
+  const left = stripComments(text ?? "");
+  const verdict = left.match(/Local gate:\s*(passed|failed)\b/i);
+  const head = left.match(/^\s*Head:\s*([0-9a-f]{40})\b/im);
+  if (!verdict) return 'paste the block .github/scripts/local-gate.sh printed (it starts "Sign-off: Local gate: passed")';
+  if (!head) return 'the block needs its "Head: <40-character sha>" line';
+  if (head[1] !== headSha) return `the gate ran on ${head[1].slice(0, 7)}, but the head is ${headSha.slice(0, 7)}; run .github/scripts/local-gate.sh on the head and paste the new block`;
+  if (verdict[1].toLowerCase() !== "passed") return "the local gate failed on this head";
+  return null;
+}
+
 /** Issue numbers named in the Ticket section: `#12`, `Closes #12`, or a link to issue 12 in this repo. */
 export function findIssueRefs(text, repo) {
   const clean = stripComments(text ?? "");
@@ -299,7 +316,7 @@ export function issueFromResponse({ status, data }) {
  * `changedFiles` is the pull request's own count (`changed_files`); when GitHub listed fewer files
  * than that, the gate fails rather than classify a partial list (a file past the cut could need QA).
  */
-export function evaluate({ body, files, comments, headSha, repo, issues = {}, changedFiles = files.length }) {
+export function evaluate({ body, files, comments, headSha, repo, issues = {}, changedFiles = files.length, base = "dev" }) {
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok, detail });
   const sections = parseSections(body);
@@ -309,6 +326,13 @@ export function evaluate({ body, files, comments, headSha, repo, issues = {}, ch
     if (!sections.has(name)) add(`Section "${name}"`, false, `missing; add a "## ${name}" heading (see .github/pull_request_template.md)`);
     else if (!PRESENCE_ONLY.has(name) && isPlaceholder(sections.get(name), name)) add(`Section "${name}"`, false, "still the template's placeholder; fill it in");
     else add(`Section "${name}"`, true, "filled in");
+  }
+
+  // The local gate is the check for dev; pull requests into main are checked by GitHub Actions.
+  const gate = sections.get("Local gate");
+  if (base !== "main" && gate !== undefined && !isPlaceholder(gate, "Local gate")) {
+    const problem = localGateProblem(gate, headSha);
+    add("Local gate passed on the head", !problem, problem ?? `passed on ${headSha.slice(0, 7)}`);
   }
 
   const ticket = sections.get("Ticket");
@@ -455,7 +479,7 @@ async function check() {
     );
     issues[n] = issueFromResponse(answer);
   }
-  const result = evaluate({ body: pr.body, files: files.map((f) => f.filename), comments, headSha, repo, issues, changedFiles: pr.changed_files ?? files.length });
+  const result = evaluate({ body: pr.body, files: files.map((f) => f.filename), comments, headSha, repo, issues, changedFiles: pr.changed_files ?? files.length, base: pr.base?.ref });
 
   const have = new Set(pr.labels.map((l) => l.name));
   const toAdd = result.labels.add.filter((l) => !have.has(l));

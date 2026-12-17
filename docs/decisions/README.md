@@ -26,7 +26,7 @@ Business-logic questions are medium at most, unless they shape the data model or
 
 ## Format
 
-File name: `NNNN-short-name.md`, numbered in order. Copy [0000-template.md](0000-template.md). Never renumber; if a record is replaced, add a new one and set the old one's status to `superseded by NNNN`.
+File name: `NNNN-short-name.md`, numbered in order. Take the next number after the highest on `dev` and on every open pull request's branch, so two open pull requests never share one (0013 to 0023 are taken by open pull requests as of Dec 17). Copy [0000-template.md](0000-template.md). Never renumber; if a record is replaced, add a new one and set the old one's status to `superseded by NNNN`.
 
 | Field | What goes in it |
 |---|---|
@@ -60,3 +60,13 @@ Keep each record short enough to read in a minute.
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
 | [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
+| [0024](0024-process-miss-dev-check-never-enforced.md) | process-miss | medium | accepted | The "required check" on dev was never enforced |
+| [0025](0025-local-gate-is-the-dev-check.md) | process | medium | accepted | The local gate is the official check for dev; Actions is for main only |
+| [0026](0026-usage-stop-90-dec-17.md) | decision | small | accepted | The 5-hour usage stop is 90% for Dec 17 only |
+| [0027](0027-single-dark-theme.md) | decision | medium | accepted | The UI uses a single dark theme |
+| [0028](0028-mockups-assumed-approved.md) | decision | small | accepted | The mockups are assumed approved |
+| [0029](0029-corrections-become-checks.md) | process | medium | accepted | Corrections become checks (Lauren Tan's advice) |
+| [0030](0030-same-names-director-path.md) | decision | small | proposed | Same names at the door and in quick-add |
+| [0031](0031-merger-comment-and-fix-commits.md) | process | small | accepted | What the Merger's comment says, and Fix commits on dev |
+| [0032](0032-findings-become-eslint-rules.md) | decision | small | proposed | Recurring review findings become ESLint rules |
+| [0033](0033-run-rules-build-nonstop.md) | process | medium | accepted | Run rules: build nonstop, spend usage on building, the orchestration experiment |

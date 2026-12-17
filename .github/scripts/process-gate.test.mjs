@@ -20,6 +20,7 @@ import {
   safeName,
   signerOf,
   summary,
+  localGateProblem,
 } from "./process-gate.mjs";
 
 const REPO = "sxnmit/runout";
@@ -41,6 +42,10 @@ const filled = (ticket = "Closes #41") =>
     "None",
     "## Test evidence",
     "- engine.test.ts: cancel rules",
+    "## Local gate",
+    `Sign-off: Local gate: passed\nHead: ${HEAD}\nGate tests: ok, 92/92 pass`,
+    "## Browser proof",
+    "No UI change.",
     "## Sign-offs",
     "<!-- comments -->",
     "<!-- screenshots:start -->",
@@ -497,4 +502,20 @@ test("re-run: picks the newest gate run for this pull request", () => {
   assert.equal(pickRun(runs, 7, OLD).id, 3);
   assert.equal(pickRun(runs, 9, HEAD).id, 4);
   assert.equal(pickRun(runs, 9, OLD), undefined);
+});
+
+test("local gate: the block must be a pass on the exact head, except into main", () => {
+  assert.equal(localGateProblem(`Sign-off: Local gate: passed\nHead: ${HEAD}`, HEAD), null);
+  assert.match(localGateProblem(`Sign-off: Local gate: passed\nHead: ${"b".repeat(40)}`, HEAD), /ran on bbbbbbb, but the head is aaaaaaa/);
+  assert.match(localGateProblem(`Sign-off: Local gate: failed\nHead: ${HEAD}`, HEAD), /failed on this head/);
+  assert.match(localGateProblem("Ran it locally, all green.", HEAD), /paste the block/);
+  assert.match(localGateProblem("Sign-off: Local gate: passed", HEAD), /Head:/);
+  const stale = filled().replace(`Head: ${HEAD}`, `Head: ${"c".repeat(40)}`);
+  const args = { files: ["docs/x.md"], comments: [signoff("Reviewer")], headSha: HEAD, repo: REPO, issues: issue41 };
+  const result = evaluate({ body: stale, ...args });
+  assert.deepEqual(result.checks.filter((c) => !c.ok).map((c) => c.name), ["Local gate passed on the head"]);
+  assert.equal(evaluate({ body: stale, ...args, base: "main" }).ok, true, "Actions checks pull requests into main");
+  assert.equal(evaluate({ body: filled(), ...args }).ok, true);
+  const empty = filled().replace("No UI change.", "<!-- screenshots -->");
+  assert.deepEqual(evaluate({ body: empty, ...args }).checks.filter((c) => !c.ok).map((c) => c.name), ['Section "Browser proof"']);
 });
