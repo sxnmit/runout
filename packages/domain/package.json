@@ -10,6 +10,7 @@
     "./money": "./src/money.ts",
     "./teams": "./src/teams.ts",
     "./board": "./src/board.ts",
+    "./follow": "./src/follow.ts",
     "./random": "./src/random.ts",
     "./signup": "./src/signup.ts",
     "./sync": "./src/sync.ts",
@@ -19,7 +20,9 @@
     "./save": "./src/save.ts",
     "./load": "./src/load.ts",
     "./my-signups": "./src/my-signups.ts",
-    "./drills": "./src/drills.ts"
+    "./drills": "./src/drills.ts",
+    "./league": "./src/league.ts",
+    "./rating": "./src/rating.ts"
   },
   "scripts": {
     "lint": "eslint",
