@@ -13,6 +13,7 @@ import "server-only";
 import postgres from "postgres";
 import { StoreUnavailable, storeOver, type Connection, type Result, type Row, type Sql, type Statement, type Store } from "./store.ts";
 import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
+import { membershipsStoreOver, type MembershipsStore } from "./memberships-store.ts";
 
 export {
   StoreUnavailable,
@@ -41,11 +42,18 @@ export {
   type VenueSettingsWrite,
   type VenueWriter,
 } from "./store.ts";
-<<<<<<< HEAD
-export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";
-=======
 export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
->>>>>>> origin/dev
+export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";
+
+export {
+  membershipsStoreOver,
+  type HistoryAction,
+  type MemberListRow,
+  type MembershipRow,
+  type MembershipsStore,
+  type MembershipsTx,
+  type PlanChange,
+} from "./memberships-store.ts";
 
 /** The server's only database setting. Server-only: never NEXT_PUBLIC_, never in the repo. */
 export const DATABASE_URL_VARIABLE = "RUNOUT_DATABASE_URL";
@@ -110,6 +118,11 @@ export function postgresStore(target: string | Options, opts: { timeLimitMs?: nu
 /** The rankings routes' store over its own pooled connection (one more, as the venue app's is). */
 export function postgresRankingsStore(target: string | Options, opts: { timeLimitMs?: number } = {}): RankingsStore {
   return rankingsStoreOver(postgresConnection(target, opts));
+}
+
+/** The memberships routes' store over its own pooled connection, as the rankings routes' is. */
+export function membershipsStore(target: string | Options, opts: { timeLimitMs?: number } = {}): MembershipsStore {
+  return membershipsStoreOver(postgresConnection(target, opts));
 }
 
 function postgresConnection(target: string | Options, { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {}): Connection {
@@ -339,6 +352,17 @@ export function rankingsStoreFromEnv(env: Record<string, string | undefined> = p
   if (!url || !connectionOptions(url).ok) return null;
   try {
     return postgresRankingsStore(url);
+  } catch {
+    return null;
+  }
+}
+
+/** The memberships routes' store from RUNOUT_DATABASE_URL, or null (the routes answer unavailable). Never throws, never logs the value. */
+export function membershipsStoreFromEnv(env: Record<string, string | undefined> = process.env): MembershipsStore | null {
+  const url = env[DATABASE_URL_VARIABLE];
+  if (!url || !connectionOptions(url).ok) return null;
+  try {
+    return membershipsStore(url);
   } catch {
     return null;
   }

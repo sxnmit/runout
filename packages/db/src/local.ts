@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { storeOver, type Connection, type Store } from "./store.ts";
 import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
+import { membershipsStoreOver, type MembershipsStore } from "./memberships-store.ts";
 
 const folder = new URL("../supabase/migrations/", import.meta.url);
 
@@ -24,17 +25,6 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
 
 /**
-<<<<<<< HEAD
- * From 0100 on, numbers come in blocks of 20, one block per area of the
- * build (docs in build scope, Dec 17): 0100-0119 accounts, 0120-0139
- * leagues, 0140-0159 rankings, 0160-0179 drills, 0180-0199 memberships, and
- * so on. Areas build in parallel, so a block may be missing or partly used;
- * inside a block the numbers still run from its first one with no gap, so
- * two branches of one area can't both take the next number unnoticed.
- */
-export const BLOCK_START = 100;
-export const BLOCK_SIZE = 20;
-=======
  * Blocks of numbers handed to teams building in parallel (wave 11: 0100
  * Accounts, 0120 Leagues, 0140 Rankings, 0160 Drills, 0180 Memberships). The
  * first file of a block may follow any lower number, so a block lands before
@@ -42,14 +32,12 @@ export const BLOCK_SIZE = 20;
  */
 export const BLOCK_STARTS = [100, 120, 140, 160, 180];
 const BLOCK_END = 200;
->>>>>>> origin/dev
 
 /**
  * The migration files in the order Supabase runs them (by file name). Throws,
  * naming the files, when a name is off the pattern or the numbers repeat or
  * skip: two branches that each add the next number would otherwise both run,
- * in an order nobody chose. Only the numbers in `waitingFor` may be skipped,
- * below BLOCK_START; from there each block starts at its own first number.
+ * in an order nobody chose. Only the numbers in `waitingFor` may be skipped.
  */
 export function migrationOrder(files: string[], waitingFor: string[] = WAITING_FOR): string[] {
   const visible = files.filter((file) => !file.startsWith("."));
@@ -59,21 +47,12 @@ export function migrationOrder(files: string[], waitingFor: string[] = WAITING_F
   }
   const sorted = [...visible].sort();
   const number = (n: number) => String(n).padStart(4, "0");
-  const blockOf = (n: number) => (n < BLOCK_START ? -1 : Math.floor((n - BLOCK_START) / BLOCK_SIZE));
   let next = 1;
   sorted.forEach((file, i) => {
-<<<<<<< HEAD
-    const actual = Number(file.slice(0, 4));
-    const previous = i === 0 ? 0 : Number(sorted[i - 1].slice(0, 4));
-    // The first file of a block starts that block's count at the block's own first number.
-    if (actual >= BLOCK_START && blockOf(actual) !== blockOf(previous)) next = BLOCK_START + blockOf(actual) * BLOCK_SIZE;
-    while (next < BLOCK_START && waitingFor.includes(number(next)) && file.slice(0, 4) !== number(next)) next++;
-=======
     while (waitingFor.includes(number(next)) && file.slice(0, 4) !== number(next)) next++;
     const at = Number(file.slice(0, 4));
     const block = [...BLOCK_STARTS].reverse().find((start) => at >= start && at < BLOCK_END);
     if (block !== undefined && next <= block) next = block;
->>>>>>> origin/dev
     const expected = number(next++);
     if (file.slice(0, 4) === expected) return;
     const same = sorted.filter((f) => f.slice(0, 4) === file.slice(0, 4));
@@ -161,6 +140,11 @@ export function pgliteRankingsStore(pg: PGlite, role: "runout_server" | "anon" |
   return rankingsStoreOver(pgliteConnection(pg, role));
 }
 
+/** The memberships routes' store over a local PGlite database, run as `role` as pgliteStore is. */
+export function pgliteMembershipsStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): MembershipsStore {
+  return membershipsStoreOver(pgliteConnection(pg, role));
+}
+
 function pgliteConnection(pg: PGlite, role: string): Connection {
   return {
     transaction: (fn) =>
@@ -174,4 +158,28 @@ function pgliteConnection(pg: PGlite, role: string): Connection {
         });
       }),
   };
+}
+
+/** Made-up accounts and venues for the memberships tests: what membershipsTestStore and the Postgres checks start from. */
+export type MembershipsSeed = {
+  users: { id: string; name: string }[];
+  venues: { id: string; name: string; currency?: string; staff: { userId: string; role: "owner" | "manager" | "staff" }[] }[];
+};
+
+const sqlText = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+/** The SQL that writes a MembershipsSeed: auth users, their accounts, venues and venue staff. Run as the database owner. */
+export function membershipsSeedSql(seed: MembershipsSeed): string {
+  const lines: string[] = [];
+  for (const u of seed.users) {
+    lines.push(`insert into auth.users (id) values (${sqlText(u.id)}) on conflict do nothing;`);
+    lines.push(`insert into public.accounts (user_id, display_name) values (${sqlText(u.id)}, ${sqlText(u.name)}) on conflict do nothing;`);
+  }
+  for (const v of seed.venues) {
+    lines.push(
+      `insert into venue.venues (id, name, timezone, currency) values (${sqlText(v.id)}, ${sqlText(v.name)}, 'America/Toronto', ${sqlText(v.currency ?? "CAD")});`,
+    );
+    for (const s of v.staff) lines.push(`insert into venue.staff (venue_id, user_id, role) values (${sqlText(v.id)}, ${sqlText(s.userId)}, ${sqlText(s.role)});`);
+  }
+  return lines.join("\n");
 }
