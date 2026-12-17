@@ -15,6 +15,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import postgres from "postgres";
 import { startCluster, supabaseLike, type Cluster } from "@runout/db/cluster";
+import { migrationScript, SUPABASE_SETUP } from "@runout/db/local";
 import { postgresStore } from "@runout/db/server";
 import type { SignupInput } from "@runout/domain/signup";
 import { handle } from "../src/server/index.ts";
@@ -33,6 +34,13 @@ before(() => {
   cluster = startCluster(BIN);
   cluster.createDatabase("base");
   cluster.psqlFile("base", supabaseLike("alter role runout_server login;"));
+  // Databases this branch's scripts have not reached yet (staging before they
+  // run): without 0011 and 0018, and with 0011 but not 0018.
+  cluster.createDatabase("before_codes");
+  // Roles belong to the whole server, so these use SUPABASE_SETUP, which makes them only if missing.
+  cluster.psqlFile("before_codes", `${SUPABASE_SETUP}\n${migrationScript(["0011", "0018"])}`);
+  cluster.createDatabase("before_route_codes");
+  cluster.psqlFile("before_route_codes", `${SUPABASE_SETUP}\n${migrationScript(["0018"])}`);
 });
 
 after(() => cluster?.stop());
@@ -43,10 +51,10 @@ const phoneOf = (i: number) => `416-555-${String(1000 + i).padStart(4, "0")}`;
 type Answer = { status: number; body: { data?: { status: string; code?: string }; error?: { code: string; message: string } } };
 
 /** A fresh database, `count` callers each with their own server connection, and an admin connection. */
-function arena(count: number) {
+function arena(count: number, template = "base") {
   const { dir, port } = cluster as Cluster;
   const database = `signup_race_${++databases}`;
-  cluster?.createDatabase(database, "base");
+  cluster?.createDatabase(database, template);
   const admin = postgres({ host: dir, port, user: "postgres", database, max: 4, onnotice: () => {} });
   // The old path's callers, as the public role, each on its own connection.
   const legacy = postgres({ host: dir, port, user: "postgres", database, max: count, onnotice: () => {} });
@@ -104,7 +112,15 @@ function arena(count: number) {
     await admin.end();
     await legacy.end();
   };
-  return { admin, join, asAnon, event, blocked, hold, line, close };
+  /** The director's list through the route, over caller 0's connection. */
+  const list = async (id: string): Promise<{ status: number; body: { data?: { registrations: { name: string; status: string; cancelledAt: number | null }[] } } }> => {
+    const response = await handle(
+      new Request(`http://localhost/api/v1/events/${id}/signups`, { headers: { authorization: `Bearer ${KEY}`, "x-real-ip": "192.0.2.250" } }),
+      { store: stores[0], limits: { secret: LIMITS_SECRET } },
+    );
+    return { status: response.status, body: (await response.json()) as never };
+  };
+  return { admin, join, list, asAnon, event, blocked, hold, line, close };
 }
 
 test("race: 50 different phones at once for 16 spots: exactly 16 confirmed and 34 waitlisted, and the line order matches", { skip }, async () => {
@@ -242,3 +258,27 @@ test("race: 20 sign-ups at once from one caller to one event: exactly 5 are judg
   assert.equal((await join(20, "race0007", player("Other caller", phoneOf(20)))).status, 200);
   await close();
 });
+
+for (const [template, scripts] of [["before_codes", "0011 and 0018"], ["before_route_codes", "0018"]] as const) {
+  test(`before ${scripts} run: 12 sign-ups at once through the route all go in with no code, and the director's list loads`, { skip }, async () => {
+    // postgres.js fails a whole transaction once any statement in it failed,
+    // even one rolled back to a savepoint, so the route must not call a
+    // function the database lacks (staging on Dec 17 answered 500 here).
+    const { join, list, event, blocked, hold, line, close } = arena(12, template);
+    await event("race0009", 8);
+    const release = await hold("race0009");
+    const answers = Array.from({ length: 12 }, (_, i) => join(i, "race0009", player(`Early ${i}`, phoneOf(i))));
+    await blocked(12);
+    await release();
+    const told = await Promise.all(answers);
+    for (const a of told) assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.deepEqual(told.map((a) => a.body.data?.code), Array(12).fill(undefined), "no private code before the scripts");
+    assert.equal(told.filter((a) => a.body.data?.status === "confirmed").length, 8);
+    assert.equal((await line("race0009")).length, 12);
+    const shown = await list("race0009");
+    assert.equal(shown.status, 200, JSON.stringify(shown.body));
+    assert.equal(shown.body.data?.registrations.length, 12);
+    assert.ok(shown.body.data?.registrations.every((r) => r.cancelledAt === null));
+    await close();
+  });
+}

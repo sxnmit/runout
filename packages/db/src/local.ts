@@ -51,10 +51,20 @@ export function migrationOrder(files: string[], waitingFor: string[] = WAITING_F
   return sorted;
 }
 
+/**
+ * The migration scripts joined in the order Supabase runs them, leaving out
+ * the numbers in `without`: a database a script has not reached yet, such as
+ * staging before this branch's migrations run, for tests that the code copes.
+ */
+export function migrationScript(without: string[] = []): string {
+  return migrationOrder(readdirSync(folder))
+    .filter((file) => !without.includes(file.slice(0, 4)))
+    .map((file) => readFileSync(new URL(file, folder), "utf8"))
+    .join("\n");
+}
+
 /** Every migration script, joined in the order Supabase runs them. */
-export const MIGRATION = migrationOrder(readdirSync(folder))
-  .map((file) => readFileSync(new URL(file, folder), "utf8"))
-  .join("\n");
+export const MIGRATION = migrationScript();
 
 /**
  * What Supabase sets up before any script runs: the roles, the realtime
@@ -84,15 +94,16 @@ export const SUPABASE_SETUP = `
 
 /**
  * A fresh in-memory database set up the way Supabase sets one up
- * (SUPABASE_SETUP), with every migration run. `before` runs first, to stand in
- * for a database an older script made.
+ * (SUPABASE_SETUP), with every migration run (or `script`, from
+ * migrationScript). `before` runs first, to stand in for a database an older
+ * script made.
  */
-export async function freshDatabase(before = ""): Promise<PGlite> {
+export async function freshDatabase(before = "", script = MIGRATION): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(SUPABASE_SETUP);
   try {
     if (before) await db.exec(before);
-    await db.exec(MIGRATION);
+    await db.exec(script);
   } catch (e) {
     await db.close();
     throw e;

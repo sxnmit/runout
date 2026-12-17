@@ -354,6 +354,28 @@ test("a sign-up that cannot reach the server says so in plain words, and works o
   await expect(player.getByRole("status")).toContainText("You're in");
 });
 
+test("a database without the private codes still signs players up, and says the host takes a spot off", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director);
+
+  // As a database that has had 0002 but not 0011_signup_codes.sql answers:
+  // no sign_up, so the app signs up with register_player, which gives no code.
+  const player = await playerDevice(browser, db);
+  await player.context().route("**/rest/v1/rpc/sign_up", (route) =>
+    route.fulfill({
+      status: 404,
+      headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+      body: JSON.stringify({ code: "PGRST202", message: "Could not find the function" }),
+    }),
+  );
+  await signUp(player, id, "Ann Lee", "(416) 555-0199");
+  await expect(player.getByRole("status")).toContainText("You're in");
+  await expect(player.getByText("Can't make it? Ask the host to take you off the list.")).toBeVisible();
+  await expect(player.getByRole("button", { name: "Copy my private link" })).toHaveCount(0);
+  expect((db.get(id)?.signup?.registrations ?? []).map((r) => r.name)).toEqual(["Ann Lee"]);
+});
+
 // Slice 3B: the sign-up page reads the summary and signs up through
 // /api/v1/events/:id/signup(s) when the server takes them, and falls back to
 // signup_info and register_player when it answers use-legacy (as the built

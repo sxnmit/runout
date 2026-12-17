@@ -277,8 +277,6 @@ const UNAVAILABLE =
 // any other XX000 is a bug, not an outage.
 const POOLER_REFUSED = /tenant or user not found/i;
 const UNIQUE_VIOLATION = "23505";
-/** "No function with these arguments": the database has not had the script that adds it. */
-const UNDEFINED_FUNCTION = "42883";
 
 const codeOf = (e: unknown): string => {
   const code = (e as { code?: unknown } | null)?.code;
@@ -454,7 +452,16 @@ const REJOIN = `
          fargo_id = $6::text, fargo_rating = $7::int, skill = $8::int, created_at = clock_timestamp()
    where id = $1::uuid and source = 'signup' and status = 'withdrawn'`;
 
-/** A private code for a sign-up written in this transaction (0018). Run inside a savepoint, so a database without 0018 keeps the sign-up. */
+/**
+ * Whether 0018_server_signup_codes.sql has run. Asked before ISSUE_CODE rather
+ * than catching its error: postgres.js fails the whole transaction once any
+ * statement in it has failed, even one rolled back to a savepoint, so a missing
+ * function would lose the sign-up itself (staging before 0018, Dec 17).
+ * to_regprocedure answers null for a missing function and never errors.
+ */
+const CODES_READY = "select to_regprocedure('public.server_signup_code(uuid)') is not null as ready";
+
+/** A private code for a sign-up written in this transaction (0018). */
 const ISSUE_CODE = "select public.server_signup_code($1::uuid) as code";
 
 /** The key hash and the kind of event, read without a lock before a director's change. */
@@ -466,7 +473,10 @@ const READ_KEY_AND_KIND =
  * with 0011_signup_codes.sql's cancelledAt): closed and no cap when there is no
  * settings row, and every sign-up (never a typed-in player), any status, in
  * line order. One statement, one snapshot. withdrawn_by and withdrawn_at need
- * no grant of their own: 0014 grants select on the whole table.
+ * no grant of their own: 0014 grants select on the whole table. They are read
+ * through to_jsonb(e), not by name, so a database without 0011 (staging until
+ * it runs) still answers the list, with no cancels in it, instead of failing
+ * with "column does not exist" (42703).
  */
 const READ_SIGNUP_LIST = `
   select coalesce((select s.open from public.signup_settings s where s.event_id = $1::text), false) as open,
@@ -484,8 +494,8 @@ const READ_SIGNUP_LIST = `
                'skill', e.skill,
                'status', e.status,
                'at', (extract(epoch from e.created_at) * 1000)::bigint,
-               'cancelledAt', case when e.status = 'withdrawn' and e.withdrawn_by = 'player'
-                                   then (extract(epoch from e.withdrawn_at) * 1000)::bigint end
+               'cancelledAt', case when e.status = 'withdrawn' and to_jsonb(e) ->> 'withdrawn_by' = 'player'
+                                   then (extract(epoch from (to_jsonb(e) ->> 'withdrawn_at')::timestamptz) * 1000)::bigint end
              ) order by e.created_at, e.id)
              from public.registrations e
             where e.event_id = $1::text and e.source = 'signup'
@@ -557,7 +567,7 @@ async function runLimit(sql: Sql, check: LimitCheck): Promise<LimitState> {
   return { counts: countsOf(check.counters, row?.counts ?? {}), blockedUntil: until === null ? null : new Date(until) };
 }
 
-function signupWriter(sql: Sql, id: string): SignupWriter {
+function signupWriter(sql: Sql, id: string, codes: { ready: boolean }): SignupWriter {
   return {
     async add(person, status) {
       let found = await sql.query<{ id: string }>(ADD_PLAYER, [person.name, person.phone, person.phoneKey, person.email]);
@@ -574,18 +584,17 @@ function signupWriter(sql: Sql, id: string): SignupWriter {
       if (count !== 1) throw new Error("the withdrawn sign-up changed under the lock");
     },
     async issueCode(registrationId) {
-      // A savepoint, so a database without 0018 (no such function) loses only
-      // this statement, never the sign-up it is for.
-      await sql.query("savepoint signup_code");
-      try {
-        const { rows } = await sql.query<{ code: string | null }>(ISSUE_CODE, [registrationId]);
-        await sql.query("release savepoint signup_code");
-        return rows[0]?.code ?? null;
-      } catch (e) {
-        if (codeOf(e) !== UNDEFINED_FUNCTION) throw e;
-        await sql.query("rollback to savepoint signup_code");
-        return null;
+      // A database without 0018 takes the sign-up with no code. Ask first
+      // (CODES_READY): a failed statement would fail the whole transaction.
+      if (!codes.ready) {
+        const { rows } = await sql.query<{ ready: boolean }>(CODES_READY);
+        if (!rows[0]?.ready) return null;
+        // Scripts only ever add it, so once seen it stays: later sign-ups on
+        // this server instance skip the question.
+        codes.ready = true;
       }
+      const { rows } = await sql.query<{ code: string | null }>(ISSUE_CODE, [registrationId]);
+      return rows[0]?.code ?? null;
     },
   };
 }
@@ -713,6 +722,8 @@ async function guarded<T>(connection: Connection, fn: (sql: Sql) => Promise<T>):
 }
 
 export function storeOver(connection: Connection): Store {
+  // Whether this database has 0018's server_signup_code, once a sign-up has seen it (issueCode).
+  const codes = { ready: false };
   const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
     connection.transaction(async (sql) => {
       await sql.query(LIMITS);
@@ -754,7 +765,7 @@ export function storeOver(connection: Connection): Store {
         if (beforeLock) await beforeLock((check) => runLimit(sql, check));
         const locked = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
         const settings = locked.rows[0] ? { open: locked.rows[0].open, cap: locked.rows[0].cap ?? null } : null;
-        const write = signupWriter(sql, id);
+        const write = signupWriter(sql, id, codes);
         if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null }, write);
         const { rows } = await sql.query<SignupReadRow>(READ_SIGNUP, [id, phoneKey]);
         const row = rows[0];

@@ -244,8 +244,12 @@ function SignUp({
               ? `Entry is $${info.entryFee}. Pay the host when you arrive.`
               : "The host will contact you if a spot opens up."}
         </span>
-        {joined.status === "listed" && (
+        {joined.status === "listed" ? (
           <span className="small muted">Signed up on another phone? Open the private link from that sign-up to see or cancel it.</span>
+        ) : (
+          // No private code came back: the database has not had 0011/0018 yet,
+          // so there is no link to cancel with. Say who can take the spot off.
+          <span className="small muted">Can&apos;t make it? Ask the host to take you off the list.</span>
         )}
       </div>
     );
