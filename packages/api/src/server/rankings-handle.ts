@@ -378,7 +378,7 @@ async function decide(
   });
 }
 
-async function sendResults(store: RankingsStore, rawId: string | undefined, userId: string, input: { directorKey: string; venueId: string; gameType: GameType }) {
+async function sendResults(store: RankingsStore, rawId: string | undefined, userId: string, input: { directorKey: string; venueId: string; gameType: GameType }, now: number) {
   const eventId = /^[a-z0-9]{6,16}$/.test(rawId ?? "") ? rawId! : null;
   if (!eventId) return notFound("eventId", "There is no such event.");
   const key = parseDirectorKey(`Bearer ${input.directorKey}`);
@@ -394,6 +394,9 @@ async function sendResults(store: RankingsStore, rawId: string | undefined, user
     if (!copy.ok) return refused("This event can't be read, so its results can't be sent.");
     const found = eventResults(copy.event as unknown as Parameters<typeof eventResults>[0]);
     if (!found.ok) return refused(EVENT_REFUSALS[found.refusal]);
+    // The first send fixes the event's venue; a resend can't move it.
+    const sentTo = await tx.eventVenue(eventId);
+    if (sentTo && sentTo !== venueId) refused("This event's results were already sent to another venue's rankings.");
     const players = await tx.eventPlayers(eventId);
     const writes = [];
     let skipped = 0;
@@ -405,10 +408,11 @@ async function sendResults(store: RankingsStore, rawId: string | undefined, user
         skipped++;
         continue;
       }
-      writes.push({ eventMatchId: r.eventMatchId, a, b, winner, playedAt: r.playedAt });
+      // A director's copy can't date a match after the send.
+      writes.push({ eventMatchId: r.eventMatchId, a, b, winner, playedAt: Math.min(r.playedAt, now) });
     }
     if (writes.length === 0) refused(EVENT_REFUSALS.noMatches);
-    const { recorded } = await tx.putEventMatches(eventId, venueId, input.gameType, writes);
+    const { recorded } = await tx.putEventMatches(eventId, venueId, input.gameType, writes, now);
     return { recorded, skipped };
   });
 }
@@ -483,7 +487,7 @@ export async function handleRankings(request: Request, deps: RankingsDeps): Prom
         }
         case "POST /api/v1/rankings/events/:eventId/results": {
           const input = await body(request, ResultsBody, "Send the event's director key, the venue and the game type.");
-          data = await sendResults(store, found.id, userId, input);
+          data = await sendResults(store, found.id, userId, input, now);
           break;
         }
       }

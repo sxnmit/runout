@@ -82,8 +82,8 @@ export async function rankingsTestPg(seed: RankingsSeed): Promise<PGlite> {
   }
   for (const m of seed.matches) {
     await pg.query(
-      `insert into public.rated_matches (id, played_at, venue_id, game_type, player_a, player_b, winner, score_a, score_b, voided, corrected)
-       values ($1::uuid, to_timestamp($2::double precision / 1000), $3::uuid, $4, $5::uuid, $6::uuid, $7::uuid, $8, $9, $10, $11)`,
+      `insert into public.rated_matches (id, played_at, venue_id, game_type, player_a, player_b, winner, score_a, score_b, voided, corrected, recorded_at)
+       values ($1::uuid, to_timestamp($2::double precision / 1000), $3::uuid, $4, $5::uuid, $6::uuid, $7::uuid, $8, $9, $10, $11, to_timestamp($2::double precision / 1000))`,
       [m.id, m.playedAt, m.venueId, m.gameType, m.a, m.b, m.winner, m.scoreA ?? null, m.scoreB ?? null, m.voided === true, m.corrected === true],
     );
   }

@@ -40,13 +40,15 @@ create table if not exists public.rated_matches (
   score_b integer check (score_b between 0 and 199),
   voided boolean not null default false,
   corrected boolean not null default false,
-  event_id text references public.tournaments (id) on delete cascade,
+  -- Deleting an event keeps its rated matches (and their corrections and
+  -- appeals): only the link to the event goes.
+  event_id text references public.tournaments (id) on delete set null,
   event_match_id text,
   recorded_at timestamptz not null default now(),
   constraint rated_matches_two_players check (player_a <> player_b),
   constraint rated_matches_winner_played check (winner = player_a or winner = player_b),
   constraint rated_matches_score_both check ((score_a is null) = (score_b is null)),
-  constraint rated_matches_event_match check ((event_id is null) = (event_match_id is null)),
+  constraint rated_matches_event_match check (event_id is null or event_match_id is not null),
   unique (event_id, event_match_id)
 );
 create index if not exists rated_matches_by_player_a on public.rated_matches (player_a);
@@ -99,7 +101,7 @@ revoke all on public.rated_matches, public.rating_corrections, public.rating_app
 -- The server's login: read everything here, write only what the routes write.
 revoke all on public.rated_matches, public.rating_corrections, public.rating_appeals, public.rating_privacy from runout_server;
 grant select, insert, delete on public.rated_matches to runout_server;
-grant update (winner, score_a, score_b, voided, corrected, played_at, game_type, venue_id, player_a, player_b) on public.rated_matches to runout_server;
+grant update (winner, score_a, score_b, voided, corrected, played_at, game_type, player_a, player_b) on public.rated_matches to runout_server;
 grant select, insert on public.rating_corrections to runout_server;
 grant select, insert on public.rating_appeals to runout_server;
 grant update (status, decided_at, decided_by, note) on public.rating_appeals to runout_server;
