@@ -62,3 +62,4 @@ Keep each record short enough to read in a minute.
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
 | [0015](0015-results-export.md) | decision | medium | proposed | Results export (games list, standings, summary) made on the director's device; button says "games list (CSV)" until Fargo's format is checked |
 | [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
+| [0033](0033-accounts-area.md) | decision | medium | proposed | Player accounts: data model, roles and what stays in Supabase Auth |
