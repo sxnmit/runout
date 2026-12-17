@@ -51,7 +51,7 @@ async function updatableColumns(db: PGlite, role: string) {
   const { rows } = await db.query<{ col: string }>(
     `select n.nspname || '.' || c.relname || '.' || a.attname as col
        from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname in ('public', 'venue') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+      where n.nspname in ('public', 'venue', 'league') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
         and has_column_privilege($1, c.oid, a.attnum, 'UPDATE')
       order by 1`,
     [role],
@@ -74,6 +74,16 @@ test("runout_server can read and insert the event and sign-up tables, update onl
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
     assert.deepEqual(await tableGrants(db, "runout_server"), [
+      // Leagues (0120): every league table through one policy; history is insert-only.
+      "league.divisions: DELETE, INSERT, SELECT",
+      "league.fixtures: DELETE, INSERT, SELECT",
+      "league.leagues: DELETE, INSERT, SELECT",
+      "league.operator_keys: DELETE, INSERT, SELECT",
+      "league.result_history: INSERT, SELECT",
+      "league.results: DELETE, INSERT, SELECT",
+      "league.roster: DELETE, INSERT, SELECT",
+      "league.seasons: DELETE, INSERT, SELECT",
+      "league.teams: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
       "public.players: INSERT, SELECT",
       "public.registrations: INSERT, SELECT",
@@ -83,6 +93,52 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       // Slice 5 (0017): nothing in the venue schema (box 8). Venue access is the functions below.
     ]);
     assert.deepEqual(await updatableColumns(db, "runout_server"), [
+      // Leagues (0120): only what can change; never an id, a parent, a season or a creation time.
+      "league.divisions.name",
+      "league.divisions.sort",
+      "league.fixtures.play_date",
+      "league.fixtures.status",
+      "league.fixtures.week",
+      "league.leagues.account_id",
+      "league.leagues.archived_at",
+      "league.leagues.name",
+      "league.leagues.venue_id",
+      "league.operator_keys.key_hash",
+      "league.results.away_games",
+      "league.results.confirmed_at",
+      "league.results.entered_at",
+      "league.results.entered_by",
+      "league.results.games",
+      "league.results.home_games",
+      "league.results.rev",
+      "league.results.state",
+      "league.roster.account_id",
+      "league.roster.display_name",
+      "league.roster.left_at",
+      "league.roster.player_id",
+      "league.roster.role",
+      "league.seasons.format",
+      "league.seasons.game_type",
+      "league.seasons.games_per_match",
+      "league.seasons.name",
+      "league.seasons.playoff_teams",
+      "league.seasons.points_loss",
+      "league.seasons.points_tie",
+      "league.seasons.points_win",
+      "league.seasons.rev",
+      "league.seasons.roster_max",
+      "league.seasons.roster_min",
+      "league.seasons.rounds",
+      "league.seasons.skip_dates",
+      "league.seasons.starts_on",
+      "league.seasons.status",
+      "league.seasons.updated_at",
+      "league.seasons.weekday",
+      "league.teams.captain_code_hash",
+      "league.teams.division_id",
+      "league.teams.join_code_hash",
+      "league.teams.name",
+      "league.teams.withdrawn_at",
       "public.api_limits.count",
       "public.registrations.created_at",
       "public.registrations.email",
