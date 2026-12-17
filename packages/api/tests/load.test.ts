@@ -67,7 +67,7 @@ type Reply = { data?: LoadEventReply | { rev: number | null }; error?: ApiError 
 type Sent = { status: number; headers: Headers; body: Reply };
 
 /** A store whose every method does `fn`. */
-const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn, readSignupSummary: fn, withSignupLocked: fn, loadSignups: fn, withSignupAdmin: fn });
+const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn, readSignupSummary: fn, withSignupLocked: fn, loadSignups: fn, withSignupAdmin: fn, createVenue: fn, withVenueLocked: fn, withInviteLocked: fn });
 
 async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> = {}) {
   const pg = await freshDatabase();

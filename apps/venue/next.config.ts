@@ -9,8 +9,9 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  // The shared look ships as TypeScript and CSS source from the workspace.
-  transpilePackages: ["@runout/ui"],
+  // The shared look, and the server's routes (app/api/v1), ship as TypeScript
+  // and CSS source from the workspace.
+  transpilePackages: ["@runout/api", "@runout/db", "@runout/domain", "@runout/ui"],
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

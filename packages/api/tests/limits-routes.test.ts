@@ -326,6 +326,9 @@ test("without the limits' secret every route answers use-legacy and reaches no d
     withSignupLocked: () => Promise.reject(new Error("reached")),
     loadSignups: () => Promise.reject(new Error("reached")),
     withSignupAdmin: () => Promise.reject(new Error("reached")),
+    createVenue: () => Promise.reject(new Error("reached")),
+    withVenueLocked: () => Promise.reject(new Error("reached")),
+    withInviteLocked: () => Promise.reject(new Error("reached")),
   };
   const { put, get, rev, send, pg } = await setup("2026-12-14T21:37:00Z", { store: () => untouchable, limits: null });
   const t = tournament();
