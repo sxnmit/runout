@@ -159,7 +159,7 @@ const LIST_SESSIONS = `select ${SESSION_COLUMNS} from practice.sessions where ow
 const READ_SESSION = `select ${SESSION_COLUMNS} from practice.sessions where owner_id = $1::uuid and id = $2::uuid`;
 const SESSION_SCORES = `
   select ${SCORE_COLUMNS} from practice.scores s join practice.sessions x on x.id = s.session_id
-  where s.owner_id = $1::uuid and s.session_id = any($2::uuid[])
+  where s.owner_id = $1::uuid and s.session_id in (select jsonb_array_elements_text($2::jsonb)::uuid)
   order by s.session_id, s.position`;
 const ALL_SCORES = `
   select ${SCORE_COLUMNS} from practice.scores s join practice.sessions x on x.id = s.session_id
