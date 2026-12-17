@@ -412,3 +412,47 @@ export function nextPlayoffRound(winners: readonly (string | null)[]): { slot: n
   for (let i = 0; i < winners.length; i += 2) out.push({ slot: i / 2, home: winners[i] as string, away: winners[i + 1] as string });
   return out;
 }
+
+// ---------- Starting a season ----------
+
+export type StartCheck = {
+  status: SeasonStatus;
+  rosterMin: number;
+  divisions: { name: string; teams: { name: string; players: number; withdrawn: boolean }[] }[];
+};
+
+/** Plain reasons a season can't start yet; empty when it can. Teams lock at the start (L4). */
+export function startRefusals(c: StartCheck): string[] {
+  if (c.status !== "open") return [`A season that is ${c.status} can't start. Open it for teams first.`];
+  const out: string[] = [];
+  const active = c.divisions.map((d) => ({ ...d, teams: d.teams.filter((t) => !t.withdrawn) }));
+  if (active.length === 0) out.push("Add a division first.");
+  for (const d of active) {
+    if (d.teams.length < 2) out.push(`Division ${d.name} needs at least 2 teams.`);
+    const short = d.teams.filter((t) => t.players < c.rosterMin).map((t) => t.name);
+    if (short.length) out.push(`${short.join(", ")} ${short.length === 1 ? "has" : "have"} fewer than ${c.rosterMin} players.`);
+  }
+  return out;
+}
+
+/** The schedule can be made again only while no result has been entered. */
+export function regenerateRefusal(status: SeasonStatus, results: number): string | null {
+  if (status !== "running") return "Only a running season's schedule can be made again.";
+  return results > 0 ? "Results are in, so the schedule can't be made again. Postpone or move single nights instead." : null;
+}
+
+// ---------- Ending the regular season ----------
+
+export type SettleCheck = { status: "scheduled" | "played" | "postponed" | "forfeit" | "cancelled"; bye: boolean; result: Result | null };
+
+/** Null when every regular-season match is settled (played and counting, forfeit, cancelled or a bye), or how many are not. */
+export function unsettledRefusal(fixtures: readonly SettleCheck[], now: number): string | null {
+  const open = fixtures.filter((f) => !f.bye && f.status !== "cancelled" && f.status !== "forfeit" && !(f.result && resultCounts(f.result, now))).length;
+  return open === 0 ? null : `${open} regular-season ${open === 1 ? "match isn't" : "matches aren't"} settled yet (unplayed, waiting for confirmation, or disputed).`;
+}
+
+/** The side that won a counting playoff result, or null. */
+export function playoffWinner(home: string, away: string, r: Result | null, now: number): string | null {
+  if (!r || !resultCounts(r, now) || r.homeGames === r.awayGames) return null;
+  return r.homeGames > r.awayGames ? home : away;
+}

@@ -6,8 +6,23 @@
 // way; loading this file never throws and never logs either value.
 
 import * as Sentry from "@sentry/nextjs";
-import { handle, limitsFromEnv, type Deps } from "@runout/api/server";
-import { storeFromEnv } from "@runout/db/server";
+import {
+  handle,
+  handleAccount,
+  handleLeague,
+  handleVenue,
+  isAccountPath,
+  isLeaguePath,
+  isVenuePath,
+  limitsFromEnv,
+  staffAuthFromEnv,
+  type AccountDeps,
+  type Deps,
+  type LeagueDeps,
+  type VenueDeps,
+} from "@runout/api/server";
+import { connectionFromEnv, storeFromEnv } from "@runout/db/server";
+import { leagueStoreOver } from "@runout/db/league";
 
 const deps: Deps = {
   store: storeFromEnv(),
@@ -19,6 +34,41 @@ const deps: Deps = {
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
 };
 
-const route = (request: Request) => handle(request, deps);
+// Leagues (docs/specs/leagues.md): their own handler, same limits and reporting.
+const connection = deps.store ? connectionFromEnv() : null;
+const leagueDeps: LeagueDeps = {
+  store: deps.store,
+  league: connection ? leagueStoreOver(connection) : null,
+  limits: deps.limits,
+  // Supabase sign-in, for "my leagues" (GET /api/v1/leagues/me). Without it only that route answers use-legacy.
+  auth: staffAuthFromEnv(),
+  log: (line) => console.log(JSON.stringify({ api: line })),
+  report: ({ requestId, route, kind, code }) =>
+    Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
+};
+
+// The accounts routes (/api/v1/account, /api/v1/admin) also need the sign-in
+// keys (RUNOUT_SUPABASE_URL): without them they answer use-legacy.
+const accountDeps: AccountDeps = {
+  store: deps.store,
+  limits: deps.limits,
+  auth: staffAuthFromEnv(),
+  // Method, route pattern, status, time and request id only.
+  log: (line) => console.log(JSON.stringify({ api: line })),
+  report: ({ requestId, route, kind, code }) =>
+    Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
+};
+
+// The venue staff routes (/api/v1/venues, /api/v1/invites): the account pages
+// manage a venue's staff with the same sign-in. Same keys as the accounts routes.
+const venueDeps: VenueDeps = accountDeps;
+
+const route = (request: Request) => {
+  const path = new URL(request.url).pathname;
+  if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
+  if (isAccountPath(path)) return handleAccount(request, accountDeps);
+  if (isVenuePath(path)) return handleVenue(request, venueDeps);
+  return handle(request, deps);
+};
 
 export { route as GET, route as POST, route as PUT, route as PATCH, route as DELETE };
