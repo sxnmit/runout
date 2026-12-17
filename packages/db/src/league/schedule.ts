@@ -16,6 +16,7 @@ export type FixtureRow = {
   away: { id: string; name: string } | null;
   status: FixtureStatus;
   playoffSlot: number | null;
+  /** enteredAt is an ISO time in UTC. */
   result: { homeGames: number; awayGames: number; state: "entered" | "confirmed" | "disputed"; enteredAt: string } | null;
 };
 
@@ -61,7 +62,8 @@ export async function fixtures(tx: LeagueTx, seasonId: string, lock = false): Pr
   }>(
     `select f.id, f.division_id, f.stage, f.week, to_char(f.play_date, 'YYYY-MM-DD') as play_date, h.id as home_id, h.name as home_name,
             a.id as away_id, a.name as away_name, f.status, f.playoff_slot,
-            r.home_games, r.away_games, r.state, r.entered_at::text as entered_at
+            r.home_games, r.away_games, r.state,
+            to_char(r.entered_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as entered_at
        from league.fixtures f
        join league.teams h on h.id = f.home_team_id
        left join league.teams a on a.id = f.away_team_id

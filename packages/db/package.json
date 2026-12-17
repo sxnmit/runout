@@ -10,7 +10,8 @@
     "./cluster": "./src/cluster.ts",
     "./league": "./src/league/store.ts",
     "./league/teams": "./src/league/teams.ts",
-    "./league/schedule": "./src/league/schedule.ts"
+    "./league/schedule": "./src/league/schedule.ts",
+    "./league/results": "./src/league/results.ts"
   },
   "scripts": {
     "lint": "eslint",
