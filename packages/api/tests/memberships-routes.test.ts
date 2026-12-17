@@ -359,3 +359,38 @@ test("billingFromEnv: test-mode keys only; a live key or no key gives no billing
   assert.notEqual(f({ STRIPE_SECRET_KEY: "sk_test_abc123" }), null);
   assert.notEqual(f({ STRIPE_SECRET_KEY: "rk_test_abc123" }), null);
 });
+
+rt("two tabs: an old checkout paid after a re-join stops its subscription and doesn't activate the new one", async () => {
+  const s = await setup();
+  const p = await plan(s.call);
+  const first = await s.call("POST", `/venues/${SHY}/plans/${p.id}/join`, { as: U_BOB });
+  const second = await s.call("POST", `/venues/${SHY}/plans/${p.id}/join`, { as: U_BOB });
+  assert.equal(second.status, 201);
+  const old = { id: "cs_old", mode: "subscription", subscription: "sub_old", customer: "cus_bob", metadata: { membershipId: first.body.data.membership.id } };
+  assert.equal((await s.webhook("checkout.session.completed", old)).status, 200);
+  assert.ok(s.deps.billing!.calls.some((c) => c.fn === "cancelNow" && c.args === "sub_old"), "the orphan subscription is stopped so Bob isn't billed again");
+  const mine = await s.call("GET", "/me", { as: U_BOB });
+  assert.equal(mine.body.data.memberships.length, 1);
+  assert.equal(mine.body.data.memberships[0].status, "pending");
+});
+
+rt("a checkout with no subscription id never activates a membership", async () => {
+  const s = await setup();
+  const p = await plan(s.call);
+  const j = await s.call("POST", `/venues/${SHY}/plans/${p.id}/join`, { as: U_BOB });
+  const r = await s.webhook("checkout.session.completed", { id: "cs_pay", mode: "payment", customer: "cus_bob", metadata: { membershipId: j.body.data.membership.id } });
+  assert.equal(r.status, 200);
+  assert.equal((await s.call("GET", "/me", { as: U_BOB })).body.data.memberships[0].status, "pending");
+});
+
+rt("past_due then a paid invoice brings the member back to active", async () => {
+  const s = await setup();
+  const p = await plan(s.call);
+  const id = await member(s, p.id);
+  const end1 = (await s.call("GET", "/me", { as: U_ANN })).body.data.memberships[0].periodEnd as number;
+  await s.webhook("invoice.payment_failed", { id: "in_f2", subscription: "sub_test_ann" });
+  const inv = { id: "in_ok", subscription: "sub_test_ann", lines: { data: [{ period: { start: Math.floor(end1 / 1000), end: Math.floor((end1 + 31 * DAY) / 1000) } }] } };
+  assert.equal((await s.webhook("invoice.paid", inv)).status, 200);
+  const m = (await s.call("GET", "/me", { as: U_ANN })).body.data.memberships.find((x: { id: string }) => x.id === id);
+  assert.equal(m.status, "active");
+});
