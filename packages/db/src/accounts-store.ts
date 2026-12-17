@@ -1,0 +1,124 @@
+// The accounts part of the store (migration 0100): one short transaction per
+// call, each through one of 0100's server_* functions as runout_server. The
+// rules are the server's (packages/domain/src/accounts.ts); these calls only
+// read and write what it decided, and the functions repeat the role checks as
+// a bug guard. Kept in its own file so other areas' store changes don't touch it.
+// A jsonb parameter is an object, never a bare array (postgres.js would send an
+// array as a Postgres array), as the rest of the store does.
+
+import type { Row, Sql } from "./store.ts";
+
+/** Runs `fn` in one guarded transaction (the store's limits; outages become StoreUnavailable). */
+export type Run = <T>(fn: (sql: Sql) => Promise<T>) => Promise<T>;
+
+export type AccountConsentRow = { kind: string; version: string; granted: boolean; at: string };
+export type LinkedPlayerRow = { playerId: string; name: string; linkedAt: string };
+
+/** An account as the server reads it. */
+export type AccountRow = {
+  userId: string;
+  displayName: string;
+  createdAt: string;
+  updatedAt: string;
+  roles: string[];
+  players: LinkedPlayerRow[];
+  consents: AccountConsentRow[];
+  /** How many admins Runout has (for the last-admin rules). */
+  admins: number;
+};
+
+export type LinkResult =
+  | { status: "linked" | "already"; playerId: string; name: string }
+  | { status: "taken" | "not-found" | "no-account" };
+
+export type AuditEntryRow = { id: number; at: string; actor: string | null; subject: string | null; action: string; detail: unknown };
+
+export interface AccountStore {
+  get(userId: string): Promise<AccountRow | null>;
+  /** True when made, false when it already existed, "no-user" when Supabase Auth has no such user. */
+  create(userId: string, displayName: string, consents: { kind: string; version: string; granted: boolean }[]): Promise<boolean | "no-user">;
+  update(userId: string, displayName: string): Promise<boolean>;
+  consent(userId: string, kind: string, version: string, granted: boolean): Promise<boolean>;
+  linkPlayer(userId: string, eventId: string, code: string): Promise<LinkResult>;
+  unlinkPlayer(userId: string, playerId: string): Promise<boolean>;
+  /** The export document, or null when Runout holds nothing about this user. */
+  exportData(userId: string): Promise<Record<string, unknown> | null>;
+  delete(userId: string): Promise<"deleted" | "queued" | "last-admin">;
+  setRole(actor: string, target: string, role: string, grant: boolean): Promise<"changed" | "unchanged" | "no-account" | "last-admin">;
+  readAudit(actor: string, limit: number, before: number | null): Promise<AuditEntryRow[]>;
+  purgeAudit(actor: string | null, before: Date): Promise<number>;
+}
+
+const FOREIGN_KEY = "23503";
+const codeOf = (e: unknown) => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
+};
+
+const str = (x: unknown) => (x instanceof Date ? x.toISOString() : String(x));
+
+const one = async <T>(sql: Sql, text: string, params: unknown[]): Promise<T> => {
+  const { rows } = await sql.query<Row & { r: T }>(text, params);
+  return rows[0]?.r as T;
+};
+
+/** A jsonb value as an object: postgres.js parses jsonb, PGlite too; a string is parsed once. */
+const json = <T>(x: unknown): T => (typeof x === "string" ? JSON.parse(x) : x) as T;
+
+function accountOf(raw: unknown): AccountRow | null {
+  const a = json<Record<string, unknown> | null>(raw);
+  if (!a) return null;
+  return {
+    userId: String(a.userId),
+    displayName: String(a.displayName),
+    createdAt: str(a.createdAt),
+    updatedAt: str(a.updatedAt),
+    roles: (a.roles as unknown[]).map(String),
+    players: (a.players as Record<string, unknown>[]).map((p) => ({ playerId: String(p.playerId), name: String(p.name), linkedAt: str(p.linkedAt) })),
+    consents: (a.consents as Record<string, unknown>[]).map((c) => ({ kind: String(c.kind), version: String(c.version), granted: c.granted === true, at: str(c.at) })),
+    admins: Number(a.admins),
+  };
+}
+
+export function accountStore(run: Run): AccountStore {
+  return {
+    get: (userId) => run(async (sql) => accountOf(await one(sql, "select public.server_account_get($1::uuid) as r", [userId]))),
+    async create(userId, displayName, consents) {
+      try {
+        return await run((sql) => one<boolean>(sql, "select public.server_account_create($1::uuid, $2::text, $3::jsonb -> 'consents') as r", [userId, displayName, { consents }]));
+      } catch (e) {
+        if (codeOf(e) === FOREIGN_KEY) return "no-user";
+        throw e;
+      }
+    },
+    update: (userId, displayName) => run((sql) => one<boolean>(sql, "select public.server_account_update($1::uuid, $2::text) as r", [userId, displayName])),
+    consent: (userId, kind, version, granted) =>
+      run((sql) => one<boolean>(sql, "select public.server_account_consent($1::uuid, $2::text, $3::text, $4::boolean) as r", [userId, kind, version, granted])),
+    linkPlayer: (userId, eventId, code) =>
+      run(async (sql) => json<LinkResult>(await one(sql, "select public.server_account_link_player($1::uuid, $2::text, $3::text) as r", [userId, eventId, code]))),
+    unlinkPlayer: (userId, playerId) => run((sql) => one<boolean>(sql, "select public.server_account_unlink_player($1::uuid, $2::uuid) as r", [userId, playerId])),
+    exportData: (userId) =>
+      run(async (sql) => json<Record<string, unknown> | null>(await one(sql, "select public.server_account_export($1::uuid) as r", [userId]))),
+    delete: (userId) => run((sql) => one<"deleted" | "queued" | "last-admin">(sql, "select public.server_account_delete($1::uuid) as r", [userId])),
+    setRole: (actor, target, role, grant) =>
+      run(async (sql) => {
+        const r = json<{ status: "changed" | "unchanged" | "no-account" | "last-admin" }>(
+          await one(sql, "select public.server_account_set_role($1::uuid, $2::uuid, $3::text, $4::boolean) as r", [actor, target, role, grant]),
+        );
+        return r.status;
+      }),
+    readAudit: (actor, limit, before) =>
+      run(async (sql) => {
+        const rows = json<Record<string, unknown>[]>(await one(sql, "select public.server_audit_read($1::uuid, $2::integer, $3::bigint) as r", [actor, limit, before]));
+        return rows.map((e) => ({
+          id: Number(e.id),
+          at: str(e.at),
+          actor: (e.actor as string | null) ?? null,
+          subject: (e.subject as string | null) ?? null,
+          action: String(e.action),
+          detail: e.detail ?? {},
+        }));
+      }),
+    purgeAudit: (actor, before) => run((sql) => one<number>(sql, "select public.server_audit_purge($1::uuid, $2::timestamptz) as r", [actor, before.toISOString()])),
+  };
+}
