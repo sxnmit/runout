@@ -9,7 +9,7 @@
 
 import { sameKey, type DirectorKey } from "@runout/domain/access";
 import { NO_SUCH_SIGNUP, settingsRefusal, toPromote, type RegistrationStatus } from "@runout/domain/signup";
-import type { SignupAdminWriter, Store } from "@runout/db/server";
+import type { Store } from "@runout/db/server";
 import type { SignupAdminReply, SignupSettingsBody, SignupSettingsReply } from "../contract.ts";
 import { hashKey, WRONG_KEY } from "./save-event.ts";
 import { raisedByDatabase } from "./save-event.ts";
@@ -23,12 +23,6 @@ const keyCheck = (key: DirectorKey) => {
   const presented = hashKey(key);
   return (keyHash: string | null) => keyHash !== null && sameKey(keyHash, presented);
 };
-
-/** Lets people off the waiting list while spots are free (promote_waitlist), under the lock the caller holds. */
-async function promote(write: SignupAdminWriter, cap: number | null): Promise<void> {
-  const { confirmed, waiting } = await write.line();
-  await write.promote(toPromote(cap, confirmed, waiting));
-}
 
 export type SignupListOutcome = { ok: true; reply: SignupAdminReply } | WrongKey;
 
@@ -51,9 +45,9 @@ export async function setSignupSettings(store: Store, input: { id: string; key: 
   const outcome = await store.withSignupAdmin<SettingsOutcome>(input.id, keyCheck(input.key), async (event, write) => {
     const refusal = settingsRefusal(event.kind);
     if (refusal) return { ok: false, code: "refused", message: refusal };
-    await write.putSettings(open, cap);
-    await promote(write, cap);
-    const summary = await write.summary();
+    const { confirmed, waiting } = await write.putSettings(open, cap);
+    // Lets people off the waiting list while spots are free (promote_waitlist), and commits.
+    const summary = await write.finish(toPromote(cap, confirmed, waiting), { summary: true });
     if (!summary) throw new Error("the sign-up settings row is missing after it was written");
     return { ok: true, reply: summaryOf(summary) };
   });
@@ -74,6 +68,7 @@ export async function setRegistrationStatus(
   input: { id: string; key: DirectorKey; registrationId: string | null; status: RegistrationStatus },
 ): Promise<StatusOutcome> {
   const { registrationId } = input;
+<<<<<<< HEAD
   let outcome: StatusOutcome | "refused" | null;
   try {
     outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
@@ -92,5 +87,17 @@ export async function setRegistrationStatus(
     if (raisedByDatabase(e, "this event was cancelled")) return { ok: false, code: "refused", message: CANCELLED_SIGNUP };
     throw e;
   }
+=======
+  const outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
+    // A malformed id (null) names no sign-up: answered after the key check, before any lock.
+    if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+    const { settings, changed, line } = await write.setStatus(registrationId, input.status);
+    if (!changed) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+    // Lets people off the waiting list while spots are free (promote_waitlist), and commits.
+    // An event that never took sign-ups has no cap to fill: promote_waitlist did nothing then.
+    await write.finish(settings ? toPromote(settings.cap, line.confirmed, line.waiting) : []);
+    return { ok: true };
+  });
+>>>>>>> 315650dd6d2a74fba72771aeab13f37c4db6a3ca
   return outcome === null || outcome === "refused" ? wrongKey : outcome;
 }

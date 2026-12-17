@@ -256,7 +256,7 @@ The four pre-monorepo pull requests into `main` predate the monorepo; their work
 | Logic migration slice 3A: request limits (done with #216) | [#215](https://github.com/sxnmit/runout/issues/215) |
 | Slice 3A follow-ups: block-row retry wording, `runout-dev` header and caching checks (the test bound, item 2, was done in #218) | [#217](https://github.com/sxnmit/runout/issues/217) |
 | Logic migration slice 3B: the public sign-up through the server (done with #221) | [#220](https://github.com/sxnmit/runout/issues/220) |
-| Slice 3B follow-ups: sign-up burst timing (must do before switch-on), limit lock order, hidden characters, save route check, limit message wording, a log line | [#222](https://github.com/sxnmit/runout/issues/222) |
+| Slice 3B follow-ups: sign-up burst timing (must do before switch-on; fix on `agent/signup-burst-222`), limit lock order, hidden characters, save route check, limit message wording, a log line | [#222](https://github.com/sxnmit/runout/issues/222) |
 | Logic migration slice 4: sign-up admin for directors (done with #225) | [#224](https://github.com/sxnmit/runout/issues/224) |
 | Slice 4 follow-ups: waitlist quirk, over-the-cap warning, keyboard and screen reader, removed-row look, Enter to save spots, refresh-failure hint, header count, settings-write tests | [#226](https://github.com/sxnmit/runout/issues/226) |
 | Logic migration slice 5: venue access through the server | [#228](https://github.com/sxnmit/runout/issues/228) |
@@ -290,9 +290,15 @@ This list names every open item on [Waiting on Sunny](https://app.notion.com/p/4
 The build hold is lifted. Builders run in parallel on branches, each piece checked against the usage limits first; merges follow this order, because Actions minutes are the cap.
 
 1. **When `/api/health` is live** (expected Monday evening): check that the Coordinator repointed the Sentry uptime monitor and confirmed it works.
+<<<<<<< HEAD
 2. **Slice 1 on a `runout-dev` preview:** the server login is set (Dec 16) and #247 already moved the dry run and drift jobs to the read-only login. Next: UI QA and the load test of slice 1 on a `runout-dev` preview, and the `runout-dev` header and caching checks from the slice 3A follow-ups (#217).
 3. **#222 item 1 before the server path is switched on:** the fix (the event's lock held for one round trip instead of about 7, with a race test that adds latency) is in draft #249 and needs Reviewer and Backend QA. Before the switch-on, measure the real round trip from Vercel to the staging pooler and check that the pooler accepts statements sent together, on a `runout-dev` preview. The fix also covers the director's sign-up routes, which failed first during a burst.
 4. **Slice 5** (#229): rebased onto `dev` and passes local checks; Reviewer, Backend QA and UI QA next; walking it on a preview waits on the staging sign-in for made-up staff, and the sign-off says so. Then the match and game rows writer (#79), slices 12 and 13, and the camera results route (#235), then slices 6 and 7. The call-answer tickets (#230, #233, #144, #94) and the slice 3A, 3B and 4 follow-ups (#217, #222, #226) go in as small pieces between slices.
+=======
+2. **Server route login (blocked, Sunny's own steps):** once he says done and the check in Build hold passes, switch the dry run and drift jobs to the read-only login, log it in the Agent decision log, then UI QA and the load test of slice 1 on a `runout-dev` preview, and the `runout-dev` header and caching checks from the slice 3A follow-ups (#217).
+3. **#222 item 1 before the server path is switched on:** the fix is on branch `agent/signup-burst-222` (pull request not opened yet): sign-ups and the director's sign-up changes now hold the event's lock for one round trip instead of about 7, with no migration, and a race test that adds 10, 20 and 40 ms of database distance shows all 30 sign-ups and 10 director changes in a burst succeed (before: 26 and 1 of them at 10 ms). Still to do once the staging login exists: measure the real Vercel to pooler round trip, and check the pooler answers pipelined statements (Supavisor 2.10 or later), before the switch-on.
+4. **Slice 5** (#229): Reviewer, Backend QA and UI QA once the hold lifts; walking it on a preview waits on the staging sign-in for made-up staff, and the sign-off says so. Then the match and game rows writer (#79), slices 12 and 13, and the camera results route (#235), then slices 6 and 7. The call-answer tickets (#230, #233, #144, #94) and the slice 3A, 3B and 4 follow-ups (#217, #222, #226) go in as small pieces between slices.
+>>>>>>> 315650dd6d2a74fba72771aeab13f37c4db6a3ca
 5. Move the money fields hardening (#178) through UI and Backend QA.
 6. When the freeze lifts: start directors ending a tournament (#197) on the server path.
 7. Ticket the player app shell (bottom tabs) once the shell's phase is close; confirm the Practice tab placement with the CV lead through the Coordinator.
