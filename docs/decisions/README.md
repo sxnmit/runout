@@ -60,13 +60,10 @@ Keep each record short enough to read in a minute.
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
 | [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
-<<<<<<< HEAD
 | [0015](0015-results-export.md) | decision | medium | proposed | Results export (games list, standings, summary) made on the director's device; button says "games list (CSV)" until Fargo's format is checked |
 | [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
 | [0017](0017-check-in-at-the-door.md) | decision | small | proposed | Check-in at the door: "here" is the player list, Start rereads sign-ups and asks, double taps count once |
 | [0018](0018-save-states-and-launch-flush.md) | decision | medium | proposed | A refused save stops until the next change; every unsent event is sent at launch |
 | [0020](0020-run-again.md) | decision | medium | proposed | What "Run again" copies to next week's event, and what it leaves behind |
 | [0021](0021-match-clock.md) | decision | small | proposed | How the director's match times are kept and when a match counts as long |
-=======
 | [0020](0020-board-now-calling.md) | decision | small | proposed | "Now calling" on the TV board: what counts as a call, how long it shows, sound |
->>>>>>> 74a4e92cf55c7bd1076a4300e7c0bc80e81030cb

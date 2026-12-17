@@ -50,14 +50,10 @@ export default function BoardScreen() {
       {drawing ? (
         <DrawReveal key={drawing.key} view={drawing} onDone={drawn} screen />
       ) : board ? (
-<<<<<<< HEAD
-        <BoardBody board={board} />
+        <BoardBody board={board} called={calls.marked} />
       ) : event?.cancelled ? (
         // A team event has no board of its own yet, but a cancellation shows all the same.
         <CalledOff reason={event.cancelled.reason} />
-=======
-        <BoardBody board={board} called={calls.marked} />
->>>>>>> 74a4e92cf55c7bd1076a4300e7c0bc80e81030cb
       ) : (
         <p className="board-note">
           {deleted
@@ -82,7 +78,6 @@ export default function BoardScreen() {
   );
 }
 
-<<<<<<< HEAD
 function CalledOff({ reason }: { reason?: string | null }) {
   return (
     <div className="board-centre">
@@ -95,10 +90,7 @@ function CalledOff({ reason }: { reason?: string | null }) {
   );
 }
 
-function BoardBody({ board }: { board: Board }) {
-=======
 function BoardBody({ board, called }: { board: Board; called: number[] }) {
->>>>>>> 74a4e92cf55c7bd1076a4300e7c0bc80e81030cb
   if (board.stage === "setup") {
     return (
       <div className="board-centre">

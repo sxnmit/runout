@@ -242,7 +242,6 @@ async function payouts(d: Devices, deposit: boolean) {
   return page;
 }
 
-<<<<<<< HEAD
 /** The "This event" section at the foot of the Payouts tab of a round in play. */
 async function eventActions(d: Devices) {
   const page = await d.director(runningEvent());
@@ -308,7 +307,9 @@ async function mySignups(d: Devices, offline: boolean) {
   await expect(page.locator(".my-row .pill")).toHaveText(
     offline ? ["You're in", "Waiting list", "You're in", "Finished"] : ["You're in", "Waiting list", "Event deleted", "Finished"],
   );
-=======
+  return page;
+}
+
 /** The board just after the director reports table 1: the next match in line is called in the banner. */
 async function boardCalling(d: Devices, dark: boolean) {
   const t = runningEvent();
@@ -320,7 +321,6 @@ async function boardCalling(d: Devices, dark: boolean) {
   await director.locator("section.card[aria-label='Table 1'] button.player").first().click();
   await director.getByRole("button", { name: /^Confirm .+ wins$/ }).click();
   await expect(page.getByRole("status").getByText("Now calling")).toBeVisible({ timeout: 15_000 });
->>>>>>> 74a4e92cf55c7bd1076a4300e7c0bc80e81030cb
   return page;
 }
 
