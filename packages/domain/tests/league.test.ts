@@ -12,10 +12,12 @@ import {
   leaveOutcome,
   nextPlayoffRound,
   playoffSeeds,
+  regenerateRefusal,
   resultCounts,
   resultRefusal,
   roundRobin,
   standings,
+  startRefusals,
   statusChangeRefusal,
   validateSeasonSettings,
   withdrawOutcome,
@@ -170,4 +172,16 @@ test("playoffs seed 1 v N and keep the top two apart until the final", () => {
   assert.deepEqual(nextPlayoffRound(["a", "b", "c", "d"]), [{ slot: 0, home: "a", away: "b" }, { slot: 1, home: "c", away: "d" }]);
   assert.equal(nextPlayoffRound(["a", null]), null);
   assert.deepEqual(nextPlayoffRound(["champ"]), []);
+});
+
+test("a season starts only when open, with 2 teams in every division and full enough rosters", () => {
+  const ok = { status: "open" as const, rosterMin: 2, divisions: [{ name: "A", teams: [{ name: "X", players: 2, withdrawn: false }, { name: "Y", players: 3, withdrawn: false }] }] };
+  assert.deepEqual(startRefusals(ok), []);
+  assert.match(startRefusals({ ...ok, status: "draft" })[0], /Open it/);
+  assert.match(startRefusals({ ...ok, divisions: [] })[0], /Add a division/);
+  const thin = startRefusals({ ...ok, divisions: [{ name: "A", teams: [{ name: "X", players: 1, withdrawn: false }, { name: "Z", players: 9, withdrawn: true }] }] });
+  assert.deepEqual(thin, ["Division A needs at least 2 teams.", "X has fewer than 2 players."]);
+  assert.equal(regenerateRefusal("running", 0), null);
+  assert.match(regenerateRefusal("running", 1) ?? "", /Results are in/);
+  assert.match(regenerateRefusal("open", 0) ?? "", /running/);
 });

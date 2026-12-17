@@ -38,6 +38,7 @@ import { WRONG_KEY_BLOCK_MS } from "../limit-numbers.ts";
 import { hashKey } from "../save-event.ts";
 import { SETUP_ROUTES } from "./setup.ts";
 import { TEAM_ROUTES } from "./teams.ts";
+import { SCHEDULE_ROUTES } from "./schedule.ts";
 import { WrongCode } from "./wrong-code.ts";
 
 export { WrongCode };
@@ -85,7 +86,7 @@ export type LeagueRoute = {
 };
 
 /** Every league route. L3 to L6 add their lists here (one line each). */
-export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES];
+export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES];
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
