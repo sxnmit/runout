@@ -12,6 +12,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import {
+  ALREADY_ON_STAFF,
+  checkInviteEmail,
   currencyRefusal,
   checkVenueSettings,
   INVITE_REFUSALS,
@@ -31,7 +33,17 @@ import {
   type VenueSettings,
 } from "@runout/domain/venue-access";
 import type { LockedVenue, Store, VenueRow, VenueWriter } from "@runout/db/server";
-import type { AcceptInviteReply, CreateVenueReply, InviteReply, StaffRoleReply, VenueReply, VenueSettingsBody } from "../contract.ts";
+import type {
+  AcceptInviteReply,
+  CreateVenueReply,
+  InviteReply,
+  MyVenuesReply,
+  PeekInviteReply,
+  StaffListReply,
+  StaffRoleReply,
+  VenueReply,
+  VenueSettingsBody,
+} from "../contract.ts";
 import { codeOf } from "./http.ts";
 
 /** A refusal, with the field it is about when there is one. */
@@ -48,6 +60,7 @@ const GONE = "Sign in again to do this.";
 const RAISED = "P0001"; // a trigger's `raise exception`: keep_an_owner, check_venue, keep_open_currency
 const NO_SUCH_USER = "23503"; // a foreign key: the user is not in auth.users
 const DUPLICATE = "23505"; // a unique key: the caller is on the venue's staff already
+const NO_RIGHT = "42501"; // a server function's own role check: the caller is not on the venue's staff
 
 /** The message of a database error, to tell check_venue's time zone refusal from the currency triggers'. */
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String(e.message) : "");
@@ -154,16 +167,34 @@ export async function changeSettings(
   }
 }
 
-/** An invite to join with `role` (owner only). The token is made here, answered once, and only its hash is stored. */
+/**
+ * An invite to join with `role` (owner only). The token is made here,
+ * answered once, and only its hash is stored. With `email`, only a sign-in
+ * with that address can accept it, an older open invite to the address is
+ * replaced, and someone already on the staff with that address is refused.
+ */
 export async function invite(
   store: Store,
-  input: { venueId: string | null; userId: string; role: VenueRole; now: number },
+  input: { venueId: string | null; userId: string; role: VenueRole; now: number; email?: string },
 ): Promise<VenueOutcome<InviteReply>> {
+  let email: string | null = null;
+  if (input.email !== undefined) {
+    const checked = checkInviteEmail(input.email);
+    if (!checked.ok) return { ok: false, code: "invalid", message: checked.message, field: "email" };
+    email = checked.email;
+  }
   return atVenue(store, input.venueId, input.userId, "invite", async (_locked, write) => {
     const token = newInviteToken();
     const expiresAt = new Date(inviteExpiry(input.now));
-    const inviteId = await write.addInvite({ role: input.role, tokenHash: hashInviteToken(token), createdBy: input.userId, expiresAt });
-    return { ok: true, reply: { inviteId, token, role: input.role, expiresAt: expiresAt.toISOString() } };
+    const tokenHash = hashInviteToken(token);
+    let inviteId: string;
+    if (email === null) inviteId = await write.addInvite({ role: input.role, tokenHash, createdBy: input.userId, expiresAt });
+    else {
+      const made = await write.addEmailInvite({ role: input.role, email, tokenHash, createdBy: input.userId, expiresAt });
+      if (made === null) return { ok: false, code: "refused", message: ALREADY_ON_STAFF, field: "email" };
+      inviteId = made;
+    }
+    return { ok: true, reply: { inviteId, token, role: input.role, expiresAt: expiresAt.toISOString(), email } };
   });
 }
 
@@ -194,6 +225,7 @@ export async function acceptInvite(
         found && { acceptedAt: found.acceptedAt?.getTime() ?? null, expiresAt: found.expiresAt.getTime() },
         found?.alreadyStaff ?? false,
         input.now,
+        found?.emailMatches ?? true,
       );
       if (why) return refuse(why);
       if (!found || !isVenueRole(found.role)) throw new Error("an invite has a role the server does not know");
@@ -239,4 +271,82 @@ export async function changeMember(
     if (codeOf(e) === RAISED) return { ok: false, code: "refused", message: LAST_OWNER };
     throw e;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Reads for the staff screens (0102). No lock: each is one read through a
+// function that checks the caller's venue role itself.
+// ---------------------------------------------------------------------------
+
+/** The store's venue staff reads, or null on a store that has none (an old database): the route answers use-legacy. */
+const staffReads = (store: Store) => store.venueStaff ?? null;
+
+/** The caller's venues and their role at each. */
+export async function myVenues(store: Store, input: { userId: string }): Promise<VenueOutcome<MyVenuesReply> | null> {
+  const reads = staffReads(store);
+  if (!reads) return null;
+  const rows = await reads.myVenues(input.userId);
+  return { ok: true, reply: { venues: rows.filter((r) => isVenueRole(r.role)).map((r) => ({ venueId: r.venueId, name: r.name, role: r.role as VenueRole })) } };
+}
+
+/**
+ * A venue's staff for any member, owners first, and its open invites for an
+ * owner. Anyone not on the staff (or a venue that doesn't exist, or a
+ * malformed id) gets NOT_STAFF, so nobody learns which venues exist.
+ */
+export async function staffList(store: Store, input: { venueId: string | null; userId: string; now: number }): Promise<VenueOutcome<StaffListReply> | null> {
+  const reads = staffReads(store);
+  if (!reads) return null;
+  if (input.venueId === null) return forbidden(NOT_STAFF);
+  const venueId = input.venueId;
+  try {
+    const rows = await reads.staff(venueId, input.userId);
+    const mine = rows.find((r) => r.userId === input.userId);
+    if (!mine || !isVenueRole(mine.role)) return forbidden(NOT_STAFF);
+    const role = mine.role;
+    const staff = rows
+      .filter((r) => isVenueRole(r.role))
+      .map((r) => ({ userId: r.userId, role: r.role as VenueRole, displayName: r.displayName, email: role === "owner" ? r.email : null, joinedAt: r.joinedAt, you: r.userId === input.userId }));
+    const invites =
+      role === "owner"
+        ? (await reads.invites(venueId, input.userId))
+            .filter((i) => isVenueRole(i.role))
+            .map((i) => ({
+              inviteId: i.id,
+              role: i.role as VenueRole,
+              email: i.email,
+              createdAt: i.createdAt,
+              expiresAt: i.expiresAt,
+              expired: Date.parse(i.expiresAt) <= input.now,
+            }))
+        : [];
+    return { ok: true, reply: { venueId, role, staff, invites } };
+  } catch (e) {
+    // Demoted or removed between the two reads, or never on the staff: the function said no.
+    if (codeOf(e) === NO_RIGHT) return forbidden(NOT_STAFF);
+    throw e;
+  }
+}
+
+/**
+ * What an invite link is for, before accepting: the venue's name and role,
+ * and whether the caller could accept it now, in accept's words. A token
+ * that names no invite answers the same as a malformed one.
+ */
+export async function peekInvite(store: Store, input: { userId: string; token: InviteToken | null; now: number }): Promise<VenueOutcome<PeekInviteReply> | null> {
+  const reads = staffReads(store);
+  if (!reads) return null;
+  const notValid: PeekInviteReply = { state: "not-valid", message: INVITE_REFUSALS["not-valid"] };
+  if (input.token === null) return { ok: true, reply: notValid };
+  const found = await reads.peekInvite(hashInviteToken(input.token), input.userId);
+  if (!found || !isVenueRole(found.role)) return { ok: true, reply: notValid };
+  const why = inviteRefusal(
+    { acceptedAt: found.acceptedAt?.getTime() ?? null, expiresAt: found.expiresAt.getTime() },
+    found.alreadyStaff,
+    input.now,
+    found.emailMatches,
+  );
+  const state = why ?? "open";
+  if (state === "not-valid") return { ok: true, reply: notValid };
+  return { ok: true, reply: { state, venueName: found.venueName, role: found.role, message: why ? INVITE_REFUSALS[why] : null } };
 }

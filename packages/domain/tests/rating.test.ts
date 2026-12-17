@@ -203,6 +203,22 @@ rt("rateMatch: with scores, 7-0 moves more than 7-6, and games count every game 
   assert.equal(noScore.a.games, a.games + 1);
 });
 
+rt("rateMatch: the same match with the sides swapped gives the same result for each player", (r) => {
+  const cases: [RatingState, RatingState][] = [
+    [est(r, "vet", 600), state(r, "new", 450, 3)],
+    [state(r, "new", 520, 0), est(r, "vet", 480)],
+    [state(r, "p1", 500, 10), state(r, "p2", 700, 1)],
+  ];
+  for (const [x, y] of cases) {
+    for (const winner of [x.playerId, y.playerId]) {
+      const one = r.rateMatch(x, y, m(x.playerId, y.playerId, winner, { scoreA: winner === x.playerId ? 5 : 2, scoreB: winner === x.playerId ? 2 : 5 }));
+      const two = r.rateMatch(y, x, m(y.playerId, x.playerId, winner, { scoreA: winner === y.playerId ? 5 : 2, scoreB: winner === y.playerId ? 2 : 5 }));
+      assert.ok(Math.abs(one.a.rating - two.b.rating) < 1e-9 && Math.abs(one.b.rating - two.a.rating) < 1e-9, `${x.playerId} v ${y.playerId}, ${winner} won`);
+      assert.equal(one.a.games, two.b.games);
+    }
+  }
+});
+
 rt("rateMatch: pure, never NaN, and clamped to RATING_MIN..RATING_MAX", (r) => {
   const a = est(r, "ann", 500);
   const b = est(r, "bob", 500);
@@ -431,6 +447,15 @@ rt("applyCorrection: a changed winner reruns every later rating, leaves the inpu
   assert.equal(now.history.ann[0].corrected, true);
   // The other player in a later match (cal) moves too: the ripple reaches everyone downstream.
   assert.notEqual(now.players.cal.rating, old.players.cal.rating);
+});
+
+rt("applyCorrection: a new winner on a scored match swaps the score, so every game still counts", (r) => {
+  const x = m("ann", "bob", "ann", { scoreA: 7, scoreB: 5 });
+  const [fixed] = r.applyCorrection([x], { kind: "change-winner", matchId: x.id, winner: "bob", reason: "Scores were entered backwards" });
+  assert.equal(fixed.winner, "bob");
+  assert.equal(fixed.scoreA, 5);
+  assert.equal(fixed.scoreB, 7);
+  assert.equal(r.replay([fixed]).players.bob.games, 12);
 });
 
 rt("applyCorrection: a void takes the match out of every rating and stat", (r) => {
