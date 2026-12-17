@@ -8,6 +8,7 @@ import { Logo, ThemeToggle } from "@runout/ui";
 import { CancelledNotice, GoneNotice, RoundBoard, RoundHead, Sights, StandingsList, StatusDot, WinnerBanner } from "@/components/ui";
 import { stageOf } from "@runout/domain/board";
 import TeamPublic from "@/components/team-public";
+import { MySignupsLink } from "@/components/my-signups";
 import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
 
@@ -23,8 +24,14 @@ export default function Live() {
       <header className="top">
         <Logo />
         <div className="top-actions">
+<<<<<<< HEAD
           {team && (team.cancelled ? <StatusDot status="cancelled" /> : <span className="live-dot">Sign-up open</span>)}
           {t && <StatusDot status={stageOf(t)} updatedAt={t.updatedAt} />}
+=======
+          {team && <span className="live-dot">Sign-up open</span>}
+          {t && <StatusDot status={t.status} />}
+          <MySignupsLink />
+>>>>>>> f9bc9bc81a7663993a3f7cb486407a7c19c8f1bc
           <ThemeToggle />
         </div>
       </header>

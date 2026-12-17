@@ -12,6 +12,7 @@
 // the server's route issues it through 0018_server_signup_codes.sql, sign_up through 0011.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+<<<<<<< HEAD
 import {
   cancelSignup,
   isId,
@@ -26,6 +27,9 @@ import {
   type SignupInfo,
   type SignupReply,
 } from "@runout/api";
+=======
+import { isId, readPublicEvent, registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
+>>>>>>> f9bc9bc81a7663993a3f7cb486407a7c19c8f1bc
 import {
   registrationStatusOnServer,
   signUpOnServer,
@@ -37,8 +41,12 @@ import {
 import { cloud, pauseServer, serverOn } from "./store";
 import { NOT_DIRECTOR, refusal } from "./director-refusal";
 import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
+<<<<<<< HEAD
 import type { Cancelled } from "@runout/domain/lifecycle";
 import type { PublicTournament } from "@runout/domain/engine";
+=======
+import type { PublicStatus } from "@runout/domain/my-signups";
+>>>>>>> f9bc9bc81a7663993a3f7cb486407a7c19c8f1bc
 
 export type { MySignup, SignupAdmin, SignupInfo, SignupReply };
 
@@ -131,6 +139,23 @@ export const cancelMySignup = (id: string, code: string) =>
     const result = await cancelSignup(db, { id, code });
     return !result.ok && result.reason === "not-found" ? { ok: true, value: null } : result;
   });
+
+/**
+ * Where the event stands on its public copy, for a player's "My sign-ups"
+ * page: "missing" when the database says there is no such event (the host
+ * deleted it). Read through @runout/api's readPublicEvent, the same public
+ * read of the tournaments table the live view makes; it moves to the server
+ * with the public view's own slice. Team events carry no status, so they
+ * read as running.
+ */
+export async function fetchEventStatus(id: string): Promise<Result<Exclude<PublicStatus, null>>> {
+  const c = cloud();
+  if (!c) return { ok: false, error: NOT_CONNECTED };
+  const result = await readPublicEvent(asDb(c), { id });
+  if (!result.ok) return result.reason === "not-found" ? { ok: true, value: "missing" } : { ok: false, error: result.error };
+  const status = "status" in result.value.event ? result.value.event.status : undefined;
+  return { ok: true, value: status === "setup" || status === "done" ? status : "running" };
+}
 
 /**
  * Signs a player up through the server (POST /api/v1/events/:id/signups). Only
