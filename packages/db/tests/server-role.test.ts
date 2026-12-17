@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
-import { MIGRATION, freshDatabase, migrationOrder, pgliteStore, WAITING_FOR } from "../src/local.ts";
+import { MIGRATION, freshDatabase, migrationOrder, pgliteStore, WAITING_FOR, BLOCK_STARTS } from "../src/local.ts";
 
 const KEY = "k".repeat(24);
 
@@ -51,7 +51,7 @@ async function updatableColumns(db: PGlite, role: string) {
   const { rows } = await db.query<{ col: string }>(
     `select n.nspname || '.' || c.relname || '.' || a.attname as col
        from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname in ('public', 'venue') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+      where n.nspname in ('public', 'venue', 'league') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
         and has_column_privilege($1, c.oid, a.attnum, 'UPDATE')
       order by 1`,
     [role],
@@ -74,8 +74,23 @@ test("runout_server can read and insert the event and sign-up tables, update onl
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
     assert.deepEqual(await tableGrants(db, "runout_server"), [
+      // Leagues (0120): every league table through one policy; history is insert-only.
+      "league.divisions: DELETE, INSERT, SELECT",
+      "league.fixtures: DELETE, INSERT, SELECT",
+      "league.leagues: DELETE, INSERT, SELECT",
+      "league.operator_keys: DELETE, INSERT, SELECT",
+      "league.result_history: INSERT, SELECT",
+      "league.results: DELETE, INSERT, SELECT",
+      "league.roster: DELETE, INSERT, SELECT",
+      "league.seasons: DELETE, INSERT, SELECT",
+      "league.teams: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
       "public.players: INSERT, SELECT",
+      // Rankings (0140): matches, corrections, appeals and leaderboard choices. Ratings are worked out by the server.
+      "public.rated_matches: DELETE, INSERT, SELECT",
+      "public.rating_appeals: INSERT, SELECT",
+      "public.rating_corrections: INSERT, SELECT",
+      "public.rating_privacy: INSERT, SELECT, UPDATE",
       "public.registrations: INSERT, SELECT",
       "public.signup_settings: SELECT",
       "public.tournament_keys: INSERT, SELECT",
@@ -83,7 +98,69 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       // Slice 5 (0017): nothing in the venue schema (box 8). Venue access is the functions below.
     ]);
     assert.deepEqual(await updatableColumns(db, "runout_server"), [
+      // Leagues (0120): only what can change; never an id, a parent, a season or a creation time.
+      "league.divisions.name",
+      "league.divisions.sort",
+      "league.fixtures.play_date",
+      "league.fixtures.status",
+      "league.fixtures.week",
+      "league.leagues.account_id",
+      "league.leagues.archived_at",
+      "league.leagues.name",
+      "league.leagues.venue_id",
+      "league.operator_keys.key_hash",
+      "league.results.away_games",
+      "league.results.confirmed_at",
+      "league.results.entered_at",
+      "league.results.entered_by",
+      "league.results.games",
+      "league.results.home_games",
+      "league.results.rev",
+      "league.results.state",
+      "league.roster.account_id",
+      "league.roster.display_name",
+      "league.roster.left_at",
+      "league.roster.player_id",
+      "league.roster.role",
+      "league.seasons.format",
+      "league.seasons.game_type",
+      "league.seasons.games_per_match",
+      "league.seasons.name",
+      "league.seasons.playoff_teams",
+      "league.seasons.points_loss",
+      "league.seasons.points_tie",
+      "league.seasons.points_win",
+      "league.seasons.rev",
+      "league.seasons.roster_max",
+      "league.seasons.roster_min",
+      "league.seasons.rounds",
+      "league.seasons.skip_dates",
+      "league.seasons.starts_on",
+      "league.seasons.status",
+      "league.seasons.updated_at",
+      "league.seasons.weekday",
+      "league.teams.captain_code_hash",
+      "league.teams.division_id",
+      "league.teams.join_code_hash",
+      "league.teams.name",
+      "league.teams.withdrawn_at",
       "public.api_limits.count",
+      "public.rated_matches.corrected",
+      "public.rated_matches.game_type",
+      "public.rated_matches.played_at",
+      "public.rated_matches.player_a",
+      "public.rated_matches.player_b",
+      "public.rated_matches.score_a",
+      "public.rated_matches.score_b",
+      "public.rated_matches.voided",
+      "public.rated_matches.winner",
+      "public.rating_appeals.decided_at",
+      "public.rating_appeals.decided_by",
+      "public.rating_appeals.note",
+      "public.rating_appeals.status",
+      "public.rating_privacy.player_id",
+      "public.rating_privacy.public",
+      "public.rating_privacy.updated_at",
       "public.registrations.created_at",
       "public.registrations.email",
       "public.registrations.fargo_id",
@@ -104,7 +181,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, "public.server_signup_code"].sort(),
+      [...VENUE_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
       "only 0017's venue access functions and 0018's private code for a sign-up it just wrote: the other rules are in the server",
     );
     await db.exec(MIGRATION);
@@ -363,6 +440,13 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
     "and once #229 lands",
   );
   assert.throws(() => migrationOrder([...withAdmin, "0018_server_signup_codes.sql", "0019_next.sql", "0019_other.sql"]), /0019 is used twice/);
+  // Team blocks (BLOCK_STARTS): a block's first number may follow a gap; inside a block, no gaps.
+  const landed = [...withAdmin, "0017_server_venue_access.sql", "0018_server_signup_codes.sql"];
+  assert.deepEqual(BLOCK_STARTS, [100, 120, 140, 160, 180]);
+  assert.deepEqual(migrationOrder([...landed, "0140_rankings.sql"]), [...landed, "0140_rankings.sql"], "a block may start before the ones under it");
+  assert.deepEqual(migrationOrder([...landed, "0100_a.sql", "0101_b.sql", "0140_c.sql"]), [...landed, "0100_a.sql", "0101_b.sql", "0140_c.sql"]);
+  assert.throws(() => migrationOrder([...landed, "0140_a.sql", "0142_b.sql"]), /0141 is missing/, "no gap inside a block");
+  assert.throws(() => migrationOrder([...landed, "0141_a.sql"]), /0140 is missing/, "only a block's first number may follow a gap");
 });
 
 test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {
@@ -378,8 +462,8 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the one other server_ function, the sign-up code: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, "public.server_signup_code"].sort());
+    // 0018 (#137) adds the sign-up code and 0140 the rankings venue name: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
