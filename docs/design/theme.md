@@ -27,8 +27,8 @@ Decided Dec 16, 2026 by Sunny, after seeing mockups that mixed a dark header wit
 | `--ball-1` to `--ball-8` | real pool ball colours | lives |
 | `--ball-face`, `--ball-ink` | #ffffff, #0e1116 | the white circle and number on a ball |
 | `--ball-ring` | #9aa4b2 | edge of dark balls |
-| `--amber` | #fdb022 | "go and look" text and border (match time on table; 8.8:1 on amber-soft) |
-| `--amber-soft` | #2a1f0b | fill behind amber |
+| `--amber` | #fdb022 (light today: #b54708) | "go and look" text and border (match time on table; 8.8:1 on amber-soft, 5.2:1 in light) |
+| `--amber-soft` | #2a1f0b (light today: #fffaeb) | fill behind amber |
 
 Today the dark values sit in the `[data-theme="dark"]` block and the new tokens in `:root`. Slice 1 makes the dark values the only `:root` block.
 

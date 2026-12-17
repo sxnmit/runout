@@ -30,9 +30,9 @@
   --raised: #1d2330;
   --edge: #6b7587;
   --ball-ring: #9aa4b2;
-  /* Amber for "go and look" (match time on table, #255), kept apart from --warn. */
-  --amber: #fdb022;
-  --amber-soft: #2a1f0b;
+  /* Amber for "go and look" (match time on table, #255), kept apart from --warn. Light values here, dark below. */
+  --amber: #b54708;
+  --amber-soft: #fffaeb;
   --display: "Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif;
   --text: "Inter Variable", Inter, system-ui, sans-serif;
   color-scheme: light;
@@ -55,6 +55,8 @@
     --ball-2: #7c97ff;
     --ball-3: #f97066;
     --ball-4: #a78bfa;
+    --amber: #fdb022;
+    --amber-soft: #2a1f0b;
     color-scheme: dark;
   }
 }
@@ -75,6 +77,8 @@
   --ball-2: #7c97ff;
   --ball-3: #f97066;
   --ball-4: #a78bfa;
+  --amber: #fdb022;
+  --amber-soft: #2a1f0b;
   color-scheme: dark;
 }
 
