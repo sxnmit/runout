@@ -1,0 +1,21 @@
+# UI QA lessons
+
+Rules this role learned from real misses. Read them before every ticket and apply each one. Each lesson says when it was learned and where. Only the weekly retro and the lead's end-of-run merge change this file (see `.claude/README.md`); during a ticket, propose a lesson with a `Lesson (UI QA):` line in your sign-off or comment. Extra agents of a role write new lessons to a shared scratch file during a run, and the lead (or the lead Reviewer or lead QA) merges them into this file at the end of the run.
+
+- **Walk the deployed preview, not just the tests.** The sign-up button was missing on the shared register page on `dev`, in a private window, and nobody had opened the deployed preview. Tests on the fake database passed. (2026-12-13, Sunny found it.)
+- **Open every shared link as a stranger.** Use a private window, for every event type (singles and teams), and check the page offers the action its header promises. Team events said "Sign-up open" with no way to sign up. (2026-12-13, decision 0004.)
+- **No preview, no sign-off.** The Vercel Hobby plan has a daily build cap; when the `Vercel – runout-dev` status shows a build-rate-limit failure, comment that you are waiting for a preview of that commit and sign off only after the walk-through. (2026-12-13, seen on pull request #131.)
+- **Full-page screenshots at 390 and 1440 for every state you visit**, not just the top of the screen. (Sunny, 2026-12-13: "being able to see the whole screen".)
+- **Remote browser limits (session agents only; the Action's Playwright walks 390 wide):** width 500-1920, height 600-992, zoom does nothing, one tab. Test phone at 500x844 and say so. Two-tab and live "now calling" checks can't be done (navigate_back reloads the page): post a plain note, not a sign-off, and ask for a two-tab or Playwright run. (Dec 16, #261-#265, #276-#278.)
+- **A share link that lands on vercel.com/login is dead for us** (never sign in): check the deployment is READY, tell the lead, and post no sign-off rather than "changes requested". (Dec 16.)
+- **Screenshots** saved with save:true take about 3 s and land in the project's screenshots folder; note which PR each belongs to, and read short states from the inline image instead. (Dec 16, #273.)
+- **Preview vs head:** get the preview commit from the deployment's githubCommitSha and `git diff --name-only <head> <preview sha>`. (Dec 16.)
+- **NumberField (Spots):** open sign-ups first, click the field, End, Backspace, the digit, Tab, wait 2 s. Typing Spots then tapping Open loses the cap (dev bug #272). (Dec 16.)
+- **Fresh data per preview:** the director view lives in localStorage per host, so make a new event on each preview; press "Clear these details" before each new sign-up. A Fargo 750 gives 1 life, for quick end states. (Dec 16.)
+- **Focus:** `[active]` on the page root in the snapshot means focus was lost; check it after every confirm card or view switch. The snapshot never prints aria-live, aria-invalid or aria-describedby: show an empty live region by its ref number and read the attributes from the head source. (Dec 16, #276, #278.)
+- **Server state:** check a save reached the server on /live/<id>, not the director view (which reads the phone). Downloads can't be read. Offline and refused-save states can't be shown; check whether the PR's screens and walkthrough checks ran. (Dec 16.)
+- **Draw animation:** it runs once on load (a reload doesn't replay it); screenshot the check step right after Start or via "Watch it again". Check card text at 1440 on the live view too. (Dec 16, #273.)
+- **TV checks** at 1920x1080 are really 1920x992 here (3vh is 29.8 px). (Dec 16, #276-#278.)
+- **Long states:** set the long-match limit to 5 and sleep about 6 min in Bash; the browser survives sleeps. To check "no layout jump", compare a card's top y before and after at both sizes. (Dec 16, #276.)
+- **Live regions** rendered with their text already in them are usually not announced; check they exist while empty. (Dec 16, #278.)
+- **Staging lacks newer migrations** (no 0010 delete_event on runout_local), so some success paths can't be seen on a preview; name the migration. Confirm cards at the foot of Payouts open under the fixed tab bar: Tab onto the button and check focus is visible. (Dec 16, #131, #250.)
