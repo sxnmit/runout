@@ -8,7 +8,8 @@
     "./local": "./src/local.ts",
     "./server": "./src/server.ts",
     "./cluster": "./src/cluster.ts",
-    "./league": "./src/league/store.ts"
+    "./league": "./src/league/store.ts",
+    "./league/teams": "./src/league/teams.ts"
   },
   "scripts": {
     "lint": "eslint",
