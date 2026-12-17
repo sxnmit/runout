@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { storeOver, type Connection, type Store } from "./store.ts";
+import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
 
 const folder = new URL("../supabase/migrations/", import.meta.url);
 
@@ -131,6 +132,11 @@ export async function freshDatabase(before = "", script = MIGRATION): Promise<PG
  */
 export function pgliteStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): Store {
   return storeOver(pgliteConnection(pg, role));
+}
+
+/** The rankings routes' store over a local PGlite database, run as `role` as pgliteStore is. */
+export function pgliteRankingsStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): RankingsStore {
+  return rankingsStoreOver(pgliteConnection(pg, role));
 }
 
 /** pgliteStore's transactions, for stores kept in their own files (packages/db/src/league). */
