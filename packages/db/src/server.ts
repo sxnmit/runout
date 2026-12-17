@@ -41,8 +41,8 @@ export {
   type VenueSettingsWrite,
   type VenueWriter,
 } from "./store.ts";
-export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
 export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";
+export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
 
 /** The server's only database setting. Server-only: never NEXT_PUBLIC_, never in the repo. */
 export const DATABASE_URL_VARIABLE = "RUNOUT_DATABASE_URL";

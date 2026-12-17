@@ -1,8 +1,8 @@
-# D-A Player accounts: data model, roles and what stays in Supabase Auth
+# 0033 Player accounts: data model, roles and what stays in Supabase Auth
 
 | Field | Value |
 |---|---|
-| id | D-A (Accounts area records D-A01 to D-A10; the Merger gives it the next free NNNN at merge and renames the file) |
+| id | 0033 (Accounts area records D-A01 to D-A10) |
 | date | 2026-12-17 |
 | role | Engineer (Team A, Accounts) |
 | type | decision |
