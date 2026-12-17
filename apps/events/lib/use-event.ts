@@ -12,7 +12,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
-<<<<<<< HEAD
 import {
   cloudEnabled,
   deleteCloud,
@@ -28,11 +27,8 @@ import {
   type Saved,
   type Stored,
 } from "./store";
-=======
-import { cloudEnabled, fetchEvent, fetchRev, loadLocal, newSaveId, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
 import { kindOf, type KindOptions } from "./kinds";
 import { afterSaved, directorCopy, markOpen, nextChange, refusalNote, sentElsewhere, settleLegacy, upToDate, withEventLock } from "./sync-event";
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
 
 /**
  * "unsaved" means the change is neither on this device nor in the database yet.
@@ -71,16 +67,11 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
   const latest = useRef<Saved<T> | null>(null);
   // Only one conversation with the database at a time.
   const busy = useRef(false);
-<<<<<<< HEAD
   // Set once the event is deleted. Nothing is sent or followed after that.
   const gone = useRef(false);
-  // The copy the server last refused, so its message is shown once, not on every retry.
-  const refused = useRef<T | null>(null);
-=======
   // The copy the server last refused for good, and the line that explains it.
   // That copy is not sent again: the next change is.
   const refused = useRef<{ t: T; note: string } | null>(null);
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
 
   const say = useCallback((msg: string) => {
     setToast(msg);
@@ -128,26 +119,20 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
 
   /** Sends this device's unsent changes, and follows the database when there are none. */
   const reconcile = useCallback(async (): Promise<void> => {
-<<<<<<< HEAD
-    if (!cloudEnabled || busy.current || gone.current || !latest.current) return;
-    busy.current = true;
-    let reached = true;
-    // The database refused a save because the event was deleted, or no longer has an event it once had.
-    // The deletion is final, so this device lets go of its copy too, private details and all.
-    const deletedElsewhere = () => {
-      gone.current = true;
-      reached = false;
-      removeLocal(id);
-      setStatus("deleted");
-    };
-=======
     const start = latest.current;
-    if (!cloudEnabled || busy.current || !start) return;
+    if (!cloudEnabled || busy.current || gone.current || !start) return;
     busy.current = true;
     // The newest copy. Never null again once a copy is held.
     const now = () => latest.current ?? start;
     let end = "live" as "live" | "offline" | "refused";
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
+    // The database refused a save because the event was deleted, or no longer has an event it once had.
+    // The deletion is final, so this device lets go of its copy too, private details and all.
+    const deletedElsewhere = () => {
+      gone.current = true;
+      end = "offline";
+      removeLocal(id);
+      setStatus("deleted");
+    };
     try {
       await withEventLock(id, async () => {
         takeSentElsewhere();
@@ -158,36 +143,6 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
           else keep(settled === "none" ? { ...first, rev: 0, unsent: true } : settled);
         }
 
-<<<<<<< HEAD
-      // Round again if a tap landed while the database was being checked.
-      do {
-        while (reached && latest.current.unsent) {
-          setSync("saving");
-          // Copies queued before save ids existed get one now, kept with the copy for every retry.
-          if (!latest.current.saveId) keep({ ...latest.current, saveId: newSaveId() });
-          const sending = latest.current;
-          const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0, sending.saveId ?? newSaveId());
-          if (result.status === "saved") {
-            // A change made while that save was in flight is still unsent, under its own save id.
-            const now = latest.current;
-            const more = now.t !== sending.t;
-            keep({
-              ...now,
-              rev: result.rev,
-              unsent: more,
-              synced: more ? { t: sending.t, undo: sending.undo.length } : undefined,
-              saveId: more ? now.saveId : undefined,
-            });
-          } else if (result.status === "stale") {
-            reached = await takeCloudCopy(sending.key, CONFLICT);
-          } else if (result.status === "deleted") {
-            deletedElsewhere();
-          } else {
-            // Refused: the copy stays here, unsent, and the director is told why once.
-            if (result.status === "refused" && refused.current !== sending.t) {
-              refused.current = sending.t;
-              say(result.message);
-=======
         // Round again if a tap landed while the database was being checked.
         do {
           while (end === "live" && now().unsent) {
@@ -195,7 +150,6 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
             if (refused.current?.t === now().t) {
               end = "refused";
               break;
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
             }
             setSync("saving");
             // Copies queued before save ids existed get one now, kept with the copy for every retry.
@@ -206,47 +160,38 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
             if (result.status === "saved") keep(afterSaved(now(), sending, result.rev));
             else if (result.status === "stale") {
               if (!(await takeCloudCopy(sending.key, CONFLICT))) end = "offline";
+            } else if (result.status === "deleted") {
+              deletedElsewhere();
             } else if (result.status === "refused") {
               refused.current = { t: sending.t, note: refusalNote(result.code, result.message) };
               end = "refused";
             } else end = "offline";
           }
 
-<<<<<<< HEAD
-        if (reached) {
-          const before = latest.current;
-          const rev = await fetchRev(id);
-          if (rev === "error") reached = false;
-          else if (typeof rev === "number" && rev > (before.rev ?? 0)) {
-            reached = await takeCloudCopy(before.key, FOLLOWED, before);
-          } else if (rev === "none" && (await isDeleted(id))) {
-            // Whatever revision this device holds: a save that waited on the delete can come back "saved"
-            // with no revision from a database without 0001's check, which leaves 0 here.
-            deletedElsewhere();
-=======
           if (end === "live") {
             const before = now();
             const rev = await fetchRev(id);
             if (rev === "error") end = "offline";
-            else if (typeof rev === "number" && rev > (before.rev ?? 0) && !(await takeCloudCopy(before.key, FOLLOWED, before))) end = "offline";
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
+            else if (typeof rev === "number" && rev > (before.rev ?? 0)) {
+              if (!(await takeCloudCopy(before.key, FOLLOWED, before))) end = "offline";
+            } else if (rev === "none" && (await isDeleted(id))) {
+              // Whatever revision this device holds: a save that waited on the delete can come back "saved"
+              // with no revision from a database without 0001's check, which leaves 0 here.
+              deletedElsewhere();
+            }
           }
         } while (end === "live" && now().unsent);
       });
     } finally {
       busy.current = false;
     }
-<<<<<<< HEAD
-    if (!gone.current) setSync(reached ? "live" : "offline");
-  }, [id, publish, keep, say, settleLegacyCopy, takeCloudCopy]);
-=======
+    if (gone.current) return;
     setSync(end);
     setNotice(end === "refused" ? (refused.current?.note ?? null) : null);
   }, [id, options, publish, keep, takeCloudCopy, takeSentElsewhere]);
 
   // The launch flush (flush.ts) leaves alone an event whose screen is open here: this screen sends it.
   useEffect(() => markOpen(id), [id]);
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
 
   useEffect(() => {
     let cancelled = false;
@@ -408,11 +353,11 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
 
   // A change that reached the database is safe even if this device could not store it.
   const shownSync: Sync = storedHere || sync === "live" ? sync : "unsaved";
-<<<<<<< HEAD
   return {
     saved,
     status,
     sync: shownSync,
+    notice,
     toast,
     say,
     apply,
@@ -422,7 +367,4 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
     removeHere,
     deleteEverywhere,
   };
-=======
-  return { saved, status, sync: shownSync, notice, toast, say, apply, undo, canUndo: (saved?.undo.length ?? 0) > 0, share };
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
 }

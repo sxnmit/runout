@@ -127,19 +127,14 @@ const WAS_DELETED = "this event was deleted";
 type PushOutcome =
   | { status: "saved"; rev: number }
   | { status: "stale" }
-<<<<<<< HEAD
   /** The event was deleted: nothing is sent or followed after this. */
   | { status: "deleted" }
-  /** The server will not take this copy as it is. It stays on the device, unsent; `message` is for the director. */
-  | { status: "refused"; message: string }
-=======
   /**
    * The server will not take this copy as it is, and sending it again cannot
    * change that. It stays on the device, unsent; `code` says why and `message`
    * is the server's words for the director.
    */
   | { status: "refused"; code: string; message: string }
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
   | { status: "error" }
   | { status: "off" };
 
@@ -180,12 +175,8 @@ export async function pushCloud(state: Stored, key: string, priv: Stored | undef
     const result = await saveEventOnServer({ id: priv.id, key, event: priv, baseRev, saveId }, { timeoutMs: REQUEST_TIMEOUT_MS });
     if (result.status === "saved") return { status: "saved", rev: result.rev };
     if (result.status === "stale") return { status: "stale" };
-<<<<<<< HEAD
     if (result.status === "deleted") return { status: "deleted" };
-    if (result.status === "refused") return { status: "refused", message: result.message };
-=======
     if (result.status === "refused") return { status: "refused", code: result.code, message: result.message };
->>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
     if (result.status === "error") return { status: "error" };
     pauseServer();
   }
