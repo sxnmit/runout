@@ -4,6 +4,7 @@
 // (local.ts). The rules that decide what to write are in packages/domain.
 
 import { accountStore, type AccountStore } from "./accounts-store.ts";
+import { venueFinderStore, type VenueFinderStore } from "./venue-finder-store.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -281,6 +282,8 @@ export interface InviteWriter {
 export interface Store {
   /** Accounts (migration 0100, accounts-store.ts). Optional so stand-in stores for other routes need not carry it. */
   accounts?: AccountStore;
+  /** Venue finder (migration 0190, venue-finder-store.ts). Optional like accounts. */
+  venues?: VenueFinderStore;
   /**
    * A director's load. Reads the key hash first (null when the event row has
    * no key row) and asks `mayRead`; only when it says yes are both copies and
@@ -1095,6 +1098,7 @@ export function storeOver(connection: Connection): Store {
 
   return {
     accounts: accountStore((fn) => guarded(connection, fn)),
+    venues: venueFinderStore((fn) => guarded(connection, fn)),
     loadEvent(id, mayRead) {
       return guarded(connection, async (sql) => {
         const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);

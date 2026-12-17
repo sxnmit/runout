@@ -42,6 +42,20 @@ const ACCOUNT_FUNCTIONS = [
   "public.server_audit_read",
 ];
 
+/** 0190's venue finder functions (venue profiles, the finder, venue events). */
+const VENUE_FINDER_FUNCTIONS = [
+  "public.server_venue_event_add",
+  "public.server_venue_event_delete",
+  "public.server_venue_find_city",
+  "public.server_venue_find_near",
+  "public.server_venue_profile_create",
+  "public.server_venue_profile_delete",
+  "public.server_venue_profile_get",
+  "public.server_venue_profile_set_hidden",
+  "public.server_venue_profile_update",
+  "public.server_venue_profiles_owned",
+];
+
 async function refuses(run: () => Promise<unknown>, message: RegExp) {
   await assert.rejects(run, (e: Error) => message.test(e.message));
 }
@@ -196,8 +210,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
-      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions and 0140's rankings venue name: the other rules are in the server",
+      [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0140's rankings venue name and 0190's venue finder functions: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }
@@ -457,7 +471,7 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
   assert.throws(() => migrationOrder([...withAdmin, "0018_server_signup_codes.sql", "0019_next.sql", "0019_other.sql"]), /0019 is used twice/);
   // Team blocks (BLOCK_STARTS): a block's first number may follow a gap; inside a block, no gaps.
   const landed = [...withAdmin, "0017_server_venue_access.sql", "0018_server_signup_codes.sql"];
-  assert.deepEqual(BLOCK_STARTS, [100, 120, 140, 160, 180]);
+  assert.deepEqual(BLOCK_STARTS, [100, 120, 140, 160, 180, 190]);
   assert.deepEqual(migrationOrder([...landed, "0140_rankings.sql"]), [...landed, "0140_rankings.sql"], "a block may start before the ones under it");
   assert.deepEqual(migrationOrder([...landed, "0100_a.sql", "0101_b.sql", "0140_c.sql"]), [...landed, "0100_a.sql", "0101_b.sql", "0140_c.sql"]);
   assert.throws(() => migrationOrder([...landed, "0140_a.sql", "0142_b.sql"]), /0141 is missing/, "no gap inside a block");
@@ -478,7 +492,10 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
     // 0018 (#137) adds the sign-up code, 0100 the accounts functions and 0140 the rankings venue name: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort());
+    assert.deepEqual(
+      fns.rows.map((f) => `public.${f.name}`),
+      [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
+    );
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
