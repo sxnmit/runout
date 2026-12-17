@@ -17,6 +17,7 @@ import {
 import { toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "@runout/domain/teams";
 import { cancelEvent as cancelRule, cleanReason, reopenEvent as reopenRule, REASON_MAX } from "@runout/domain/lifecycle";
 import { addRegistrations as addRegistrationsRule } from "@runout/domain/signup";
+import { MAX_ENTRY } from "@runout/domain/money";
 import { newKey, secureRandom } from "@runout/domain/random";
 import { call, DELETED, fail, ok, refusal, sentence, UNREACHABLE, type Db, type DbReply, type Failure, type Result } from "./db.ts";
 import { checkRef, isId, isWhole, isWholeOrNone, type EventRef } from "./check.ts";
@@ -156,8 +157,8 @@ export async function createEvent(db: Db, input: NewEvent = {}): Promise<Result<
   const { name, date, entryFee, houseFee, firstPct, tables } = input ?? {};
   if (name != null && (typeof name !== "string" || name.trim().length > 60)) return fail("invalid", "An event name is at most 60 characters.");
   if (date != null && (typeof date !== "string" || !/^(\d{4}-\d{2}-\d{2})?$/.test(date))) return fail("invalid", "A date is written as YYYY-MM-DD.");
-  if (!isWholeOrNone(entryFee, 0, 10000)) return fail("invalid", "The entry fee is a whole number of dollars from 0 to 10000.");
-  if (!isWholeOrNone(houseFee, 0, 10000)) return fail("invalid", "The house fee is a whole number of dollars from 0 to 10000.");
+  if (!isWholeOrNone(entryFee, 0, MAX_ENTRY)) return fail("invalid", `The entry fee is a whole number of dollars from 0 to ${MAX_ENTRY}.`);
+  if (!isWholeOrNone(houseFee, 0, MAX_ENTRY)) return fail("invalid", `The house fee is a whole number of dollars from 0 to ${MAX_ENTRY}.`);
   if (!isWholeOrNone(firstPct, 50, 100)) return fail("invalid", "First place takes a whole percentage from 50 to 100.");
   if (!isWholeOrNone(tables, 1, 100)) return fail("invalid", "Tables is a whole number from 1 to 100.");
   // The seed that fixes every round's shuffle comes from a secure random source.

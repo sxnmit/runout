@@ -6,7 +6,11 @@
   "description": "Shared types and pure rules. No UI, storage or network.",
   "exports": {
     "./engine": "./src/engine.ts",
+<<<<<<< HEAD
     "./lifecycle": "./src/lifecycle.ts",
+=======
+    "./money": "./src/money.ts",
+>>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
     "./teams": "./src/teams.ts",
     "./board": "./src/board.ts",
     "./random": "./src/random.ts",
