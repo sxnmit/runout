@@ -15,12 +15,12 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Logo } from "@runout/ui";
+import { SiteHeader } from "@/components/site-nav";
 import { DEFAULT_RADIUS_KM, TABLE_SIZES, TABLE_SIZE_LABELS, WEEKDAYS, formatDistance, type TableSize } from "@runout/domain/venue-finder";
 import { venueClient, type VenueClient } from "@runout/api/venue-finder-client";
 import type { FinderReply, MyVenuesReply, VenueDetailReply, VenueProfile } from "@runout/api/venue-finder-contract";
 import { accessToken, authClient, authEnabled } from "@/lib/auth";
-import { blankForm, bodyOf, eventWhen, formOf, hoursText, instantIn, tablesText, type VenueForm } from "@/lib/venue-form";
+import { blankForm, bodyOf, eventWhen, formOf, hoursText, instantIn, tablesText, venueErrorView, type VenueForm } from "@/lib/venue-form";
 import "@/app/venues.css";
 
 function Page({ eyebrow, title, children, back }: { eyebrow: string; title: string; children: React.ReactNode; back?: { href: string; label: string } }) {
@@ -28,9 +28,7 @@ function Page({ eyebrow, title, children, back }: { eyebrow: string; title: stri
   useEffect(() => heading.current?.focus(), [title]);
   return (
     <main className="app">
-      <header className="top">
-        <Logo />
-      </header>
+      <SiteHeader />
       <div className="content venues">
         {back && (
           <Link className="small" href={back.href}>
@@ -188,25 +186,42 @@ function Results({ found }: { found: FinderReply }) {
 export function VenuePage() {
   const params = useParams<{ id: string }>();
   const id = String(params?.id ?? "");
-  const [state, setState] = useState<{ kind: "loading" } | { kind: "ready"; data: VenueDetailReply } | { kind: "error"; message: string }>({ kind: "loading" });
+  const [state, setState] = useState<{ kind: "loading" } | { kind: "ready"; data: VenueDetailReply } | { kind: "error"; message: string; status: number }>({ kind: "loading" });
+  // Bumped by "Try again" to read the venue once more.
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let live = true;
     void (async () => {
       const r = await (await client()).get(id);
       if (!live) return;
-      setState(r.ok ? { kind: "ready", data: r.data } : { kind: "error", message: r.message });
+      setState(r.ok ? { kind: "ready", data: r.data } : { kind: "error", message: r.message, status: r.status });
     })();
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, tries]);
 
   if (state.kind === "loading") return <Page eyebrow="Venue" title="Loading">{null}</Page>;
   if (state.kind === "error") {
+    const view = venueErrorView(state.status);
     return (
-      <Page eyebrow="Venue" title="Venue not found" back={{ href: "/venues", label: "Find a venue" }}>
-        <p className="empty">{state.message}</p>
+      <Page eyebrow="Venue" title={view.title} back={{ href: "/venues", label: "Find a venue" }}>
+        <p className={view.retry ? "banner" : "empty"} role={view.retry ? "alert" : undefined}>
+          {state.message}
+        </p>
+        {view.retry && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setState({ kind: "loading" });
+              setTries((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        )}
       </Page>
     );
   }

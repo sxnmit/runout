@@ -6,7 +6,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Logo } from "@runout/ui";
+import { SiteHeader } from "@/components/site-nav";
 import type { DrillReply, SharedDrillReply } from "@runout/api/contract";
 import { practiceCall } from "@/lib/practice-api";
 import { practiceToken } from "@/lib/practice-auth";
@@ -37,11 +37,7 @@ export default function SharedDrill({ token: link }: { token: string }) {
   };
   return (
     <main className="app">
-      <header className="top">
-        <Link href="/" aria-label="Runout home">
-          <Logo />
-        </Link>
-      </header>
+      <SiteHeader />
       <div className="content stack">
         <span className="eyebrow">A drill shared with you</span>
         {drill === undefined && <p className="empty">Loading</p>}
@@ -71,7 +67,9 @@ export default function SharedDrill({ token: link }: { token: string }) {
                 Save to my drills
               </button>
             ) : (
-              <p className="small muted">Sign in to Runout to save a copy to your drills and log your scores.</p>
+              <p className="small muted">
+                <Link href="/account/sign-in">Sign in</Link> to Runout to save a copy to your drills and log your scores.
+              </p>
             )}
             {problem && drill && (
               <p className="field-error" role="alert">

@@ -7,7 +7,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Logo } from "@runout/ui";
+import { SiteHeader } from "@/components/site-nav";
 import { LEVELS, SCORE_KINDS, SKILLS, library, type DrillProgress, type LibraryDrill } from "@runout/domain/drills";
 import type { DrillReply, LibraryReply, ProgressReply, SessionReply, SessionsReply, ShareReply } from "@runout/api/contract";
 import { drillPath, practiceCall, type PracticeResult } from "@/lib/practice-api";
@@ -79,11 +79,7 @@ export default function Practice() {
 
   return (
     <main className="app wide">
-      <header className="top">
-        <Link href="/" aria-label="Runout home">
-          <Logo />
-        </Link>
-      </header>
+      <SiteHeader />
       <div className="content stack">
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">Practice</span>
@@ -91,7 +87,7 @@ export default function Practice() {
         </div>
         {token === null && (
           <p className="banner" role="status">
-            Sign in to Runout to make your own drills, log practice and see your progress. The built-in drills are open to everyone.
+            <Link href="/account/sign-in">Sign in</Link> to Runout to make your own drills, log practice and see your progress. The built-in drills are open to everyone.
           </p>
         )}
         {problem && (
