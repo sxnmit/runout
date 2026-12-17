@@ -90,7 +90,9 @@ function Card({ name, down = false, dealt = false, delayMs = 0 }: { name: string
   return (
     <span className={`pcard${down ? " down" : ""}${dealt ? " dealt" : ""}`}>
       <span className="pcard-inner" style={delayMs ? { transitionDelay: `${delayMs}ms` } : undefined}>
-        <span className="pcard-face">{name}</span>
+        <span className="pcard-face">
+          <span className="pcard-name">{name}</span>
+        </span>
         <span className="pcard-back" aria-hidden="true" />
       </span>
     </span>
