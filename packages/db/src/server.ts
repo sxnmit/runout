@@ -15,6 +15,8 @@ import { StoreUnavailable, storeOver, type Connection, type Sql, type Store } fr
 
 export {
   StoreUnavailable,
+  type Connection,
+  type Sql,
   unavailableCode,
   type Counter,
   type LimitCheck,
@@ -73,7 +75,16 @@ export function reconnectBackoff(retries: number, random: () => number = Math.ra
  * A URL is read by connectionOptions (TLS on unless it says otherwise for this
  * machine) and throws when that refuses it; storeFromEnv checks first.
  */
-export function postgresStore(target: string | Options, { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {}): Store {
+export function postgresStore(target: string | Options, options: { timeLimitMs?: number } = {}): Store {
+  return storeOver(postgresConnection(target, options));
+}
+
+/**
+ * The transactions postgresStore runs on, for stores kept in their own files
+ * (packages/db/src/league): one pooled client, the same time limit and
+ * reconnect rules. Throws, like postgresStore, on a string it can't use.
+ */
+export function postgresConnection(target: string | Options, { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {}): Connection {
   const options = { max: 1, prepare: false, idle_timeout: 20, connect_timeout: 5, backoff: reconnectBackoff, onnotice: () => {} } as const;
   let fromUrl: Options | undefined;
   if (typeof target === "string") {
@@ -115,7 +126,7 @@ export function postgresStore(target: string | Options, { timeLimitMs = TIME_LIM
       }
     },
   };
-  return storeOver(connection);
+  return connection;
 }
 
 // Characters a connection string may hold unescaped in its user and password:
@@ -230,6 +241,17 @@ let warned = false;
  * object, whose message or fields could quote it. Never throws, so a bad value
  * cannot break the module that loads it.
  */
+/** A Connection for RUNOUT_DATABASE_URL, or null where storeFromEnv would answer null (it logs why). */
+export function connectionFromEnv(env: Record<string, string | undefined> = process.env): Connection | null {
+  const url = env[DATABASE_URL_VARIABLE];
+  if (!url || !connectionOptions(url).ok) return null;
+  try {
+    return postgresConnection(url);
+  } catch {
+    return null;
+  }
+}
+
 export function storeFromEnv(env: Record<string, string | undefined> = process.env): Store | null {
   const url = env[DATABASE_URL_VARIABLE];
   const read = url ? connectionOptions(url) : null;

@@ -7,7 +7,8 @@
   "exports": {
     "./local": "./src/local.ts",
     "./server": "./src/server.ts",
-    "./cluster": "./src/cluster.ts"
+    "./cluster": "./src/cluster.ts",
+    "./league": "./src/league/store.ts"
   },
   "scripts": {
     "lint": "eslint",
