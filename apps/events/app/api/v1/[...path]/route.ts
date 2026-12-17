@@ -19,10 +19,12 @@ import {
   handleMemberships,
   handlePractice,
   handleVenue,
+  handleVenueFinder,
   isAccountPath,
   isLeaguePath,
   isMembershipsPath,
   isPracticePath,
+  isVenueFinderPath,
   isVenuePath,
   limitsFromEnv,
   staffAuthFromEnv,
@@ -106,12 +108,15 @@ accountDeps.beforeDelete = (userId) => endMembershipsOf(membershipDeps, userId);
 // manage a venue's staff with the same sign-in. Same keys as the accounts routes.
 const venueDeps: VenueDeps = accountDeps;
 
+// The venue finder routes (/api/v1/finder, /api/v1/venue-profiles): public
+// reads work without the sign-in keys; changes need them.
 const route = (request: Request) => {
   const path = new URL(request.url).pathname;
   if (isMembershipsPath(path)) return handleMemberships(request, membershipDeps);
   if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
   if (isAccountPath(path)) return handleAccount(request, accountDeps);
   if (isVenuePath(path)) return handleVenue(request, venueDeps);
+  if (isVenueFinderPath(path)) return handleVenueFinder(request, accountDeps);
   if (isPracticePath(path)) return handlePractice(request, practice);
   return handle(request, deps);
 };

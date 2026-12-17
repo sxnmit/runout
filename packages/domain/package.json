@@ -24,7 +24,8 @@
     "./drills": "./src/drills.ts",
     "./league": "./src/league.ts",
     "./rating": "./src/rating.ts",
-    "./membership": "./src/membership.ts"
+    "./membership": "./src/membership.ts",
+    "./venue-finder": "./src/venue-finder.ts"
   },
   "scripts": {
     "lint": "eslint",

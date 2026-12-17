@@ -45,6 +45,15 @@ export {
   type VenueSettingsWrite,
   type VenueWriter,
 } from "./store.ts";
+export type {
+  VenueDetailRow,
+  VenueEventRow,
+  VenueEventWrite,
+  VenueFinderStore,
+  VenueFoundRow,
+  VenueProfileRow,
+  VenueProfileWrite,
+} from "./venue-finder-store.ts";
 export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";
 export type { InvitePeekRow, InviteRow, MyVenueRow, StaffRow, VenueStaffStore } from "./venue-staff-store.ts";
 export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
@@ -57,7 +66,7 @@ export {
   type MembershipsStore,
   type MembershipsTx,
   type PlanChange,
-  type VenueEventRow,
+  type VenueEventRow as MembershipVenueEventRow,
 } from "./memberships-store.ts";
 
 /** The server's only database setting. Server-only: never NEXT_PUBLIC_, never in the repo. */
