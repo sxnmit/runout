@@ -4,12 +4,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
-<<<<<<< HEAD
 import { CancelledNotice, FinishedNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
-=======
 import { isSameNameSignupMessage } from "@runout/domain/names";
-import { Sights, formatDate } from "@/components/ui";
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 import { useHydrated } from "@/lib/hydrated";
 import { canCancelSignup, checkSignup, cleanName, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { useMySignup, type MySignupOnDevice } from "@/lib/my-signup";
@@ -153,7 +149,6 @@ function SignUp({
   const [problem, setProblem] = useState<string | null>(null);
   // The server's same-name refusal (#166) is about the name, so it shows under the Name field.
   const [nameProblem, setNameProblem] = useState<string | null>(null);
-  const nameRef = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   // An answer that came without a code: a phone already on the list, or a database without codes yet.
   const [joined, setJoined] = useState<SignupReply | null>(null);
@@ -198,7 +193,7 @@ function SignUp({
     setEdits({});
     setMore(false);
     setProblem(null);
-<<<<<<< HEAD
+    setNameProblem(null);
     setJoined(null);
     setAnother(false);
     setForgotHere(false);
@@ -212,9 +207,6 @@ function SignUp({
     setAnother(false);
     setForgotHere(true);
     setFocusStatus((n) => n + 1);
-=======
-    setNameProblem(null);
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -228,6 +220,13 @@ function SignUp({
     setProblem(null);
     setNameProblem(null);
     const result = await register(id, input);
+    if (!result.ok && isSameNameSignupMessage(result.error)) {
+      // The server's same-name refusal (#166) is about the name: it shows under the Name field.
+      inFlight.current = false;
+      setSending(false);
+      setNameProblem(result.error);
+      return nameRef.current?.focus();
+    }
     if (!result.ok) {
       // The event finished after this page loaded. The old path's refusal
       // still says "already started", so show what a reload would: the
@@ -240,14 +239,6 @@ function SignUp({
     }
     inFlight.current = false;
     setSending(false);
-<<<<<<< HEAD
-=======
-    if (!result.ok && isSameNameSignupMessage(result.error)) {
-      setNameProblem(result.error);
-      return nameRef.current?.focus();
-    }
-    if (!result.ok) return setProblem(result.error);
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
     writeMe(form);
     const reply = result.value;
     addToMySignups(id, info, input.name, reply.status);
@@ -431,9 +422,6 @@ function SignUp({
                 ))}
               <label className="field">
                 <span>Name</span>
-<<<<<<< HEAD
-                <input ref={nameRef} className="input" value={form.name} onChange={set("name")} autoComplete="name" autoCapitalize="words" />
-=======
                 <input
                   ref={nameRef}
                   className="input"
@@ -447,7 +435,6 @@ function SignUp({
                   aria-invalid={nameProblem ? true : undefined}
                   aria-describedby={nameProblem ? "name-problem" : undefined}
                 />
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
               </label>
               {nameProblem && (
                 <p id="name-problem" className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>

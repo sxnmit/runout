@@ -77,10 +77,14 @@ export async function signUp(store: Store, input: SignupInput): Promise<SignupOu
           case "refused":
             return { ok: false, code: "refused", message: refusalMessage(decision.refusal) };
           case "listed":
-<<<<<<< HEAD
             // No code, ever: whoever typed the phone may not be its owner.
             // Only whether sign-ups here get private links, the same answer for every phone.
             return { ok: true, reply: (await write.codesReady()) ? { status: "listed", privateLinks: true } : { status: "listed" } };
+          case "same-name": {
+            // A problem with what was typed, like any other: the form shows it by the name.
+            const message = sameNameRefusal(decision.existing);
+            return { ok: false, code: "invalid", message, problems: [message] };
+          }
           case "join": {
             // A new place on the list gets its private code, as sign_up (0011)
             // gives one: the database makes it and keeps only its hash, and
@@ -93,18 +97,6 @@ export async function signUp(store: Store, input: SignupInput): Promise<SignupOu
                 : await write.add(person, decision.status);
             return { ok: true, reply: code ? { status: decision.status, code } : { status: decision.status } };
           }
-=======
-            return { ok: true, reply: { status: "listed" } };
-          case "same-name": {
-            // A problem with what was typed, like any other: the form shows it by the name.
-            const message = sameNameRefusal(decision.existing);
-            return { ok: false, code: "invalid", message, problems: [message] };
-          }
-          case "join":
-            if (decision.returning && row.existing) await write.rejoin(row.existing.id, person, decision.status);
-            else await write.add(person, decision.status);
-            return { ok: true, reply: { status: decision.status } };
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
         }
       },
       beforeLock,

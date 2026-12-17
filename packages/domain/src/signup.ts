@@ -5,12 +5,8 @@
 // register_player (packages/db/supabase/migrations/0002_signups.sql) still
 // holds its own copy until slice 3's close-out revokes it.
 
-<<<<<<< HEAD
 import { addPlayer, livesForRating, removePlayer, type Tournament } from "./engine.ts";
-=======
-import { addPlayer, livesForRating, type Tournament } from "./engine.ts";
 import { findSameName, sameNameSignupMessage, tidyName } from "./names.ts";
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 
 export type RegistrationStatus = "confirmed" | "waitlisted" | "withdrawn";
 
@@ -325,7 +321,6 @@ export function addRegistrations(t0: Tournament, registrations: Registration[], 
 }
 
 /**
-<<<<<<< HEAD
  * A sign-up's private code: 32 lower-case hex characters, made by the
  * database when the sign-up is made. Whoever holds it can see and cancel that
  * one sign-up, so it travels only in a link's fragment (`#c=`), which browsers
@@ -369,7 +364,9 @@ export function cancelledInList(t: Pick<Tournament, "players">, registrations: R
     if (r) flagged.set(p.id, r);
   }
   return flagged;
-=======
+}
+
+/**
  * The confirmed sign-ups not in the player list yet whose name is already on
  * it, or on an earlier sign-up in the same batch, in the order
  * addRegistrations would add them, each with the name it clashes with. The
@@ -384,7 +381,6 @@ export function sameNameSignups(t: Pick<Tournament, "players">, registrations: R
     else names.push({ name: tidyName(r.name) });
   }
   return held;
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 }
 
 // ---------------------------------------------------------------------------

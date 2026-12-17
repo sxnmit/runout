@@ -6,13 +6,10 @@
 // has been played, the survivors are shuffled again for the next round. Losing
 // costs a life, and the last player with a life wins.
 
-<<<<<<< HEAD
 import { CANCELLED, cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
 import { isWholeDollars, MAX_ENTRY } from "./money.ts";
-=======
 import { findSameName, noteProblem, SameNameError, tidyName, withNote } from "./names.ts";
 
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 export type Player = {
   id: string;
   name: string;
@@ -252,15 +249,12 @@ export function addPlayer(
 ): Tournament {
   if (!tidyName(input.name)) throw new Error("Player needs a name");
   if (t0.status === "done") throw new Error("This tournament is finished");
-<<<<<<< HEAD
   refuseIfCancelled(t0);
-=======
   const badNote = noteProblem(input.note);
   if (badNote) throw new Error(badNote);
   const name = withNote(input.name, input.note);
   const same = findSameName(t0.players, name);
   if (same) throw new SameNameError(same.name, name !== tidyName(input.name));
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
   const t = clone(t0);
   const rating = input.rating ?? null;
   const lives = Math.max(1, input.lives ?? livesForRating(rating));

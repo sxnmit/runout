@@ -15,11 +15,8 @@ import {
   type Tournament,
 } from "@runout/domain/engine";
 import { toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "@runout/domain/teams";
-<<<<<<< HEAD
 import { cancelEvent as cancelRule, cleanReason, reopenEvent as reopenRule, REASON_MAX } from "@runout/domain/lifecycle";
-=======
 import { withNote } from "@runout/domain/names";
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 import { addRegistrations as addRegistrationsRule } from "@runout/domain/signup";
 import { MAX_ENTRY } from "@runout/domain/money";
 import { newKey, secureRandom } from "@runout/domain/random";

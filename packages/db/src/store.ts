@@ -1121,15 +1121,9 @@ async function guarded<T>(connection: Connection, fn: (sql: Sql) => Promise<T>):
 }
 
 export function storeOver(connection: Connection): Store {
-<<<<<<< HEAD
-  const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
+  const attempt = <T>(id: string, fn: (row: LockedEventRow | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
     connection.transaction(async (raw) => {
       const sql = limited(raw);
-=======
-  const attempt = <T>(id: string, fn: (row: LockedEventRow | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
-    connection.transaction(async (sql) => {
-      await sql.query(LIMITS);
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
       if (beforeLock) {
         // A plain read never waits on a row lock, so this answers at once even while a save holds the row.
         const early = beforeLock(await read(sql, id));
@@ -1169,7 +1163,6 @@ export function storeOver(connection: Connection): Store {
     withSignupLocked(id, phoneKey, fn, beforeLock) {
       return guarded(connection, async (sql) => {
         if (beforeLock) await beforeLock((check) => runLimit(sql, check));
-<<<<<<< HEAD
         // The lock and the read in one round trip: the read is its own
         // statement, after the lock, so it sees every sign-up committed before
         // the lock was ours. The writes and the commit are the next and last
@@ -1185,16 +1178,8 @@ export function storeOver(connection: Connection): Store {
         const lockedRow = locked.rows[0] as { open: boolean; cap: number | null } | undefined;
         const settings = lockedRow ? { open: lockedRow.open, cap: lockedRow.cap ?? null } : null;
         const write = signupWriter(sql, id, (codes.rows[0] as { has_code?: boolean } | undefined)?.has_code === true);
-        if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null }, write);
-        const row = read.rows[0] as SignupReadRow | undefined;
-=======
-        const locked = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
-        const settings = locked.rows[0] ? { open: locked.rows[0].open, cap: locked.rows[0].cap ?? null } : null;
-        const write = signupWriter(sql, id);
         if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null, confirmedNames: [] }, write);
-        const { rows } = await sql.query<SignupReadRow>(READ_SIGNUP, [id, phoneKey]);
-        const row = rows[0];
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
+        const row = read.rows[0] as SignupReadRow | undefined;
         const existing = row?.existing ?? null;
         return fn(
           {

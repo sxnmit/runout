@@ -29,18 +29,14 @@ import {
   updateSettings,
   type Tournament,
 } from "@runout/domain/engine";
-<<<<<<< HEAD
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
 import { MAX_ENTRY } from "@runout/domain/money";
+import { findSameName, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
 import { cancelledInList, registrationsToAdd, startWithoutMessage, type Registration } from "@runout/domain/signup";
 import type { SignupAdmin } from "@/lib/signup-api";
 import { LIVES } from "@/lib/kinds";
 import { startRunAgain } from "@/lib/repeat";
 import { cloudEnabled, stillPlayingKey } from "@/lib/store";
-=======
-import { findSameName, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
-import { cloudEnabled, type Stored } from "@/lib/store";
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 import { LongMatchSetting } from "@/components/match-clock";
@@ -368,7 +364,7 @@ function PlayersTab({
   // A note tells two players with the same name apart on the board (#166).
   const [note, setNote] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
-<<<<<<< HEAD
+  const noteRef = useRef<HTMLInputElement>(null);
   // Start was tapped with confirmed sign-ups not checked in: the confirm shows until Start or Back.
   const [confirmStart, setConfirmStart] = useState(false);
   // Start is reading the sign-up list again before it decides whether to ask.
@@ -421,9 +417,6 @@ function PlayersTab({
     }
     begin();
   };
-=======
-  const noteRef = useRef<HTMLInputElement>(null);
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 
   const ratingNum = rating === "" ? null : Number(rating);
   // Called off: the list is shown as it stands and nothing in play can change.

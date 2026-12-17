@@ -2,11 +2,8 @@
 // Match play for team formats (Toledo and friends) will build on these types.
 
 import { uid, type Rng } from "./engine.ts";
-<<<<<<< HEAD
 import { refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
-=======
 import { nameKey } from "./names.ts";
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 
 type TeamPlayer = { name: string; sl: number };
 

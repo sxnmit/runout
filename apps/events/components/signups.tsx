@@ -1,11 +1,11 @@
 "use client";
 
-<<<<<<< HEAD
 import { useEffect, useRef, useState } from "react";
 import { NumberField, type FieldHandle } from "@/components/fields";
 import { formatWhen } from "@/components/ui";
 import { removePlayer, type Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
+import { findSameName, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
 import {
   addRegistrations,
   cancelledByPlayers,
@@ -13,20 +13,13 @@ import {
   hereLabel,
   MAX_CAP,
   registrationsToAdd,
+  sameNameSignups,
   type Registration,
   type RegistrationStatus,
 } from "@runout/domain/signup";
 import { CheckIn } from "@/components/checkin";
 import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
 import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
-=======
-import { useCallback, useEffect, useRef, useState } from "react";
-import { NumberField } from "@/components/fields";
-import type { Tournament } from "@runout/domain/engine";
-import { findSameName, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
-import { addRegistrations, registrationsToAdd, sameNameSignups, type Registration, type RegistrationStatus } from "@runout/domain/signup";
-import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
 import type { Registrations } from "@/lib/use-registrations";
@@ -66,7 +59,6 @@ export function SignupsTab({
   // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
   const [saving, setSaving] = useState(false);
   const sending = useRef(false);
-<<<<<<< HEAD
   // Builds each change to the settings on the newest ones and saves them in order.
   const [sender] = useState(settingsSender);
   // Spots typed but not saved yet, so tapping open straight after typing keeps them.
@@ -77,22 +69,8 @@ export function SignupsTab({
   // Back to sign-ups puts the focus back on the button that opened check-in.
   const checkInButton = useRef<HTMLButtonElement>(null);
   const backFromCheckIn = useRef(false);
-=======
   // Notes, by sign-up id, for sign-ups whose name is already on the player list (#166).
   const [notes, setNotes] = useState<Record<string, string>>({});
-
-  const refresh = useCallback(async () => {
-    const result = await fetchRegistrations(id, directorKey);
-    if (result.ok) {
-      setData(result.value);
-      setProblem(null);
-    } else {
-      setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
-      if (result.notDirector) setRefusedKey(directorKey);
-    }
-  }, [id, directorKey]);
-
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
   useEffect(() => {
     if (!backFromCheckIn.current || !checkInButton.current) return;
     backFromCheckIn.current = false;
@@ -299,7 +277,6 @@ export function SignupsTab({
         <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
 
-<<<<<<< HEAD
       {!eventCancelled && (
         <button ref={checkInButton} className="btn" style={{ justifyContent: "space-between" }} onClick={() => onCheckIn(true)}>
           Check in at the door{" "}
@@ -307,14 +284,9 @@ export function SignupsTab({
         </button>
       )}
 
-      {toAdd.length > 0 && !locked && (
-        <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, toAdd))}>
-          Add {toAdd.length} to the player list
-=======
       {clear.length > 0 && !locked && (
         <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, clear))}>
           Add {clear.length} to the player list
->>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
         </button>
       )}
       {held.size > 0 && !locked && (
