@@ -78,14 +78,26 @@ export default function ManageLeague({ leagueId }: { leagueId: string }) {
   const { result, reload } = useLeagueRead<{ league: PublicLeague }>(leaguePath(leagueId));
   const league = result?.ok ? result.data.league : null;
   const [problem, setProblem] = useState<string | null>(null);
+  const [wrongKey, setWrongKey] = useState(false);
   const [note, setNote] = useState("");
+  // A held key that the server refuses can be dropped, so the key form shows again.
+  const dropKey = () => {
+    forgetLeague(deviceStore(), leagueId);
+    setSaved(readSaved(deviceStore()));
+    setProblem(null);
+    setWrongKey(false);
+  };
 
   const act: Act = useCallback(
     async (method, path, body, done) => {
       setProblem(null);
+      setWrongKey(false);
       setNote("");
       const r = await leagueCall<unknown>(method, path, { key, body });
-      if (!r.ok) setProblem(r.error.message);
+      if (!r.ok) {
+        setProblem(r.error.code === "wrong-key" ? "This phone's operator key isn't this league's. Use a different key." : r.error.message);
+        setWrongKey(r.error.code === "wrong-key");
+      }
       else if (done) setNote(done);
       await reload();
       return r;
@@ -128,6 +140,9 @@ export default function ManageLeague({ leagueId }: { leagueId: string }) {
           Public page
         </Link>
         <CopyButton text={`${typeof window === "undefined" ? "" : window.location.origin}/leagues/${league.id}`} label="Copy public link" />
+        <button type="button" className={`btn small${wrongKey ? " primary" : ""}`} onClick={dropKey}>
+          Use a different key
+        </button>
       </div>
       {league.archived && (
         <p className="banner warn" role="status">

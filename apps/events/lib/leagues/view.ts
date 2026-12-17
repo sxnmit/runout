@@ -172,6 +172,17 @@ export function sideOf(f: Pick<Fixture, "home" | "away">, teamId: string): "home
   return f.home.id === teamId ? "home" : f.away?.id === teamId ? "away" : null;
 }
 
+/**
+ * True when the result now standing was entered by this team's side, so the
+ * captain waits for the other side instead of confirming or disputing it.
+ * Read from the schedule each time, so a re-entry by the other side after a
+ * dispute hands Confirm and Dispute back to this side.
+ */
+export function enteredByTeam(f: Pick<Fixture, "home" | "away" | "result">, teamId: string): boolean {
+  const side = sideOf(f, teamId);
+  return !!side && f.result?.enteredBy === side;
+}
+
 /** The two scores for a result, or why they can't be sent. Games must add up to the season's games per match. */
 export function scoreBody(home: string, away: string, gamesPerMatch: number): { ok: true; homeGames: number; awayGames: number } | { ok: false; message: string } {
   if (!/^\d{1,2}$/.test(home.trim()) || !/^\d{1,2}$/.test(away.trim())) return { ok: false, message: "Enter each side's games won as a whole number." };

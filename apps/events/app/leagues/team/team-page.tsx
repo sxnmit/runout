@@ -10,7 +10,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { fixturePath, leagueCall, leaguePath, teamPath } from "@/lib/leagues/api";
 import { deviceStore, forgetTeam, readSaved, saveTeam, teamOf, type SavedTeam } from "@/lib/leagues/saved";
 import type { Fixture, LeagueSeason, PublicLeague, ResultReply, TeamView } from "@/lib/leagues/types";
-import { RESULT_WORDS, STATUS_WORDS, dayLabel, joinLink, scoreBody, scoreLabel, sideOf, teamFixtures } from "@/lib/leagues/view";
+import { RESULT_WORDS, STATUS_WORDS, dayLabel, enteredByTeam, joinLink, scoreBody, scoreLabel, sideOf, teamFixtures } from "@/lib/leagues/view";
 import { CopyButton, LeagueFrame, Problem, StandingsTables, useLeagueRead, useSeasonViews } from "../shared";
 
 export default function TeamPage({ leagueId, seasonId, teamId }: { leagueId: string; seasonId: string; teamId: string }) {
@@ -339,11 +339,19 @@ function ResultTools({ league, season, f, saved, onDone, onSaved }: { league: Pu
   const key = saved.captainCode as string;
   const live = f.stage === "regular" ? season.status === "running" || season.status === "playoffs" : season.status === "playoffs";
   if (!live || f.status === "cancelled" || f.status === "forfeit") return null;
-  const enteredHere = (saved.entered ?? []).includes(f.id);
+  const enteredHere = enteredByTeam(f, saved.teamId);
 
   const send = async (sub: string, body?: unknown) => {
     setError("");
-    const r = await leagueCall<ResultReply>("POST", `${path}${sub}`, { key, body });
+    let r = await leagueCall<ResultReply>("POST", `${path}${sub}`, { key, body });
+    // Entering a disputed result again needs the stored result's rev, which the
+    // public schedule doesn't carry. The server answers stale only while the
+    // result is still disputed, so the first refusal hands the rev over: send
+    // once more with it rather than make the captain tap twice.
+    if (!r.ok && r.error.code === "stale" && r.error.rev !== undefined && sub === "/result" && f.result?.state === "disputed") {
+      setRev(r.error.rev);
+      r = await leagueCall<ResultReply>("POST", `${path}${sub}`, { key, body: { ...(body as object), rev: r.error.rev } });
+    }
     if (!r.ok) {
       if (r.error.code === "stale" && r.error.rev !== undefined) setRev(r.error.rev);
       setError(r.error.message);
@@ -363,7 +371,7 @@ function ResultTools({ league, season, f, saved, onDone, onSaved }: { league: Pu
           const s = scoreBody(home, away, season.gamesPerMatch);
           if (!s.ok) return setError(s.message);
           if (await send("/result", { homeGames: s.homeGames, awayGames: s.awayGames, ...(rev !== undefined ? { rev } : {}) })) {
-            saveTeam(deviceStore(), { ...saved, entered: [f.id] });
+            setRev(undefined);
             onSaved?.();
             setEntering(false);
           }

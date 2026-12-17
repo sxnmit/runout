@@ -4,9 +4,8 @@
 // page frame, standings tables, the schedule by league night and the playoff
 // bracket. Only names, scores and dates: never a phone, email, code or key.
 
-import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Logo } from "@runout/ui";
+import { SiteHeader } from "@/components/site-nav";
 import { leagueCall, seasonPath, type LeagueResult } from "@/lib/leagues/api";
 import type { Fixture, PlayoffsView, ScheduleView, StandingsView } from "@/lib/leagues/types";
 import { FIXTURE_WORDS, RESULT_WORDS, dayLabel, nights, scoreLabel } from "@/lib/leagues/view";
@@ -15,16 +14,7 @@ import "./leagues.css";
 export function LeagueFrame({ eyebrow, title, children }: { eyebrow: string; title: string; children: ReactNode }) {
   return (
     <main className="app wide">
-      <header className="top">
-        <Link href="/" aria-label="Runout home">
-          <Logo />
-        </Link>
-        <div className="top-actions">
-          <Link href="/leagues" className="icon-btn">
-            Leagues
-          </Link>
-        </div>
-      </header>
+      <SiteHeader />
       <div className="content stack">
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">{eyebrow}</span>

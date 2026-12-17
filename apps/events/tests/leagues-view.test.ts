@@ -12,6 +12,7 @@ import {
   codeFromHash,
   dayLabel,
   emptySeasonForm,
+  enteredByTeam,
   joinLink,
   leagueIdFrom,
   nights,
@@ -101,7 +102,7 @@ test("the schedule groups into league nights in order, regular before playoffs, 
 
 test("open dates are nights with a match still to play; a team's matches come in date order", () => {
   const all = [
-    fx("1", 1, "2027-01-12", A, B, { status: "played", result: { homeGames: 5, awayGames: 4, state: "confirmed", enteredAt: "2027-01-13T03:00:00.000Z" } }),
+    fx("1", 1, "2027-01-12", A, B, { status: "played", result: { homeGames: 5, awayGames: 4, state: "confirmed", enteredAt: "2027-01-13T03:00:00.000Z", enteredBy: "home" } }),
     fx("2", 2, "2027-01-19", C, A),
     fx("3", 2, "2027-01-19", B, null),
     fx("4", 3, "2027-01-26", B, C, { status: "postponed" }),
@@ -146,11 +147,11 @@ test("this device keeps an operator key and a team's codes, and forgets them on 
   assert.equal(leagueKeyOf(readSaved(store), L), "k2");
   assert.equal(readSaved(store).leagues.length, 1);
 
-  saveTeam(store, { leagueId: L, seasonId: S, teamId: "t1", name: "Aces", captainCode: "c", entered: ["f1"] });
-  saveTeam(store, { leagueId: L, seasonId: S, teamId: "t1", name: "Aces", entered: ["f2"] });
+  saveTeam(store, { leagueId: L, seasonId: S, teamId: "t1", name: "Aces", captainCode: "c" });
+  saveTeam(store, { leagueId: L, seasonId: S, teamId: "t1", name: "Aces", joinCode: "j" });
   const t = teamOf(readSaved(store), "t1");
   assert.equal(t?.captainCode, "c");
-  assert.deepEqual(t?.entered, ["f1", "f2"]);
+  assert.equal(t?.joinCode, "j");
 
   forgetTeam(store, "t1");
   forgetLeague(store, L);
@@ -243,4 +244,23 @@ test("public league screens never render a phone or email from what they read", 
     const text = readFileSync(file, "utf8");
     assert.doesNotMatch(text, /\.(phone|email)\b/, `${file} reads a contact field`);
   }
+});
+
+test("a captain gets Confirm and Dispute back when the other side enters a disputed result again", () => {
+  const A = { id: "tA", name: "Aces" };
+  const B = { id: "tB", name: "Bankers" };
+  const at = "2027-01-13T03:00:00.000Z";
+  const step = (state: "entered" | "disputed" | "confirmed", enteredBy: "home" | "away" | "operator") =>
+    fx("f1", 1, "2027-01-12", A, B, { status: "played", result: { homeGames: 5, awayGames: 4, state, enteredAt: at, enteredBy } });
+
+  // Home enters: Home waits, Away may confirm or dispute.
+  assert.equal(enteredByTeam(step("entered", "home"), A.id), true);
+  assert.equal(enteredByTeam(step("entered", "home"), B.id), false);
+  // Away disputes, then enters it again: now Home confirms or disputes, Away waits.
+  assert.equal(enteredByTeam(step("entered", "away"), A.id), false);
+  assert.equal(enteredByTeam(step("entered", "away"), B.id), true);
+  // An operator's entry belongs to neither side, and no result or a team not in the match is never "entered here".
+  assert.equal(enteredByTeam(step("confirmed", "operator"), A.id), false);
+  assert.equal(enteredByTeam(fx("f2", 1, "2027-01-12", A, B), A.id), false);
+  assert.equal(enteredByTeam(step("entered", "home"), "tZ"), false);
 });

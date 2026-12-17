@@ -16,8 +16,8 @@ export type FixtureRow = {
   away: { id: string; name: string } | null;
   status: FixtureStatus;
   playoffSlot: number | null;
-  /** enteredAt is an ISO time in UTC. */
-  result: { homeGames: number; awayGames: number; state: "entered" | "confirmed" | "disputed"; enteredAt: string } | null;
+  /** enteredAt is an ISO time in UTC; enteredBy is the side (or the operator) that last entered it. */
+  result: { homeGames: number; awayGames: number; state: "entered" | "confirmed" | "disputed"; enteredAt: string; enteredBy: "home" | "away" | "operator" } | null;
 };
 
 /** Writes the regular season's fixtures in one statement. */
@@ -57,10 +57,11 @@ export async function fixtures(tx: LeagueTx, seasonId: string, lock = false): Pr
     id: string; division_id: string; stage: "regular" | "playoff"; week: number; play_date: string; home_id: string; home_name: string;
     away_id: string | null; away_name: string | null; status: FixtureStatus; playoff_slot: number | null;
     home_games: number | null; away_games: number | null; state: "entered" | "confirmed" | "disputed" | null; entered_at: string | null;
+    entered_by: "home" | "away" | "operator" | null;
   }>(
     `select f.id, f.division_id, f.stage, f.week, to_char(f.play_date, 'YYYY-MM-DD') as play_date, h.id as home_id, h.name as home_name,
             a.id as away_id, a.name as away_name, f.status, f.playoff_slot,
-            r.home_games, r.away_games, r.state,
+            r.home_games, r.away_games, r.state, r.entered_by,
             to_char(r.entered_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as entered_at
        from league.fixtures f
        join league.teams h on h.id = f.home_team_id
@@ -84,7 +85,7 @@ export async function fixtures(tx: LeagueTx, seasonId: string, lock = false): Pr
     result:
       r.home_games === null
         ? null
-        : { homeGames: Number(r.home_games), awayGames: Number(r.away_games), state: r.state as "entered", enteredAt: r.entered_at as string },
+        : { homeGames: Number(r.home_games), awayGames: Number(r.away_games), state: r.state as "entered", enteredAt: r.entered_at as string, enteredBy: r.entered_by as "home" },
   }));
 }
 

@@ -142,3 +142,12 @@ export const tablesText = (tables: Record<TableSize, number>): string => {
   const n = TABLE_SIZES.reduce((sum, s) => sum + (tables[s] ?? 0), 0);
   return n === 0 ? "" : n === 1 ? "1 table" : `${n} tables`;
 };
+
+/**
+ * What the venue page says when the venue can't be shown: only a 404 means
+ * there is no such venue. A server error or no connection is a failed read,
+ * so the page says so and offers to try again.
+ */
+export function venueErrorView(status: number): { title: string; retry: boolean } {
+  return status === 404 ? { title: "Venue not found", retry: false } : { title: "Couldn't load this venue", retry: true };
+}

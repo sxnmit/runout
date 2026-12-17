@@ -363,6 +363,7 @@ function Staff({ token, venueId }: { token: string; venueId: string }) {
           </ul>
         </section>
       )}
+      <Link className="small" href={`/memberships/manage/${venueId}`}>Memberships at this venue</Link>
       <Link className="small" href="/account/venues">All your venues</Link>
     </>
   );

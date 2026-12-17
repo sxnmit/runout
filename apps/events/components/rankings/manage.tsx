@@ -29,6 +29,9 @@ export default function Manage({ venueId }: { venueId: string }) {
         <p className="banner" role="status">
           This page is for the venue&apos;s owner and managers. Sign in with your venue account to answer appeals and correct results.
         </p>
+        <Link className="btn primary" href="/account/sign-in">
+          Sign in
+        </Link>
         <Link href={`/rankings?venue=${venueId}`}>See this venue&apos;s leaderboard</Link>
       </Page>
     );

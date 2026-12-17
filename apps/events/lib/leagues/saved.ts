@@ -16,8 +16,6 @@ export type SavedTeam = {
   /** A player's own roster row and leave code. */
   rosterId?: string;
   leaveCode?: string;
-  /** Fixtures whose result this device's captain entered, so the screen offers confirm only to the other side. */
-  entered?: string[];
 };
 export type Saved = { leagues: SavedLeague[]; teams: SavedTeam[] };
 
@@ -69,7 +67,7 @@ export function forgetLeague(store: KeyValueStore | null, id: string): boolean {
 export function saveTeam(store: KeyValueStore | null, team: SavedTeam): boolean {
   const saved = readSaved(store);
   const old = saved.teams.find((t) => t.teamId === team.teamId);
-  const merged: SavedTeam = { ...old, ...team, entered: [...new Set([...(old?.entered ?? []), ...(team.entered ?? [])])] };
+  const merged: SavedTeam = { ...old, ...team };
   return write(store, { ...saved, teams: [merged, ...saved.teams.filter((t) => t.teamId !== team.teamId)] });
 }
 

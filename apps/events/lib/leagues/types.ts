@@ -26,7 +26,8 @@ export type Fixture = {
   away: { id: string; name: string } | null;
   status: FixtureStatus;
   playoffSlot: number | null;
-  result: { homeGames: number; awayGames: number; state: ResultState; enteredAt: string } | null;
+  /** enteredBy is the side (or the operator) that last entered the result. */
+  result: { homeGames: number; awayGames: number; state: ResultState; enteredAt: string; enteredBy: "home" | "away" | "operator" } | null;
 };
 
 export type ScheduleView = { season: Season; divisions: Division[]; fixtures: Fixture[] };

@@ -10,7 +10,7 @@ import { AUTO_CONFIRM_MS } from "@runout/domain/league";
 import { handleLeague, type LeagueDeps } from "../src/server/index.ts";
 import type { ApiError } from "../src/contract.ts";
 
-type Fixture = { id: string; week: number; home: { id: string; name: string }; away: { id: string; name: string } | null };
+type Fixture = { id: string; week: number; home: { id: string; name: string }; away: { id: string; name: string } | null; result?: { state: string; enteredBy: string } | null };
 type Row = { teamId: string; name: string; played: number; won: number; points: number; rank: number };
 type Data = {
   league: { id: string };
@@ -97,6 +97,9 @@ test("a dispute holds the result out of the standings until the captain re-enter
   const rev = disputed.body.data.result?.rev as number;
   assert.equal((await call("POST", `${S}/fixtures/${f.id}/result`, { homeGames: 1, awayGames: 2, rev: rev - 1 }, away)).status, 409);
   assert.equal((await call("POST", `${S}/fixtures/${f.id}/result`, { homeGames: 1, awayGames: 2, rev }, away)).body.data.result?.enteredBy, "away");
+  // The public schedule says who entered it now, so the home captain's screen offers Confirm and Dispute again.
+  const listed = (await call("GET", `${S}/schedule`)).body.data.fixtures.find((x) => x.id === f.id);
+  assert.deepEqual([listed?.result?.state, listed?.result?.enteredBy], ["entered", "away"]);
   // The operator corrects it: confirmed straight away.
   const fixed = await call("POST", `${S}/fixtures/${f.id}/result`, { homeGames: 2, awayGames: 1 }, key);
   assert.deepEqual([fixed.body.data.result?.state, fixed.body.data.result?.homeGames], ["confirmed", 2]);

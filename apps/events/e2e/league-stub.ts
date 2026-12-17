@@ -57,7 +57,7 @@ export function league(status: string) {
   };
 }
 
-export function fixtures(result: null | { homeGames: number; awayGames: number; state: string }) {
+export function fixtures(result: null | { homeGames: number; awayGames: number; state: string; enteredBy?: string }) {
   return [
     {
       id: FIX,
@@ -69,7 +69,7 @@ export function fixtures(result: null | { homeGames: number; awayGames: number; 
       away: { id: BANK, name: "Bankers" },
       status: result ? "played" : "scheduled",
       playoffSlot: null,
-      result: result && { ...result, enteredAt: "2027-01-13T03:00:00.000Z" },
+      result: result && { enteredBy: "home", ...result, enteredAt: "2027-01-13T03:00:00.000Z" },
     },
   ];
 }

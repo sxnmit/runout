@@ -398,6 +398,7 @@ function Profile({ client, email, account, onChange }: { client: AccountClient; 
           </p>
         )}
         <Link href="/account/venues">Your venues and their staff</Link>
+        <Link href="/memberships">Your venue memberships</Link>
       </section>
 
       <section className="card stack" aria-labelledby="privacy-h">
