@@ -96,7 +96,6 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.rated_matches.player_b",
       "public.rated_matches.score_a",
       "public.rated_matches.score_b",
-      "public.rated_matches.venue_id",
       "public.rated_matches.voided",
       "public.rated_matches.winner",
       "public.rating_appeals.decided_at",

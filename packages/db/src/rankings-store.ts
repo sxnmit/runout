@@ -19,6 +19,8 @@ export type RatedMatchRow = {
   scoreB?: number;
   voided: boolean;
   corrected: boolean;
+  /** When the server recorded it, in milliseconds since 1970. */
+  recordedAt: number;
 };
 
 export type RankingsPlayer = { id: string; name: string; accountId: string | null; public: boolean };
@@ -72,8 +74,14 @@ export interface RankingsTx {
   loadEvent(id: string, mayRead: (keyHash: string | null) => boolean): Promise<LoadedEvent | "refused" | null>;
   /** The event's players: its JSON player id to the database player, from the event's registrations. */
   eventPlayers(eventId: string): Promise<Map<string, string>>;
-  /** Replaces the event's rated matches with these (corrected ones keep their winner), all at this venue and game type. */
-  putEventMatches(eventId: string, venueId: string, gameType: string, matches: EventMatchWrite[]): Promise<{ recorded: number }>;
+  /** The venue the event's results were first sent to, or null if never sent. */
+  eventVenue(eventId: string): Promise<string | null>;
+  /**
+   * Replaces the event's rated matches with these, all at this venue and game
+   * type. A corrected match keeps its players, winner, time and game type; a
+   * corrected or appealed match is never deleted.
+   */
+  putEventMatches(eventId: string, venueId: string, gameType: string, matches: EventMatchWrite[], recordedAt: number): Promise<{ recorded: number }>;
 }
 
 export interface RankingsStore {
@@ -87,7 +95,8 @@ const LIMITS =
   "select set_config('statement_timeout', '3s', true), set_config('lock_timeout', '2s', true), set_config('idle_in_transaction_session_timeout', '10s', true)";
 
 const MATCH_COLUMNS = `m.id::text as id, extract(epoch from m.played_at) * 1000 as played_at, m.venue_id::text as venue_id, m.game_type,
-  m.player_a::text as a, m.player_b::text as b, m.winner::text as winner, m.score_a, m.score_b, m.voided, m.corrected`;
+  m.player_a::text as a, m.player_b::text as b, m.winner::text as winner, m.score_a, m.score_b, m.voided, m.corrected,
+  extract(epoch from m.recorded_at) * 1000 as recorded_at`;
 
 type MatchSqlRow = {
   id: string;
@@ -101,11 +110,13 @@ type MatchSqlRow = {
   score_b: number | null;
   voided: boolean;
   corrected: boolean;
+  recorded_at: number | string;
 };
 
 const matchOf = (r: MatchSqlRow): RatedMatchRow => ({
   id: r.id,
   playedAt: Math.round(Number(r.played_at)),
+  recordedAt: Math.round(Number(r.recorded_at)),
   venueId: r.venue_id,
   gameType: r.game_type,
   a: r.a,
@@ -169,12 +180,17 @@ function rankingsTx(sql: Sql): RankingsTx {
       return new Set(rows.map((r) => r.id));
     },
     async seeds() {
-      const { rows } = await sql.query<{ id: string; fargo: number }>(
-        `select distinct on (player_id) player_id::text as id, fargo_rating as fargo
-           from public.registrations
-          where fargo_rating between 100 and 1000
-            and player_id in (select player_a from public.rated_matches union select player_b from public.rated_matches)
-          order by player_id, created_at desc`,
+      // A player's seed is fixed at their first rated match: the rating on
+      // their registration for the earliest event that was sent to the
+      // rankings (or none). A later sign-up can't move it.
+      const { rows } = await sql.query<{ id: string; fargo: number | null }>(
+        `select id, fargo from (
+           select distinct on (r.player_id) r.player_id::text as id, r.fargo_rating as fargo
+             from public.registrations r
+             join (select event_id, min(played_at) as first from public.rated_matches where event_id is not null group by event_id) e
+               on e.event_id = r.event_id
+            order by r.player_id, e.first, r.created_at
+         ) s where fargo between 100 and 1000`,
       );
       return Object.fromEntries(rows.map((r) => [r.id, Number(r.fargo)]));
     },
@@ -259,19 +275,34 @@ function rankingsTx(sql: Sql): RankingsTx {
       );
       return new Map(rows.map((r) => [r.entry_id, r.player_id]));
     },
-    async putEventMatches(eventId, venueId, gameType, matches) {
+    async eventVenue(eventId) {
+      const { rows } = await sql.query<{ venue_id: string }>(
+        "select venue_id::text as venue_id from public.rated_matches where event_id = $1::text limit 1",
+        [eventId],
+      );
+      return rows[0]?.venue_id ?? null;
+    },
+    async putEventMatches(eventId, venueId, gameType, matches, recordedAt) {
       const keep = matches.map((m) => m.eventMatchId);
-      await sql.query("delete from public.rated_matches where event_id = $1::text and not (event_match_id = any($2::text[]))", [eventId, keep]);
+      // A match a venue corrected or a player appealed is never deleted by a
+      // resend, so its history stays.
+      await sql.query(
+        `delete from public.rated_matches m
+          where m.event_id = $1::text and not (m.event_match_id = any($2::text[]))
+            and not m.corrected and not exists (select 1 from public.rating_appeals a where a.match_id = m.id)`,
+        [eventId, keep],
+      );
       for (const m of matches) {
         await sql.query(
-          `insert into public.rated_matches (event_id, event_match_id, venue_id, game_type, player_a, player_b, winner, played_at)
-           values ($1::text, $2, $3::uuid, $4, $5::uuid, $6::uuid, $7::uuid, to_timestamp($8::double precision / 1000))
+          `insert into public.rated_matches (event_id, event_match_id, venue_id, game_type, player_a, player_b, winner, played_at, recorded_at)
+           values ($1::text, $2, $3::uuid, $4, $5::uuid, $6::uuid, $7::uuid, to_timestamp($8::double precision / 1000), to_timestamp($9::double precision / 1000))
            on conflict (event_id, event_match_id) do update
-             set venue_id = excluded.venue_id, game_type = excluded.game_type, played_at = excluded.played_at,
+             set game_type = case when rated_matches.corrected then rated_matches.game_type else excluded.game_type end,
+                 played_at = case when rated_matches.corrected then rated_matches.played_at else excluded.played_at end,
                  player_a = case when rated_matches.corrected then rated_matches.player_a else excluded.player_a end,
                  player_b = case when rated_matches.corrected then rated_matches.player_b else excluded.player_b end,
                  winner = case when rated_matches.corrected then rated_matches.winner else excluded.winner end`,
-          [eventId, m.eventMatchId, venueId, gameType, m.a, m.b, m.winner, m.playedAt],
+          [eventId, m.eventMatchId, venueId, gameType, m.a, m.b, m.winner, m.playedAt, recordedAt],
         );
       }
       return { recorded: matches.length };

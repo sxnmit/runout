@@ -67,6 +67,8 @@ export type RatedMatch = {
   voided?: boolean;
   /** A director changed its winner. */
   corrected?: boolean;
+  /** When the server recorded it. The appeal window runs from the later of this and playedAt. */
+  recordedAt?: number;
 };
 
 export type RatingState = { playerId: string; rating: number; games: number; provisional: boolean };
@@ -346,7 +348,7 @@ export function appealRefusal(match: RatedMatch | null, appeals: readonly Appeal
   if (!match || (match.a !== playerId && match.b !== playerId)) return "notInMatch";
   if (match.voided) return "voided";
   if (appeals.some((x) => x.matchId === match.id && x.playerId === playerId)) return "alreadyAppealed";
-  if (now - match.playedAt > APPEAL_WINDOW_MS) return "windowClosed";
+  if (now - Math.max(match.playedAt, match.recordedAt ?? 0) > APPEAL_WINDOW_MS) return "windowClosed";
   if (!reasonOk(reason)) return "noReason";
   return null;
 }
