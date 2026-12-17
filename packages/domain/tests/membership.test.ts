@@ -37,6 +37,7 @@ type Mod = {
   renew(m: Membership, p: Plan, periodEnd: number): Membership;
   cancelRefusal(m: Membership, now: number): string | null;
   cancel(m: Membership, now: number): Membership;
+  cancelsNow(m: Membership, now: number): boolean;
   resumeRefusal(m: Membership, now: number): string | null;
   resume(m: Membership, now: number): Membership;
   end(m: Membership): Membership;
@@ -164,6 +165,19 @@ mt("cancel: at period end, refusals, input untouched", (m) => {
   assert.equal(m.cancelRefusal(membership({ status: "past_due" }), NOW), null, "past_due can be cancelled");
   assert.throws(() => m.cancel(c, NOW));
   for (const k of ["notActive", "alreadyCancelling"]) assert.equal(typeof m.CANCEL_REFUSALS[k], "string");
+});
+
+mt("cancel a failed renewal: at period end while it runs, at once after it ran out", (m) => {
+  const running = membership({ status: "past_due" });
+  assert.equal(m.cancelsNow(running, NOW), false);
+  assert.equal(m.cancel(running, NOW).status, "cancelling");
+  const lapsed = membership({ status: "past_due", periodEnd: NOW - 1 });
+  assert.equal(m.cancelRefusal(lapsed, NOW), null, "Stripe still retries, so it can be cancelled");
+  assert.equal(m.cancelsNow(lapsed, NOW), true);
+  const c = m.cancel(lapsed, NOW);
+  assert.equal(c.status, "cancelled");
+  assert.equal(c.cancelAt, NOW);
+  assert.equal(m.cancelsNow(membership({ periodEnd: NOW - 1 }), NOW), false, "only a failed renewal");
 });
 
 mt("resume: only a cancelling membership whose period is still running", (m) => {

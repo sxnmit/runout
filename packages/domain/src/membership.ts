@@ -14,7 +14,8 @@
 //   cancelling  the player or the venue asked to stop at the end of the paid
 //               period; still a member until then, and may be resumed.
 //   past_due    a renewal payment failed; Stripe retries, and the player keeps
-//               member pricing until periodEnd (ASSUMED medium).
+//               member pricing until periodEnd (ASSUMED medium). Once that
+//               period is over, a cancel ends the subscription at once.
 //   cancelled   the subscription is gone at Stripe; kept for history until the
 //               player removes it.
 
@@ -136,14 +137,22 @@ export function renew(m: Membership, _plan: Plan, periodEnd: number): Membership
 
 export function cancelRefusal(m: Membership, now: number): CancelRefusal | null {
   if (m.status === "cancelling") return "alreadyCancelling";
+  // A failed renewal keeps Stripe retrying after the paid period, so it can always be cancelled.
+  if (m.status === "past_due") return null;
   if (!isMember(m, now)) return "notActive";
   return null;
 }
 
-/** Stops the membership at the end of the paid period. */
+/** Whether a cancel ends the subscription now: a failed renewal whose paid period is over has no period left to run to. */
+export function cancelsNow(m: Membership, now: number): boolean {
+  return m.status === "past_due" && !isMember(m, now);
+}
+
+/** Stops the membership at the end of the paid period, or now when that period is already over (cancelsNow). */
 export function cancel(m: Membership, now: number): Membership {
   const refusal = cancelRefusal(m, now);
   if (refusal) throw new Error(CANCEL_REFUSALS[refusal]);
+  if (cancelsNow(m, now)) return { ...m, status: "cancelled", cancelAt: now };
   return { ...m, status: "cancelling", cancelAt: m.periodEnd };
 }
 
@@ -165,7 +174,10 @@ export function end(m: Membership): Membership {
   return { ...m, status: "cancelled" };
 }
 
-/** A pending (never charged) or ended membership may be removed; a running one has to be cancelled first. */
+/**
+ * A pending (never charged) or ended membership may be removed; a running one has to be cancelled first.
+ * The server still ends at Stripe any subscription that isn't ended yet before it removes the row.
+ */
 export function removeRefusal(m: Membership, now: number): RemoveRefusal | null {
   if (m.status === "pending") return null;
   return isMember(m, now) ? "cancelFirst" : null;

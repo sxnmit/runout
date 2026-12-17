@@ -33,6 +33,7 @@ import {
   activate,
   cancel,
   cancelRefusal,
+  cancelsNow,
   end,
   isMembershipStatus,
   joinRefusal,
@@ -482,13 +483,18 @@ async function change(ctx: Ctx, membershipId: string | null, kind: Change, staff
     return m;
   };
   const before = await store.run(read);
+  // A failed renewal whose paid period is over ends now (Stripe would otherwise keep retrying it).
+  const endsNow = kind === "cancel" && cancelsNow(before, now);
   if (before.subscriptionId) {
     if (!billing) refuse({ code: "unavailable" });
     const sub = before.subscriptionId;
-    await stripe(() => (kind === "cancel" ? (billing as Billing).cancelAtPeriodEnd(sub) : (billing as Billing).resume(sub)));
+    const b = billing as Billing;
+    if (endsNow) await endAtStripe(b, sub);
+    else await stripe(() => (kind === "cancel" ? b.cancelAtPeriodEnd(sub) : b.resume(sub)));
   }
   return store.run(async (tx) => {
     const m = await read(tx);
+    if (kind === "cancel" && cancelsNow(m, now) !== endsNow) conflict("notActive", CANCEL_REFUSALS.notActive);
     const next = { ...m, ...(kind === "cancel" ? cancel(m, now) : resume(m, now)) };
     await tx.putMembership(next, now);
     await tx.addHistory(m.id, kind === "cancel" ? "cancel_requested" : "resumed", user, next.status, now);
@@ -502,13 +508,42 @@ async function closeCheckouts(billing: Billing | null, sessions: string[]) {
   for (const id of sessions) await billing.expireCheckout(id).catch(() => {});
 }
 
-/** Removes an unpaid or ended membership from the player's list (and the venue's). A running one has to be cancelled first. */
+/** Ends a subscription at Stripe now. One Stripe no longer has (404 resource_missing) is already ended. */
+async function endAtStripe(billing: Billing, subscriptionId: string) {
+  try {
+    await billing.cancelNow(subscriptionId);
+  } catch (e) {
+    if (e instanceof BillingFailed && e.status === 404 && e.stripeCode === "resource_missing") return;
+    await stripe(() => Promise.reject(e));
+  }
+}
+
+/** Whether Stripe may still charge for this membership: a subscription our records don't show as ended. */
+const stillBills = (m: MembershipRow) => m.subscriptionId !== null && m.status !== "pending" && m.status !== "cancelled";
+
+/**
+ * Removes an unpaid or ended membership from the player's list (and the venue's).
+ * A running one has to be cancelled first. A subscription Stripe may still bill
+ * (a lapsed renewal, or a period that ran out before Stripe's end event came) is
+ * ended at Stripe first; if Stripe can't be reached, nothing is removed.
+ */
 async function remove({ store, billing, now, userId }: Ctx, membershipId: string | null) {
-  const gone = await store.run(async (tx) => {
+  const check = async (tx: MembershipsTx) => {
     const m = membershipId ? await tx.membership(membershipId, true) : null;
     if (!m || m.userId !== userId) return notFound();
     const refusal = removeRefusal(m, now);
     if (refusal) conflict(refusal, REMOVE_REFUSALS[refusal]);
+    return m;
+  };
+  const before = await store.run(check);
+  if (stillBills(before)) {
+    if (!billing) refuse({ code: "unavailable" });
+    await endAtStripe(billing as Billing, before.subscriptionId as string);
+  }
+  const gone = await store.run(async (tx) => {
+    const m = await check(tx);
+    // A subscription that appeared between the two reads hasn't been ended at Stripe: leave the row.
+    if (stillBills(m) && m.subscriptionId !== before.subscriptionId) refuse({ code: "unavailable" });
     await tx.deleteMembership(m.id);
     return m;
   });
