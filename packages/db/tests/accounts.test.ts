@@ -307,3 +307,13 @@ test("the store's accounts calls, as runout_server over PGlite", async () => {
   assert.equal(await accounts.delete(ANN), "last-admin");
   await db.close();
 });
+
+test("0101: the retention job uses the domain's audit log period, and is skipped without pg_cron", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { RETENTION_DAYS } = await import("@runout/domain/accounts");
+  const sql = readFileSync(new URL("../supabase/migrations/0101_accounts_retention.sql", import.meta.url), "utf8");
+  assert.match(sql, new RegExp(`interval '${RETENTION_DAYS.auditLog} days'`));
+  const db = await database();
+  assert.equal((await db.query("select 1 from pg_extension where extname = 'pg_cron'")).rows.length, 0, "PGlite has no pg_cron, and the migrations still ran");
+  await db.close();
+});
