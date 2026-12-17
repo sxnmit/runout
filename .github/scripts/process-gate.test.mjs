@@ -21,6 +21,7 @@ import {
   signerOf,
   summary,
   localGateProblem,
+  statusFromGhError,
 } from "./process-gate.mjs";
 
 const REPO = "sxnmit/runout";
@@ -518,4 +519,18 @@ test("local gate: the block must be a pass on the exact head, except into main",
   assert.equal(evaluate({ body: filled(), ...args }).ok, true);
   const empty = filled().replace("No UI change.", "<!-- screenshots -->");
   assert.deepEqual(evaluate({ body: empty, ...args }).checks.filter((c) => !c.ok).map((c) => c.name), ['Section "Browser proof"']);
+});
+
+test("statusFromGhError reads the status gh prints for a failed call, and 0 when it gives none", () => {
+  assert.equal(statusFromGhError("gh: Not Found (HTTP 404)"), 404);
+  assert.equal(statusFromGhError("gh: Resource not accessible by integration (HTTP 403)\n"), 403);
+  assert.equal(statusFromGhError("error connecting to api.github.com"), 0);
+  assert.equal(statusFromGhError(undefined), 0);
+  // An issue the gh call couldn't read is a failed check, not "no such issue".
+  assert.equal(issueFromResponse({ status: statusFromGhError("connection reset"), data: null }).unreadable, "no answer from GitHub");
+});
+
+test("the local gate's block is not read as a sign-off", () => {
+  assert.equal(parseSignoff(`Sign-off: Local gate: passed\nHead: ${"a".repeat(40)}\nBuild: ok`), null);
+  assert.equal(isSignoffComment("Sign-off: Local gate: failed"), false);
 });

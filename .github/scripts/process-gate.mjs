@@ -8,6 +8,11 @@
 //                                 and exits 1 when the gate is not met
 //   node process-gate.mjs rerun   after a sign-off comment, re-runs the latest gate run for the
 //                                 pull request, so its check turns green or red
+//   node process-gate.mjs local <PR>
+//                                 the same check on this machine, reading through `gh api` (no token
+//                                 variable, writes nothing, no labels). Actions has no minutes for dev,
+//                                 so the Merger runs this from a dev checkout right before a merge into
+//                                 dev and refuses one that doesn't print "passed" (LEAD.md, The local gate).
 //
 // Environment: GH_TOKEN, REPO (owner/name), PR (number), GITHUB_STEP_SUMMARY (optional);
 // for rerun also COMMENT_BODY and COMMENT_BODY_BEFORE (the comment now and before an edit).
@@ -17,6 +22,7 @@
 // and this script always come from the base branch and the token can write labels.
 // Everything above main() is pure and tested in process-gate.test.mjs.
 
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -234,6 +240,8 @@ export function parseSignoff(text) {
   const lines = (text ?? "").replace(/\r\n?/g, "\n").split("\n").map((l) => l.trim());
   const start = lines.findIndex((l) => l !== "");
   if (start < 0 || !/^sign-?off\s*:/i.test(lines[start])) return null;
+  // The block local-gate.sh posts is read from the Local gate section (localGateProblem), not as a sign-off.
+  if (/^sign-?off\s*:\s*local gate\s*:/i.test(lines[start])) return null;
   const first = lines[start].match(/^sign-?off\s*:\s*(.+?)\s*:\s*(approved|changes requested)\s*\.?$/i);
   if (!first) return { error: `the first line must be "Sign-off: <role>: approved" or "Sign-off: <role>: changes requested", got "${lines[start]}"` };
   const role = ROLES.find((r) => r.toLowerCase() === first[1].replace(/\s+/g, " ").toLowerCase());
@@ -399,6 +407,12 @@ const escapeProperty = (s) => escapeData(s).replace(/:/g, "%3A").replace(/,/g, "
 /** One `::error` annotation for a failed check. */
 export const annotation = (title, message) => `::error title=${escapeProperty(title)}::${escapeData(message)}`;
 
+/** The HTTP status in a failed `gh api` call's error text ("gh: Not Found (HTTP 404)"), or 0 when it gives none. */
+export function statusFromGhError(stderr) {
+  const m = String(stderr ?? "").match(/\(HTTP (\d{3})\)/);
+  return m ? Number(m[1]) : 0;
+}
+
 /** True when a comment's text is a sign-off, well formed or not (the same test the gate uses). */
 export const isSignoffComment = (text) => parseSignoff(text) !== null;
 
@@ -465,21 +479,67 @@ async function all(path) {
   return out;
 }
 
-async function check() {
-  const pr = await gh(`/pulls/${env("PR")}`);
+/**
+ * Reads one pull request and runs the gate on it. `api` has json(path) and list(path) for reads,
+ * and status(path), which never throws: a 403 or an outage becomes a failed check that says so.
+ */
+async function gateFor(api, repo, number) {
+  const pr = await api.json(`/pulls/${number}`);
   const headSha = pr.head.sha;
-  const [files, comments] = await Promise.all([all(`/pulls/${pr.number}/files`), all(`/issues/${pr.number}/comments`)]);
-  const repo = env("REPO");
+  const [files, comments] = await Promise.all([api.list(`/pulls/${pr.number}/files`), api.list(`/issues/${pr.number}/comments`)]);
   const issues = {};
   for (const n of findIssueRefs(parseSections(pr.body).get("Ticket"), repo).slice(0, 10)) {
-    // Never throws: a 403 or an outage becomes a failed check that says so, not a crashed job.
-    const answer = await request(`/issues/${n}`).then(
-      async (res) => ({ status: res.status, data: res.ok ? await res.json().catch(() => null) : null }),
-      () => ({ status: 0, data: null }),
-    );
-    issues[n] = issueFromResponse(answer);
+    issues[n] = issueFromResponse(await api.status(`/issues/${n}`));
   }
   const result = evaluate({ body: pr.body, files: files.map((f) => f.filename), comments, headSha, repo, issues, changedFiles: pr.changed_files ?? files.length, base: pr.base?.ref });
+  return { pr, headSha, result };
+}
+
+const actionsApi = {
+  json: (path) => gh(path),
+  list: (path) => all(path),
+  status: (path) =>
+    request(path).then(
+      async (res) => ({ status: res.status, data: res.ok ? await res.json().catch(() => null) : null }),
+      () => ({ status: 0, data: null }),
+    ),
+};
+
+/** The same reads through the `gh` command line, signed in as whoever runs it (the local check). */
+const ghCliApi = (repo) => {
+  const call = (path) =>
+    new Promise((resolve, reject) =>
+      execFile("gh", ["api", `repos/${repo}${path}`], { maxBuffer: 64 << 20 }, (err, stdout, stderr) =>
+        err ? reject(Object.assign(err, { stderr })) : resolve(JSON.parse(stdout)),
+      ),
+    );
+  return {
+    json: call,
+    async list(path) {
+      const out = [];
+      for (let page = 1; page <= 30; page++) {
+        const batch = await call(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+        out.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return out;
+    },
+    status: (path) => call(path).then((data) => ({ status: 200, data }), (err) => ({ status: statusFromGhError(err.stderr), data: null })),
+  };
+};
+
+async function local(number) {
+  if (!/^\d{1,6}$/.test(number ?? "")) throw new Error("usage: node process-gate.mjs local <PR number>");
+  const repo = process.env.REPO || "sxnmit/runout";
+  const { headSha, result } = await gateFor(ghCliApi(repo), repo, number);
+  console.log(summary(result, headSha));
+  console.log(`Process gate (local) for #${number}: ${result.ok ? "passed" : "NOT MET"} on ${headSha}`);
+  if (!result.ok) process.exitCode = 1;
+}
+
+async function check() {
+  const repo = env("REPO");
+  const { pr, headSha, result } = await gateFor(actionsApi, repo, env("PR"));
 
   const have = new Set(pr.labels.map((l) => l.name));
   const toAdd = result.labels.add.filter((l) => !have.has(l));
@@ -528,5 +588,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const command = process.argv[2];
   if (command === "check") await check();
   else if (command === "rerun") await rerun();
+  else if (command === "local") await local(process.argv[3]);
   else throw new Error(`unknown command ${command}`);
 }
