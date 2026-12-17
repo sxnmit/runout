@@ -12,6 +12,13 @@ export type FollowState =
   | { kind: "between" }
   | { kind: "out"; place: number; of: number }
   | { kind: "winner" }
+  /** Still in when the director ended play early: everyone still in splits the prize. */
+  | { kind: "split" }
+  /** Named runner-up when the director finished by naming the result. */
+  | { kind: "placed"; place: number; of: number }
+  /** Still in when the director finished by naming the result, but not named. */
+  | { kind: "unplaced" }
+  | { kind: "cancelled" }
   | { kind: "gone" };
 
 export type FollowCard = {
@@ -35,12 +42,21 @@ const nameOf = (t: PublicTournament, id: string) => playerById(t, id)?.name ?? "
 export function followState(t: PublicTournament, playerId: string): FollowState {
   const p = playerById(t, playerId);
   if (!p) return { kind: "gone" };
+  // A cancelled event calls nobody to a table, whatever its matches still say.
+  if (t.cancelled) return { kind: "cancelled" };
   if (t.status === "setup") return { kind: "setup" };
-  if (p.lives === 0) {
-    const place = standings(t).find((s) => s.player.id === playerId)?.place ?? t.players.length;
-    return { kind: "out", place, of: t.players.length };
+  const place = () => standings(t).find((s) => s.player.id === playerId)?.place ?? null;
+  if (p.lives === 0) return { kind: "out", place: place() ?? t.players.length, of: t.players.length };
+  if (t.status === "done") {
+    // The standings know how it finished: played out, ended early (everyone
+    // still in shares first) or finished by naming a winner and runner-up.
+    // Only a sole first place is a winner.
+    if (t.ended) return { kind: "split" };
+    const at = place();
+    if (at === 1) return { kind: "winner" };
+    if (at != null) return { kind: "placed", place: at, of: t.players.length };
+    return { kind: "unplaced" };
   }
-  if (t.status === "done") return { kind: "winner" };
   const open = currentMatches(t).find((m) => !m.winner && (m.a === playerId || m.b === playerId));
   if (open) {
     const opponent = nameOf(t, open.a === playerId ? open.b : open.a);
@@ -68,6 +84,14 @@ export function stateText(s: FollowState): string {
       return `Out, ${ordinal(s.place)} of ${s.of}`;
     case "winner":
       return "Winner";
+    case "split":
+      return "Play stopped early, prize split";
+    case "placed":
+      return `Finished ${ordinal(s.place)} of ${s.of}`;
+    case "unplaced":
+      return "Still in at the finish";
+    case "cancelled":
+      return "This event is cancelled";
     case "gone":
       return "No longer in this event";
   }

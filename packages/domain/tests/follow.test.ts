@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addPlayer, adjustLives, createTournament, currentDraw, matchesOnTables, matchesWaiting, reportWinner, start, toPublic, type PublicTournament, type Tournament } from "../src/engine.ts";
+import { addPlayer, adjustLives, cancelTournament, createTournament, updateSettings, currentDraw, endEarly, finishWith, matchesOnTables, matchesWaiting, reportWinner, standings, start, toPublic, type PublicTournament, type Tournament } from "../src/engine.ts";
 import { calledTitle, calledTo, followCard, followChoices, followState, nameMatches, ordinal } from "../src/follow.ts";
 
 function rngFrom(seed: number) {
@@ -198,4 +198,78 @@ test("the card is built from the public copy alone and carries nothing private",
     const shown = JSON.stringify([followCard(copy, p.id), followChoices(copy)]);
     for (const secret of [t.seed, "paid", "rating", "registrationId"]) assert.equal(shown.includes(secret), false, secret);
   }
+});
+
+// End early (#131) and finishing with a named result (#250) both leave the
+// event "done" with more than one player still in. Only a sole first place in
+// the standings is a winner.
+
+/** A running event a few results in, with at least four players still in. */
+function midway(seed: number): Tournament {
+  const rng = rngFrom(seed);
+  let t = start(field(8, 2), rng);
+  for (const m of matchesOnTables(t).slice(0, 2)) t = reportWinner(t, m.id, m.a, rng);
+  return t;
+}
+
+test("after End early, everyone still in reads 'Play stopped early, prize split', not Winner", () => {
+  const t = endEarly(midway(11), "Hall closing");
+  const still = t.players.filter((p) => p.lives > 0);
+  assert.ok(still.length >= 2);
+  for (const p of still) assert.equal(followCard(pub(t), p.id).text, "Play stopped early, prize split");
+  const out = t.players.find((p) => p.lives === 0);
+  if (out) assert.match(followCard(pub(t), out.id).text, /^Out, \d+(st|nd|rd|th) of 8$/);
+});
+
+test("after a finish with a named result: the winner reads Winner, the runner-up their place, the rest still in no place", () => {
+  const t0 = midway(12);
+  const [w, r, ...rest] = t0.players.filter((p) => p.lives > 0);
+  assert.ok(w && r && rest.length > 0);
+  const t = finishWith(t0, w.id, r.id, "Final played at the bar");
+  assert.equal(followCard(pub(t), w.id).text, "Winner");
+  assert.equal(followCard(pub(t), r.id).text, "Finished 2nd of 8");
+  for (const p of rest) assert.equal(followCard(pub(t), p.id).text, "Still in at the finish");
+  // Without a runner-up named, nobody still in but the winner gets a place.
+  const solo = finishWith(updateSettings(t0, { firstPct: 100 }), w.id, null);
+  assert.equal(followCard(pub(solo), r.id).text, "Still in at the finish");
+});
+
+test("a cancelled event shows as cancelled and never as on a table", () => {
+  const t0 = midway(13);
+  const onTable = matchesOnTables(t0)[0];
+  assert.ok(onTable);
+  assert.equal(followState(pub(t0), onTable.a).kind, "playing");
+  const t = cancelTournament(t0, "Power cut");
+  assert.deepEqual(followState(pub(t), onTable.a), { kind: "cancelled" });
+  assert.equal(followCard(pub(t), onTable.a).text, "This event is cancelled");
+  assert.equal(calledTo(followState(pub(t0), onTable.b), followState(pub(t), onTable.b)), null);
+});
+
+// The mechanical check for this bug class: over many events and every way an
+// event can end, the card never says Winner for anyone but a sole first place
+// in the standings, so the card and the standings can't disagree again.
+test("check: Winner on the card only ever matches a sole first place in the standings", () => {
+  let checked = 0;
+  for (let seed = 1; seed <= 25; seed++) {
+    const rng = rngFrom(seed * 31);
+    const base = midway(seed);
+    const alive = base.players.filter((p) => p.lives > 0);
+    const endings: Tournament[] = [
+      playOut(base, rng),
+      endEarly(base, ""),
+      finishWith(base, alive[0].id, alive[1].id),
+      finishWith(updateSettings(base, { firstPct: 100 }), alive[alive.length - 1].id, null),
+      cancelTournament(base, ""),
+    ];
+    for (const t of endings) {
+      const p = pub(t);
+      const firsts = standings(p).filter((s) => s.place === 1).map((s) => s.player.id);
+      const winners = t.players.filter((pl) => followState(p, pl.id).kind === "winner").map((pl) => pl.id);
+      const expected = t.cancelled || t.ended || firsts.length !== 1 ? [] : firsts;
+      assert.deepEqual(winners, expected, `seed ${seed}, ${t.ended ? "ended" : t.finished ? "finished" : t.cancelled ? "cancelled" : "played out"}`);
+      assert.ok(winners.length <= 1);
+      checked++;
+    }
+  }
+  assert.equal(checked, 125);
 });
