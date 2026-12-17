@@ -5,7 +5,10 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  // Geolocation is allowed for this site only. The browser keeps the policy of
+  // the first page loaded, so an in-app link to /venues needs it on every page.
+  // Only the venue finder asks, and only after a tap on "Use my location".
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
 ];
 
 const nextConfig: NextConfig = {
@@ -15,9 +18,6 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },
-      // The venue finder may ask for the location, only after a tap on "Use my
-      // location" and only on this page; everywhere else it stays off.
-      { source: "/venues", headers: [{ key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" }] },
       // The service worker must never be served stale, or fixes cannot reach installed phones.
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }] },
     ];
