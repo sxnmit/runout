@@ -17,6 +17,7 @@ import { leagueStoreOver, type LeagueStore } from "@runout/db/league";
 import type { SeasonSettings } from "@runout/domain/league";
 import * as teams from "@runout/db/league/teams";
 import * as schedule from "@runout/db/league/schedule";
+import * as results from "@runout/db/league/results";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real Postgres checks";
@@ -149,11 +150,30 @@ async function scheduleCalls(ids: { leagueId: string; seasonId: string; division
   return first.id;
 }
 
+/** L5: results and their history. */
+async function resultCalls(ids: { seasonId: string }, t: { home: string; roster: Record<string, string> }, fixtureId: string) {
+  const { seasonId } = ids;
+  assert.equal((await store.transaction((tx) => results.lockFixture(tx, seasonId, fixtureId)))?.id, fixtureId);
+  assert.equal(await store.transaction((tx) => results.readResult(tx, fixtureId)), null);
+  const games = [{ winner: "home" as const, homePlayer: t.roster.Ada, awayPlayer: t.roster.Ben }];
+  const at = Date.UTC(2027, 0, 5, 23);
+  await store.transaction((tx) =>
+    results.writeResult(tx, fixtureId, { homeGames: 5, awayGames: 4, games, state: "entered", by: "home", at, fixtureStatus: "played" }, null),
+  );
+  const entered = await store.transaction((tx) => results.readResult(tx, fixtureId));
+  assert.deepEqual(entered && { ...entered, rev: 1 }, { homeGames: 5, awayGames: 4, games, state: "entered", enteredBy: "home", rev: 1 });
+  await store.transaction((tx) => results.setResultState(tx, fixtureId, "confirmed", "away", at + 60_000, entered as NonNullable<typeof entered>));
+  assert.equal((await store.transaction((tx) => results.readResult(tx, fixtureId)))?.state, "confirmed");
+  const mine = await store.transaction((tx) => results.rosterOfTeam(tx, t.home, [t.roster.Ada, t.roster.Ben]));
+  assert.deepEqual([...mine], [t.roster.Ada]);
+  assert.equal((await store.transaction((tx) => results.resultHistory(tx, fixtureId))).length, 2);
+}
+
 test("every league store call runs on real Postgres: casts on every parameter, lists sent as JSON", { skip }, async () => {
   const ids = await setupCalls();
   const t = await teamCalls(ids);
   const fixtureId = await scheduleCalls(ids, t);
-  assert.ok(fixtureId);
+  await resultCalls(ids, t, fixtureId);
   await store.transaction((tx) => teams.removeFromRoster(tx, t.roster.Ben, "delete"));
 
   // Last: deleting a season, then the league.
