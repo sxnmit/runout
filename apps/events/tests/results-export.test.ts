@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   addPlayer,
+  cancelTournament,
   createTournament,
+  endEarly,
+  finishWith,
+  standings,
+  updateSettings,
   currentMatches,
   matchesOnTables,
   reportWinner,
@@ -245,6 +250,68 @@ test("the summary names 1st and 2nd and the field when finished, and the round w
   assert.equal(summaryText({ ...t, date: "" }), `Friday 9-Ball Lives: 1st ${first[1]}, 2nd ${second[1]}, 8 players.`);
   const setup = createTournament({ name: "Lives", date: "2026-01-02" }, seeded(1));
   assert.equal(summaryText(addPlayer(setup, { name: "One" }, seeded(2))), "Lives, Jan 2: 1 player, not started yet.");
+});
+
+// End early (#131) leaves everyone still in sharing first place; a finish with
+// a named result (#250) names the winner and runner-up; a cancelled event is
+// neither running nor waiting to start.
+
+test("after End early the summary names everyone who splits the prize, and nobody as 1st", () => {
+  const { t: started } = event();
+  const rng = seeded(5);
+  let t = started;
+  for (const m of matchesOnTables(t).slice(0, 2)) t = reportWinner(t, m.id, m.a, rng);
+  t = endEarly(t, "Hall closing");
+  const split = t.players.filter((p) => p.lives > 0).map((p) => p.name).sort();
+  assert.ok(split.length >= 3);
+  const text = summaryText(t);
+  assert.doesNotMatch(text, /1st/);
+  assert.match(text, /^Friday 9-Ball Lives, Dec 18: play stopped early, prize split between .+ and .+, 8 players\.$/);
+  for (const name of split) assert.ok(text.includes(name), name);
+});
+
+test("after a finish with a named result the summary names the winner 1st and the runner-up 2nd", () => {
+  const { t: started } = event();
+  const [w, r] = started.players;
+  const t = finishWith(started, w.id, r.id, "");
+  assert.equal(summaryText(t), `Friday 9-Ball Lives, Dec 18: 1st ${w.name}, 2nd ${r.name}, 8 players.`);
+  const solo = finishWith(updateSettings(started, { firstPct: 100 }), w.id, null, "");
+  assert.equal(summaryText(solo), `Friday 9-Ball Lives, Dec 18: 1st ${w.name}, 8 players.`);
+});
+
+test("a cancelled event says cancelled, not under way or not started", () => {
+  const { t: started } = event();
+  assert.equal(summaryText(cancelTournament(started, "")), "Friday 9-Ball Lives, Dec 18: cancelled, 8 players.");
+  const setup = addPlayer(createTournament({ name: "Lives", date: "2026-01-02" }, seeded(1)), { name: "One" }, seeded(2));
+  assert.equal(summaryText(cancelTournament(setup, "No table")), "Lives, Jan 2: cancelled, 1 player.");
+});
+
+// The mechanical check for this bug class: over many events and every way one
+// can end, the summary says "1st X" only when X is the sole first place in the
+// standings, and names every player who shares first place.
+test("check: the summary's 1st always matches the standings' first places", () => {
+  let checked = 0;
+  for (let seed = 1; seed <= 25; seed++) {
+    const rng = seeded(seed * 7);
+    let base = event().t;
+    for (const m of matchesOnTables(base).slice(0, 1 + (seed % 3))) base = reportWinner(base, m.id, rng() < 0.5 ? m.a : m.b, rng);
+    const alive = base.players.filter((p) => p.lives > 0);
+    const endings = [
+      playOut(base, rng),
+      endEarly(base, ""),
+      finishWith(base, alive[seed % alive.length].id, alive[(seed + 1) % alive.length].id, ""),
+      finishWith(updateSettings(base, { firstPct: 100 }), alive[0].id, null, ""),
+    ];
+    for (const t of endings) {
+      const firsts = standings(t).filter((s) => s.place === 1).map((s) => s.player.name);
+      const text = summaryText(t);
+      for (const name of firsts) assert.ok(text.includes(name), `seed ${seed}: ${name} missing from ${text}`);
+      if (firsts.length === 1) assert.ok(text.includes(`1st ${firsts[0]}`), text);
+      else assert.doesNotMatch(text, /1st/, text);
+      checked++;
+    }
+  }
+  assert.equal(checked, 100);
 });
 
 test("file names say the event and the date", () => {

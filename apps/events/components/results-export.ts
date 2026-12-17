@@ -101,20 +101,31 @@ function shortDate(iso: string): string {
 
 const players = (n: number) => `${n} ${n === 1 ? "player" : "players"}`;
 
+/** "A", "A and B", "A, B and C". */
+function nameList(names: string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 /**
  * Plain text for a group chat, from the standings Runout already computes.
  * Finished: "Friday 9-Ball Lives, Dec 18: 1st Alex, 2nd Sam, 18 players."
+ * Ended early: "Friday 9-Ball Lives, Dec 18: play stopped early, prize split between Alex, Sam and Kim, 18 players."
  * Running: "Friday 9-Ball Lives, Dec 18: round 3 under way, 6 of 18 players still in."
+ * Cancelled: "Friday 9-Ball Lives, Dec 18: cancelled, 18 players."
  * The wording is for Sunny to review, since players read it.
  */
 export function summaryText(t: Tournament): string {
   const head = t.date ? `${t.name}, ${shortDate(t.date)}` : t.name;
   const total = t.players.length;
+  if (t.cancelled) return `${head}: cancelled, ${players(total)}.`;
   if (t.status === "done") {
     const rows = standings(t);
-    const first = rows.find((r) => r.place === 1)?.player.name;
+    const firsts = rows.filter((r) => r.place === 1).map((r) => r.player.name);
+    // Ended early: everyone still in shares first place and splits the prize,
+    // so naming one of them 1st would be wrong.
+    if (t.ended || firsts.length > 1) return `${head}: play stopped early, prize split between ${nameList(firsts)}, ${players(total)}.`;
     const second = rows.find((r) => r.place === 2)?.player.name;
-    const places = [first && `1st ${first}`, second && `2nd ${second}`].filter(Boolean).join(", ");
+    const places = [firsts[0] && `1st ${firsts[0]}`, second && `2nd ${second}`].filter(Boolean).join(", ");
     return `${head}: ${places ? `${places}, ` : ""}${players(total)}.`;
   }
   if (t.status === "running") {
