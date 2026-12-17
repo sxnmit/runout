@@ -30,6 +30,7 @@ import {
   CreateVenueBody,
   ERROR_STATUS,
   InviteBody,
+  PeekInviteBody,
   StaffRoleBody,
   Uuid,
   VenueSettingsBody,
@@ -39,7 +40,18 @@ import {
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
-import { acceptInvite, cancelInvite, changeMember, changeSettings, createVenue, invite, type VenueOutcome } from "./venue-access.ts";
+import {
+  acceptInvite,
+  cancelInvite,
+  changeMember,
+  changeSettings,
+  createVenue,
+  invite,
+  myVenues,
+  peekInvite,
+  staffList,
+  type VenueOutcome,
+} from "./venue-access.ts";
 
 /** One line per request: never a token, a user id, an invite id or a body. */
 export type VenueRequestLog = { method: string; route: string; status: number; ms: number; requestId: string; venueId: string | null };
@@ -62,6 +74,9 @@ export type VenueDeps = {
 };
 
 type VenueRouteName =
+  | "GET /api/v1/venues"
+  | "GET /api/v1/venues/:venueId/staff"
+  | "POST /api/v1/invites/peek"
   | "POST /api/v1/venues"
   | "PATCH /api/v1/venues/:venueId"
   | "POST /api/v1/venues/:venueId/invites"
@@ -72,19 +87,28 @@ type VenueRouteName =
 
 const VENUE_PATH = /^\/api\/v1\/venues(?:\/([^/]+)(?:\/(invites|staff)(?:\/([^/]+))?)?)?$/;
 const ACCEPT_PATH = /^\/api\/v1\/invites\/accept$/;
+const PEEK_PATH = /^\/api\/v1\/invites\/peek$/;
+
+/** True for an address the venue routes serve, so an app that mounts other routes too can send these here. */
+export const isVenuePath = (path: string) => {
+  const p = path.replace(/\/+$/, "");
+  return VENUE_PATH.test(p) || ACCEPT_PATH.test(p) || PEEK_PATH.test(p);
+};
 
 type Matched = { name: VenueRouteName; venueId?: string; itemId?: string };
 
 /** The route for a method and path, with the raw ids from the path (not yet checked). */
 function route(method: string, path: string): Matched | null {
   if (ACCEPT_PATH.test(path)) return method === "POST" ? { name: "POST /api/v1/invites/accept" } : null;
+  if (PEEK_PATH.test(path)) return method === "POST" ? { name: "POST /api/v1/invites/peek" } : null;
   const m = VENUE_PATH.exec(path);
   if (!m) return null;
   const [, venueId, kind, itemId] = m;
-  if (venueId === undefined) return method === "POST" ? { name: "POST /api/v1/venues" } : null;
+  if (venueId === undefined) return method === "POST" ? { name: "POST /api/v1/venues" } : method === "GET" ? { name: "GET /api/v1/venues" } : null;
   if (kind === undefined) return method === "PATCH" ? { name: "PATCH /api/v1/venues/:venueId", venueId } : null;
   if (kind === "invites" && itemId === undefined) return method === "POST" ? { name: "POST /api/v1/venues/:venueId/invites", venueId } : null;
   if (kind === "invites") return method === "DELETE" ? { name: "DELETE /api/v1/venues/:venueId/invites/:inviteId", venueId, itemId } : null;
+  if (kind === "staff" && itemId === undefined) return method === "GET" ? { name: "GET /api/v1/venues/:venueId/staff", venueId } : null;
   if (kind === "staff" && itemId !== undefined) {
     if (method === "PATCH") return { name: "PATCH /api/v1/venues/:venueId/staff/:userId", venueId, itemId };
     if (method === "DELETE") return { name: "DELETE /api/v1/venues/:venueId/staff/:userId", venueId, itemId };
@@ -128,8 +152,9 @@ const idOf = (raw: string | undefined) => {
   return parsed.success ? parsed.data.toLowerCase() : null;
 };
 
-/** The reply of an outcome, or the refusal it carries. */
-function settle<T>(outcome: VenueOutcome<T>): T {
+/** The reply of an outcome, or the refusal it carries. Null: this database has no 0102 reads yet (use-legacy). */
+function settle<T>(outcome: VenueOutcome<T> | null): T {
+  if (outcome === null) return refuse({ code: "use-legacy" });
   if (outcome.ok) return outcome.reply;
   return refuse({ code: outcome.code, message: outcome.message, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] });
 }
@@ -169,6 +194,17 @@ export async function handleVenue(request: Request, deps: VenueDeps): Promise<Re
     if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
 
     switch (found.name) {
+      case "GET /api/v1/venues":
+        data = settle(await myVenues(store, { userId }));
+        break;
+      case "GET /api/v1/venues/:venueId/staff":
+        data = settle(await staffList(store, { venueId, userId, now }));
+        break;
+      case "POST /api/v1/invites/peek": {
+        const { token: link } = await body(request, PeekInviteBody, "Reading an invite needs the invite's token, nothing else.");
+        data = settle(await peekInvite(store, { userId, token: parseInviteToken(link), now }));
+        break;
+      }
       case "POST /api/v1/venues": {
         const { name, timezone } = await body(request, CreateVenueBody, "A new venue needs a name and a time zone, nothing else.");
         data = settle(await createVenue(store, { userId, name, timezone }));
@@ -180,8 +216,8 @@ export async function handleVenue(request: Request, deps: VenueDeps): Promise<Re
         break;
       }
       case "POST /api/v1/venues/:venueId/invites": {
-        const { role } = await body(request, InviteBody, "An invite is for an owner, a manager or staff.");
-        data = settle(await invite(store, { venueId, userId, role, now }));
+        const { role, email } = await body(request, InviteBody, "An invite is for an owner, a manager or staff, and may name an email address.");
+        data = settle(await invite(store, { venueId, userId, role, now, email }));
         break;
       }
       case "DELETE /api/v1/venues/:venueId/invites/:inviteId":
