@@ -23,6 +23,15 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
 
 /**
+ * Blocks of numbers handed to teams building in parallel (wave 11: 0100
+ * Accounts, 0120 Leagues, 0140 Rankings, 0160 Drills, 0180 Memberships). The
+ * first file of a block may follow any lower number, so a block lands before
+ * or after the others; inside a block the numbers run on with no gaps.
+ */
+export const BLOCK_STARTS = [100, 120, 140, 160, 180];
+const BLOCK_END = 200;
+
+/**
  * The migration files in the order Supabase runs them (by file name). Throws,
  * naming the files, when a name is off the pattern or the numbers repeat or
  * skip: two branches that each add the next number would otherwise both run,
@@ -39,6 +48,9 @@ export function migrationOrder(files: string[], waitingFor: string[] = WAITING_F
   let next = 1;
   sorted.forEach((file, i) => {
     while (waitingFor.includes(number(next)) && file.slice(0, 4) !== number(next)) next++;
+    const at = Number(file.slice(0, 4));
+    const block = [...BLOCK_STARTS].reverse().find((start) => at >= start && at < BLOCK_END);
+    if (block !== undefined && next <= block) next = block;
     const expected = number(next++);
     if (file.slice(0, 4) === expected) return;
     const same = sorted.filter((f) => f.slice(0, 4) === file.slice(0, 4));

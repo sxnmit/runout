@@ -44,6 +44,8 @@ Privacy: rosters show the name a player gave; phone and email stay private to th
 - league.results: fixture_id, home_games, away_games, games (jsonb list of per-game winners and player ids), state ('entered' | 'confirmed' | 'disputed'), entered_by ('home' | 'away' | 'operator'), entered_at, confirmed_at, rev.
 - league.result_history: id, fixture_id, before, after, by, at.
 
+Every later migration in the block that adds a league table must revoke anon and authenticated on it (Supabase's default grants give new tables to both) and add the "server runs leagues" policy, then add the table to packages/db/tests/server-role.test.ts.
+
 Grants: nothing for anon or authenticated (deny by default). runout_server reads, inserts, updates and deletes through row-security policies for that role only. The rules live in packages/domain/src/league.ts.
 
 ## Tickets

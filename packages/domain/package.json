@@ -18,7 +18,8 @@
     "./access": "./src/access.ts",
     "./save": "./src/save.ts",
     "./load": "./src/load.ts",
-    "./my-signups": "./src/my-signups.ts"
+    "./my-signups": "./src/my-signups.ts",
+    "./league": "./src/league.ts"
   },
   "scripts": {
     "lint": "eslint",
