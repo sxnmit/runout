@@ -449,6 +449,15 @@ rt("applyCorrection: a changed winner reruns every later rating, leaves the inpu
   assert.notEqual(now.players.cal.rating, old.players.cal.rating);
 });
 
+rt("applyCorrection: a new winner on a scored match swaps the score, so every game still counts", (r) => {
+  const x = m("ann", "bob", "ann", { scoreA: 7, scoreB: 5 });
+  const [fixed] = r.applyCorrection([x], { kind: "change-winner", matchId: x.id, winner: "bob", reason: "Scores were entered backwards" });
+  assert.equal(fixed.winner, "bob");
+  assert.equal(fixed.scoreA, 5);
+  assert.equal(fixed.scoreB, 7);
+  assert.equal(r.replay([fixed]).players.bob.games, 12);
+});
+
 rt("applyCorrection: a void takes the match out of every rating and stat", (r) => {
   const x = m("ann", "bob", "ann");
   const fixed = r.applyCorrection([x], { kind: "void", matchId: x.id, reason: "not a real match" });
