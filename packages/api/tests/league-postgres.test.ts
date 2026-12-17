@@ -18,6 +18,7 @@ import type { SeasonSettings } from "@runout/domain/league";
 import * as teams from "@runout/db/league/teams";
 import * as schedule from "@runout/db/league/schedule";
 import * as results from "@runout/db/league/results";
+import * as playoffs from "@runout/db/league/playoffs";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real Postgres checks";
@@ -174,6 +175,12 @@ test("every league store call runs on real Postgres: casts on every parameter, l
   const t = await teamCalls(ids);
   const fixtureId = await scheduleCalls(ids, t);
   await resultCalls(ids, t, fixtureId);
+  // L6: playoffs.
+  await store.transaction((tx) =>
+    playoffs.insertPlayoffFixtures(tx, ids.seasonId, [{ divisionId: ids.divisionId, week: 3, playDate: "2027-01-19", slot: 1, home: t.home, away: t.away }]),
+  );
+  const finals = (await store.transaction((tx) => schedule.fixtures(tx, ids.seasonId))).filter((f) => f.stage === "playoff");
+  assert.deepEqual(finals.map((f) => f.playoffSlot), [1]);
   await store.transaction((tx) => teams.removeFromRoster(tx, t.roster.Ben, "delete"));
 
   // Last: deleting a season, then the league.

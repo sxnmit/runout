@@ -9,7 +9,7 @@ export async function insertPlayoffFixtures(tx: LeagueTx, seasonId: string, draf
   if (drafts.length === 0) return;
   await tx.sql.query(
     `insert into league.fixtures (season_id, division_id, stage, week, play_date, home_team_id, away_team_id, playoff_slot)
-     select $1, f.division_id, 'playoff', f.week, f.play_date, f.home, f.away, f.slot
+     select $1::uuid, f.division_id, 'playoff', f.week, f.play_date, f.home, f.away, f.slot
        from jsonb_to_recordset($2::jsonb) as f(division_id uuid, week smallint, play_date date, home uuid, away uuid, slot smallint)`,
     [seasonId, drafts.map((d) => ({ division_id: d.divisionId, week: d.week, play_date: d.playDate, home: d.home, away: d.away, slot: d.slot }))],
   );
