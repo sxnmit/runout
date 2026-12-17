@@ -66,3 +66,6 @@ Keep each record short enough to read in a minute.
 | [0027](0027-single-dark-theme.md) | decision | medium | accepted | The UI uses a single dark theme |
 | [0028](0028-mockups-assumed-approved.md) | decision | small | accepted | The mockups are assumed approved |
 | [0029](0029-corrections-become-checks.md) | process | medium | accepted | Corrections become checks (Lauren Tan's advice) |
+| [0030](0030-same-names-director-path.md) | decision | small | proposed | Same names at the door and in quick-add |
+| [0031](0031-merger-comment-and-fix-commits.md) | process | small | accepted | What the Merger's comment says, and Fix commits on dev |
+| [0032](0032-findings-become-eslint-rules.md) | decision | small | proposed | Recurring review findings become ESLint rules |
