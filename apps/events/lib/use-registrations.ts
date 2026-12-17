@@ -18,12 +18,15 @@ export type Registrations = {
   refuse: () => void;
 };
 
+/** How often the list is read: every few seconds, once (and again when the page comes back into view), or not at all. */
+export type ReadMode = "poll" | "once" | "off";
+
 /**
- * The event's sign-ups, as the director sees them, asked for again every few
- * seconds while `active`. The Sign-ups tab reads them, and so does the Players
- * tab, to flag a player whose sign-up was cancelled after they were added.
+ * The event's sign-ups, as the director sees them, held by the director page so
+ * the Sign-ups tab, check-in, and the Players tab (its cancelled flags and Start)
+ * see the same copy. The phone and email in it stay in memory only.
  */
-export function useRegistrations(id: string, directorKey: string, active: boolean): Registrations {
+export function useRegistrations(id: string, directorKey: string, mode: ReadMode): Registrations {
   const [data, setData] = useState<SignupAdmin | null>(null);
   const [problem, setProblem] = useState<Registrations["problem"]>(null);
   // Set once the server or the database says this device's key is not the event's. Asking again would get
@@ -46,19 +49,19 @@ export function useRegistrations(id: string, directorKey: string, active: boolea
   }, [id, directorKey]);
 
   useEffect(() => {
-    if (!cloudEnabled || !active || !directorKey || notDirector) return;
+    if (!cloudEnabled || mode === "off" || !directorKey || notDirector) return;
     const tick = () => {
       if (!document.hidden) void refresh();
     };
     const first = setTimeout(tick, 0);
-    const timer = setInterval(tick, POLL_MS);
+    const timer = mode === "poll" ? setInterval(tick, POLL_MS) : undefined;
     document.addEventListener("visibilitychange", tick);
     return () => {
       clearTimeout(first);
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [refresh, active, directorKey, notDirector]);
+  }, [refresh, mode, directorKey, notDirector]);
 
   return { data, problem, refresh, notDirector, refuse };
 }

@@ -4,13 +4,9 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
-<<<<<<< HEAD
 import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPreview, type FinishPreview } from "@/components/event-actions";
 import { SignupsTab } from "@/components/signups";
 import { ResultsPanel } from "@/components/results";
-=======
-import { SignupsTab, useSignupList } from "@/components/signups";
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, formatWhen, useNow } from "@/components/ui";
 import { directorPot } from "@/lib/pot";
@@ -34,16 +30,11 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
-<<<<<<< HEAD
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
 import { MAX_ENTRY } from "@runout/domain/money";
-import { cancelledInList, type Registration } from "@runout/domain/signup";
-import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
-=======
-import { registrationsToAdd, startWithoutMessage, type Registration } from "@runout/domain/signup";
+import { cancelledInList, registrationsToAdd, startWithoutMessage, type Registration } from "@runout/domain/signup";
 import type { SignupAdmin } from "@/lib/signup-api";
-import { cloudEnabled, type Stored } from "@/lib/store";
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
+import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 
@@ -100,58 +91,45 @@ export default function Director() {
     return ok;
   };
   const [picked, setPicked] = useState<Tab | null>(null);
-<<<<<<< HEAD
   // The question the left-running banner opened in the "This event" section, and a count so a second tap opens it again.
   const [ask, setAsk] = useState<{ which: Ask; n: number } | null>(null);
   const now = useNow();
-  const shownTab = picked ?? (saved?.t.status === "setup" ? "players" : "round");
-  // The Players tab asks too while anyone in the list came from a sign-up, so a
-  // player who cancels after being added is flagged there within one poll.
-  const fromSignups = saved?.t.status === "setup" && saved.t.players.some((p) => p.registrationId);
-  const signups = useRegistrations(id, saved?.key ?? "", shownTab === "signups" || (shownTab === "players" && Boolean(fromSignups)));
-=======
   // The check-in view is open on the Sign-ups tab. Kept while the director pops over to add a walk-in.
   const [checkingIn, setCheckingIn] = useState(false);
   // Set when the director leaves check-in to add a walk-in: the add form takes the focus.
   const [focusAdd, setFocusAdd] = useState(false);
   // Set when check-in opens (from the Sign-ups tab or the Start confirm): its count takes the focus.
   const [focusCheckIn, setFocusCheckIn] = useState(false);
-
-  const t0 = saved?.t;
-  const tab0: Tab = picked ?? (t0?.status === "setup" ? "players" : "round");
+  const shownTab = picked ?? (saved?.t.status === "setup" ? "players" : "round");
   // The event is in the database: before its first save lands, asking for its sign-ups would be
   // refused as a wrong key, and the list would stop asking for the rest of the visit.
   const inDatabase = (saved?.rev ?? 0) > 0;
-  // One copy of the sign-up list for the Sign-ups tab, check-in and Start. It is read every few
-  // seconds on the Sign-ups tab, as before, and once when the Players tab opens before the start,
-  // so Start can say who signed up but isn't checked in.
-  const signups = useSignupList(
+  // One copy of the sign-up list for the Sign-ups tab, check-in, the Players tab's flags and Start.
+  // It is read every few seconds on the Sign-ups tab, and on the Players tab while anyone in the list
+  // came from a sign-up, so a player who cancels after being added is flagged there within one poll.
+  // Otherwise it is read once when the Players tab opens before the start, so Start can say who
+  // signed up but isn't checked in.
+  const fromSignups = saved?.t.status === "setup" && saved.t.players.some((p) => p.registrationId);
+  const signups = useRegistrations(
     id,
-    saved?.key ?? null,
-    !cloudEnabled || !t0
-      ? "off"
-      : tab0 === "signups"
-        ? "poll"
-        : tab0 === "players" && t0.status === "setup" && inDatabase
-          ? "once"
-          : "off",
+    saved?.key ?? "",
+    shownTab === "signups" || (shownTab === "players" && fromSignups)
+      ? "poll"
+      : shownTab === "players" && saved?.t.status === "setup" && inDatabase
+        ? "once"
+        : "off",
   );
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
 
   if (status === "loading") return <main className="app" />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "ready" ? "missing" : status} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
-<<<<<<< HEAD
   const tab = shownTab;
   const reopen = () => applyAndForget((x) => reopenEvent(x));
   const askFor = (which: Ask) => {
     setPicked("payouts");
     setAsk((a) => ({ which, n: (a?.n ?? 0) + 1 }));
   };
-=======
-  const tab = tab0;
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
 
   return (
     <DirectorShell
@@ -188,11 +166,39 @@ export default function Director() {
           t={t}
           apply={applyAndShowDraw}
           goRound={() => setPicked("round")}
-<<<<<<< HEAD
           cancelled={cancelledInList(t, signups.data?.registrations ?? [])}
+          registrations={signups.data?.registrations ?? null}
+          loadSignups={cloudEnabled && inDatabase && !signups.notDirector ? signups.refresh : null}
+          goCheckIn={() => {
+            setCheckingIn(true);
+            setFocusCheckIn(true);
+            setPicked("signups");
+          }}
+          focusAdd={focusAdd}
+          onFocused={() => setFocusAdd(false)}
         />
       )}
-      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} signups={signups} apply={apply} share={share} say={say} />}
+      {tab === "signups" && (
+        <SignupsTab
+          t={t}
+          directorKey={saved.key}
+          signups={signups}
+          apply={apply}
+          share={share}
+          say={say}
+          checkingIn={checkingIn}
+          onCheckIn={(open) => {
+            setCheckingIn(open);
+            setFocusCheckIn(open);
+          }}
+          focusCheckIn={focusCheckIn}
+          onCheckInFocused={() => setFocusCheckIn(false)}
+          goPlayers={() => {
+            setFocusAdd(true);
+            setPicked("players");
+          }}
+        />
+      )}
       {tab === "payouts" && (
         <PayoutsTab
           t={t}
@@ -222,41 +228,6 @@ export default function Director() {
         />
       )}
       {(tab === "payouts" || (tab === "round" && t.status === "done" && !playing)) && <ResultsPanel t={t} directorKey={saved.key} say={say} />}
-=======
-          registrations={signups.data?.registrations ?? null}
-          loadSignups={cloudEnabled && inDatabase && !signups.notDirector ? signups.refresh : null}
-          goCheckIn={() => {
-            setCheckingIn(true);
-            setFocusCheckIn(true);
-            setPicked("signups");
-          }}
-          focusAdd={focusAdd}
-          onFocused={() => setFocusAdd(false)}
-        />
-      )}
-      {tab === "signups" && (
-        <SignupsTab
-          t={t}
-          directorKey={saved.key}
-          list={signups}
-          apply={apply}
-          share={share}
-          say={say}
-          checkingIn={checkingIn}
-          onCheckIn={(open) => {
-            setCheckingIn(open);
-            setFocusCheckIn(open);
-          }}
-          focusCheckIn={focusCheckIn}
-          onCheckInFocused={() => setFocusCheckIn(false)}
-          goPlayers={() => {
-            setFocusAdd(true);
-            setPicked("players");
-          }}
-        />
-      )}
-      {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
     </DirectorShell>
   );
 }
@@ -362,23 +333,18 @@ function PlayersTab({
   t,
   apply,
   goRound,
-<<<<<<< HEAD
   cancelled,
-=======
   registrations,
   loadSignups,
   goCheckIn,
   focusAdd,
   onFocused,
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
 }: {
   t: Tournament;
   apply: Apply;
   goRound: () => void;
-<<<<<<< HEAD
   /** Players whose sign-up was cancelled after they were added, by player id. */
   cancelled: Map<string, Registration>;
-=======
   /** The last sign-up list read on this device, or null when none has been read. */
   registrations: Registration[] | null;
   /** Reads the sign-up list now, or null when this device can't (no database, or not the director's key). */
@@ -387,7 +353,6 @@ function PlayersTab({
   /** The director came here from check-in to add a walk-in: the name field takes the focus once. */
   focusAdd: boolean;
   onFocused: () => void;
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
 }) {
   const [name, setName] = useState("");
   const [rating, setRating] = useState("");
@@ -485,15 +450,7 @@ function PlayersTab({
 
   return (
     <div className="stack">
-<<<<<<< HEAD
-      {t.status === "setup" && !frozen && (
-        <button
-          className="btn primary"
-          disabled={t.players.length < 2}
-          onClick={() => {
-            if (apply((x) => start(x))) goRound();
-=======
-      {t.status === "setup" && confirmStart && notHere > 0 ? (
+      {t.status === "setup" && !frozen && confirmStart && notHere > 0 ? (
         <section
           className="card"
           role="alertdialog"
@@ -505,7 +462,6 @@ function PlayersTab({
             e.stopPropagation();
             focusNext.current = "start";
             setConfirmStart(false);
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
           }}
         >
           <p id="start-without" style={{ margin: 0, fontWeight: 600 }}>
@@ -528,7 +484,8 @@ function PlayersTab({
           </div>
         </section>
       ) : (
-        t.status === "setup" && (
+        t.status === "setup" &&
+        !frozen && (
           <button ref={startRef} className="btn primary" disabled={t.players.length < 2 || checking} onClick={() => void tryStart()}>
             {t.players.length < 2 ? "Add at least 2 players to start" : checking ? "Checking sign-ups" : `Start with ${t.players.length} players`}
           </button>

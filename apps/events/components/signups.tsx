@@ -1,141 +1,32 @@
 "use client";
 
-<<<<<<< HEAD
 import { useEffect, useRef, useState } from "react";
 import { NumberField, type FieldHandle } from "@/components/fields";
 import { formatWhen } from "@/components/ui";
 import { removePlayer, type Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
-import { addRegistrations, cancelledByPlayers, MAX_CAP, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
-import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
-import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
-=======
-import { useCallback, useEffect, useRef, useState } from "react";
-import { NumberField } from "@/components/fields";
-import type { Tournament } from "@runout/domain/engine";
 import {
   addRegistrations,
+  cancelledByPlayers,
   checkInCount,
   hereLabel,
+  MAX_CAP,
   registrationsToAdd,
   type Registration,
   type RegistrationStatus,
 } from "@runout/domain/signup";
 import { CheckIn } from "@/components/checkin";
-import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
+import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
+import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
 import type { Registrations } from "@/lib/use-registrations";
 
-<<<<<<< HEAD
 /** The director's side of player sign-up: open it, share the link, and bring people into the player list. */
 export function SignupsTab({
   t,
   directorKey,
   signups,
-  apply,
-  share,
-  say,
-}: {
-  t: Tournament;
-  directorKey: string;
-  signups: Registrations;
-  apply: Apply<Tournament>;
-  share: (which: ShareLink) => void;
-  say: (msg: string) => void;
-}) {
-  const id = t.id;
-  const { data, problem, refresh, refuse } = signups;
-  // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
-  const [saving, setSaving] = useState(false);
-  const sending = useRef(false);
-  // Builds each change to the settings on the newest ones and saves them in order.
-  const [sender] = useState(settingsSender);
-  // Spots typed but not saved yet, so tapping open straight after typing keeps them.
-  const [typedSpots, setTypedSpots] = useState<Typed | null>(null);
-  const spotsField = useRef<FieldHandle>(null);
-  // While an open or close tap is being saved, another tap does nothing.
-  const [toggling, setToggling] = useState(false);
-
-  // The sender builds on the settings as last loaded: from every poll, and straight after each save (reload),
-  // before the next change is built on them (#161).
-  useEffect(() => {
-    if (data) sender.loaded({ open: data.open, cap: data.cap });
-  }, [data, sender]);
-  const reload = async () => {
-    const loaded = await refresh();
-    if (loaded) sender.loaded({ open: loaded.open, cap: loaded.cap });
-  };
-=======
-/** How often the Sign-ups tab reads the list again while it is open. */
-type ListMode = "poll" | "once" | "off";
-
-export type SignupList = {
-  /** The last list read, kept when a later read fails, so check-in keeps working offline. */
-  data: SignupAdmin | null;
-  problem: { message: string; scriptMissing: boolean } | null;
-  /** The server or the database said this device's key is not the event's. */
-  notDirector: boolean;
-  /** Reads the list now. Null when the read failed. */
-  refresh: () => Promise<SignupAdmin | null>;
-  /** Stops asking until the page is opened again or the device gets another key. */
-  refuse: () => void;
-};
-
-/**
- * The director's list of sign-ups, held by the director page so the Sign-ups tab, the
- * check-in view and the Players tab's Start see the same copy. "poll" reads it every few
- * seconds (the Sign-ups tab), "once" reads it when asked to and when the page comes back
- * into view (the Players tab before the start), "off" not at all. The phone and email in it
- * stay in memory only: nothing here is saved on the device.
- */
-export function useSignupList(id: string, directorKey: string | null, mode: ListMode): SignupList {
-  const [data, setData] = useState<SignupAdmin | null>(null);
-  const [problem, setProblem] = useState<{ message: string; scriptMissing: boolean } | null>(null);
-  // Set once the server or the database says this device's key is not the event's. Asking again would get
-  // the same answer and, on the server path, count one more wrong key a time, so the tab stops asking until
-  // the page is opened again or the device gets another key. Held as the key that was refused.
-  const [refusedKey, setRefusedKey] = useState<string | null>(null);
-  const notDirector = directorKey != null && refusedKey === directorKey;
-
-  const refresh = useCallback(async (): Promise<SignupAdmin | null> => {
-    if (!directorKey) return null;
-    const result = await fetchRegistrations(id, directorKey);
-    if (result.ok) {
-      setData(result.value);
-      setProblem(null);
-      return result.value;
-    }
-    setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
-    if (result.notDirector) setRefusedKey(directorKey);
-    return null;
-  }, [id, directorKey]);
-
-  useEffect(() => {
-    if (!cloudEnabled || notDirector || !directorKey || mode === "off") return;
-    const tick = () => {
-      if (!document.hidden) void refresh();
-    };
-    const first = setTimeout(tick, 0);
-    const timer = mode === "poll" ? setInterval(tick, POLL_MS) : undefined;
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearTimeout(first);
-      if (timer) clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [refresh, notDirector, directorKey, mode]);
-
-  const refuse = useCallback(() => setRefusedKey(directorKey), [directorKey]);
-  return { data, problem, notDirector, refresh, refuse };
-}
-
-/** The director's side of player sign-up: open it, share the link, and bring people into the player list. */
-export function SignupsTab({
-  t,
-  directorKey,
-  list,
   apply,
   share,
   say,
@@ -147,7 +38,8 @@ export function SignupsTab({
 }: {
   t: Tournament;
   directorKey: string;
-  list: SignupList;
+  /** The director page's one copy of the sign-up list, which check-in and the Players tab's Start read too. */
+  signups: Registrations;
   apply: Apply<Tournament>;
   share: (which: ShareLink) => void;
   say: (msg: string) => void;
@@ -161,10 +53,17 @@ export function SignupsTab({
   goPlayers: () => void;
 }) {
   const id = t.id;
-  const { data, problem, refresh, refuse } = list;
+  const { data, problem, refresh, refuse } = signups;
   // A status change on its way: Remove, Restore and Confirm wait for it, so a double tap sends once.
   const [saving, setSaving] = useState(false);
   const sending = useRef(false);
+  // Builds each change to the settings on the newest ones and saves them in order.
+  const [sender] = useState(settingsSender);
+  // Spots typed but not saved yet, so tapping open straight after typing keeps them.
+  const [typedSpots, setTypedSpots] = useState<Typed | null>(null);
+  const spotsField = useRef<FieldHandle>(null);
+  // While an open or close tap is being saved, another tap does nothing.
+  const [toggling, setToggling] = useState(false);
   // Back to sign-ups puts the focus back on the button that opened check-in.
   const checkInButton = useRef<HTMLButtonElement>(null);
   const backFromCheckIn = useRef(false);
@@ -174,7 +73,15 @@ export function SignupsTab({
     checkInButton.current.focus();
   });
 
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
+  // The sender builds on the settings as last loaded: from every poll, and straight after each save (reload),
+  // before the next change is built on them (#161).
+  useEffect(() => {
+    if (data) sender.loaded({ open: data.open, cap: data.cap });
+  }, [data, sender]);
+  const reload = async () => {
+    const loaded = await refresh();
+    if (loaded) sender.loaded({ open: loaded.open, cap: loaded.cap });
+  };
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
   }
@@ -209,7 +116,23 @@ export function SignupsTab({
   const locked = t.status !== "setup" || eventCancelled;
   const toAdd = registrationsToAdd(t, registrations);
 
-<<<<<<< HEAD
+  if (checkingIn) {
+    return (
+      <CheckIn
+        t={t}
+        registrations={registrations}
+        apply={apply}
+        onBack={() => {
+          backFromCheckIn.current = true;
+          onCheckIn(false);
+        }}
+        onWalkIn={goPlayers}
+        focusCount={focusCheckIn}
+        onFocused={onCheckInFocused}
+      />
+    );
+  }
+
   const configure = async (fn: (s: SignupSettings) => SignupSettings, { spotsChanged }: { spotsChanged: boolean }) => {
     const result = await sender.change(fn, { save: (s) => saveSignup(id, directorKey, s.open, s.cap), reload });
     if (result.ok) return;
@@ -232,30 +155,6 @@ export function SignupsTab({
       await configure(toggleOpen(open, typedSpots ? typedSpots.value : null), { spotsChanged: typedSpots != null });
     } finally {
       setToggling(false);
-=======
-  if (checkingIn) {
-    return (
-      <CheckIn
-        t={t}
-        registrations={registrations}
-        apply={apply}
-        onBack={() => {
-          backFromCheckIn.current = true;
-          onCheckIn(false);
-        }}
-        onWalkIn={goPlayers}
-        focusCount={focusCheckIn}
-        onFocused={onCheckInFocused}
-      />
-    );
-  }
-
-  const configure = async (nextOpen: boolean, nextCap: number | null) => {
-    const result = await saveSignup(id, directorKey, nextOpen, nextCap);
-    if (!result.ok) {
-      if (result.notDirector) refuse();
-      return say(result.error);
->>>>>>> b8cbedbd0fadd563ed4ef87c75b65cc299b3c739
     }
   };
 
@@ -345,10 +244,12 @@ export function SignupsTab({
         <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
 
-      <button ref={checkInButton} className="btn" style={{ justifyContent: "space-between" }} onClick={() => onCheckIn(true)}>
-        Check in at the door{" "}
-        <span className="small muted">{hereLabel(checkInCount(t, registrations))}</span>
-      </button>
+      {!eventCancelled && (
+        <button ref={checkInButton} className="btn" style={{ justifyContent: "space-between" }} onClick={() => onCheckIn(true)}>
+          Check in at the door{" "}
+          <span className="small muted">{hereLabel(checkInCount(t, registrations))}</span>
+        </button>
+      )}
 
       {toAdd.length > 0 && !locked && (
         <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, toAdd))}>
