@@ -23,10 +23,22 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
 
 /**
+ * From 0100 on, numbers come in blocks of 20, one block per area of the
+ * build (docs in build scope, Dec 17): 0100-0119 accounts, 0120-0139
+ * leagues, 0140-0159 rankings, 0160-0179 drills, 0180-0199 memberships, and
+ * so on. Areas build in parallel, so a block may be missing or partly used;
+ * inside a block the numbers still run from its first one with no gap, so
+ * two branches of one area can't both take the next number unnoticed.
+ */
+export const BLOCK_START = 100;
+export const BLOCK_SIZE = 20;
+
+/**
  * The migration files in the order Supabase runs them (by file name). Throws,
  * naming the files, when a name is off the pattern or the numbers repeat or
  * skip: two branches that each add the next number would otherwise both run,
- * in an order nobody chose. Only the numbers in `waitingFor` may be skipped.
+ * in an order nobody chose. Only the numbers in `waitingFor` may be skipped,
+ * below BLOCK_START; from there each block starts at its own first number.
  */
 export function migrationOrder(files: string[], waitingFor: string[] = WAITING_FOR): string[] {
   const visible = files.filter((file) => !file.startsWith("."));
@@ -36,9 +48,14 @@ export function migrationOrder(files: string[], waitingFor: string[] = WAITING_F
   }
   const sorted = [...visible].sort();
   const number = (n: number) => String(n).padStart(4, "0");
+  const blockOf = (n: number) => (n < BLOCK_START ? -1 : Math.floor((n - BLOCK_START) / BLOCK_SIZE));
   let next = 1;
   sorted.forEach((file, i) => {
-    while (waitingFor.includes(number(next)) && file.slice(0, 4) !== number(next)) next++;
+    const actual = Number(file.slice(0, 4));
+    const previous = i === 0 ? 0 : Number(sorted[i - 1].slice(0, 4));
+    // The first file of a block starts that block's count at the block's own first number.
+    if (actual >= BLOCK_START && blockOf(actual) !== blockOf(previous)) next = BLOCK_START + blockOf(actual) * BLOCK_SIZE;
+    while (next < BLOCK_START && waitingFor.includes(number(next)) && file.slice(0, 4) !== number(next)) next++;
     const expected = number(next++);
     if (file.slice(0, 4) === expected) return;
     const same = sorted.filter((f) => f.slice(0, 4) === file.slice(0, 4));

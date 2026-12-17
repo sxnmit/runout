@@ -39,6 +39,7 @@ export {
   type VenueSettingsWrite,
   type VenueWriter,
 } from "./store.ts";
+export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";
 
 /** The server's only database setting. Server-only: never NEXT_PUBLIC_, never in the repo. */
 export const DATABASE_URL_VARIABLE = "RUNOUT_DATABASE_URL";
