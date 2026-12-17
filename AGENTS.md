@@ -34,7 +34,7 @@ Never point him to an earlier comment or thread for any of these; the ask has to
 
    At merge, or at the latest in step 5 of the [end-of-round checklist](docs/process/workflow.md#end-of-each-round), the Coordinator or project lead flips the Waiting on Sunny entry from "answered, in #N" to shipped. The Reviewer requests changes until the line is filled in and the links show the pages updated; a Reviewer that can't open Notion cites a pull request comment from the Coordinator or project lead confirming the pages. A decision made outside a pull request (in chat, on a call) is closed the same way by the Coordinator or project lead within the same round, before anyone asks Sunny about it again. **Before asking Sunny any decision, check the Waiting on Sunny page and the decision log first;** if it is answered there, act on the answer. Added Dec 14 after Sunny was asked twice about decisions already made and the Roadmap fell behind (#194, #195).
 7. **Only Sunny merges `dev` into `main`.** `main` is production. Never push to `main`, open a pull request into `main`, or change what production runs.
-8. **Read your role first.** Each role has a definition in `.claude/agents/` and lessons in `.claude/agent-memory/<role>/MEMORY.md`; read both before working in a role. Don't edit lessons during a ticket; end a sign-off with `Lesson (<role>): ...` and the weekly retro picks it up. (These files arrive with PR #142; until it is on `dev`, read [roles.md](docs/process/roles.md).)
+8. **Read your role first.** Each role has a definition in `.claude/agents/` and lessons in `.claude/agent-memory/<role>/MEMORY.md`; read both before working in a role. Don't edit lessons during a ticket; end a sign-off with `Lesson (<role>): ...` and the weekly retro picks it up. When a run has extra agents of one role, the lead also merges that run's shared lessons into the role's file at the end of the run (LEAD.md, Usage playbook). (These files arrive with PR #142; until it is on `dev`, read [roles.md](docs/process/roles.md).)
 
 ## How the agent team works
 
@@ -81,8 +81,9 @@ Sunny's setup (Dec 13): each project in his projects channel has one persistent 
 
 ## Models
 
-Which model writes what (Sunny's rule, Dec 14):
+Which model writes what (Sunny's rule, Dec 14; the smallest model added Dec 15):
 
+- **Mechanical work** (renames, moving text, formatting, filling in a template, simple doc updates): the smallest model (Haiku is our reading of "lower-end models") where the tool lets you pick (Sunny, Dec 15: "you can even use lower-end models").
 - **Small fixes, tests, test scaffolding and routine QA:** the smaller model (Sonnet) where the tool lets you pick. In a session where only Opus is available, use Opus.
 - **Architecture, major decisions, and large features or services:** Opus.
 - **Fable:** only when Sunny gives explicit permission for a specific piece of work. Never by default, and never on an agent's own judgment. So far the one exception is planning the Dec 14 business-logic migration (writing the plan only); building and reviewing it follow the rules above.

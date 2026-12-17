@@ -1,5 +1,9 @@
 // Team and roster statements (docs/specs/leagues.md, L3). No rules: the server
 // decides with @runout/domain/league and calls these inside one LeagueTx.
+//
+// TODO(#320): a signed-in account finds its roster rows through the accounts
+// area's account_players table (by player_id), the one account-to-player link;
+// that needs the accounts PRs on dev. A roster row's own account_id is always null (0122).
 
 import type { LeagueTx } from "./store.ts";
 
@@ -21,7 +25,7 @@ const TEAM = "id, season_id, division_id, name, captain_code_hash, withdrawn_at 
 /** The new team's id, or null when the name is taken in this season. */
 export async function insertTeam(tx: LeagueTx, t: { seasonId: string; divisionId: string; name: string; captainCodeHash: string; joinCodeHash: string }): Promise<string | null> {
   const { rows } = await tx.sql.query<{ id: string }>(
-    `insert into league.teams (season_id, division_id, name, captain_code_hash, join_code_hash) values ($1, $2, $3, $4, $5)
+    `insert into league.teams (season_id, division_id, name, captain_code_hash, join_code_hash) values ($1::uuid, $2::uuid, $3::text, $4::text, $5::text)
      on conflict (season_id, name) do nothing returning id`,
     [t.seasonId, t.divisionId, t.name, t.captainCodeHash, t.joinCodeHash],
   );
@@ -30,7 +34,7 @@ export async function insertTeam(tx: LeagueTx, t: { seasonId: string; divisionId
 
 /** The team, locked, when it is in this season. */
 export async function lockTeam(tx: LeagueTx, seasonId: string, teamId: string): Promise<LockedTeam | null> {
-  const { rows } = await tx.sql.query<TeamDb>(`select ${TEAM} from league.teams where season_id = $1 and id = $2 for update`, [seasonId, teamId]);
+  const { rows } = await tx.sql.query<TeamDb>(`select ${TEAM} from league.teams where season_id = $1::uuid and id = $2::uuid for update`, [seasonId, teamId]);
   return rows[0] ? team(rows[0]) : null;
 }
 
@@ -42,7 +46,7 @@ export async function lockTeam(tx: LeagueTx, seasonId: string, teamId: string): 
 export async function findTeamByJoinCode(tx: LeagueTx, joinCodeHash: string): Promise<(LockedTeam & { leagueId: string }) | null> {
   const { rows } = await tx.sql.query<TeamDb & { league_id: string }>(
     `select t.id, t.season_id, t.division_id, t.name, t.captain_code_hash, t.withdrawn_at is not null as withdrawn, s.league_id
-       from league.teams t join league.seasons s on s.id = t.season_id where t.join_code_hash = $1`,
+       from league.teams t join league.seasons s on s.id = t.season_id where t.join_code_hash = $1::text`,
     [joinCodeHash],
   );
   return rows[0] ? { ...team(rows[0]), leagueId: rows[0].league_id } : null;
@@ -51,29 +55,29 @@ export async function findTeamByJoinCode(tx: LeagueTx, joinCodeHash: string): Pr
 export async function updateTeam(tx: LeagueTx, teamId: string, patch: { name?: string; divisionId?: string }): Promise<boolean> {
   if (patch.name !== undefined) {
     const { rows } = await tx.sql.query<{ taken: boolean }>(
-      "select exists (select 1 from league.teams o join league.teams t on t.season_id = o.season_id where t.id = $1 and o.id <> $1 and o.name = $2) as taken",
+      "select exists (select 1 from league.teams o join league.teams t on t.season_id = o.season_id where t.id = $1::uuid and o.id <> $1::uuid and o.name = $2::text) as taken",
       [teamId, patch.name],
     );
     if (rows[0].taken) return false;
-    await tx.sql.query("update league.teams set name = $2 where id = $1", [teamId, patch.name]);
+    await tx.sql.query("update league.teams set name = $2::text where id = $1::uuid", [teamId, patch.name]);
   }
-  if (patch.divisionId !== undefined) await tx.sql.query("update league.teams set division_id = $2 where id = $1", [teamId, patch.divisionId]);
+  if (patch.divisionId !== undefined) await tx.sql.query("update league.teams set division_id = $2::uuid where id = $1::uuid", [teamId, patch.divisionId]);
   return true;
 }
 
 export async function setJoinCode(tx: LeagueTx, teamId: string, joinCodeHash: string): Promise<void> {
-  await tx.sql.query("update league.teams set join_code_hash = $2 where id = $1", [teamId, joinCodeHash]);
+  await tx.sql.query("update league.teams set join_code_hash = $2::text where id = $1::uuid", [teamId, joinCodeHash]);
 }
 
 export async function deleteTeam(tx: LeagueTx, teamId: string): Promise<void> {
-  await tx.sql.query("delete from league.teams where id = $1", [teamId]);
+  await tx.sql.query("delete from league.teams where id = $1::uuid", [teamId]);
 }
 
 /** Marks the team withdrawn; its fixtures not yet played become forfeits. */
 export async function withdrawTeam(tx: LeagueTx, teamId: string): Promise<void> {
-  await tx.sql.query("update league.teams set withdrawn_at = coalesce(withdrawn_at, now()) where id = $1", [teamId]);
+  await tx.sql.query("update league.teams set withdrawn_at = coalesce(withdrawn_at, now()) where id = $1::uuid", [teamId]);
   await tx.sql.query(
-    "update league.fixtures set status = 'forfeit' where (home_team_id = $1 or away_team_id = $1) and status in ('scheduled', 'postponed')",
+    "update league.fixtures set status = 'forfeit' where (home_team_id = $1::uuid or away_team_id = $1::uuid) and status in ('scheduled', 'postponed')",
     [teamId],
   );
 }
@@ -83,7 +87,7 @@ export async function activeRoster(tx: LeagueTx, teamId: string): Promise<Roster
   const { rows } = await tx.sql.query<{ id: string; player_id: string | null; display_name: string; role: "captain" | "player"; leave_code_hash: string | null; phone: string | null }>(
     `select r.id, r.player_id, r.display_name, r.role, r.leave_code_hash, p.phone
        from league.roster r left join public.players p on p.id = r.player_id
-      where r.team_id = $1 and r.left_at is null order by r.role = 'captain' desc, r.joined_at, r.id`,
+      where r.team_id = $1::uuid and r.left_at is null order by r.role = 'captain' desc, r.joined_at, r.id`,
     [teamId],
   );
   return rows.map((r) => ({ id: r.id, playerId: r.player_id, displayName: r.display_name, role: r.role, leaveCodeHash: r.leave_code_hash, phone: r.phone }));
@@ -91,7 +95,7 @@ export async function activeRoster(tx: LeagueTx, teamId: string): Promise<Roster
 
 /** The player's active team this season, if any. */
 export async function activeTeamOf(tx: LeagueTx, seasonId: string, playerId: string): Promise<string | null> {
-  const { rows } = await tx.sql.query<{ team_id: string }>("select team_id from league.roster where season_id = $1 and player_id = $2 and left_at is null", [seasonId, playerId]);
+  const { rows } = await tx.sql.query<{ team_id: string }>("select team_id from league.roster where season_id = $1::uuid and player_id = $2::uuid and left_at is null", [seasonId, playerId]);
   return rows[0]?.team_id ?? null;
 }
 
@@ -115,17 +119,17 @@ export async function addToRoster(
   r: { teamId: string; seasonId: string; playerId: string; displayName: string; role: "captain" | "player"; leaveCodeHash: string },
 ): Promise<string> {
   const { rows } = await tx.sql.query<{ id: string }>(
-    `insert into league.roster (team_id, season_id, player_id, display_name, role, leave_code_hash) values ($1, $2, $3, $4, $5, $6) returning id`,
+    `insert into league.roster (team_id, season_id, player_id, display_name, role, leave_code_hash) values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::text) returning id`,
     [r.teamId, r.seasonId, r.playerId, r.displayName, r.role, r.leaveCodeHash],
   );
   return rows[0].id;
 }
 
 export async function setRole(tx: LeagueTx, rosterId: string, role: "captain" | "player"): Promise<void> {
-  await tx.sql.query("update league.roster set role = $2 where id = $1", [rosterId, role]);
+  await tx.sql.query("update league.roster set role = $2::text where id = $1::uuid", [rosterId, role]);
 }
 
 export async function removeFromRoster(tx: LeagueTx, rosterId: string, how: "delete" | "mark-left"): Promise<void> {
-  if (how === "delete") await tx.sql.query("delete from league.roster where id = $1", [rosterId]);
-  else await tx.sql.query("update league.roster set left_at = now(), role = 'player' where id = $1", [rosterId]);
+  if (how === "delete") await tx.sql.query("delete from league.roster where id = $1::uuid", [rosterId]);
+  else await tx.sql.query("update league.roster set left_at = now(), role = 'player' where id = $1::uuid", [rosterId]);
 }
