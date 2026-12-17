@@ -256,7 +256,7 @@ The four pre-monorepo pull requests into `main` predate the monorepo; their work
 | Logic migration slice 3A: request limits (done with #216) | [#215](https://github.com/sxnmit/runout/issues/215) |
 | Slice 3A follow-ups: block-row retry wording, `runout-dev` header and caching checks (the test bound, item 2, was done in #218) | [#217](https://github.com/sxnmit/runout/issues/217) |
 | Logic migration slice 3B: the public sign-up through the server (done with #221) | [#220](https://github.com/sxnmit/runout/issues/220) |
-| Slice 3B follow-ups: sign-up burst timing (must do before switch-on), limit lock order, hidden characters, save route check, limit message wording, a log line | [#222](https://github.com/sxnmit/runout/issues/222) |
+| Slice 3B follow-ups: sign-up burst timing (must do before switch-on; fix on `agent/signup-burst-222`), limit lock order, hidden characters, save route check, limit message wording, a log line | [#222](https://github.com/sxnmit/runout/issues/222) |
 | Logic migration slice 4: sign-up admin for directors (done with #225) | [#224](https://github.com/sxnmit/runout/issues/224) |
 | Slice 4 follow-ups: waitlist quirk, over-the-cap warning, keyboard and screen reader, removed-row look, Enter to save spots, refresh-failure hint, header count, settings-write tests | [#226](https://github.com/sxnmit/runout/issues/226) |
 | Logic migration slice 5: venue access through the server | [#228](https://github.com/sxnmit/runout/issues/228) |
