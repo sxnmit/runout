@@ -6,16 +6,20 @@
   "description": "Shared types and pure rules. No UI, storage or network.",
   "exports": {
     "./engine": "./src/engine.ts",
+    "./lifecycle": "./src/lifecycle.ts",
+    "./money": "./src/money.ts",
     "./teams": "./src/teams.ts",
     "./board": "./src/board.ts",
     "./random": "./src/random.ts",
     "./signup": "./src/signup.ts",
     "./sync": "./src/sync.ts",
     "./venue": "./src/venue.ts",
+    "./venue-access": "./src/venue-access.ts",
     "./access": "./src/access.ts",
     "./save": "./src/save.ts",
     "./load": "./src/load.ts",
-    "./match-clock": "./src/match-clock.ts"
+    "./match-clock": "./src/match-clock.ts",
+    "./my-signups": "./src/my-signups.ts"
   },
   "scripts": {
     "lint": "eslint",

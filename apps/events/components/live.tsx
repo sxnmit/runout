@@ -5,14 +5,16 @@ import { useParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { DrawHistory, DrawReveal, latestDraw, livesDrawView, useEventWithDraws, type DrawView } from "@/components/draw";
 import { Logo, ThemeToggle } from "@runout/ui";
-import { RoundBoard, RoundHead, Sights, StandingsList, StatusDot, WinnerBanner } from "@/components/ui";
+import { CancelledNotice, GoneNotice, RoundBoard, RoundHead, Sights, StandingsList, StatusDot, WinnerBanner } from "@/components/ui";
+import { stageOf } from "@runout/domain/board";
 import TeamPublic from "@/components/team-public";
+import { MySignupsLink } from "@/components/my-signups";
 import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
-  const { event, checked, seenDraw, setSeenDraw } = useEventWithDraws(id);
+  const { event, checked, deleted, seenDraw, setSeenDraw } = useEventWithDraws(id);
 
   const team = event && isTeam(event) ? event : null;
   const t = event && !isTeam(event) ? event : null;
@@ -22,13 +24,16 @@ export default function Live() {
       <header className="top">
         <Logo />
         <div className="top-actions">
-          {team && <span className="live-dot">Sign-up open</span>}
-          {t && <StatusDot status={t.status} />}
+          {team && (team.cancelled ? <StatusDot status="cancelled" /> : <span className="live-dot">Sign-up open</span>)}
+          {t && <StatusDot status={stageOf(t)} updatedAt={t.updatedAt} />}
+          <MySignupsLink />
           <ThemeToggle />
         </div>
       </header>
       <div className="content">
-        {team ? (
+        {deleted ? (
+          <GoneNotice />
+        ) : team ? (
           <TeamPublic e={team} />
         ) : !t ? (
           <p className="empty">{checked ? "This tournament hasn't been published yet. Check back in a moment." : "Loading"}</p>
@@ -44,7 +49,8 @@ function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw
   const [replay, setReplay] = useState<DrawView | null>(null);
   const latest = latestDraw(t);
   const latestKey = latest?.key ?? "";
-  const playing = replay ?? (latest && latestKey !== seenDraw ? latest : null);
+  // A cancelled event deals nothing new; past draws can still be replayed.
+  const playing = replay ?? (latest && latestKey !== seenDraw && !t.cancelled ? latest : null);
 
   const finish = useCallback(() => {
     if (replay) setReplay(null);
@@ -60,8 +66,9 @@ function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw
       ) : (
         <div className="live-grid">
           <div className="stack">
+            {t.cancelled && <CancelledNotice cancelled={t.cancelled} />}
             <WinnerBanner t={t} />
-            {t.status === "setup" && (
+            {t.status === "setup" && !t.cancelled && (
               <p className="empty">Sign-up is open. Stay on this page to watch the round 1 draw when play starts.</p>
             )}
             <RoundBoard t={t} />

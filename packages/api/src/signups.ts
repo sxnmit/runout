@@ -1,12 +1,14 @@
 // Player sign-up. The rules are in packages/domain/src/signup.ts and in
-// packages/db/supabase/migrations/0002_signups.sql, which checks everything
-// again; these actions check first so a mistake comes back in plain words.
+// packages/db/supabase/migrations/0002_signups.sql and 0011_signup_codes.sql,
+// which check everything again; these actions check first so a mistake comes
+// back in plain words.
 
 import {
   CAP_MESSAGE,
   checkSignup,
   isCap,
   isRegistrationStatus,
+  isSignupCode,
   NO_SUCH_SIGNUP,
   OPEN_MESSAGE,
   problemsMessage,
@@ -18,7 +20,7 @@ import {
 } from "@runout/domain/signup";
 import { call, fail, ok, type Db, type Result } from "./db.ts";
 import { checkRef, isId, type EventRef } from "./check.ts";
-import { RegistrationId, type SignupReply as ServerSignupReply, type SignupSummary } from "./contract.ts";
+import { RegistrationId, type SignupSummary } from "./contract.ts";
 
 /** What anyone with the register link may see. Names only. The server's sign-up summary route answers the same shape. */
 export type SignupInfo = SignupSummary;
@@ -29,9 +31,21 @@ export type SignupAdmin = { open: boolean; cap: number | null; registrations: Re
 /**
  * The answer to a sign-up. "listed" means the phone was already on the list for
  * this event; it never says whether that person has a spot, because whoever
- * typed the phone may not be its owner. The server's sign-up route answers the same.
+ * typed the phone may not be its owner, and it carries no code.
+ * A new place on the list carries the sign-up's private code, which sees and
+ * cancels this one sign-up. It is missing on a database without
+ * 0011_signup_codes.sql. The server's sign-up route (slice 3B) answers the
+ * same, its code issued through 0018_server_signup_codes.sql. "listed"
+ * carries privateLinks: true when sign-ups here get codes (sign_up answered,
+ * not register_player), and nothing else.
  */
-export type SignupReply = ServerSignupReply;
+export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } | { status: "listed"; privateLinks?: true };
+
+/** One sign-up, as its code holder sees it. withdrawnBy says who took it off the list. */
+export type MySignup = { name: string; status: RegistrationStatus; withdrawnBy: "player" | "director" | null };
+
+/** Codes go in a link's fragment, so a mistyped or cut-off link is the usual cause. */
+export const BAD_CODE = "This sign-up link does not work. Ask the host.";
 
 
 /** The public summary of sign-ups. Null when the event does not take sign-ups. No key needed. */
@@ -56,7 +70,7 @@ export async function registerPlayer(db: Db, input: { id: string; player: Signup
   if (!shaped) return fail("invalid", "A sign-up needs a name, phone, email, Fargo ID, Fargo rating and skill level (blank or null when not given).");
   const problems = checkSignup(p);
   if (problems.length) return fail("invalid", problemsMessage(problems));
-  return (await call(db, "register_player", {
+  const args = {
     p_event_id: input.id,
     p_name: p.name,
     p_phone: trimPhone(p.phone),
@@ -64,7 +78,34 @@ export async function registerPlayer(db: Db, input: { id: string; player: Signup
     p_fargo_rating: p.fargoRating,
     p_skill: p.skill,
     p_fargo_id: p.fargoId.trim() || null,
-  })) as Result<SignupReply>;
+  };
+  const withCode = (await call(db, "sign_up", args)) as Result<SignupReply>;
+  // A database that has not had 0011 yet still takes sign-ups, without a code.
+  if (!withCode.ok && withCode.reason === "not-set-up") return (await call(db, "register_player", args)) as Result<SignupReply>;
+  // sign_up answered, so sign-ups here get private links: a phone already on
+  // the list is told so (its own sign-up's link, never a new one).
+  if (withCode.ok && withCode.value?.status === "listed") return ok({ status: "listed", privateLinks: true });
+  return withCode;
+}
+
+/** The sign-up a private code belongs to. Null when the code matches no sign-up for this event. No key needed. */
+export async function mySignup(db: Db, input: { id: string; code: string }): Promise<Result<MySignup | null>> {
+  if (!isId(input?.id) || !isSignupCode(input.code)) return ok(null);
+  return (await call(db, "my_signup", { p_event_id: input.id, p_code: input.code })) as Result<MySignup | null>;
+}
+
+/**
+ * Takes the code holder's sign-up off the list and brings in the next person
+ * waiting, as the director's Remove does. Refused once the tournament has
+ * started. Cancelling again changes nothing.
+ */
+export async function cancelSignup(db: Db, input: { id: string; code: string }): Promise<Result<MySignup>> {
+  if (!isId(input?.id) || !isSignupCode(input.code)) return fail("not-found", BAD_CODE);
+  const result = (await call(db, "cancel_signup", { p_event_id: input.id, p_code: input.code })) as Result<MySignup | null>;
+  if (!result.ok) return result.error === BAD_CODE ? fail("not-found", BAD_CODE) : result;
+  // The database answers the sign-up it cancelled. Nothing means the code
+  // matched nothing by the time it was read: the same as a dead link.
+  return result.value ? ok(result.value) : fail("not-found", BAD_CODE);
 }
 
 /** Opens or closes sign-ups and sets the number of spots (null for no limit). */

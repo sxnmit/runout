@@ -148,7 +148,13 @@ test("auth and pooler refusals, timeouts and lost connections are unavailable; o
   ]) {
     assert.equal(unavailableCode(err(code)), code, code);
   }
-  for (const code of ["3D0001", "CERT_HAS_EXPIRED_X", "42P01"]) assert.equal(unavailableCode(err(code)), null, `${code} is not unavailable`);
+  // Postgres rolled the transaction back to break a deadlock or a serialization clash: asking again goes through.
+  for (const code of ["40P01", "40001"]) assert.equal(unavailableCode(err(code)), code, code);
+  await assert.rejects(
+    storeOver({ transaction: async () => Promise.reject(err("40P01", "deadlock detected")) }).withSignupLocked("event001", "4165550101", async () => 1),
+    (e: unknown) => e instanceof StoreUnavailable && e.code === "40P01",
+  );
+  for (const code of ["3D0001", "CERT_HAS_EXPIRED_X", "42P01", "40P010", "40002"]) assert.equal(unavailableCode(err(code)), null, `${code} is not unavailable`);
   assert.equal(unavailableCode(err("XX000", "Tenant or user not found")), "XX000", "Supavisor: unknown project or user");
   assert.equal(unavailableCode(err("XX000", "unexpected internal error")), null, "any other XX000 is a bug");
   for (const code of ["23505", "23514", "42501", ""]) assert.equal(unavailableCode(err(code)), null, code || "no code");

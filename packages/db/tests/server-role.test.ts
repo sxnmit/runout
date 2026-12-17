@@ -10,6 +10,23 @@ import { MIGRATION, freshDatabase, migrationOrder, pgliteStore, WAITING_FOR } fr
 
 const KEY = "k".repeat(24);
 
+/** 0017's approved functions for venue access (box 8): the only functions runout_server may run. */
+const VENUE_FUNCTIONS = [
+  "public.server_invite_accept",
+  "public.server_invite_lock",
+  "public.server_venue_add_invite",
+  "public.server_venue_cancel_invite",
+  "public.server_venue_create",
+  "public.server_venue_currency_use",
+  "public.server_venue_lock",
+  "public.server_venue_member_role",
+  "public.server_venue_owners",
+  "public.server_venue_put_settings",
+  "public.server_venue_remove_member",
+  "public.server_venue_role",
+  "public.server_venue_set_role",
+];
+
 async function refuses(run: () => Promise<unknown>, message: RegExp) {
   await assert.rejects(run, (e: Error) => message.test(e.message));
 }
@@ -53,7 +70,7 @@ async function executable(db: PGlite, role: string) {
   return rows.map((r) => r.name);
 }
 
-test("runout_server can read and insert the event and sign-up tables, update only what a save, a sign-up or a director's sign-up change writes, count requests, and nothing else", async () => {
+test("runout_server can read and insert the event and sign-up tables, update only what a save, a sign-up or a director's sign-up change writes, count requests, run venue access only through 0017's functions, and nothing else", async () => {
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
     assert.deepEqual(await tableGrants(db, "runout_server"), [
@@ -63,6 +80,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.signup_settings: SELECT",
       "public.tournament_keys: INSERT, SELECT",
       "public.tournaments: INSERT, SELECT",
+      // Slice 5 (0017): nothing in the venue schema (box 8). Venue access is the functions below.
     ]);
     assert.deepEqual(await updatableColumns(db, "runout_server"), [
       "public.api_limits.count",
@@ -84,7 +102,11 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.tournaments.state",
       "public.tournaments.updated_at",
     ]);
-    assert.deepEqual(await executable(db, "runout_server"), [], "it calls no function: the rules are in the server");
+    assert.deepEqual(
+      await executable(db, "runout_server"),
+      [...VENUE_FUNCTIONS, "public.server_signup_code"].sort(),
+      "only 0017's venue access functions and 0018's private code for a sign-up it just wrote: the other rules are in the server",
+    );
     await db.exec(MIGRATION);
   }
   await db.close();
@@ -157,7 +179,7 @@ test("as runout_server: no deletes, no other tables, and the constraints still r
   const saved = await db.query(`update public.tournaments set state = '{"id":"server01","n":2}', rev = 2, updated_at = now() where id = 'server01'`);
   assert.equal(saved.affectedRows, 1, "the columns a save writes can be updated");
   await refuses(() => db.query("select * from public.matches"), /permission denied/);
-  await refuses(() => db.query("select * from venue.venues"), /permission denied/);
+  await refuses(() => db.query("select * from venue.tables"), /permission denied/);
   await refuses(() => db.query(`select public.save_tournament('server03', '${KEY}', '{"id":"server03"}')`), /permission denied/);
   await db.close();
 });
@@ -321,15 +343,154 @@ test("every table has row security on, and the public roles' write policies can 
   await db.close();
 });
 
-test("0012 may run before 0007 to 0011, and 0016 before 0015, which are waiting in open pull requests; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0011", "0015"]);
-  const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql"];
+test("0012 may run before 0007 to 0010, which are waiting in open pull requests, 0016 skips the unused 0015, and 0018 skips #229's 0017; any other gap still stops the run", () => {
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017"]);
+  const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql", "0011_signup_codes.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
-  assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"], "some have landed");
-  assert.throws(() => migrationOrder([...dev, "0013_next.sql"]), /0012 is missing: after 0006_f\.sql comes 0013_next\.sql/);
+  assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"].sort(), "some have landed");
+  assert.throws(() => migrationOrder([...dev, "0013_next.sql"]), /0012 is missing: after 0011_signup_codes\.sql comes 0013_next\.sql/);
+  assert.throws(() => migrationOrder(dev.filter((f) => !f.startsWith("0011")).concat("0012_server_role.sql")), /0011 is missing/, "0011 is on dev now, so it may not be skipped");
   assert.throws(() => migrationOrder([...dev, "0012_a.sql", "0012_b.sql"]), /0012 is used twice/);
   assert.throws(() => migrationOrder([...dev, "0012_server_role.sql"], []), /0007 is missing/, "with nothing waiting, the gap is refused");
   const slices = [...dev, "0012_server_role.sql", "0013_api_limits.sql", "0014_server_signups.sql"];
-  assert.deepEqual(migrationOrder([...slices, "0016_server_signup_admin.sql"]), [...slices, "0016_server_signup_admin.sql"], "0015 is #137's");
+  assert.deepEqual(migrationOrder([...slices, "0016_server_signup_admin.sql"]), [...slices, "0016_server_signup_admin.sql"], "0015 is unused (#137 moved to 0011)");
   assert.throws(() => migrationOrder([...slices, "0017_next.sql"]), /0016 is missing/, "only the numbers given out may be skipped");
+  const withAdmin = [...slices, "0016_server_signup_admin.sql"];
+  assert.deepEqual(migrationOrder([...withAdmin, "0018_server_signup_codes.sql"]), [...withAdmin, "0018_server_signup_codes.sql"], "0017 is #229's, still open");
+  assert.deepEqual(
+    migrationOrder([...withAdmin, "0017_server_venue_access.sql", "0018_server_signup_codes.sql"]),
+    [...withAdmin, "0017_server_venue_access.sql", "0018_server_signup_codes.sql"],
+    "and once #229 lands",
+  );
+  assert.throws(() => migrationOrder([...withAdmin, "0018_server_signup_codes.sql", "0019_next.sql", "0019_other.sql"]), /0019 is used twice/);
+});
+
+test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {
+  const db = await freshDatabase();
+  const [ann, bob, cal] = ["00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b", "00000000-0000-4000-8000-00000000000c"];
+  await db.query("insert into auth.users (id) values ($1), ($2), ($3)", [ann, bob, cal]);
+  for (let run = 0; run < 2; run++) {
+    const { rows } = await db.query<{ usage: boolean }>("select has_schema_privilege('runout_server', 'venue', 'usage') as usage");
+    assert.equal(rows[0].usage, false, `run ${run + 1}: no usage on the venue schema`);
+    const policies = await db.query("select 1 from pg_policies where schemaname = 'venue' and 'runout_server' = any(roles)");
+    assert.equal(policies.rows.length, 0, "no policy for the server's login");
+    const fns = await db.query<{ name: string; definer: boolean; config: string[] | null }>(
+      `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
+    );
+    // 0018 (#137) adds the one other server_ function, the sign-up code: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, "public.server_signup_code"].sort());
+    for (const f of fns.rows) {
+      assert.equal(f.definer, true, `${f.name} is security definer`);
+      assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
+    }
+    await db.exec(MIGRATION);
+  }
+  // An earlier draft's table grants and policies are taken back by a re-run.
+  await db.exec(`grant usage on schema venue to runout_server; grant select on venue.venues to runout_server;
+    create policy "server runs venue access" on venue.venues for all to runout_server using (true) with check (true);`);
+  await db.exec(MIGRATION);
+  assert.deepEqual((await tableGrants(db, "runout_server")).filter((g) => g.startsWith("venue.")), []);
+  assert.equal((await db.query("select 1 from pg_policies where schemaname = 'venue' and 'runout_server' = any(roles)")).rows.length, 0);
+
+  await db.exec("set role runout_server");
+  // No venue table, directly, at all.
+  for (const sql of ["select * from venue.venues", "select * from venue.staff", "select * from venue.invites", "select * from venue.rates", "select * from venue.sessions", "select * from venue.tables"]) {
+    await refuses(() => db.query(sql), /permission denied/);
+  }
+  const made = await db.query<{ id: string }>("select id from public.server_venue_create($1, 'Hall', 'UTC')", [ann]);
+  const id = made.rows[0].id;
+  assert.equal((await db.query<{ r: string }>("select public.server_venue_role($1, $2) as r", [id, ann])).rows[0].r, "owner");
+  const invite = await db.query<{ r: string }>("select public.server_venue_add_invite($1, $2, 'staff', 'h1', now() + interval '1 day')::text as r", [id, ann]);
+  await db.exec("begin");
+  const locked = await db.query<{ id: string }>("select id from public.server_invite_lock('h1', $1)", [bob]);
+  assert.equal(locked.rows[0].id, invite.rows[0].r);
+  assert.equal((await db.query<{ r: boolean }>("select public.server_invite_accept($1, $2, now()) as r", [invite.rows[0].r, bob])).rows[0].r, true);
+  await db.exec("commit");
+  // Bob is staff now: each function checks the caller's role itself, whatever the server asks.
+  const asBob: [string, unknown[]][] = [
+    ["select public.server_venue_member_role($1, $2, $3)", [id, bob, ann]],
+    ["select public.server_venue_owners($1, $2)", [id, bob]],
+    ["select * from public.server_venue_currency_use($1, $2)", [id, bob]],
+    ["select * from public.server_venue_put_settings($1, $2, 'X', 'UTC', 'CAD', 0, 3, '[]', null, null)", [id, bob]],
+    ["select public.server_venue_set_role($1, $2, $2, 'owner')", [id, bob]],
+    ["select public.server_venue_remove_member($1, $2, $3)", [id, bob, ann]],
+    ["select public.server_venue_add_invite($1, $2, 'owner', 'h2', now() + interval '1 day')", [id, bob]],
+    ["select public.server_venue_cancel_invite($1, $2, $3)", [id, bob, invite.rows[0].r]],
+  ];
+  for (const [sql, params] of asBob) await refuses(() => db.query(sql, params), /venue role/);
+  // Someone not on the staff (Cal) gets neither a lock nor the venue's settings, only their own (null) role.
+  const outsider = await db.query<{ id: string | null; name: string | null; role: string | null }>("select id, name, role from public.server_venue_lock($1, $2)", [id, cal]);
+  assert.deepEqual(outsider.rows, [{ id: null, name: null, role: null }]);
+  const staff = await db.query<{ id: string | null; role: string | null }>("select id, role from public.server_venue_lock($1, $2)", [id, bob]);
+  assert.deepEqual(staff.rows, [{ id: null, role: "staff" }]);
+  // keep_an_owner still guards the last owner, and check_venue a bad time zone.
+  await refuses(() => db.query("select public.server_venue_remove_member($1, $2, $2)", [id, ann]), /owner/);
+  await refuses(() => db.query("select * from public.server_venue_put_settings($1, $2, 'X', 'Mars/Olympus', 'CAD', 0, 3, '[]', null, null)", [id, ann]), /time zone/i);
+  // A used invite can't be used again, even by a caller who skips the server's checks.
+  await refuses(() => db.query("select public.server_invite_accept($1, $2, now())", [invite.rows[0].r, cal]), /can not be used/);
+  // Already on the staff: false, nothing written.
+  const again = await db.query<{ r: string }>("select public.server_venue_add_invite($1, $2, 'manager', 'h3', now() + interval '1 day')::text as r", [id, ann]);
+  assert.equal((await db.query<{ r: boolean }>("select public.server_invite_accept($1, $2, now()) as r", [again.rows[0].r, bob])).rows[0].r, false);
+  await db.exec("reset role");
+  assert.deepEqual((await db.query("select accepted_at from venue.invites where token_hash = 'h3'")).rows, [{ accepted_at: null }]);
+  await db.close();
+});
+
+test("0017's functions are for runout_server alone: anon and authenticated can't run them", async () => {
+  const db = await freshDatabase();
+  for (const role of ["anon", "authenticated"]) {
+    const theirs = (await executable(db, role)).filter((f) => VENUE_FUNCTIONS.includes(f) || f === "venue.server_require_role");
+    assert.deepEqual(theirs, [], role);
+  }
+  assert.ok(!(await executable(db, "runout_server")).includes("venue.server_require_role"), "the role check is only called from inside the functions");
+  await db.exec("set role authenticated");
+  await refuses(() => db.query("select * from public.server_venue_create('00000000-0000-4000-8000-00000000000a', 'Hall', 'UTC')"), /permission denied/);
+  await db.exec("reset role");
+  await db.close();
+});
+
+test("0017 changes nothing for the public roles: their venue grants and policies are 0005's and 0006's", async () => {
+  const db = await freshDatabase();
+  const venueOnly = (grants: string[]) => grants.filter((g) => g.startsWith("venue."));
+  assert.deepEqual(venueOnly(await tableGrants(db, "anon")), []);
+  assert.deepEqual(venueOnly(await tableGrants(db, "authenticated")), [
+    "venue.invites: DELETE, SELECT",
+    "venue.rates: DELETE, INSERT, SELECT, UPDATE",
+    "venue.sessions: SELECT",
+    "venue.staff: DELETE, SELECT",
+    "venue.tables: DELETE, INSERT, SELECT, UPDATE",
+    "venue.venues: DELETE, SELECT",
+  ]);
+  const { rows } = await db.query<{ p: string }>(
+    "select tablename || '.' || policyname || ' ' || roles::text as p from pg_policies where schemaname = 'venue' and not ('runout_server' = any(roles)) order by 1",
+  );
+  assert.deepEqual(
+    rows.map((r) => r.p),
+    [
+      "invites.invites_delete",
+      "invites.invites_read",
+      "rates.rates_add",
+      "rates.rates_change",
+      "rates.rates_delete",
+      "rates.rates_read",
+      "sessions.sessions_change",
+      "sessions.sessions_read",
+      "sessions.sessions_start",
+      "staff.staff_change",
+      "staff.staff_delete",
+      "staff.staff_read",
+      "tables.tables_add",
+      "tables.tables_change",
+      "tables.tables_delete",
+      "tables.tables_read",
+      "venues.venues_change",
+      "venues.venues_delete",
+      "venues.venues_read",
+    ].map((p) => `${p} {authenticated}`),
+    "0005's and 0006's policies, none added or dropped",
+  );
+  const others = await db.query("select 1 from pg_policies where schemaname = 'venue' and 'runout_server' = any(roles) and array_length(roles, 1) > 1");
+  assert.equal(others.rows.length, 0, "no policy shares the server's with another role");
+  await db.close();
 });

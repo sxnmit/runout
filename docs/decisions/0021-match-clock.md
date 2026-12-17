@@ -36,6 +36,7 @@ Issue #255 asks for a time on each table card on the director's Round tab, with 
 - A director device that stays open but loses its connection for a while can still mark a match that went on meanwhile as exact, starting from when the copy came back. Its looks every 30 seconds count as watching, because the common case is one director phone on patchy venue wifi, where every change is made on that phone.
 - Clearing the browser's storage clears the times and the limit.
 - `apps/events/e2e/match-clock.spec.ts` moves a fake clock past the limit; `packages/domain/tests/match-clock.test.ts` and `apps/events/tests/match-clock.test.ts` cover the rules and the storage.
+- Which database answers count as heard lives in one tested place, `apps/events/lib/heard.ts` (`heardOnSave`, `revStep`): only a save the database took, or a revision answer no newer than this copy. "No such event" never counts, even when the deleted check fails. While a refused copy is held, the phone never asks for the revision, so after a wake the clock keeps saying "about" until the director changes something; it errs toward "about".
 
 ## Links
 

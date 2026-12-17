@@ -12,7 +12,8 @@ import { NO_SUCH_SIGNUP, settingsRefusal, toPromote, type RegistrationStatus } f
 import type { SignupAdminWriter, Store } from "@runout/db/server";
 import type { SignupAdminReply, SignupSettingsBody, SignupSettingsReply } from "../contract.ts";
 import { hashKey, WRONG_KEY } from "./save-event.ts";
-import { summaryOf } from "./signup.ts";
+import { raisedByDatabase } from "./save-event.ts";
+import { CANCELLED_SIGNUP, summaryOf } from "./signup.ts";
 
 type WrongKey = { ok: false; code: "wrong-key"; message: string };
 const wrongKey: WrongKey = { ok: false, code: "wrong-key", message: WRONG_KEY };
@@ -59,7 +60,7 @@ export async function setSignupSettings(store: Store, input: { id: string; key: 
   return outcome === null || outcome === "refused" ? wrongKey : outcome;
 }
 
-export type StatusOutcome = { ok: true } | WrongKey | { ok: false; code: "not-found"; message: string };
+export type StatusOutcome = { ok: true } | WrongKey | { ok: false; code: "not-found" | "refused"; message: string };
 
 /**
  * Confirms, waitlists or removes one sign-up (set_registration_status), then
@@ -73,14 +74,23 @@ export async function setRegistrationStatus(
   input: { id: string; key: DirectorKey; registrationId: string | null; status: RegistrationStatus },
 ): Promise<StatusOutcome> {
   const { registrationId } = input;
-  const outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
-    // A malformed id (null) names no sign-up: answered after the key check, before any lock.
-    if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
-    const settings = await write.lockSettings();
-    if (!(await write.setStatus(registrationId, input.status))) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
-    // An event that never took sign-ups has no cap to fill: promote_waitlist did nothing then.
-    if (settings) await promote(write, settings.cap);
-    return { ok: true };
-  });
+  let outcome: StatusOutcome | "refused" | null;
+  try {
+    outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
+      // A malformed id (null) names no sign-up: answered after the key check, before any lock.
+      if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+      const settings = await write.lockSettings();
+      if (!(await write.setStatus(registrationId, input.status))) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+      // An event that never took sign-ups has no cap to fill: promote_waitlist did nothing then.
+      if (settings) await promote(write, settings.cap);
+      return { ok: true };
+    });
+  } catch (e) {
+    // Putting a withdrawn sign-up back on the list of a cancelled event: 0010's
+    // trigger refuses it and the transaction is rolled back. Withdrawing and
+    // the other changes still work while cancelled.
+    if (raisedByDatabase(e, "this event was cancelled")) return { ok: false, code: "refused", message: CANCELLED_SIGNUP };
+    throw e;
+  }
   return outcome === null || outcome === "refused" ? wrongKey : outcome;
 }
