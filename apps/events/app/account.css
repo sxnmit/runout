@@ -1,0 +1,25 @@
+/* The account pages (/account/...). Imported by components/account.tsx, kept
+   out of globals.css so parallel branches merge cleanly. Layout only: colours
+   come from the theme tokens through the shared classes. */
+.account {
+  max-width: 520px;
+}
+
+.account-heading:focus {
+  outline: none;
+}
+
+.account-h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

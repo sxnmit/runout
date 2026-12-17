@@ -27,3 +27,4 @@ export {
   type Billing,
   type CheckoutInput,
 } from "./billing.ts";
+export { handleAccount, isAccountPath, type AccountDeps, type AccountErrorReport, type AccountRequestLog } from "./account-handle.ts";
