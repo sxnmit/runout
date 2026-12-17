@@ -1,17 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-<<<<<<< HEAD
-import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, reportWinner, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
+import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, matchesWaiting, reportWinner, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import { addRegistrations, type Registration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, type TeamEvent } from "@runout/domain/teams";
 import { connect, deletedIds, type Db, type Options } from "./fake-db";
-=======
-import { addPlayer, createTournament, matchesWaiting, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
-import type { Registration } from "@runout/domain/signup";
-import { connect, type Db, type Options } from "./fake-db";
->>>>>>> 99694f781b79a9ee663d721356bc555525ba4b58
 import { seeded } from "./flows";
 
 // Screenshots of the main screens on made-up data, for pull request descriptions.
@@ -641,7 +635,6 @@ const SCREENS: Screen[] = [
     },
   },
   {
-<<<<<<< HEAD
     name: "director-event-actions",
     title: "Director: This event (finish, end early, cancel, remove, delete)",
     open: eventActions,
@@ -784,24 +777,10 @@ const SCREENS: Screen[] = [
       await page.goto("/");
       await page.getByRole("button", { name: `Remove ${t.name} from this phone` }).click();
       await expect(page.getByRole("group", { name: `Remove ${t.name}` })).toBeVisible();
-=======
-    name: "live-follow",
-    title: "Live view, following a player",
-    open: async (d) => {
-      const t = runningEvent();
-      await d.director(t);
-      const page = await d.open();
-      await page.goto("/");
-      const followed = matchesWaiting(t)[0]?.a ?? t.players[0].id;
-      await page.evaluate(([k, v]) => localStorage.setItem(k, v), [`runout:follow:${t.id}`, followed]);
-      await page.goto(`/live/${t.id}`);
-      await expect(page.locator("section.follow-card .follow-text")).toBeVisible();
->>>>>>> 99694f781b79a9ee663d721356bc555525ba4b58
       return page;
     },
   },
   {
-<<<<<<< HEAD
     name: "live-cancelled",
     title: "Live view of a cancelled event (public)",
     open: async (d) => {
@@ -922,7 +901,25 @@ const SCREENS: Screen[] = [
     open: async (d) => {
       const page = await publicPage(d, finishedEvent(), "/live/:id/board");
       await expect(page.locator(".board-winner-name")).toHaveText("Priya S.");
-=======
+      return page;
+    },
+  },
+  {
+    name: "live-follow",
+    title: "Live view, following a player",
+    open: async (d) => {
+      const t = runningEvent();
+      await d.director(t);
+      const page = await d.open();
+      await page.goto("/");
+      const followed = matchesWaiting(t)[0]?.a ?? t.players[0].id;
+      await page.evaluate(([k, v]) => localStorage.setItem(k, v), [`runout:follow:${t.id}`, followed]);
+      await page.goto(`/live/${t.id}`);
+      await expect(page.locator("section.follow-card .follow-text")).toBeVisible();
+      return page;
+    },
+  },
+  {
     name: "live-follow-picker",
     title: "Live view, picking a player to follow",
     open: async (d) => {
@@ -932,7 +929,6 @@ const SCREENS: Screen[] = [
       await page.goto(`/live/${t.id}`);
       await page.getByRole("button", { name: "Follow a player" }).click();
       await expect(page.getByRole("region", { name: "Follow a player" }).locator(".follow-choice").first()).toBeVisible();
->>>>>>> 99694f781b79a9ee663d721356bc555525ba4b58
       return page;
     },
   },
