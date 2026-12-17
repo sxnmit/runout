@@ -15,7 +15,6 @@ import {
   setWithdrawn,
   teamSl,
   teamStatus,
-  toPublic,
   updateEvent,
   updateTeam,
   validateTeam,
@@ -24,7 +23,11 @@ import {
   type TeamInput,
   type TeamStatus,
 } from "@runout/domain/teams";
+<<<<<<< HEAD
 import { cancelEvent, reopenEvent } from "@runout/domain/lifecycle";
+=======
+import { TEAM } from "@/lib/kinds";
+>>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
 import { cloudEnabled } from "@/lib/store";
 import { SCREEN_HEADING } from "@/lib/focus-change";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
@@ -41,12 +44,16 @@ const STATUS: Record<TeamStatus, { label: string; cls: string }> = {
 
 export default function TeamDirector() {
   const { id } = useParams<{ id: string }>();
+<<<<<<< HEAD
   const { saved, status, sync, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<TeamEvent>(id, {
     kind: "team",
     route: "team",
     // The public gets the stripped copy. The full copy is stored behind the director key.
     publish: toPublic,
   });
+=======
+  const { saved, status, sync, notice, toast, say, apply, undo, canUndo, share } = useSavedEvent<TeamEvent>(id, TEAM);
+>>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
   const [tab, setTab] = useState<Tab>("teams");
 
   if (status === "loading") return <main className="app" />;
@@ -59,6 +66,7 @@ export default function TeamDirector() {
   return (
     <DirectorShell
       sync={sync}
+      notice={notice}
       canUndo={canUndo}
       onUndo={undo}
       onShare={() => share("public")}

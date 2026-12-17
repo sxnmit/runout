@@ -277,6 +277,23 @@ test("a body not sent as JSON is 415 and nothing is read or saved; the Bearer sc
   await pg.close();
 });
 
+test("a save the app sent wrongly is refused in plain words a director can read (#206)", async () => {
+  const { put, row, pg } = await setup();
+  const t = tournament();
+  const media = await put(t.id, null, { raw: JSON.stringify({ event: t, baseRev: 0 }), contentType: "text/plain" });
+  assert.equal(media.status, 415);
+  assert.equal(errorOf(media).message, "This app sent the save in a form the server can't read. Nothing was saved.");
+  const saveId = await put(t.id, { event: t, baseRev: 0 }, { saveId: "no spaces allowed" });
+  assert.equal(saveId.status, 400);
+  assert.equal(errorOf(saveId).message, "This app sent the save without a usable save id. Nothing was saved.");
+  const shape = await put(t.id, { event: t });
+  assert.equal(shape.status, 400);
+  assert.equal(errorOf(shape).message, "This app sent a save the server can't read. Nothing was saved.");
+  for (const sent of [media, saveId, shape]) assert.doesNotMatch(errorOf(sent).message, /JSON|expected shape|not valid/);
+  assert.equal(await row(t.id), undefined, "nothing saved");
+  await pg.close();
+});
+
 test("the old function and the route save the same event in turn, and their revisions stay in step", async () => {
   const { put, row, pg } = await setup();
   const t = tournament();

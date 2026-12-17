@@ -52,6 +52,16 @@ export type Options = {
   wrongKeyBlocked?: boolean;
   /** Every database and API call this device makes, as "METHOD path", for tests that check which path was taken. */
   calls?: string[];
+  /**
+   * With `server`, answers a save with this refusal instead of the rules, as
+   * the route answers 403, 409, 413, 422 or 503 (packages/api/src/server/handle.ts).
+   * Called with the event the save carries; null lets the save through.
+   */
+  saveAnswer?: (event: Tournament | TeamEvent) => { status: number; code: string; message: string } | null;
+  /** With `server`, the Idempotency-Key of every save, in order. */
+  saveIds?: string[];
+  /** With `server`, how long each save waits before it is answered, as on slow venue wifi. */
+  saveDelayMs?: number;
 };
 
 // Ids of deleted events, as packages/db/supabase/migrations/0010_event_lifecycle.sql keeps them.
@@ -353,8 +363,12 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
       return json(200, row.priv ? { data: { event: row.priv, rev: row.rev } } : { data: { event: null, rev: row.rev, unusable: "no-director-copy" } });
     }
     if (request.method() === "PUT" && id) {
+      opts.saveIds?.push(request.headers()["idempotency-key"] ?? "");
+      if (opts.saveDelayMs) await new Promise((done) => setTimeout(done, opts.saveDelayMs));
       if (!key || key.length < 16) return error(401, "no-key");
       const { event, baseRev } = request.postDataJSON() as { event: Tournament | TeamEvent; baseRev: number };
+      const forced = opts.saveAnswer?.(event);
+      if (forced) return json(forced.status, { error: { code: forced.code, message: forced.message, requestId: "req_e2e", fields: [] } });
       if (row && row.key !== key) return error(403, "wrong-key");
       if (row && baseRev !== row.rev) return error(409, "stale", { rev: row.rev });
       const state = ("kind" in event && event.kind === "team" ? toPublicTeamEvent(event as TeamEvent) : toPublicTournament(event as Tournament)) as unknown as Row["state"];

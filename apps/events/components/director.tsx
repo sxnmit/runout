@@ -25,16 +25,19 @@ import {
   setPaid,
   splitPrize,
   start,
-  toPublic,
   updateSettings,
-  upgrade,
   type Tournament,
 } from "@runout/domain/engine";
+<<<<<<< HEAD
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
 import { MAX_ENTRY } from "@runout/domain/money";
 import { cancelledInList, registrationsToAdd, startWithoutMessage, type Registration } from "@runout/domain/signup";
 import type { SignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
+=======
+import { LIVES } from "@/lib/kinds";
+import { cloudEnabled } from "@/lib/store";
+>>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 
@@ -43,15 +46,9 @@ type Tab = "round" | "players" | "signups" | "payouts";
 const START_CHECK_MS = 4000;
 type Apply = ApplyOf<Tournament>;
 
-// Before seeds, a lives tournament was published whole. Such a copy can still
-// become a director copy. A current public copy cannot: it has no seed.
-const fromLegacyPublic = (copy: Stored): Tournament | null => {
-  const raw = copy as Tournament;
-  return raw.v === 3 ? null : upgrade(raw);
-};
-
 export default function Director() {
   const { id } = useParams<{ id: string }>();
+<<<<<<< HEAD
   const { saved, status, sync, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<Tournament>(id, {
     kind: "lives",
     route: "t",
@@ -60,6 +57,9 @@ export default function Director() {
     upgrade,
     fromLegacyPublic,
   });
+=======
+  const { saved, status, sync, notice, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, LIVES);
+>>>>>>> 780be4c2cecc181112d2aa9b8cfd64c716f82fa4
   // The draw being played back on this screen, if any.
   const [playing, setPlaying] = useState<DrawView | null>(null);
   const stopPlaying = useCallback(() => setPlaying(null), []);
@@ -134,6 +134,7 @@ export default function Director() {
   return (
     <DirectorShell
       sync={sync}
+      notice={notice}
       canUndo={canUndo}
       onUndo={() => {
         // A draw that is about to be undone should not keep playing.
