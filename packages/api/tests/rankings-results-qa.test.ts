@@ -174,3 +174,19 @@ rt("F4: a director copy dated long ago doesn't close the appeal window on a matc
   const res = await env.send("POST", `/api/v1/rankings/matches/${first.id}/appeals`, { reason: "I won that one" }, accounts.get(loser));
   assert.equal(res.status, 200, `appeal on a match recorded today: ${JSON.stringify(res.body)}`);
 });
+
+rt("F8: a player's history says until when each match can be appealed, counted from when it was recorded", async () => {
+  const env = await setup();
+  const t = playedEvent();
+  await env.save({ ...t, draws: t.draws.map((d) => ({ ...d, at: 0 })) });
+  assert.equal((await env.send("POST", `/api/v1/rankings/events/${t.id}/results`, resultsBody(), SHY_STAFF)).status, 200);
+  const accounts = await env.linkAccounts();
+  const [first] = await env.rated();
+  const loser = first.winner === first.a ? first.b : first.a;
+  const mine = await env.send("GET", `/api/v1/rankings/players/${loser}`, undefined, accounts.get(loser));
+  assert.equal(mine.status, 200);
+  const point = (mine.body.data!.history as { matchId: string; appealUntil?: unknown }[]).find((h) => h.matchId === first.id);
+  assert.ok(point, "the match is in the history");
+  assert.equal(typeof point.appealUntil, "number", "history carries appealUntil");
+  assert.ok((point.appealUntil as number) > NOW, "a match recorded today is still open for appeal, whatever its claimed date");
+});
