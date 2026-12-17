@@ -108,3 +108,37 @@ test("venue staff journey runs on real Postgres: casts on every parameter, role 
   assert.ok(!audit.some((a) => /@/.test(a.detail)), "no email in the audit log");
   await owner.end();
 });
+
+test("an email invite is refused to another sign-in on the old Data API path and in server_invite_accept", { skip }, async () => {
+  const { dir, port } = cluster as Cluster;
+  const store = postgresStore({ host: dir, port, user: "runout_server", database: "staff" });
+  const owner = postgres({ host: dir, port, user: "postgres", database: "staff", max: 1, onnotice: () => {} });
+  const server = postgres({ host: dir, port, user: "runout_server", database: "staff", max: 1, onnotice: () => {} });
+  const now = Date.now();
+  try {
+    const venue = ok(await createVenue(store, { userId: OWNER, name: "Guarded Hall", timezone: "America/Toronto" })).venue;
+    const sent = ok(await invite(store, { venueId: venue.id, userId: OWNER, role: "manager", email: "sam@example.com", now }));
+    /** venue.accept_invite as the Data API runs it: role authenticated, auth.uid() = as. */
+    const oldAccept = (as: string) =>
+      owner.begin(async (tx) => {
+        await tx`select set_config('request.jwt.claim.sub', ${as}, true)`;
+        await tx`set local role authenticated`;
+        return (await tx`select venue.accept_invite(${sent.token})::text as r`)[0].r as string;
+      });
+    const staffOf = async (u: string) =>
+      (await owner`select role from venue.staff where venue_id = ${venue.id}::uuid and user_id = ${u}::uuid`).map((r) => r.role);
+
+    // Eve has the link but signs in with another address: both paths refuse, nothing is written.
+    await assert.rejects(oldAccept(EVE), /different email address/);
+    await assert.rejects(server`select public.server_invite_accept(${sent.inviteId}::uuid, ${EVE}::uuid, now())`, /different email address/);
+    assert.deepEqual(await staffOf(EVE), []);
+    assert.equal((await owner`select accepted_at from venue.invites where id = ${sent.inviteId}::uuid`)[0].accepted_at, null);
+
+    // Sam, whose sign-in has the address (stored in another case), takes it on the old path.
+    assert.equal(await oldAccept(SAM), venue.id);
+    assert.deepEqual(await staffOf(SAM), ["manager"]);
+  } finally {
+    await server.end();
+    await owner.end();
+  }
+});

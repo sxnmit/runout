@@ -20,6 +20,11 @@
 --                           leaving the last venue takes it back, unless an
 --                           admin granted it (granted_by set). An account made
 --                           after joining gets it when it is made.
+--   accepting checks the address   0005's venue.accept_invite (the old
+--                           Data API path, open to anyone signed in) and
+--                           0017's server_invite_accept refuse an email
+--                           invite unless the caller signs in with its
+--                           address, so the link alone is not enough.
 --   server functions        for runout_server only, each checking the
 --                           caller's venue role itself, as 0017's do:
 --     server_venue_add_email_invite   an invite for an address (owner); an
@@ -37,6 +42,8 @@
 --
 -- Everything is in one DO block, so it applies all at once or not at all, and
 -- it is safe to run more than once. It depends on 0005, 0012, 0017 and 0100.
+-- It replaces 0005's venue.accept_invite and 0017's server_invite_accept (same
+-- signatures, so their grants stay).
 
 do $migration$
 begin
@@ -241,6 +248,85 @@ begin
   end;
   $fn$;
 
+  -- -------------------------------------------------------------------------
+  -- Accepting an email invite needs a sign-in with its address, on both paths
+  -- -------------------------------------------------------------------------
+
+  -- 0005's old path, in its order of refusals (domain inviteRefusal): not valid, used,
+  -- expired, sent to another address, already on the staff. Its grant to authenticated stays.
+  create or replace function venue.accept_invite(token text)
+  returns uuid
+  language plpgsql
+  security definer
+  set search_path = ''
+  as $fn$
+  declare
+    v_user uuid := auth.uid();
+    v_invite venue.invites;
+  begin
+    if v_user is null then
+      raise exception 'Sign in to accept an invite.';
+    end if;
+    select * into v_invite from venue.invites i
+     where i.token_hash = encode(sha256(convert_to(coalesce(accept_invite.token, ''), 'UTF8')), 'hex')
+     for update;
+    if not found then
+      raise exception 'This invite link is not valid. Ask the venue for a new one.';
+    end if;
+    if v_invite.accepted_at is not null then
+      raise exception 'This invite has already been used. Ask the venue for a new one.';
+    end if;
+    if v_invite.expires_at <= now() then
+      raise exception 'This invite has expired. Ask the venue for a new one.';
+    end if;
+    if v_invite.email is not null and v_invite.email is distinct from venue.user_email(v_user) then
+      raise exception 'This invite was sent to a different email address. Sign in with the address it was sent to.';
+    end if;
+    if exists (select 1 from venue.staff s where s.venue_id = v_invite.venue_id and s.user_id = v_user) then
+      raise exception 'You are already on this venue''s staff.';
+    end if;
+    insert into venue.staff (venue_id, user_id, role) values (v_invite.venue_id, v_user, v_invite.role);
+    update venue.invites set accepted_at = now(), accepted_by = v_user where id = v_invite.id;
+    return v_invite.venue_id;
+  end;
+  $fn$;
+
+  -- 0017's server path checks the address again itself, not only through the store's
+  -- server_invite_email_check. Its grant to runout_server stays.
+  create or replace function public.server_invite_accept(p_invite uuid, p_user uuid, p_at timestamptz)
+  returns boolean
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $fn$
+  declare
+    v_venue uuid;
+    v_role text;
+    v_email text;
+  begin
+    if p_user is null then
+      raise exception 'Accepting an invite needs a signed-in user.' using errcode = 'insufficient_privilege';
+    end if;
+    select i.venue_id, i.role, i.email into v_venue, v_role, v_email from venue.invites i
+     where i.id = p_invite and i.accepted_at is null and i.expires_at > p_at
+       for update;
+    if not found then
+      raise exception 'This invite can not be used.' using errcode = 'insufficient_privilege';
+    end if;
+    if v_email is not null and v_email is distinct from venue.user_email(p_user) then
+      raise exception 'This invite was sent to a different email address.' using errcode = 'insufficient_privilege';
+    end if;
+    insert into venue.staff (venue_id, user_id, role) values (v_venue, p_user, v_role)
+      on conflict (venue_id, user_id) do nothing;
+    if not found then
+      return false;
+    end if;
+    update venue.invites i set accepted_at = p_at, accepted_by = p_user where i.id = p_invite;
+    return true;
+  end;
+  $fn$;
+
   -- An invite by its token's hash, for the accept screen, without a lock: its venue's name,
   -- the role, when it was used and expires, whether it is by email and matches the caller,
   -- and whether the caller is on that venue's staff. No row: no invite has that hash.
@@ -336,6 +422,9 @@ begin
   revoke all on function public.server_my_venues(uuid) from public, anon, authenticated, runout_server;
   revoke all on function public.server_venue_staff_list(uuid, uuid) from public, anon, authenticated, runout_server;
   revoke all on function public.server_venue_invite_list(uuid, uuid) from public, anon, authenticated, runout_server;
+  -- The two accept paths keep exactly the grants 0005 and 0017 gave them.
+  revoke all on function venue.accept_invite(text) from public, anon, authenticated;
+  revoke all on function public.server_invite_accept(uuid, uuid, timestamptz) from public, anon, authenticated, runout_server;
   if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
     execute 'revoke all on function venue.staff_actor() from service_role';
     execute 'revoke all on function venue.sync_staff_role(uuid, uuid) from service_role';
@@ -347,6 +436,7 @@ begin
     execute 'revoke all on function public.server_my_venues(uuid) from service_role';
     execute 'revoke all on function public.server_venue_staff_list(uuid, uuid) from service_role';
     execute 'revoke all on function public.server_venue_invite_list(uuid, uuid) from service_role';
+    execute 'revoke all on function public.server_invite_accept(uuid, uuid, timestamptz) from service_role';
   end if;
   grant execute on function public.server_venue_add_email_invite(uuid, uuid, text, text, text, timestamptz) to runout_server;
   grant execute on function public.server_invite_email_check(uuid, uuid) to runout_server;
@@ -354,5 +444,7 @@ begin
   grant execute on function public.server_my_venues(uuid) to runout_server;
   grant execute on function public.server_venue_staff_list(uuid, uuid) to runout_server;
   grant execute on function public.server_venue_invite_list(uuid, uuid) to runout_server;
+  grant execute on function venue.accept_invite(text) to authenticated;
+  grant execute on function public.server_invite_accept(uuid, uuid, timestamptz) to runout_server;
 end
 $migration$;
