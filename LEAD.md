@@ -17,6 +17,30 @@ Read this first if you're picking up as the Runout project lead. It says the sam
 - You report to the Coordinator at the end of each round: what shipped (everything merged since the last report), what's blocked, decisions needing Sunny (checked first against [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051) and the Agent decision log), where agents struggled.
 - **Plain words, always.** Sunny (Dec 13): "Using #192 is not going to help me you're going to have to explain high level what the tickets are." Describe every pull request or ticket with a short phrase on what it does ("the QA browser walk-through in GitHub Actions"), and put the number after it only when it helps someone find it. Never a bare number.
 
+## The local gate (since Dec 17)
+
+The local gate on our own machine is **the** check for `dev`. GitHub Actions runs only for pull requests into `main` ([decision 0025](docs/decisions/0025-local-gate-is-the-dev-check.md)).
+
+- **Why:** `sxnmit/runout` is a private repo on GitHub's free plan, which has no branch protection. The "required check" on `dev` was never enforced by GitHub ([decision 0024](docs/decisions/0024-process-miss-dev-check-never-enforced.md)), and the Actions minutes ran out on Dec 16. What minutes come back on Jan 1 are kept for Sunny's merges into `main`. Sunny asked (Dec 17): "If QA runs the same check on your machine why do we need QA to run in GitHub again?" The Coordinator's call: it doesn't, for `dev`.
+- **How to run it:** `.github/scripts/local-gate.sh <PR number>` (or a sha). It makes a fresh detached worktree at the exact head, runs `npm ci` from the lockfile, then `turbo run build`, `turbo run lint typecheck test` (`--force`, `--concurrency=2`), the gate tests and the race files as that commit's `ci.yml` lists them, under `flock /tmp/team/heavy.lock`. It needs no secrets (scrubbed environment) and writes its log to `/tmp/team/gate-logs/`. The log's first lines give the sha, the time, the node, npm, git and Postgres versions and every command. `--post` puts the block on the pull request, and refuses if the head moved during the run.
+- **Before every merge into `dev`:** a clean checkout at the pull request's head, the gate's block (with its `Head:` sha) on the pull request as a comment and in the description's `## Local gate` section, and the log on this machine. The Process gate refuses a description whose block names another sha or says failed (`localGateProblem`, tested).
+- **The Reviewer re-runs** any gate whose log is missing or whose `Head:` isn't the pull request's head, and **blocks the merge without one**. A new push needs a new gate run.
+- **Browser proof:** every pull request that changes what people see or use carries before and after screenshots and what was seen when it was used, in its `## Browser proof` section; otherwise "No UI change". There is no Chromium on this machine, so the proof comes from the `runout-dev` preview (under `flock /tmp/team/preview.lock`).
+
+## How the team learns (Dec 17, Sunny: apply Lauren Tan's advice)
+
+Recorded in [decision 0029](docs/decisions/0029-corrections-become-checks.md).
+
+- **Corrections become checks.** Each Reviewer finding says whether it can become a check: a lint rule, a type rule or a test. If it can, the builder adds that check in the same pull request. LEAD.md and the role files keep only judgment calls that no check can catch.
+- **Architecture is enforced mechanically.** Boundaries (which package may import which, what runs only on the server) are lint or type rules, not prose.
+- **Feature map with browser proof.** Each user journey on the Roadmap names the pull requests that built it and the browser proof that it works end to end.
+- **A fuzz run after merges.** After each wave of merges into `dev`, one run of the race and fuzz tests on the merged `dev` head.
+- **Fix-or-revert count.** Each wave report gives how many pull requests merged in earlier waves later needed a fix or a revert. If that count rises, shrink the swarm next wave.
+- **Core tournament flows before visual polish.** The single dark theme ([decision 0027](docs/decisions/0027-single-dark-theme.md)) is built in small slices behind core fixes, from the mockups, which are assumed approved ([decision 0028](docs/decisions/0028-mockups-assumed-approved.md)).
+- **Fixed steps each wave** (from the team's inbox, Dec 17):
+  - The Notion Roadmap journey view is updated before the wave report; the Reviewer checks its date.
+  - No pull request sits open over 48 hours without a status line in `/tmp/team/pr-tracker.md` and on the Notion Roadmap; the Reviewer checks this before sign-off.
+
 ## Non-prod is ours, prod is Sunny's
 
 Sunny (Dec 13): "I really don't care about you touching local anything, you can alter the db and change any configs or env variables in vercel or supabase or stripe and you can do everything you want in the sandbox/testing environments. The only thing you can't do is touch prod." ([AGENTS.md](AGENTS.md#non-prod-environments-are-ours), [decision 0009](docs/decisions/0009-non-prod-autonomy.md))
@@ -43,7 +67,8 @@ GitHub emailed Sunny on Dec 14 (4:47 PM Toronto) that his account had used 90% o
 - **Left:** about 150 to 200 minutes for the rest of December, across all of Sunny's private repos. A full CI run on a pull request was about 8 billed minutes (`check` about 7, of which Playwright about 6, plus `races` about 1); after Dec 15 it is about 1 to 2.
 - **What changed (no checks removed):** pull requests are opened as drafts; CI, QA, screenshots and the gate skip drafts and run in full once marked ready and on every push after that. Markdown-only changes skip CI (the pull request template still runs it) and need only the green Process gate; a check shown as skipped on a draft never counts as green. The staging migrations dry run still runs on drafts that touch migrations (small). Builders run lint, type-check, unit, gate and (where relevant) race tests locally before marking ready (sandboxes have no browser), push one review round's fixes together, and never re-run a job without a cause.
 - **Dec 15 (Sunny approved steps 1 to 3):** cancel-in-progress was already on for CI, QA, screenshots and the gate. Pull requests now run only the fast part of `check` (about 1 to 2 minutes instead of about 8); Playwright and `races` run on the merge into `dev`. Builders test locally before every push (AGENTS.md rule 4). The QA walk-through and Screenshots still run on pull requests that change app code, because UI QA signs off from them and Sunny wants screenshots on UI changes. Paying for minutes stays his, after exams.
-- **Before building resumes:** check minutes left against the plan. When they run out, Actions stops on private repos and no pull request can show a green check, so merges into `dev` stop until Jan 1 unless Sunny decides otherwise (Waiting on Sunny, "GitHub Actions minutes"). Paying for more minutes is his call.
+- **Before building resumes:** check minutes left against the plan. When they run out, Actions stops on private repos. Since Dec 17 that no longer stops merges into `dev`: the local gate is the check there (see "The local gate"). Paying for more minutes is his call.
+- **Dec 17:** Actions runs only for pull requests into `main`. Re-enabling CI or a required check on `dev` is no longer a step for Sunny.
 - **If branch protection comes later:** a CI run skipped by the Markdown filter would leave a required check pending, so swap the filter for a stub job or an in-job file check first. If a ready pull request shows no CI run for its head (a draft push and the ready mark seconds apart can cancel it), push again.
 
 ## Pace this week (Dec 14 to Dec 20)
@@ -51,7 +76,7 @@ GitHub emailed Sunny on Dec 14 (4:47 PM Toronto) that his account had used 90% o
 Sunny is studying for exams and chose a steady pace for this week.
 
 - **One builder at a time.** Sonnet for small work; Opus only for big decisions (AGENTS.md, "Models").
-- **Usage limits.** Start no new piece of work once the current 5-hour usage window is 70% used or the week is 80% used. Check usage before each new piece.
+- **Usage limits.** Start no new piece of work once the current 5-hour usage window is 70% used or the week is 80% used. For Dec 17 only, Sunny raised the 5-hour stop to 90% ("actuall just go to 90%"; [decision 0026](docs/decisions/0026-usage-stop-90-dec-17.md)); it goes back to 70% after that day. Check usage before each new piece.
 - **No messages to Sunny.** Medium questions: assume, document, continue. Major or breaking questions go on [Waiting on Sunny](https://app.notion.com/p/43547b3291098182a015df3a1c274051) for after exams, and the team builds around them.
 - **Merges into `main` wait** until after exams. Merges into `dev` carry on as usual, on a green gate.
 - **Restart check.** If the lead goes quiet, a check wakes it every 3 hours. This file has to be enough to pick up from cold: read it top to bottom, then check GitHub against it.
