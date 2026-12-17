@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { setPaid, type Tournament } from "@runout/domain/engine";
+import { findSameName, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
 import {
   checkIn,
   checkInCount,
+  checkInNeedsNote,
   checkInRows,
   hereLabel,
   isRepeatTap,
@@ -42,6 +44,8 @@ export function CheckIn({
 }) {
   const [query, setQuery] = useState("");
   const [showWaiting, setShowWaiting] = useState(false);
+  // Notes typed for sign-ups whose name is already on the player list, by sign-up id (#166).
+  const [notes, setNotes] = useState<Record<string, string>>({});
   // When each row was last tapped, so a double tap counts once instead of checking in and straight out.
   const lastTap = useRef(new Map<string, number>());
   const countRef = useRef<HTMLParagraphElement>(null);
@@ -62,7 +66,8 @@ export function CheckIn({
     lastTap.current.set(row.registrationId, now);
     const registration = registrations.find((r) => r.id === row.registrationId);
     if (!registration) return;
-    apply((x) => (row.here ? undoCheckIn(x, row.registrationId) : checkIn(x, registration)));
+    const note = notes[row.registrationId] ?? "";
+    apply((x) => (row.here ? undoCheckIn(x, row.registrationId) : checkIn(x, registration, note)));
   };
 
   const line = (row: CheckInRow) =>
@@ -70,13 +75,20 @@ export function CheckIn({
 
   const item = (row: CheckInRow) => {
     const waitingRow = row.status !== "confirmed";
-    const state = waitingRow ? "Waiting list" : row.here ? "Here" : locked ? "Not here" : "Tap when here";
+    // Same name as a player already on the list: checked in only with a note that tells them
+    // apart, the same rule and field as the Sign-ups tab (#166), so the tap never hits a refusal.
+    const needsNote = !waitingRow && checkInNeedsNote(t, { id: row.registrationId, name: row.name }) !== undefined;
+    const note = notes[row.registrationId] ?? "";
+    const clash = needsNote ? findSameName(t.players, withNote(row.name, note)) : undefined;
+    const noteId = `checkin-note-${row.registrationId}`;
+    const state = waitingRow ? "Waiting list" : row.here ? "Here" : locked ? "Not here" : clash ? "Add a note first" : "Tap when here";
     return (
       <div key={row.registrationId} className={`checkin-row${row.here ? " here" : ""}`}>
         <button
           className="checkin-tap"
           aria-pressed={waitingRow ? undefined : row.here}
-          disabled={locked || waitingRow}
+          aria-describedby={needsNote ? `${noteId}-same` : undefined}
+          disabled={locked || waitingRow || Boolean(clash)}
           onClick={(e) => tap(row, e.timeStamp)}
         >
           <span className="checkin-who">
@@ -96,6 +108,26 @@ export function CheckIn({
           >
             {row.paid ? "Paid" : "Not paid"}
           </button>
+        )}
+        {needsNote && (
+          <div className="checkin-note">
+            <p id={`${noteId}-same`} className="small" aria-live="polite" style={clash ? { color: "var(--warn)", fontWeight: 600 } : undefined}>
+              {clash ? sameNameMessage(clash.name, tidyName(note) !== "") : `Listed as ${withNote(row.name, note)}.`}
+            </p>
+            <label className="field">
+              <span>Note to tell them apart</span>
+              <input
+                id={noteId}
+                className="input"
+                value={note}
+                onChange={(ev) => setNotes((n) => ({ ...n, [row.registrationId]: ev.target.value }))}
+                placeholder="Last initial or nickname"
+                maxLength={30}
+                autoComplete="off"
+                aria-describedby={`${noteId}-same`}
+              />
+            </label>
+          </div>
         )}
       </div>
     );

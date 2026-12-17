@@ -10,9 +10,21 @@
 
 .checkin .checkin-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 4px 0;
+}
+
+/* A sign-up whose name is already on the player list: the note field sits under the row. */
+.checkin .checkin-note {
+  flex-basis: 100%;
+  display: grid;
+  gap: 6px;
+}
+
+.checkin .checkin-note p {
+  margin: 0;
 }
 
 /* The whole row is the tap target: at least 44 px high, names wrap instead of being cut short. */

@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
 import { addPlayer, createTournament, start, type Tournament } from "@runout/domain/engine";
 import { sameNameSaveMessage } from "@runout/domain/save";
-import { HIDDEN_CHARACTER_MESSAGE, sameNameRefusal, type SignupInput } from "@runout/domain/signup";
-import { NOTE_HIDDEN_MESSAGE, sameNameMessage } from "@runout/domain/names";
+import { checkIn, HIDDEN_CHARACTER_MESSAGE, sameNameRefusal, type Registration, type SignupInput } from "@runout/domain/signup";
+import { NOTE_HIDDEN_MESSAGE, SameNameError, sameNameMessage } from "@runout/domain/names";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
 import { handle, type Deps } from "../src/server/index.ts";
 import type { ApiError } from "../src/contract.ts";
@@ -250,5 +250,54 @@ test("add_player refuses a name already on the list and takes it with a note; ad
   const ann = list.value.registrations.find((r) => r.name === "ann lee")!;
   const added = await addRegistrations(db, { ...ref, notes: { [ann.id]: "online" } });
   assert.deepEqual(added.ok && added.value.event.players.map((p) => p.name), ["Ann Lee", "Ann Lee (junior)", "Bo Diaz", "ann lee (online)"]);
+  await pg.close();
+});
+
+// Check-in at the door (#264) with same names (#278): the door's add goes through the same
+// save route, so the server's rule under the event lock holds for it too. Found by the
+// Dec 17 merge rehearsal: the check-in view had no note field.
+const signUp = (id: string, name: string): Registration => ({
+  id,
+  playerId: `p-${id}`,
+  name,
+  phone: "416-555-0100",
+  email: null,
+  fargoId: null,
+  fargoRating: null,
+  skill: null,
+  status: "confirmed",
+  at: 1,
+});
+
+test("check-in at the door: a same name needs a note, saves with one, and two doors at once can't both add it", async () => {
+  const { pg, save, storedNames } = await setup();
+  const t = withPlayers("Ann Lee");
+  assert.equal((await save(t, 0)).status, 200);
+  const second = signUp("r2", "ann lee");
+  // The rule refuses on the device before anything is sent.
+  assert.throws(() => checkIn(t, second), SameNameError);
+  // A copy that got the name in anyway (an older app) is refused by the server, under the lock.
+  const pushedCopy = pushed(t, "x1", "ann lee");
+  assert.equal((await save(pushedCopy, 1)).status, 400);
+  // With the note the door asks for, it saves.
+  const noted = checkIn(t, second, "online");
+  assert.deepEqual((await save(noted, 1)).body, { data: { rev: 2 } });
+  assert.deepEqual(await storedNames(t.id), ["Ann Lee", "ann lee (online)"]);
+
+  // Two doors check in two different sign-ups named Bo Diaz from the same copy. Each copy
+  // alone is fine; the second save is answered stale, and on the fresh copy its check-in
+  // needs a note.
+  const base = noted;
+  const doorA = checkIn(base, signUp("r3", "Bo Diaz"));
+  const doorB = checkIn(base, signUp("r4", "BO  DIAZ"));
+  const [a, b] = await Promise.all([save(doorA, 2), save(doorB, 2)]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  const fresh = a.status === 200 ? doorA : doorB;
+  const late = a.status === 200 ? signUp("r4", "BO  DIAZ") : signUp("r3", "Bo Diaz");
+  assert.throws(() => checkIn(fresh, late), SameNameError);
+  assert.equal((await save(checkIn(fresh, late, "second door"), 3)).status, 200);
+  const names = await storedNames(t.id);
+  assert.equal(names.length, 4);
+  assert.equal(names.filter((n: string) => /^bo diaz$/i.test(n.replace(/\s+/g, " "))).length, 1, "one bare Bo Diaz");
   await pg.close();
 });

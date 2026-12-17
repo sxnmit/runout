@@ -535,11 +535,24 @@ export const NOT_CONFIRMED_MESSAGE = "Only confirmed sign-ups can be checked in.
  * Checks a confirmed sign-up in: the same add as "Add to players", so the player keeps the
  * sign-up's id, rating and the lives the chart gives. Already here: nothing changes, so a
  * second tap never adds them twice.
+ *
+ * A sign-up whose name is already on the player list is refused (SameNameError) unless
+ * `note` tells them apart, the same rule and the same note as the Sign-ups tab's
+ * "Add to players". checkInNeedsNote says which rows need one before the tap.
  */
-export function checkIn(t: Tournament, registration: Registration): Tournament {
+export function checkIn(t: Tournament, registration: Registration, note = ""): Tournament {
   if (registration.status !== "confirmed") throw new Error(NOT_CONFIRMED_MESSAGE);
   if (t.players.some((p) => p.registrationId === registration.id)) return t;
-  return addRegistrations(t, [registration]);
+  return addRegistrations(t, [registration], { [registration.id]: note });
+}
+
+/**
+ * The player on the list a sign-up's name clashes with, when checking it in needs a note
+ * first, or undefined. Not for a sign-up already here, or once the list is locked.
+ */
+export function checkInNeedsNote(t: Pick<Tournament, "status" | "players">, registration: Pick<Registration, "id" | "name">): { name: string } | undefined {
+  if (t.status !== "setup" || t.players.some((p) => p.registrationId === registration.id)) return undefined;
+  return findSameName(t.players, registration.name);
 }
 
 /**
