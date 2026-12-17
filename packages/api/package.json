@@ -11,7 +11,9 @@
     "./account-contract": "./src/account-contract.ts",
     "./account-client": "./src/account-client.ts",
     "./client": "./src/client.ts",
-    "./server": "./src/server/index.ts"
+    "./server": "./src/server/index.ts",
+    "./rankings": "./src/rankings-contract.ts",
+    "./rankings-client": "./src/rankings-client.ts"
   },
   "scripts": {
     "lint": "eslint",
