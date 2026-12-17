@@ -61,6 +61,8 @@ test("the director screens mark their banners and headings", async () => {
   assert.match(actions, /function CancelledBanner[\s\S]*?tabIndex=\{-1\} data-focus=\{STATE_BANNER\}/);
   assert.match(team, /<h1 className="title" tabIndex=\{-1\} data-focus=\{SCREEN_HEADING\}>/);
   // Every confirm that goes through hands focus on.
-  for (const call of ["onCancel(reason)", "onEndEarly(reason)"]) assert.ok(actions.includes(`if (${call}) done();`), call);
+  for (const call of ["onCancel(reason)", "onEndEarly(reason)", "pickWinner && onFinish(pickWinner, pickRunnerUp, reason)"]) {
+    assert.ok(actions.includes(`if (${call}) done();`), call);
+  }
   assert.equal(actions.match(/reopenAndFocus\(onReopen\)/g)?.length, 2);
 });

@@ -12,6 +12,31 @@ import { STATE_BANNER, focusWhatChanged } from "@/lib/focus-change";
 import type { ShareLink } from "@/lib/use-event";
 import { namesList } from "@/components/ui";
 
+/**
+ * At the top of every director tab when a running tournament has had no
+ * change for 12 hours: it probably finished at the hall without the last
+ * results entered (#197).
+ */
+export function LeftRunningBanner({ onFinish, onEndEarly, onStillPlaying }: { onFinish: () => void; onEndEarly: () => void; onStillPlaying: () => void }) {
+  return (
+    <div className="banner stack" style={{ gap: 6 }} role="status" aria-label="Did this tournament finish?">
+      <span className="label">Did this tournament finish?</span>
+      <span>Nothing has changed for 12 hours. If play is over, finish it so players see the result and the live page stops saying Live.</span>
+      <div className="confirm">
+        <button className="btn primary" onClick={onFinish}>
+          Finish it
+        </button>
+        <button className="btn" onClick={onEndEarly}>
+          End early
+        </button>
+        <button className="btn" onClick={onStillPlaying}>
+          Still playing
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** A one-line message for the start page, shown once after an event leaves this device. */
 export const FLASH = "runout:flash";
 
@@ -48,13 +73,33 @@ function reopenAndFocus(onReopen: () => unknown) {
 /** What ending a lives tournament now would mean, worked out before the director commits. */
 export type EndPreview = { names: string[]; prize: number; each: number; leftover: number };
 
-type Mode = "menu" | "cancel" | "end" | "remove" | "delete";
+/**
+ * What finishing a lives tournament with a named result needs: the players
+ * still in to pick from, what 1st and 2nd are paid, and the rule's refusal for
+ * a pick (null when the pick can be confirmed).
+ */
+export type FinishPreview = {
+  players: { id: string; name: string }[];
+  first: number;
+  /** 0 when the payout has no 2nd place: then no runner-up is picked. */
+  second: number;
+  /** Who is 2nd without a pick, when only one player is left: the last one out. */
+  lastOut: string | null;
+  refusal: (winner: string | null, runnerUp: string | null) => string | null;
+};
+
+/** A question the director can be taken straight to, from the left-running banner. */
+export type Ask = "finish" | "end";
+
+type Mode = "menu" | "cancel" | "end" | "finish" | "remove" | "delete";
 
 export function EventActions({
   name,
   cancelled,
   canCancel,
   endPreview,
+  finishPreview,
+  start = "menu",
   moneyHeld,
   unsent,
   published,
@@ -62,6 +107,7 @@ export function EventActions({
   onCancel,
   onReopen,
   onEndEarly,
+  onFinish,
   removeHere,
   deleteEverywhere,
 }: {
@@ -71,6 +117,10 @@ export function EventActions({
   canCancel: boolean;
   /** Only for a lives tournament under way. */
   endPreview?: EndPreview | null;
+  /** Only for a lives tournament under way. */
+  finishPreview?: FinishPreview | null;
+  /** The question to open with, when the director came from the left-running banner. */
+  start?: Mode | Ask;
   /** Dollars the director has recorded as taken, to settle by hand if the event goes. */
   moneyHeld: number;
   /** Changes on this phone the database doesn't have yet. */
@@ -82,12 +132,15 @@ export function EventActions({
   /** False when the change didn't go through. */
   onReopen: () => unknown;
   onEndEarly: (reason: string) => boolean;
+  onFinish?: (winner: string, runnerUp: string | null, note: string) => boolean;
   removeHere: () => void;
   deleteEverywhere: () => Promise<boolean>;
 }) {
   const router = useRouter();
-  const [mode, setMode] = useState<Mode>("menu");
+  const [mode, setMode] = useState<Mode>(start);
   const [reason, setReason] = useState("");
+  const [winner, setWinner] = useState<string | null>(null);
+  const [runnerUp, setRunnerUp] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   const [deleting, setDeleting] = useState(false);
   const onlyHere = !cloudEnabled || !published;
@@ -104,6 +157,8 @@ export function EventActions({
   const open = (m: Mode) => {
     setReason("");
     setTyped("");
+    setWinner(null);
+    setRunnerUp(null);
     setMode(m);
   };
   /** Back to the menu after a change went through, focus on what changed. */
@@ -167,6 +222,75 @@ export function EventActions({
             }}
           >
             End it now
+          </button>
+          <button className="btn" onClick={keep}>
+            Keep playing
+          </button>
+        </div>
+        <p className="small muted">Undo takes it back if you tap this by mistake.</p>
+      </ConfirmCard>
+    );
+  }
+
+  if (mode === "finish" && finishPreview && onFinish) {
+    const { players, first, second, lastOut } = finishPreview;
+    const only = players.length === 1 ? players[0] : null;
+    const pickWinner = only ? only.id : winner;
+    const pickRunnerUp = only || second === 0 ? null : runnerUp;
+    const refusal = finishPreview.refusal(pickWinner, pickRunnerUp);
+    // Nothing picked yet isn't a mistake to point out; a pick that can't stand is.
+    const untouched = !only && winner == null && runnerUp == null;
+    return (
+      <ConfirmCard label="Finish the tournament" heading={`Finish ${name}?`}>
+        {only ? (
+          <p className="small">
+            {only.name} is the only player still in, so they win ${first}.
+            {second > 0 && lastOut ? ` ${lastOut}, the last one out, is runner-up and gets $${second}.` : ""}
+          </p>
+        ) : (
+          <>
+            <p className="small">Pick who won at the hall. Matches still on a table or waiting aren&apos;t played.</p>
+            <label className="field">
+              <span>Winner, 1st place (${first})</span>
+              <select className="input" value={winner ?? ""} onChange={(e) => setWinner(e.target.value || null)}>
+                <option value="">Pick the winner</option>
+                {players.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {second > 0 && (
+              <label className="field">
+                <span>Runner-up, 2nd place (${second})</span>
+                <select className="input" value={runnerUp ?? ""} onChange={(e) => setRunnerUp(e.target.value || null)}>
+                  <option value="">Pick the runner-up</option>
+                  {players.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </>
+        )}
+        <ReasonField value={reason} onChange={setReason} label="Note, shown to players (optional)" placeholder="Final played at the bar, not entered" />
+        {refusal && !untouched && (
+          <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+            {refusal}.
+          </p>
+        )}
+        <div className="confirm">
+          <button
+            className="btn primary"
+            disabled={refusal != null || pickWinner == null}
+            onClick={() => {
+              if (pickWinner && onFinish(pickWinner, pickRunnerUp, reason)) done();
+            }}
+          >
+            Finish it
           </button>
           <button className="btn" onClick={keep}>
             Keep playing
@@ -274,6 +398,11 @@ export function EventActions({
         </button>
       ) : (
         <>
+          {finishPreview && onFinish && (
+            <button className="btn" ref={(b) => void (openers.current.finish = b)} onClick={() => open("finish")}>
+              Finish the tournament
+            </button>
+          )}
           {endPreview && (
             <button className="btn" ref={(b) => void (openers.current.end = b)} onClick={() => open("end")}>
               End early
@@ -323,7 +452,17 @@ export function showQuestion(box: HTMLElement | null, title: HTMLElement | null)
   box?.scrollIntoView({ block: "nearest" });
 }
 
-function ReasonField({ value, onChange, label }: { value: string; onChange: (s: string) => void; label: string }) {
+function ReasonField({
+  value,
+  onChange,
+  label,
+  placeholder = "Venue lost power",
+}: {
+  value: string;
+  onChange: (s: string) => void;
+  label: string;
+  placeholder?: string;
+}) {
   return (
     <label className="field">
       <span>{label}</span>
@@ -332,7 +471,7 @@ function ReasonField({ value, onChange, label }: { value: string; onChange: (s: 
         value={value}
         maxLength={REASON_MAX}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Venue lost power"
+        placeholder={placeholder}
         autoComplete="off"
       />
     </label>
