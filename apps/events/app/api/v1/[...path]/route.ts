@@ -40,6 +40,8 @@ const leagueDeps: LeagueDeps = {
   store: deps.store,
   league: connection ? leagueStoreOver(connection) : null,
   limits: deps.limits,
+  // Supabase sign-in, for "my leagues" (GET /api/v1/leagues/me). Without it only that route answers use-legacy.
+  auth: staffAuthFromEnv(),
   log: (line) => console.log(JSON.stringify({ api: line })),
   report: ({ requestId, route, kind, code }) =>
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),

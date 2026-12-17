@@ -28,6 +28,7 @@ import {
   saveLimits,
   secondsUntil,
   startsBlock,
+  unsignedStaffLimits,
   waitInWords,
   windowAt,
   wrongKeyCounter,
@@ -35,12 +36,14 @@ import {
   type LimitsConfig,
 } from "../limits.ts";
 import { WRONG_KEY_BLOCK_MS } from "../limit-numbers.ts";
+import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "../staff-token.ts";
 import { hashKey } from "../save-event.ts";
 import { SETUP_ROUTES } from "./setup.ts";
 import { TEAM_ROUTES } from "./teams.ts";
 import { SCHEDULE_ROUTES } from "./schedule.ts";
 import { RESULT_ROUTES } from "./results.ts";
 import { PLAYOFF_ROUTES } from "./playoffs.ts";
+import { PRIVACY_ROUTES } from "./privacy.ts";
 import { WrongCode } from "./wrong-code.ts";
 
 export { WrongCode };
@@ -56,6 +59,8 @@ export type LeagueDeps = {
   store: Store | null;
   league: LeagueStore | null;
   limits: LimitsConfig | null;
+  /** Supabase sign-in keys, for "account" routes (issue 320). Null: those routes answer use-legacy; the others work as before. */
+  auth?: StaffAuthConfig | null;
   now?: () => number;
   log?: (line: LeagueRequestLog) => void;
   report?: (error: LeagueErrorReport) => void;
@@ -70,6 +75,8 @@ export type LeagueContext = {
   league: LockedLeague | null;
   /** SHA-256 of the bearer key or code sent, for "code" routes, which check it themselves; null otherwise. */
   keyHash: string | null;
+  /** The signed-in user (token subject), for "account" routes; null otherwise. */
+  userId: string | null;
   read<T>(schema: z.ZodType<T>, shape: string): Promise<T>;
   now: number;
 };
@@ -82,13 +89,14 @@ export type LeagueRoute = {
    * operator: the league's key is needed and the league is locked for the transaction.
    * code: a bearer key or code is needed and the route checks it (a captain code, a
    * player's leave code, or the operator key); it throws WrongCode when none fits.
+   * account: a Supabase sign-in is needed (401 without one); the route reads only that account's rows.
    */
-  access: "public" | "operator" | "create" | "code";
+  access: "public" | "operator" | "create" | "code" | "account";
   run(ctx: LeagueContext): Promise<{ status?: number; data: unknown }>;
 };
 
 /** Every league route. L3 to L6 add their lists here (one line each). */
-export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES];
+export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES];
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -123,6 +131,7 @@ const MESSAGES: Partial<Record<keyof typeof ERROR_STATUS, string>> = {
   "no-key": "This needs the league's operator key.",
   "wrong-key": "That isn't this league's operator key. Nothing was changed.",
   "not-found": "No such league, season or division.",
+  "not-signed-in": "Sign in to see your leagues.",
   unavailable: "The league service can't be reached right now. Nothing was changed. Try again in a moment.",
   internal: "Something went wrong on our side. Nothing was changed.",
 };
@@ -184,6 +193,21 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
     const now = (deps.now ?? Date.now)();
     const caller = callerOf(request.headers, limits.secret);
 
+    let userId: string | null = null;
+    if (route.access === "account") {
+      if (!deps.auth) refuse({ code: "use-legacy" });
+      const token = bearerToken(request.headers.get("authorization"));
+      const signedIn = token ? await verifyStaffToken(deps.auth, token, now) : null;
+      if (!signedIn) {
+        // Counted by address (hashed), as on the venue routes, so tokens can't be guessed at speed.
+        const unsigned = unsignedStaffLimits(caller, now);
+        const tooMany = overLimit(unsigned, (await store.limit(check(now, unsigned, []))).counts, now);
+        if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
+        refuse({ code: "not-signed-in" });
+      }
+      userId = signedIn.userId;
+    }
+
     let key: DirectorKey | null = null;
     if (route.access === "operator" || route.access === "code") {
       key = parseDirectorKey(request.headers.get("authorization"));
@@ -209,7 +233,7 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
       }
       return {
         wrong: false as const,
-        out: await route.run({ params, tx, league: locked, keyHash, now, read: (schema, shape) => readBody(request, schema, shape) }),
+        out: await route.run({ params, tx, league: locked, keyHash, userId, now, read: (schema, shape) => readBody(request, schema, shape) }),
       };
       });
     } catch (e) {
@@ -226,7 +250,7 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
     let failure: Failure;
     if (e instanceof Refused) failure = e.failure;
     else {
-      const unavailable = e instanceof StoreUnavailable || codeOf(e) === "40P01";
+      const unavailable = e instanceof StoreUnavailable || e instanceof AuthUnavailable || codeOf(e) === "40P01";
       failure = { code: unavailable ? "unavailable" : "internal" };
       deps.report?.({ requestId, route: routeName, kind: unavailable ? "unavailable" : "internal", code: codeOf(e) });
     }

@@ -116,5 +116,6 @@ Acceptance: a captain creates a team and shares the join link; a player joins an
 ### L9 Accounts link and privacy (after Team A's Accounts lands)
 Migration 0125 if needed. Files: packages/db/src/league/privacy.ts, packages/api/src/server/league/privacy.ts, packages/api/tests/league-privacy.test.ts.
 Acceptance: a signed-in account links its roster rows by player record; data export includes league rows; account deletion anonymizes roster rows and keeps results; operator keys can be moved onto an account.
+Done (issue 320, first part): `GET /api/v1/leagues/me` (signed in) lists every roster row of the player records linked to the account in `account_players`, read through accounts' `server_account_get` (no new grant, no migration). Still open: data export, deletion, operator keys on an account.
 
 Reserved: 0126-0139 for follow-ups. Numbers in a block can't skip (packages/db/src/local.ts), so a ticket that turns out to need no migration hands its number to the next ticket that lands; the Merger renumbers if two land at once.
