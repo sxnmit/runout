@@ -3,7 +3,9 @@
 // pooled Postgres connection in production (server.ts) and on PGlite in tests
 // (local.ts). The rules that decide what to write are in packages/domain.
 
+import { practiceStoreOver, type PracticeStore } from "./practice.ts";
 import { accountStore, type AccountStore } from "./accounts-store.ts";
+import { setActor, venueStaffStore, type VenueStaffStore } from "./venue-staff-store.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -254,6 +256,12 @@ export interface VenueWriter {
   remove(userId: string): Promise<boolean>;
   /** Adds an invite with only its token's hash. Answers its id. */
   addInvite(invite: { role: string; tokenHash: string; createdBy: string; expiresAt: Date }): Promise<string>;
+  /**
+   * Adds an invite for one email address (lower case), replacing an open
+   * invite to the same address. Answers its id, or null (nothing written)
+   * when someone on the staff already signs in with that address (0102).
+   */
+  addEmailInvite(invite: { role: string; email: string; tokenHash: string; createdBy: string; expiresAt: Date }): Promise<string | null>;
   /** Deletes one of this venue's invites. False when the venue has no invite with that id. */
   cancelInvite(inviteId: string): Promise<boolean>;
 }
@@ -266,6 +274,8 @@ export type LockedInvite = {
   acceptedAt: Date | null;
   expiresAt: Date;
   alreadyStaff: boolean;
+  /** Whether the caller may take it by address: true for a link-only invite, or when it was sent to the caller's sign-in email (0102). */
+  emailMatches: boolean;
 };
 
 /** What accepting may write while the invite and its venue are locked. */
@@ -281,6 +291,8 @@ export interface InviteWriter {
 export interface Store {
   /** Accounts (migration 0100, accounts-store.ts). Optional so stand-in stores for other routes need not carry it. */
   accounts?: AccountStore;
+  /** Venue staff reads (migration 0102, venue-staff-store.ts). Optional, like accounts. */
+  venueStaff?: VenueStaffStore;
   /**
    * A director's load. Reads the key hash first (null when the event row has
    * no key row) and asks `mayRead`; only when it says yes are both copies and
@@ -383,6 +395,13 @@ export interface Store {
    * invite has that hash (or it, or its venue, was deleted meanwhile).
    */
   withInviteLocked<T>(tokenHash: string, userId: string, fn: (invite: LockedInvite | null, write: InviteWriter) => Promise<T>): Promise<T>;
+  /**
+   * Drills and practice (issue #293, migration 0160), every statement scoped
+   * to one player. Always set by storeOver; optional only so test doubles of
+   * the other routes need not build one (the practice routes answer
+   * use-legacy without it).
+   */
+  practice?: PracticeStore;
 }
 
 /** The database could not be reached or gave up waiting (timeouts, a full pool). Answered as 503 unavailable. */
@@ -769,6 +788,12 @@ const REMOVE_MEMBER = "select public.server_venue_remove_member($1::uuid, $2::uu
 
 const ADD_INVITE = "select public.server_venue_add_invite($1::uuid, $2::uuid, $3::text, $4::text, $5::timestamptz)::text as id";
 
+const ADD_EMAIL_INVITE =
+  "select public.server_venue_add_email_invite($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::timestamptz)::text as id";
+
+/** Under the invite's lock: whether the caller may take it by address (0102). */
+const INVITE_EMAIL = "select matches from public.server_invite_email_check($1::uuid, $2::uuid)";
+
 const CANCEL_INVITE = "select public.server_venue_cancel_invite($1::uuid, $2::uuid, $3::uuid) as done";
 
 /** An invite by its token's hash, its venue locked first and then the invite, with whether the caller is on that venue's staff. */
@@ -857,6 +882,11 @@ function venueWriter(sql: Sql, venueId: string, userId: string): VenueWriter {
       if (createdBy !== userId) throw new Error("an invite is made by the caller");
       const { rows } = await sql.query<{ id: string }>(ADD_INVITE, [venueId, userId, role, tokenHash, expiresAt.toISOString()]);
       return rows[0].id;
+    },
+    async addEmailInvite({ role, email, tokenHash, createdBy, expiresAt }) {
+      if (createdBy !== userId) throw new Error("an invite is made by the caller");
+      const { rows } = await sql.query<{ id: string | null }>(ADD_EMAIL_INVITE, [venueId, userId, role, email, tokenHash, expiresAt.toISOString()]);
+      return rows[0]?.id ?? null;
     },
     async cancelInvite(inviteId) {
       return done((await sql.query<{ done: boolean | null }>(CANCEL_INVITE, [venueId, userId, inviteId])).rows);
@@ -1095,6 +1125,7 @@ export function storeOver(connection: Connection): Store {
 
   return {
     accounts: accountStore((fn) => guarded(connection, fn)),
+    venueStaff: venueStaffStore((fn) => guarded(connection, fn)),
     loadEvent(id, mayRead) {
       return guarded(connection, async (sql) => {
         const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);
@@ -1176,6 +1207,7 @@ export function storeOver(connection: Connection): Store {
     },
     createVenue({ name, timezone, userId }) {
       return guarded(connection, async (sql) => {
+        await setActor(sql, userId);
         const { rows } = await sql.query<VenueReadRow>(ADD_VENUE, [userId, name, timezone]);
         return venueOf(rows[0]);
       });
@@ -1185,6 +1217,7 @@ export function storeOver(connection: Connection): Store {
         // A plain read never waits on a row lock, so a caller who may not act is answered at once.
         const early = beforeLock(await readRole(sql, venueId, userId));
         if (early !== undefined) return early;
+        await setActor(sql, userId);
         const { rows } = await sql.query<VenueReadRow & { role: string | null }>(LOCK_VENUE, [venueId, userId]);
         const row = rows[0];
         if (!row) return null;
@@ -1200,6 +1233,7 @@ export function storeOver(connection: Connection): Store {
         const none: InviteWriter = {
           accept: () => Promise.reject(new Error("no invite to accept")),
         };
+        await setActor(sql, userId);
         const { rows } = await sql.query<{
           id: string;
           venue_id: string;
@@ -1210,6 +1244,7 @@ export function storeOver(connection: Connection): Store {
         }>(LOCK_INVITE, [tokenHash, userId]);
         const row = rows[0];
         if (!row) return fn(null, none);
+        const byEmail = await sql.query<{ matches: boolean | null }>(INVITE_EMAIL, [row.id, userId]);
         const invite: LockedInvite = {
           id: row.id,
           venueId: row.venue_id,
@@ -1217,6 +1252,7 @@ export function storeOver(connection: Connection): Store {
           acceptedAt: dateOf(row.accepted_at),
           expiresAt: dateOf(row.expires_at) as Date,
           alreadyStaff: row.already_staff === true,
+          emailMatches: byEmail.rows[0]?.matches === true,
         };
         return fn(invite, {
           async accept(at) {
@@ -1226,6 +1262,7 @@ export function storeOver(connection: Connection): Store {
         });
       });
     },
+    practice: practiceStoreOver(connection, guarded),
     async withEventLocked(id, fn, beforeLock) {
       try {
         try {

@@ -145,7 +145,8 @@ export function pgliteMembershipsStore(pg: PGlite, role: "runout_server" | "anon
   return membershipsStoreOver(pgliteConnection(pg, role));
 }
 
-function pgliteConnection(pg: PGlite, role: string): Connection {
+/** pgliteStore's transactions, for stores kept in their own files (packages/db/src/league). */
+export function pgliteConnection(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): Connection {
   return {
     transaction: (fn) =>
       pg.transaction(async (tx) => {

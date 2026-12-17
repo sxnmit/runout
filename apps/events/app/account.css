@@ -23,3 +23,34 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Venue staff (/account/venues, /venue-invite): components/venue-staff.tsx. */
+.venue-member {
+  gap: 8px;
+}
+
+.venue-email {
+  display: block;
+}
+
+.venue-role {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.venue-link .input {
+  font-size: 13px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

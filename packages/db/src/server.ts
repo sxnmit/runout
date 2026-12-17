@@ -14,9 +14,12 @@ import postgres from "postgres";
 import { StoreUnavailable, storeOver, type Connection, type Result, type Row, type Sql, type Statement, type Store } from "./store.ts";
 import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
 import { membershipsStoreOver, type MembershipsStore } from "./memberships-store.ts";
+export type { DrillRow, DrillWrite, LoggedScoreRow, PracticeStore, PracticeWriter, ScoreRow, SessionRow, SessionWrite } from "./practice.ts";
 
 export {
   StoreUnavailable,
+  type Connection,
+  type Sql,
   unavailableCode,
   type Counter,
   type LimitCheck,
@@ -42,8 +45,9 @@ export {
   type VenueSettingsWrite,
   type VenueWriter,
 } from "./store.ts";
-export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
 export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";
+export type { InvitePeekRow, InviteRow, MyVenueRow, StaffRow, VenueStaffStore } from "./venue-staff-store.ts";
+export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
 
 export {
   membershipsStoreOver,
@@ -126,7 +130,12 @@ export function membershipsStore(target: string | Options, opts: { timeLimitMs?:
   return membershipsStoreOver(postgresConnection(target, opts));
 }
 
-function postgresConnection(target: string | Options, { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {}): Connection {
+/**
+ * The transactions postgresStore runs on, for stores kept in their own files
+ * (packages/db/src/league): one pooled client, the same time limit and
+ * reconnect rules. Throws, like postgresStore, on a string it can't use.
+ */
+export function postgresConnection(target: string | Options, { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {}): Connection {
   const options = { max: 1, prepare: false, idle_timeout: 20, connect_timeout: 5, backoff: reconnectBackoff, onnotice: () => {} } as const;
   let fromUrl: Options | undefined;
   if (typeof target === "string") {
@@ -319,6 +328,17 @@ let warned = false;
  * object, whose message or fields could quote it. Never throws, so a bad value
  * cannot break the module that loads it.
  */
+/** A Connection for RUNOUT_DATABASE_URL, or null where storeFromEnv would answer null (it logs why). */
+export function connectionFromEnv(env: Record<string, string | undefined> = process.env): Connection | null {
+  const url = env[DATABASE_URL_VARIABLE];
+  if (!url || !connectionOptions(url).ok) return null;
+  try {
+    return postgresConnection(url);
+  } catch {
+    return null;
+  }
+}
+
 export function storeFromEnv(env: Record<string, string | undefined> = process.env): Store | null {
   const url = env[DATABASE_URL_VARIABLE];
   const read = url ? connectionOptions(url) : null;

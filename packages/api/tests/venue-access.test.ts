@@ -674,8 +674,11 @@ test("an outage answers 503 unavailable and reports a fixed kind and code only",
 test("addresses and methods the venue routes do not have answer not-found", async () => {
   const env = await setup();
   for (const [method, path] of [
-    ["GET", "/api/v1/venues"],
+    // GET /api/v1/venues and GET .../staff are 0102's lists (venue-staff-routes.test.ts).
+    ["PUT", "/api/v1/venues"],
     ["DELETE", "/api/v1/venues/" + NOBODY],
+    ["POST", "/api/v1/venues/" + NOBODY + "/staff"],
+    ["GET", "/api/v1/invites/peek"],
     ["GET", "/api/v1/venues/" + NOBODY + "/invites"],
     ["PATCH", "/api/v1/venues/" + NOBODY + "/staff"],
     ["GET", "/api/v1/invites/accept"],

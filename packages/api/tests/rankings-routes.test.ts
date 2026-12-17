@@ -97,10 +97,11 @@ const series = (a: string, b: string, count: number, extra: Partial<RatedMatch> 
 function baseSeed(): RankingsSeed {
   return {
     players: [
-      { id: ANN, name: "Ann Lee", accountId: U_ANN },
-      { id: BOB, name: "Bob Ray", accountId: U_BOB },
-      { id: CAL, name: "Cal Sun", accountId: U_CAL },
-      { id: DEE, name: "Dee Fox", accountId: null },
+      // These four chose to be on public leaderboards (rankings are opt-in).
+      { id: ANN, name: "Ann Lee", accountId: U_ANN, public: true },
+      { id: BOB, name: "Bob Ray", accountId: U_BOB, public: true },
+      { id: CAL, name: "Cal Sun", accountId: U_CAL, public: true },
+      { id: DEE, name: "Dee Fox", accountId: null, public: true },
     ],
     venues: [
       {
@@ -210,7 +211,7 @@ rt("leaderboard per game type is rated on that game type only", async () => {
 rt("leaderboard: provisional players only with includeProvisional=true, and limit cuts the list", async () => {
   const seed = baseSeed();
   const NEW = "10000000-0000-4000-8000-0000000000ee";
-  seed.players.push({ id: NEW, name: "New Kid", accountId: null });
+  seed.players.push({ id: NEW, name: "New Kid", accountId: null, public: true });
   seed.matches.push(match(NEW, BOB, NEW));
   const env = await setup(seed);
   assert.ok(!ids(await env.send("GET", "/api/v1/rankings/leaderboard")).includes(NEW));
@@ -289,6 +290,67 @@ rt("a player hides themself: off every leaderboard, profile 404 to others, still
   const back = await env.send("PATCH", "/api/v1/rankings/me", { public: true }, U_BOB);
   assert.equal(back.status, 200);
   assert.ok(ids(await env.send("GET", "/api/v1/rankings/leaderboard")).includes(BOB));
+});
+
+// ---- opt-in (Quebec Law 25): off until the player turns it on ----
+
+const EVE = "10000000-0000-4000-8000-00000000000e";
+const U_EVE = "00000000-0000-4000-8000-00000000000e";
+type HistoryRow = { opponent: { id: string | null; name: string } };
+
+/** The base players plus Eve, who has played plenty but never said whether to be listed. */
+function withNewcomer(): RankingsSeed {
+  const s = baseSeed();
+  s.players.push({ id: EVE, name: "Eve Moss", accountId: U_EVE });
+  s.matches.push(...series(EVE, ANN, 40), ...series(EVE, DEE, 30, { venueId: OTHER }), ...series(EVE, BOB, 30, { gameType: "8-ball" }));
+  return s;
+}
+const BOARDS = ["", `?venueId=${SHY}`, `?venueId=${OTHER}`, "?gameType=8-ball", "?includeProvisional=true"];
+
+rt("opt-in: a player who never chose is on no leaderboard, their profile is 404 to others, and opponents see Hidden player", async () => {
+  const env = await setup(withNewcomer());
+  for (const q of BOARDS) {
+    const res = await env.send("GET", `/api/v1/rankings/leaderboard${q}`);
+    assert.equal(res.status, 200, q);
+    assert.ok(!ids(res).includes(EVE), q);
+  }
+  assert.equal((await env.send("GET", `/api/v1/rankings/players/${EVE}`)).status, 404, "anonymous");
+  assert.equal((await env.send("GET", `/api/v1/rankings/players/${EVE}`, undefined, U_ANN)).status, 404, "another player");
+  const own = await env.send("GET", `/api/v1/rankings/players/${EVE}`, undefined, U_EVE);
+  assert.equal(own.status, 200, "still theirs to see");
+  assert.equal(own.body.data.public, false);
+  assert.equal(own.body.data.mine, true);
+  const ann = (await env.send("GET", `/api/v1/rankings/players/${ANN}`)).body.data.history as HistoryRow[];
+  assert.ok(!ann.some((h) => h.opponent.id === EVE || h.opponent.name === "Eve Moss"));
+  assert.equal(ann.filter((h) => h.opponent.id === null && h.opponent.name === "Hidden player").length, 40);
+});
+
+rt("opt-in: turning it on lists them everywhere they played; turning it off takes them off again", async () => {
+  const env = await setup(withNewcomer());
+  const on = await env.send("PATCH", "/api/v1/rankings/me", { public: true }, U_EVE);
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  assert.deepEqual(on.body.data, { playerId: EVE, public: true });
+  for (const q of BOARDS) assert.ok(ids(await env.send("GET", `/api/v1/rankings/leaderboard${q}`)).includes(EVE), q);
+  const shown = await env.send("GET", `/api/v1/rankings/players/${EVE}`);
+  assert.equal(shown.status, 200);
+  assert.equal(shown.body.data.public, true);
+  const ann = (await env.send("GET", `/api/v1/rankings/players/${ANN}`)).body.data.history as HistoryRow[];
+  assert.equal(ann.filter((h) => h.opponent.id === EVE && h.opponent.name === "Eve Moss").length, 40);
+
+  const off = await env.send("PATCH", "/api/v1/rankings/me", { public: false }, U_EVE);
+  assert.deepEqual(off.body.data, { playerId: EVE, public: false });
+  for (const q of BOARDS) assert.ok(!ids(await env.send("GET", `/api/v1/rankings/leaderboard${q}`)).includes(EVE), q);
+  assert.equal((await env.send("GET", `/api/v1/rankings/players/${EVE}`)).status, 404);
+});
+
+rt("opt-in: being listed or not never changes a rating", async () => {
+  const env = await setup(withNewcomer());
+  const annBefore = rows(await env.send("GET", "/api/v1/rankings/leaderboard")).find((r) => r.playerId === ANN)!.rating;
+  const eveHidden = (await env.send("GET", `/api/v1/rankings/players/${EVE}`, undefined, U_EVE)).body.data.rating;
+  await env.send("PATCH", "/api/v1/rankings/me", { public: true }, U_EVE);
+  const board = rows(await env.send("GET", "/api/v1/rankings/leaderboard"));
+  assert.equal(board.find((r) => r.playerId === ANN)!.rating, annBefore);
+  assert.equal(board.find((r) => r.playerId === EVE)!.rating, eveHidden);
 });
 
 rt("hiding doesn't change anyone's rating", async () => {

@@ -6,7 +6,7 @@ export { handle, type Deps, type ErrorReport, type RequestLog } from "./handle.t
 export { saveEvent, hashKey, type SaveInput, type SaveLimits, type SaveOutcome } from "./save-event.ts";
 export { limitsFromEnv, LIMITS_SECRET_VARIABLE, type LimitsConfig } from "./limits.ts";
 export { signUp, signupSummary, type SignupInput, type SignupLimits, type SignupOutcome } from "./signup.ts";
-export { handleVenue, type VenueDeps, type VenueErrorReport, type VenueRequestLog } from "./venue-handle.ts";
+export { handleVenue, isVenuePath, type VenueDeps, type VenueErrorReport, type VenueRequestLog } from "./venue-handle.ts";
 export { staffAuthFromEnv, SUPABASE_URL_VARIABLE, JWT_SECRET_VARIABLE, type StaffAuthConfig } from "./staff-token.ts";
 export {
   endMembershipsOf,
@@ -28,4 +28,7 @@ export {
   type Billing,
   type CheckoutInput,
 } from "./billing.ts";
+export { handlePractice, isPracticePath, type PracticeDeps, type PracticeErrorReport, type PracticeRequestLog } from "./practice-handle.ts";
+export { handleLeague, isLeaguePath, LEAGUE_ROUTES, type LeagueDeps, type LeagueRoute } from "./league/handle.ts";
 export { handleAccount, isAccountPath, type AccountDeps, type AccountErrorReport, type AccountRequestLog } from "./account-handle.ts";
+export { handleRankings, type RankingsDeps, type RankingsErrorReport, type RankingsRequestLog } from "./rankings-handle.ts";
