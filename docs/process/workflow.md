@@ -164,7 +164,7 @@ Read the diff against AGENTS.md and the journey in #41. Cancel and delete both c
 - First line: `Sign-off: <role>: approved` or `Sign-off: <role>: changes requested`. Roles: `Reviewer`, `UI QA`, `Backend QA`. Engineer, PM and Coordinator never sign off.
 - Second line: `Head:` and the **full** 40-character SHA of the commit that was checked.
 - Then at least one line saying what was checked and where the evidence is.
-- Then, optionally, one `Lesson (<role>): ...` line: something the next ticket in this role should know, with the evidence. The weekly retro collects these; nobody edits `.claude/agent-memory/` during a ticket.
+- Then, optionally, one `Lesson (<role>): ...` line: something the next ticket in this role should know, with the evidence. The weekly retro collects these; nobody edits `.claude/agent-memory/` during a ticket. When a run has extra agents of one role, the lead also merges that run's shared lessons into the role's file at the end of the run (LEAD.md, Usage playbook).
 - Last, for session agents, `Role: <role>`, the same role as the first line. The automated roles end with their run link instead.
 
 So a session sign-off with a lesson ends:

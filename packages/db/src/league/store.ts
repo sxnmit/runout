@@ -50,8 +50,15 @@ const season = (r: SeasonDb): SeasonRow => ({
 
 const settingsParams = (s: SeasonSettings) => [
   s.name, s.gameType, s.format, s.startsOn, s.weekday, s.rounds, s.gamesPerMatch,
-  s.pointsWin, s.pointsTie, s.pointsLoss, s.rosterMin, s.rosterMax, s.playoffTeams, s.skipDates,
+  s.pointsWin, s.pointsTie, s.pointsLoss, s.rosterMin, s.rosterMax, s.playoffTeams, JSON.stringify(s.skipDates),
 ];
+
+/**
+ * A date[] built from parameter $n, a JSON list of 'YYYY-MM-DD' strings. The
+ * server's connection sends every parameter as text (server.ts, asText), so
+ * each one is cast in SQL and a list goes as JSON, never as a Postgres array.
+ */
+export const DATES_FROM_JSON = (n: number) => `array(select jsonb_array_elements_text($${n}::jsonb)::date)`;
 
 /** The statements one league transaction may run. */
 export class LeagueTx {
@@ -61,8 +68,8 @@ export class LeagueTx {
   }
 
   async createLeague(name: string, keyHash: string): Promise<string> {
-    const { rows } = await this.sql.query<{ id: string }>("insert into league.leagues (name) values ($1) returning id", [name]);
-    await this.sql.query("insert into league.operator_keys (league_id, key_hash) values ($1, $2)", [rows[0].id, keyHash]);
+    const { rows } = await this.sql.query<{ id: string }>("insert into league.leagues (name) values ($1::text) returning id", [name]);
+    await this.sql.query("insert into league.operator_keys (league_id, key_hash) values ($1::uuid, $2::text)", [rows[0].id, keyHash]);
     return rows[0].id;
   }
 
@@ -71,7 +78,7 @@ export class LeagueTx {
     const { rows } = await this.sql.query<{ id: string; name: string; archived: boolean; created_at: string; key_hash: string | null }>(
       `select l.id, l.name, l.archived_at is not null as archived, l.created_at::text as created_at, k.key_hash
          from league.leagues l left join league.operator_keys k on k.league_id = l.id
-        where l.id = $1 for update of l`,
+        where l.id = $1::uuid for update of l`,
       [id],
     );
     const r = rows[0];
@@ -79,24 +86,24 @@ export class LeagueTx {
   }
 
   async updateLeague(id: string, patch: { name?: string; archived?: boolean }): Promise<void> {
-    if (patch.name !== undefined) await this.sql.query("update league.leagues set name = $2 where id = $1", [id, patch.name]);
+    if (patch.name !== undefined) await this.sql.query("update league.leagues set name = $2::text where id = $1::uuid", [id, patch.name]);
     if (patch.archived !== undefined) {
-      await this.sql.query("update league.leagues set archived_at = case when $2 then coalesce(archived_at, now()) else null end where id = $1", [id, patch.archived]);
+      await this.sql.query("update league.leagues set archived_at = case when $2::boolean then coalesce(archived_at, now()) else null end where id = $1::uuid", [id, patch.archived]);
     }
   }
 
   async deleteLeague(id: string): Promise<void> {
-    await this.sql.query("delete from league.leagues where id = $1", [id]);
+    await this.sql.query("delete from league.leagues where id = $1::uuid", [id]);
   }
 
   async seasons(leagueId: string): Promise<SeasonRow[]> {
-    const { rows } = await this.sql.query<SeasonDb>(`select ${SEASON_COLUMNS} from league.seasons where league_id = $1 order by starts_on, created_at`, [leagueId]);
+    const { rows } = await this.sql.query<SeasonDb>(`select ${SEASON_COLUMNS} from league.seasons where league_id = $1::uuid order by starts_on, created_at`, [leagueId]);
     return rows.map(season);
   }
 
   /** One season of this league, locked; null when it isn't this league's. */
   async lockSeason(leagueId: string, seasonId: string): Promise<SeasonRow | null> {
-    const { rows } = await this.sql.query<SeasonDb>(`select ${SEASON_COLUMNS} from league.seasons where league_id = $1 and id = $2 for update`, [leagueId, seasonId]);
+    const { rows } = await this.sql.query<SeasonDb>(`select ${SEASON_COLUMNS} from league.seasons where league_id = $1::uuid and id = $2::uuid for update`, [leagueId, seasonId]);
     return rows[0] ? season(rows[0]) : null;
   }
 
@@ -104,7 +111,8 @@ export class LeagueTx {
     const { rows } = await this.sql.query<{ id: string }>(
       `insert into league.seasons (league_id, name, game_type, format, starts_on, weekday, rounds, games_per_match,
          points_win, points_tie, points_loss, roster_min, roster_max, playoff_teams, skip_dates)
-       values ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::date[]) returning id`,
+       values ($1::uuid, $2::text, $3::text, $4::text, $5::date, $6::smallint, $7::smallint, $8::smallint, $9::smallint, $10::smallint,
+         $11::smallint, $12::smallint, $13::smallint, $14::smallint, ${DATES_FROM_JSON(15)}) returning id`,
       [leagueId, ...settingsParams(s)],
     );
     return rows[0].id;
@@ -112,28 +120,29 @@ export class LeagueTx {
 
   async updateSeasonSettings(seasonId: string, s: SeasonSettings): Promise<number> {
     const { rows } = await this.sql.query<{ rev: number }>(
-      `update league.seasons set name = $2, game_type = $3, format = $4, starts_on = $5::date, weekday = $6, rounds = $7,
-         games_per_match = $8, points_win = $9, points_tie = $10, points_loss = $11, roster_min = $12, roster_max = $13,
-         playoff_teams = $14, skip_dates = $15::date[], rev = rev + 1, updated_at = now()
-       where id = $1 returning rev`,
+      `update league.seasons set name = $2::text, game_type = $3::text, format = $4::text, starts_on = $5::date, weekday = $6::smallint,
+         rounds = $7::smallint, games_per_match = $8::smallint, points_win = $9::smallint, points_tie = $10::smallint,
+         points_loss = $11::smallint, roster_min = $12::smallint, roster_max = $13::smallint, playoff_teams = $14::smallint,
+         skip_dates = ${DATES_FROM_JSON(15)}, rev = rev + 1, updated_at = now()
+       where id = $1::uuid returning rev`,
       [seasonId, ...settingsParams(s)],
     );
     return Number(rows[0].rev);
   }
 
   async setSeasonStatus(seasonId: string, status: SeasonStatus): Promise<number> {
-    const { rows } = await this.sql.query<{ rev: number }>("update league.seasons set status = $2, rev = rev + 1, updated_at = now() where id = $1 returning rev", [seasonId, status]);
+    const { rows } = await this.sql.query<{ rev: number }>("update league.seasons set status = $2::text, rev = rev + 1, updated_at = now() where id = $1::uuid returning rev", [seasonId, status]);
     return Number(rows[0].rev);
   }
 
   async deleteSeason(seasonId: string): Promise<void> {
-    await this.sql.query("delete from league.seasons where id = $1", [seasonId]);
+    await this.sql.query("delete from league.seasons where id = $1::uuid", [seasonId]);
   }
 
   async divisions(seasonId: string): Promise<DivisionRow[]> {
     const { rows } = await this.sql.query<{ id: string; season_id: string; name: string; sort: number; teams: number }>(
       `select d.id, d.season_id, d.name, d.sort, (select count(*)::int from league.teams t where t.division_id = d.id) as teams
-         from league.divisions d where d.season_id = $1 order by d.sort, d.name`,
+         from league.divisions d where d.season_id = $1::uuid order by d.sort, d.name`,
       [seasonId],
     );
     return rows.map((r) => ({ id: r.id, seasonId: r.season_id, name: r.name, sort: Number(r.sort), teams: Number(r.teams) }));
@@ -142,7 +151,7 @@ export class LeagueTx {
   /** Null when the name is taken in this season. */
   async insertDivision(seasonId: string, name: string, sort: number): Promise<string | null> {
     const { rows } = await this.sql.query<{ id: string }>(
-      "insert into league.divisions (season_id, name, sort) values ($1, $2, $3) on conflict (season_id, name) do nothing returning id",
+      "insert into league.divisions (season_id, name, sort) values ($1::uuid, $2::text, $3::smallint) on conflict (season_id, name) do nothing returning id",
       [seasonId, name, sort],
     );
     return rows[0]?.id ?? null;
@@ -152,25 +161,25 @@ export class LeagueTx {
   async updateDivision(divisionId: string, patch: { name?: string; sort?: number }): Promise<boolean> {
     if (patch.name !== undefined) {
       const { rows } = await this.sql.query<{ taken: boolean }>(
-        "select exists (select 1 from league.divisions o join league.divisions d on d.season_id = o.season_id where d.id = $1 and o.id <> $1 and o.name = $2) as taken",
+        "select exists (select 1 from league.divisions o join league.divisions d on d.season_id = o.season_id where d.id = $1::uuid and o.id <> $1::uuid and o.name = $2::text) as taken",
         [divisionId, patch.name],
       );
       if (rows[0].taken) return false;
-      await this.sql.query("update league.divisions set name = $2 where id = $1", [divisionId, patch.name]);
+      await this.sql.query("update league.divisions set name = $2::text where id = $1::uuid", [divisionId, patch.name]);
     }
-    if (patch.sort !== undefined) await this.sql.query("update league.divisions set sort = $2 where id = $1", [divisionId, patch.sort]);
+    if (patch.sort !== undefined) await this.sql.query("update league.divisions set sort = $2::smallint where id = $1::uuid", [divisionId, patch.sort]);
     return true;
   }
 
   async deleteDivision(divisionId: string): Promise<void> {
-    await this.sql.query("delete from league.divisions where id = $1", [divisionId]);
+    await this.sql.query("delete from league.divisions where id = $1::uuid", [divisionId]);
   }
 
   async teams(seasonId: string): Promise<PublicTeam[]> {
     const { rows } = await this.sql.query<{ id: string; season_id: string; division_id: string; name: string; withdrawn: boolean; players: number }>(
       `select t.id, t.season_id, t.division_id, t.name, t.withdrawn_at is not null as withdrawn,
               (select count(*)::int from league.roster r where r.team_id = t.id and r.left_at is null) as players
-         from league.teams t where t.season_id = $1 order by t.name`,
+         from league.teams t where t.season_id = $1::uuid order by t.name`,
       [seasonId],
     );
     return rows.map((r) => ({ id: r.id, seasonId: r.season_id, divisionId: r.division_id, name: r.name, withdrawn: r.withdrawn, players: Number(r.players) }));
@@ -179,7 +188,7 @@ export class LeagueTx {
   /** The public view of a league: its seasons with divisions and teams. Null when there is no such league. */
   async publicLeague(id: string): Promise<PublicLeague | null> {
     const { rows } = await this.sql.query<{ id: string; name: string; archived: boolean; created_at: string }>(
-      "select id, name, archived_at is not null as archived, created_at::text as created_at from league.leagues where id = $1",
+      "select id, name, archived_at is not null as archived, created_at::text as created_at from league.leagues where id = $1::uuid",
       [id],
     );
     if (!rows[0]) return null;
