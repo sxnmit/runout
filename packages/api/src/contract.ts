@@ -33,6 +33,8 @@ export const ERROR_STATUS = {
   "not-found": 404,
   /** Someone saved first. `rev` is the stored revision. */
   stale: 409,
+  /** Memberships: a rule refused the change as things stand (already a member, a plan closed to joins, cancel first). The message says which; `fields[0].path` is the rule's key. */
+  conflict: 409,
   /** The `Idempotency-Key` of the last accepted save, sent again with a different body. Nothing was saved. `rev` is the stored revision. */
   "save-id-reused": 422,
   /** A rule said no (slice 3B: sign-ups not open, closed, started, or the event's sign-up limit). The message says which, in the words players have always read. */

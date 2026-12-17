@@ -4,7 +4,8 @@
 // which are dev dependencies, so nothing outside a test may import it.
 
 import type { PGlite } from "@electric-sql/pglite";
-import { freshDatabase } from "@runout/db/local";
+import { freshDatabase, membershipsSeedSql, pgliteMembershipsStore, type MembershipsSeed } from "@runout/db/local";
+import type { MembershipsStore } from "@runout/db/server";
 import type { Db, DbReply } from "./index.ts";
 
 /** Postgres wants JSON text for jsonb arguments. */
@@ -38,4 +39,15 @@ export async function localDb(): Promise<{ db: Db; pg: PGlite }> {
   const pg = await freshDatabase();
   await pg.exec("set role anon");
   return { db: asDb(pg), pg };
+}
+
+/**
+ * The memberships routes' store over a fresh local database built from the
+ * real migrations, with these made-up accounts, venues and venue staff, run as
+ * the server's role (so row security and every SQL statement run as deployed).
+ */
+export async function membershipsTestStore(seed: MembershipsSeed): Promise<MembershipsStore> {
+  const pg = await freshDatabase();
+  await pg.exec(membershipsSeedSql(seed));
+  return pgliteMembershipsStore(pg);
 }
