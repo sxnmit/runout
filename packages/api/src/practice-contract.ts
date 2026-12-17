@@ -58,3 +58,59 @@ export type PracticeExportReply = { exportedAt: string; drills: (LibraryDrill & 
 
 /** DELETE /api/v1/practice: what was deleted. */
 export type ForgetReply = { drills: number; sessions: number };
+
+// The routes, as pure functions, so the screens' tests can check every address they call.
+
+export type PracticeRouteName =
+  | "GET /api/v1/practice/drills"
+  | "POST /api/v1/practice/drills"
+  | "PUT /api/v1/practice/drills/:drillId"
+  | "DELETE /api/v1/practice/drills/:drillId"
+  | "PUT /api/v1/practice/drills/:drillId/share"
+  | "GET /api/v1/practice/shared/:token"
+  | "POST /api/v1/practice/shared/:token/copy"
+  | "GET /api/v1/practice/sessions"
+  | "POST /api/v1/practice/sessions"
+  | "GET /api/v1/practice/sessions/:sessionId"
+  | "PUT /api/v1/practice/sessions/:sessionId"
+  | "DELETE /api/v1/practice/sessions/:sessionId"
+  | "GET /api/v1/practice/progress"
+  | "GET /api/v1/practice/export"
+  | "DELETE /api/v1/practice";
+
+/** True for a path the practice routes answer, so the events app's catch-all can hand it over. */
+export const isPracticePath = (path: string) => /^\/api\/v1\/practice(\/|$)/.test(path);
+
+type Matched = { name: PracticeRouteName; item?: string };
+
+const PATH = /^\/api\/v1\/practice(?:\/(drills|shared|sessions|progress|export)(?:\/([^/]+)(?:\/(share|copy))?)?)?$/;
+
+/** The route for a method and path, with the raw item from the path (not yet checked). */
+export function practiceRoute(method: string, path: string): Matched | null {
+  const m = PATH.exec(path);
+  if (!m) return null;
+  const [, kind, item, action] = m;
+  const pick = (table: Partial<Record<string, PracticeRouteName>>): Matched | null => {
+    const name = table[method];
+    return name ? { name, item } : null;
+  };
+  if (kind === undefined) return pick({ DELETE: "DELETE /api/v1/practice" });
+  if (kind === "progress" && item === undefined) return pick({ GET: "GET /api/v1/practice/progress" });
+  if (kind === "export" && item === undefined) return pick({ GET: "GET /api/v1/practice/export" });
+  if (kind === "drills") {
+    if (item === undefined) return pick({ GET: "GET /api/v1/practice/drills", POST: "POST /api/v1/practice/drills" });
+    if (action === undefined) return pick({ PUT: "PUT /api/v1/practice/drills/:drillId", DELETE: "DELETE /api/v1/practice/drills/:drillId" });
+    if (action === "share") return pick({ PUT: "PUT /api/v1/practice/drills/:drillId/share" });
+  }
+  if (kind === "shared" && item !== undefined) {
+    if (action === undefined) return pick({ GET: "GET /api/v1/practice/shared/:token" });
+    if (action === "copy") return pick({ POST: "POST /api/v1/practice/shared/:token/copy" });
+  }
+  if (kind === "sessions") {
+    if (item === undefined) return pick({ GET: "GET /api/v1/practice/sessions", POST: "POST /api/v1/practice/sessions" });
+    if (action === undefined) {
+      return pick({ GET: "GET /api/v1/practice/sessions/:sessionId", PUT: "PUT /api/v1/practice/sessions/:sessionId", DELETE: "DELETE /api/v1/practice/sessions/:sessionId" });
+    }
+  }
+  return null;
+}
