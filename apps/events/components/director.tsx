@@ -7,6 +7,7 @@ import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
+import { directorPot } from "@/lib/pot";
 import {
   addPlayer,
   adjustLives,
@@ -90,7 +91,7 @@ export default function Director() {
       onTab={setPicked}
       toast={toast}
     >
-      <RoundHead t={t} />
+      <RoundHead t={t} pot={directorPot(t)} />
       <Sights />
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />

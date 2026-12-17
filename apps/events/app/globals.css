@@ -351,6 +351,29 @@
   gap: 10px;
 }
 
+/* Each field in a row of three spans three rows of the grid: its label, its
+   input and the reason under it. The inputs share one row, so they stay level
+   when a reason shows under one field or a label wraps to two lines. Browsers
+   without subgrid keep the bottom-aligned row above. */
+@supports (grid-template-rows: subgrid) {
+  .grid-3 > .field {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+  }
+
+  .grid-3 > .field > label,
+  .grid-3 > .field > span:first-child {
+    align-self: end;
+    margin-bottom: 6px;
+  }
+
+  .grid-3 > .field > .field-error {
+    margin-top: 6px;
+  }
+}
+
 .check {
   display: flex;
   align-items: center;

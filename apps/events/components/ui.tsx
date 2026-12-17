@@ -13,6 +13,7 @@ import {
   type Match,
   type PublicTournament,
 } from "@runout/domain/engine";
+import { publicPot } from "@/lib/pot";
 
 export function Balls({ lives }: { lives: number }) {
   const label = `${lives} ${lives === 1 ? "life" : "lives"}`;
@@ -204,9 +205,13 @@ export function StandingsList({ t }: { t: PublicTournament }) {
   );
 }
 
-export function RoundHead({ t }: { t: PublicTournament }) {
+/**
+ * The event's name, stage and counts. `pot` is the figure to show: the
+ * director's screen passes `directorPot` so it matches Payouts; public screens
+ * leave it out and get `publicPot`.
+ */
+export function RoundHead({ t, pot = publicPot(t) }: { t: PublicTournament; pot?: number }) {
   const left = alive(t).length;
-  const pot = t.players.length * t.entryFee;
   return (
     <div className="round-head">
       <div className="stack" style={{ gap: 2 }}>
