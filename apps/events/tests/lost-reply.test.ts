@@ -54,7 +54,8 @@ function server() {
     const result = await saveEventOnServer({ id: priv.id, key, event: priv, baseRev, saveId }, { origin: "http://localhost", fetch });
     if (result.status === "saved") return { status: "saved", rev: result.rev };
     if (result.status === "stale") return { status: "stale" };
-    if (result.status === "refused") return { status: "refused", message: result.message };
+    if (result.status === "deleted") return { status: "deleted" };
+    if (result.status === "refused") return { status: "refused", code: result.code, message: result.message };
     return { status: "error" };
   };
   return {
@@ -319,9 +320,24 @@ test("a save outcome the send step does not know is an error, not a reason to re
   const deps = {
     current: device.copy,
     keep: device.keepAsIs,
-    push: async () => ({ status: "deleted" }) as unknown as PushOutcome,
+    push: async () => ({ status: "teleported" }) as unknown as PushOutcome,
     publish: (t: Ev) => t,
     newSaveId: randomUUID,
   };
   await assert.rejects(sendNext(deps), /unmapped save outcome/);
+});
+
+test("an event deleted elsewhere (#131) answers deleted, for a new change and for a lost save sent again, and clears the record", async () => {
+  for (const lost of [false, true]) {
+    const { cloud, device } = await savedOnce();
+    device.add("Ann");
+    if (lost) {
+      cloud.loseReply();
+      assert.deepEqual(await device.send(), ["offline"]);
+      device.add("Ben");
+    }
+    const deps = { current: device.copy, keep: device.keepAsIs, push: async () => ({ status: "deleted" }) as PushOutcome, publish: (t: Ev) => t, newSaveId: randomUUID };
+    assert.deepEqual(await sendNext(deps), { status: "deleted" });
+    assert.equal(device.copy().unanswered, undefined);
+  }
 });

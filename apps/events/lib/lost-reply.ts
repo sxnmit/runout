@@ -36,10 +36,17 @@ export type SendDeps<T extends Stored> = {
  * - saved: a save went through (maybe the earlier one only); send again while the copy is unsent.
  * - again: the earlier save was refused as it is now and let go; send the newer change, which carries it.
  * - stale: another device saved first. Nothing of this device's was written.
- * - refused: the server will not take `t` as it is.
+ * - refused: the server will not take `t` as it is; `code` says why (#265's refusal note).
+ * - deleted: the event was deleted (#131); nothing more is sent.
  * - offline: no clear answer; try again later.
  */
-export type SendResult<T> = { status: "saved" } | { status: "again" } | { status: "stale" } | { status: "refused"; message: string; t: T } | { status: "offline" };
+export type SendResult<T> =
+  | { status: "saved" }
+  | { status: "again" }
+  | { status: "stale" }
+  | { status: "refused"; code: string; message: string; t: T }
+  | { status: "deleted" }
+  | { status: "offline" };
 
 export async function sendNext<T extends Stored>(deps: SendDeps<T>): Promise<SendResult<T>> {
   let copy = deps.current();
@@ -82,7 +89,11 @@ export async function sendNext<T extends Stored>(deps: SendDeps<T>): Promise<Sen
       return { status: "stale" };
     case "refused":
       deps.keep({ ...now, unanswered: undefined });
-      return { status: "refused", message: result.message, t: sending.t };
+      return { status: "refused", code: result.code, message: result.message, t: sending.t };
+    case "deleted":
+      // The server answered: the event is gone, and so is the question of whether the save landed.
+      deps.keep({ ...now, unanswered: undefined });
+      return { status: "deleted" };
     case "error":
     case "off":
       return { status: "offline" };
@@ -120,6 +131,9 @@ async function sendEarlier<T extends Stored>(earlier: Unanswered<T>, deps: SendD
       // Refused as it is now: let it go and send the newer change, which carries it, the usual way.
       deps.keep({ ...now, unanswered: undefined });
       return { status: "again" };
+    case "deleted":
+      deps.keep({ ...now, unanswered: undefined });
+      return { status: "deleted" };
     case "error":
     case "off":
       return { status: "offline" };
@@ -129,9 +143,9 @@ async function sendEarlier<T extends Stored>(earlier: Unanswered<T>, deps: SendD
 }
 
 /**
- * Every PushOutcome needs its own case above. A new one (#131 and #250 add
- * "deleted") is a type error here until it is mapped, so it can never pass as
- * offline and be retried forever.
+ * Every PushOutcome needs its own case above. A new one is a type error here
+ * until it is mapped, so it can never pass as offline and be retried forever.
+ * ("deleted", from #131, is mapped above.)
  */
 function unknownOutcome(result: never): never {
   throw new Error(`lost-reply: unmapped save outcome ${JSON.stringify(result)}`);
