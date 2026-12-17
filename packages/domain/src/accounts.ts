@@ -1,0 +1,302 @@
+// Player accounts (Accounts area, Dec 17): who may do what, what an account
+// holds, the consent it records, how long anything is kept, and the plain
+// words for sign-in problems. Pure: no I/O and no Node APIs, so the server
+// decides with it and a screen can ask the same questions before it offers a
+// button. The database repeats the role checks as a bug guard
+// (migration 0100_accounts.sql); the answers people see come from here.
+//
+// Sign-in itself (passwords, sessions, magic links, reset links) is Supabase
+// Auth's. An account here is the profile on top of a Supabase user: a display
+// name, extra roles, linked player records and a consent history. It holds no
+// phone, no address and no birth date (data minimisation): the email stays in
+// Supabase Auth, and a phone stays on the sign-ups it was typed for.
+
+import { cleanName, hasHiddenCharacters, HIDDEN_CHARACTER_MESSAGE, MAX_NAME_LENGTH } from "./signup.ts";
+
+/** Every signed-in account is a player. The other roles are granted on top. */
+export const ROLES = ["player", "director", "venue_staff", "admin"] as const;
+export type Role = (typeof ROLES)[number];
+/** The roles a grant can add (player is everyone's, never granted or taken away). */
+export const GRANTABLE_ROLES = ["director", "venue_staff", "admin"] as const;
+export type GrantableRole = (typeof GRANTABLE_ROLES)[number];
+
+export const isRole = (x: unknown): x is Role => ROLES.includes(x as Role);
+export const isGrantableRole = (x: unknown): x is GrantableRole => GRANTABLE_ROLES.includes(x as GrantableRole);
+
+/** Everything an account may be allowed to do. */
+export const ACCOUNT_ACTIONS = [
+  // Your own account: every signed-in person.
+  "read-own-account",
+  "edit-own-profile",
+  "link-own-player",
+  "export-own-data",
+  "delete-own-account",
+  "change-own-consent",
+  // Running events (the director key still works without an account).
+  "run-events",
+  // Working at a venue (each venue's own owner, manager and staff roles still decide what, per venue).
+  "venue-work",
+  // Running Runout itself.
+  "grant-roles",
+  "read-audit-log",
+] as const;
+export type AccountAction = (typeof ACCOUNT_ACTIONS)[number];
+
+const OWN: readonly AccountAction[] = [
+  "read-own-account",
+  "edit-own-profile",
+  "link-own-player",
+  "export-own-data",
+  "delete-own-account",
+  "change-own-consent",
+];
+
+/** The one role-by-action table. An admin is not a director or venue staff unless granted those too. */
+export const PERMISSIONS: Record<Role, readonly AccountAction[]> = {
+  player: OWN,
+  director: [...OWN, "run-events"],
+  venue_staff: [...OWN, "venue-work"],
+  admin: [...OWN, "grant-roles", "read-audit-log"],
+};
+
+/** An account's roles from its granted ones: always player first, then the grants in table order, no repeats. */
+export function rolesOf(granted: readonly unknown[]): Role[] {
+  return ROLES.filter((role) => role === "player" || granted.includes(role));
+}
+
+/** Whether any of `roles` allows `action`. No roles (not signed in) allows nothing. */
+export function can(roles: readonly Role[], action: AccountAction): boolean {
+  return roles.some((role) => PERMISSIONS[role]?.includes(action));
+}
+
+// ---------------------------------------------------------------------------
+// Profile
+// ---------------------------------------------------------------------------
+
+/** The display name as stored, or a plain-words problem. Same length and hidden-character rules as a sign-up's name. */
+export function checkDisplayName(raw: unknown): { ok: true; name: string } | { ok: false; message: string } {
+  if (typeof raw !== "string") return { ok: false, message: "Type the name people know you by" };
+  const name = cleanName(raw);
+  if (!name) return { ok: false, message: "Type the name people know you by" };
+  if ([...name].length > MAX_NAME_LENGTH) return { ok: false, message: "That name is too long" };
+  if (hasHiddenCharacters(name)) return { ok: false, message: HIDDEN_CHARACTER_MESSAGE };
+  return { ok: true, name };
+}
+
+// ---------------------------------------------------------------------------
+// Consent
+// ---------------------------------------------------------------------------
+
+export const CONSENT_KINDS = ["terms", "privacy", "marketing"] as const;
+export type ConsentKind = (typeof CONSENT_KINDS)[number];
+export const isConsentKind = (x: unknown): x is ConsentKind => CONSENT_KINDS.includes(x as ConsentKind);
+
+/**
+ * The versions of the documents a person agrees to. A new version (a lawyer's
+ * edit) means asking again: hasCurrentConsent turns false until they agree to it.
+ * Both are drafts today (docs/legal/privacy-notice-draft.md), awaiting a lawyer.
+ */
+export const CURRENT_VERSIONS: Record<ConsentKind, string> = {
+  terms: "2026-12-17-draft",
+  privacy: "2026-12-17-draft",
+  marketing: "2026-12-17-draft",
+};
+
+/** Terms and privacy must be agreed to make an account. Marketing is never required and starts off (Law 25: privacy by default). */
+export const REQUIRED_CONSENTS: readonly ConsentKind[] = ["terms", "privacy"];
+
+export type ConsentRecord = { kind: ConsentKind; version: string; granted: boolean; at: string };
+
+/** The newest record of each kind, from a history in any order. */
+export function latestConsents(history: readonly ConsentRecord[]): Partial<Record<ConsentKind, ConsentRecord>> {
+  const latest: Partial<Record<ConsentKind, ConsentRecord>> = {};
+  for (const record of history) {
+    const seen = latest[record.kind];
+    if (!seen || Date.parse(record.at) >= Date.parse(seen.at)) latest[record.kind] = record;
+  }
+  return latest;
+}
+
+/** Whether the person has agreed to the current version of every required document. */
+export function hasCurrentConsent(history: readonly ConsentRecord[]): boolean {
+  const latest = latestConsents(history);
+  return REQUIRED_CONSENTS.every((kind) => latest[kind]?.granted === true && latest[kind]?.version === CURRENT_VERSIONS[kind]);
+}
+
+export type SignupConsent = { terms: unknown; privacy: unknown; marketing?: unknown };
+
+/** The consent records to store when an account is made, or a problem. Only an explicit true counts (no pre-ticked boxes). */
+export function consentAtSignup(
+  input: SignupConsent,
+): { ok: true; records: { kind: ConsentKind; version: string; granted: boolean }[] } | { ok: false; message: string; field: ConsentKind } {
+  for (const kind of REQUIRED_CONSENTS) {
+    if (input[kind] !== true) {
+      return { ok: false, field: kind, message: kind === "terms" ? "Agree to the terms to make an account" : "Agree to the privacy notice to make an account" };
+    }
+  }
+  return {
+    ok: true,
+    records: CONSENT_KINDS.map((kind) => ({ kind, version: CURRENT_VERSIONS[kind], granted: input[kind] === true })),
+  };
+}
+
+/**
+ * Whether a consent change is allowed. Withdrawing terms or privacy is not a
+ * setting: it means deleting the account, so the screen offers that instead.
+ */
+export function checkConsentChange(kind: ConsentKind, granted: boolean): { ok: true } | { ok: false; message: string } {
+  if (!granted && REQUIRED_CONSENTS.includes(kind)) {
+    return { ok: false, message: "An account needs the terms and the privacy notice. To withdraw, delete your account." };
+  }
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Roles
+// ---------------------------------------------------------------------------
+
+export type RoleChange = { actorRoles: readonly Role[]; targetIsActor: boolean; role: GrantableRole; grant: boolean; admins: number; targetHasRole: boolean };
+
+/**
+ * Whether an admin may grant or take away a role. The last admin can't be
+ * taken away (somebody has to be able to grant roles), by themselves or anyone.
+ */
+export function checkRoleChange(change: RoleChange): { ok: true; changes: boolean } | { ok: false; code: "forbidden" | "conflict"; message: string } {
+  if (!can(change.actorRoles, "grant-roles")) return { ok: false, code: "forbidden", message: "Only an admin can change roles." };
+  if (change.grant) return { ok: true, changes: !change.targetHasRole };
+  if (!change.targetHasRole) return { ok: true, changes: false };
+  if (change.role === "admin" && change.admins <= 1) {
+    return { ok: false, code: "conflict", message: "Runout needs at least one admin. Make someone else an admin first." };
+  }
+  return { ok: true, changes: true };
+}
+
+// ---------------------------------------------------------------------------
+// Deleting an account
+// ---------------------------------------------------------------------------
+
+/** What the person types to confirm deletion. */
+export const DELETE_CONFIRMATION = "delete my account";
+
+export const isDeleteConfirmation = (x: unknown): boolean => typeof x === "string" && cleanName(x).toLowerCase() === DELETE_CONFIRMATION;
+
+/**
+ * Whether the account may be deleted now. The last admin can't delete their
+ * account (nobody could grant roles afterwards).
+ */
+export function checkDeletion(input: { roles: readonly Role[]; admins: number }): { ok: true } | { ok: false; message: string } {
+  if (input.roles.includes("admin") && input.admins <= 1) {
+    return { ok: false, message: "You are Runout's only admin. Make someone else an admin before you delete your account." };
+  }
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Retention (docs/legal/retention.md; the database's purge uses the same numbers)
+// ---------------------------------------------------------------------------
+
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long each kind of record is kept, in days. ASSUMED (medium, D-A04):
+ * awaiting a lawyer's review with the privacy notice.
+ *   account          until the person deletes it (then erased at once)
+ *   consent history  as long as the account (proof of consent), erased with it
+ *   audit log        2 years, then purged; entries keep only ids, never names or contact details
+ *   export           built on request, never stored
+ */
+export const RETENTION_DAYS = { auditLog: 730 } as const;
+
+/** The oldest audit entry time kept at `now`: anything older is purged. */
+export const auditCutoff = (now: number): Date => new Date(now - RETENTION_DAYS.auditLog * DAY_MS);
+
+// ---------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------
+
+/** The sensitive actions written to the audit log. The database refuses any other. */
+export const AUDIT_ACTIONS = [
+  "account.created",
+  "account.updated",
+  "account.exported",
+  "account.deleted",
+  "consent.changed",
+  "player.linked",
+  "player.unlinked",
+  "role.granted",
+  "role.revoked",
+  "audit.purged",
+] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+// ---------------------------------------------------------------------------
+// Sign-in (Supabase Auth): the form's checks and plain words for its errors
+// ---------------------------------------------------------------------------
+
+export const MIN_PASSWORD_LENGTH = 10;
+export const MAX_PASSWORD_LENGTH = 72; // bcrypt's limit, which Supabase Auth uses
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const MAX_EMAIL_LENGTH = 254;
+
+export function checkEmail(raw: unknown): { ok: true; email: string } | { ok: false; message: string } {
+  if (typeof raw !== "string" || !raw.trim()) return { ok: false, message: "Type your email" };
+  const email = raw.trim().toLowerCase();
+  if (email.length > MAX_EMAIL_LENGTH || !EMAIL.test(email)) return { ok: false, message: "That doesn't look like an email address" };
+  return { ok: true, email };
+}
+
+export function checkPassword(raw: unknown): { ok: true } | { ok: false; message: string } {
+  if (typeof raw !== "string" || raw.length === 0) return { ok: false, message: "Type a password" };
+  if (raw.length < MIN_PASSWORD_LENGTH) return { ok: false, message: `Use at least ${MIN_PASSWORD_LENGTH} characters` };
+  if (new TextEncoder().encode(raw).length > MAX_PASSWORD_LENGTH) return { ok: false, message: "That password is too long" };
+  if (raw.trim() !== raw) return { ok: false, message: "A password can't start or end with a space" };
+  return { ok: true };
+}
+
+/**
+ * Plain words for a Supabase Auth error, by its code (auth-js's AuthError.code)
+ * or, for older servers, its HTTP status. Never the server's own message, which
+ * can say whether an email has an account. Sign-in failures all read the same,
+ * so the form can't be used to find out who has an account.
+ */
+export function authErrorMessage(error: { code?: unknown; status?: unknown } | null | undefined): string {
+  const code = typeof error?.code === "string" ? error.code : "";
+  switch (code) {
+    case "invalid_credentials":
+    case "user_not_found":
+    case "email_not_confirmed":
+      return "That email and password don't match an account, or the email isn't confirmed yet.";
+    case "weak_password":
+      return `Choose a stronger password: at least ${MIN_PASSWORD_LENGTH} characters, not a common one.`;
+    case "same_password":
+      return "That's your current password. Choose a new one.";
+    case "over_email_send_rate_limit":
+    case "over_request_rate_limit":
+    case "over_sms_send_rate_limit":
+      return "Too many tries. Wait a minute and try again.";
+    case "otp_expired":
+    case "flow_state_expired":
+    case "flow_state_not_found":
+      return "That link has expired or was already used. Ask for a new one.";
+    case "session_not_found":
+    case "session_expired":
+    case "refresh_token_not_found":
+    case "refresh_token_already_used":
+      return "You were signed out. Sign in again.";
+    case "signup_disabled":
+    case "email_provider_disabled":
+      return "New accounts can't be made right now.";
+    case "user_already_exists":
+    case "email_exists":
+      // Same answer as a new sign-up, so the form doesn't reveal who has an account.
+      return SIGNUP_SENT;
+  }
+  if (error?.status === 429) return "Too many tries. Wait a minute and try again.";
+  return "Something went wrong. Try again in a moment.";
+}
+
+/** What the sign-up form says once it's sent, whether or not the email already had an account. */
+export const SIGNUP_SENT = "Check your email for a link to confirm your account. If you already have an account, sign in instead.";
+/** What the reset and magic-link forms say once sent, whether or not the email has an account. */
+export const LINK_SENT = "If that email has a Runout account, a link is on its way. It works once and expires within an hour.";

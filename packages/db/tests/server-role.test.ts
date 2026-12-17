@@ -27,6 +27,21 @@ const VENUE_FUNCTIONS = [
   "public.server_venue_set_role",
 ];
 
+/** 0100's accounts functions (Accounts area): the server's only way into the accounts tables and the audit log. */
+const ACCOUNT_FUNCTIONS = [
+  "public.server_account_consent",
+  "public.server_account_create",
+  "public.server_account_delete",
+  "public.server_account_export",
+  "public.server_account_get",
+  "public.server_account_link_player",
+  "public.server_account_set_role",
+  "public.server_account_unlink_player",
+  "public.server_account_update",
+  "public.server_audit_purge",
+  "public.server_audit_read",
+];
+
 async function refuses(run: () => Promise<unknown>, message: RegExp) {
   await assert.rejects(run, (e: Error) => message.test(e.message));
 }
@@ -181,8 +196,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
-      "only 0017's venue access functions and 0018's private code for a sign-up it just wrote: the other rules are in the server",
+      [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions and 0140's rankings venue name: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }
@@ -462,8 +477,8 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the sign-up code and 0140 the rankings venue name: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort());
+    // 0018 (#137) adds the sign-up code, 0100 the accounts functions and 0140 the rankings venue name: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
