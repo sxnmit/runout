@@ -440,3 +440,19 @@ export function regenerateRefusal(status: SeasonStatus, results: number): string
   if (status !== "running") return "Only a running season's schedule can be made again.";
   return results > 0 ? "Results are in, so the schedule can't be made again. Postpone or move single nights instead." : null;
 }
+
+// ---------- Ending the regular season ----------
+
+export type SettleCheck = { status: "scheduled" | "played" | "postponed" | "forfeit" | "cancelled"; bye: boolean; result: Result | null };
+
+/** Null when every regular-season match is settled (played and counting, forfeit, cancelled or a bye), or how many are not. */
+export function unsettledRefusal(fixtures: readonly SettleCheck[], now: number): string | null {
+  const open = fixtures.filter((f) => !f.bye && f.status !== "cancelled" && f.status !== "forfeit" && !(f.result && resultCounts(f.result, now))).length;
+  return open === 0 ? null : `${open} regular-season ${open === 1 ? "match isn't" : "matches aren't"} settled yet (unplayed, waiting for confirmation, or disputed).`;
+}
+
+/** The side that won a counting playoff result, or null. */
+export function playoffWinner(home: string, away: string, r: Result | null, now: number): string | null {
+  if (!r || !resultCounts(r, now) || r.homeGames === r.awayGames) return null;
+  return r.homeGames > r.awayGames ? home : away;
+}

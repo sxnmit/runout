@@ -50,8 +50,8 @@ const SeasonBody = z
   .required({ name: true, startsOn: true, weekday: true })
   .strict();
 const SeasonPatch = z.object(SettingsShape).partial().strict().refine((p) => Object.keys(p).length > 0);
-/** running and playoffs are set by starting the season (L4) and seeding playoffs (L6), never here. */
-const StatusBody = z.object({ status: z.enum(["draft", "open", "done", "cancelled"]) }).strict();
+/** running, playoffs and done are set by starting the season (L4), seeding playoffs and finishing it (L6), never here. */
+const StatusBody = z.object({ status: z.enum(["draft", "open", "cancelled"]) }).strict();
 const DivisionBody = z.object({ name: Name, sort: z.number().int().min(0).max(999).optional() }).strict();
 const DivisionPatch = z.object({ name: Name.optional(), sort: z.number().int().min(0).max(999).optional() }).strict().refine((p) => Object.keys(p).length > 0);
 
@@ -164,7 +164,7 @@ export const SETUP_ROUTES: LeagueRoute[] = [
     access: "operator",
     async run(ctx) {
       writable(ctx);
-      const { status } = await ctx.read(StatusBody, "A status change is to draft, open, done or cancelled.");
+      const { status } = await ctx.read(StatusBody, "A status change is to draft, open or cancelled.");
       const season = await seasonOf(ctx);
       const why = statusChangeRefusal(season.status, status as SeasonStatus);
       if (why) refuse({ code: "refused", message: why });
