@@ -12,6 +12,7 @@ import {
   leaveOutcome,
   nextPlayoffRound,
   playoffSeeds,
+  playoffWinner,
   regenerateRefusal,
   resultCounts,
   resultRefusal,
@@ -19,6 +20,7 @@ import {
   standings,
   startRefusals,
   statusChangeRefusal,
+  unsettledRefusal,
   validateSeasonSettings,
   withdrawOutcome,
   type SeasonSettings,
@@ -184,4 +186,13 @@ test("a season starts only when open, with 2 teams in every division and full en
   assert.equal(regenerateRefusal("running", 0), null);
   assert.match(regenerateRefusal("running", 1) ?? "", /Results are in/);
   assert.match(regenerateRefusal("open", 0) ?? "", /running/);
+});
+
+test("the regular season is settled when every match is played and counting, forfeit, cancelled or a bye", () => {
+  const played = { status: "played" as const, bye: false, result: confirmed(2, 1) };
+  assert.equal(unsettledRefusal([played, { status: "cancelled", bye: false, result: null }, { status: "scheduled", bye: true, result: null }], NOW), null);
+  assert.match(unsettledRefusal([played, { status: "scheduled", bye: false, result: null }], NOW) ?? "", /1 regular-season match isn't/);
+  assert.match(unsettledRefusal([{ status: "played", bye: false, result: { ...confirmed(2, 1), state: "disputed" } }], NOW) ?? "", /settled/);
+  assert.equal(playoffWinner("h", "a", confirmed(1, 2), NOW), "a");
+  assert.equal(playoffWinner("h", "a", null, NOW), null);
 });
