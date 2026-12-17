@@ -1,10 +1,18 @@
 "use client";
 
+<<<<<<< HEAD
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPreview, type FinishPreview } from "@/components/event-actions";
+=======
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useRef, useState } from "react";
+import { NumberField } from "@/components/fields";
+import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { LastTime } from "@/components/regulars";
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
 import { SignupsTab } from "@/components/signups";
 import { ResultsPanel } from "@/components/results";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
@@ -28,12 +36,17 @@ import {
   updateSettings,
   type Tournament,
 } from "@runout/domain/engine";
+<<<<<<< HEAD
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
 import { MAX_ENTRY } from "@runout/domain/money";
 import { cancelledInList, registrationsToAdd, startWithoutMessage, type Registration } from "@runout/domain/signup";
 import type { SignupAdmin } from "@/lib/signup-api";
 import { LIVES } from "@/lib/kinds";
 import { cloudEnabled, stillPlayingKey } from "@/lib/store";
+=======
+import { startRunAgain } from "@/lib/repeat";
+import { cloudEnabled, type Stored } from "@/lib/store";
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 
@@ -44,7 +57,23 @@ type Apply = ApplyOf<Tournament>;
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
+<<<<<<< HEAD
   const { saved, status, sync, notice, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<Tournament>(id, LIVES);
+=======
+  // Keyed by the event, so moving to another event (Run again) starts on that event's own default tab.
+  return <DirectorFor key={id} id={id} />;
+}
+
+function DirectorFor({ id }: { id: string }) {
+  const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
+    kind: "lives",
+    route: "t",
+    // The seed stays behind the director key. Everything else is public.
+    publish: toPublic,
+    upgrade,
+    fromLegacyPublic,
+  });
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
   // The draw being played back on this screen, if any.
   const [playing, setPlaying] = useState<DrawView | null>(null);
   const stopPlaying = useCallback(() => setPlaying(null), []);
@@ -147,6 +176,7 @@ export default function Director() {
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
       )}
+<<<<<<< HEAD
       {tab === "players" && (
         <PlayersTab
           t={t}
@@ -214,6 +244,11 @@ export default function Director() {
         />
       )}
       {(tab === "payouts" || (tab === "round" && t.status === "done" && !playing)) && <ResultsPanel t={t} directorKey={saved.key} say={say} />}
+=======
+      {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
+      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
+      {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} say={say} />}
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
     </DirectorShell>
   );
 }
@@ -478,7 +513,13 @@ function PlayersTab({
         )
       )}
 
+<<<<<<< HEAD
       {t.status !== "done" && !frozen && (
+=======
+      <LastTime t={t} apply={apply} />
+
+      {t.status !== "done" && (
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
         <form className="card" onSubmit={add}>
           <span className="label">{t.status === "setup" ? "Add a player" : "Add a late player"}</span>
           {t.status === "running" && <p className="small muted">They sit out round {t.round} and are in the next draw.</p>}
@@ -612,13 +653,22 @@ function PayoutsTab({
   t,
   apply,
   share,
+<<<<<<< HEAD
   actions,
+=======
+  say,
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
 }: {
   t: Tournament;
   apply: Apply;
   share: (which: ShareLink) => void;
+<<<<<<< HEAD
   actions: React.ReactNode;
+=======
+  say: (msg: string) => void;
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
 }) {
+  const router = useRouter();
   const p = payouts(t);
   const deposit = t.depositToHold === true;
   const finished = t.status === "done";
@@ -747,7 +797,26 @@ function PayoutsTab({
           The live view only works on this device until the database is connected. See the README.
         </p>
       )}
+<<<<<<< HEAD
       {actions}
+=======
+
+      <span className="label muted">Next week</span>
+      <button
+        className="btn"
+        aria-describedby="run-again-note"
+        onClick={() => {
+          const result = startRunAgain(t.id);
+          if (!result.ok) return say(result.error);
+          router.push(`/t/${result.id}`);
+        }}
+      >
+        Run again
+      </button>
+      <p id="run-again-note" className="small muted">
+        Makes a new event with these settings, dated a week later, and offers this event&apos;s players to add in one tap.
+      </p>
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
     </div>
   );
 }

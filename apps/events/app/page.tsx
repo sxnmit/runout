@@ -12,8 +12,13 @@ import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@runout/domain/random";
+<<<<<<< HEAD
 import { cloudEnabled, listLocal, loadLocal, newKey, removeLocal, saveLocal, type IndexEntry } from "@/lib/store";
 import { UnsentNote, useFlushStatus } from "@/components/unsent";
+=======
+import { startRunAgain } from "@/lib/repeat";
+import { listLocal, newKey, saveLocal } from "@/lib/store";
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
 
 const today = () => {
   const d = new Date();
@@ -64,6 +69,7 @@ export default function Home() {
   const feeError = checked.entryFee && !fee.ok ? fee.error : null;
   const tablesError = checked.tables && !tableCount.ok ? tableCount.error : null;
   const [problem, setProblem] = useState<string | null>(null);
+  const [againProblem, setAgainProblem] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const name = nameDraft ?? (kind === "team" ? "Team tournament" : "9-Ball Lives");
 
@@ -88,6 +94,13 @@ export default function Home() {
     const key = newKey();
     if (!saveLocal({ t, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
     router.push(`/t/${t.id}`);
+  };
+
+  // Next week's event from one on this device: same settings, new id and key, no players yet.
+  const runAgain = (id: string) => {
+    const result = startRunAgain(id, today());
+    if (!result.ok) return setAgainProblem(result.error);
+    router.push(`/t/${result.id}`);
   };
 
   return (
@@ -188,6 +201,7 @@ export default function Home() {
             <span className="label muted">On this device</span>
             <UnsentNote status={flush} />
             <div className="list">
+<<<<<<< HEAD
               {saved.map((s) =>
                 removing === s.id ? (
                   <RemoveRow
@@ -237,7 +251,32 @@ export default function Home() {
                   </div>
                 ),
               )}
+=======
+              {saved.map((s) => (
+                <div key={s.id} className="list-row">
+                  <Link
+                    href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`}
+                    className="list-row"
+                    style={{ color: "inherit", textDecoration: "none", flex: 1, minWidth: 0 }}
+                  >
+                    <strong>{s.name}</strong>
+                    <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
+                  </Link>
+                  {/* Lives tournaments only: a team event has its own setup. */}
+                  {s.kind !== "team" && (
+                    <button type="button" className="btn small" aria-label={`Run again: ${s.name}`} onClick={() => runAgain(s.id)}>
+                      Run again
+                    </button>
+                  )}
+                </div>
+              ))}
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
             </div>
+            {againProblem && (
+              <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+                {againProblem}
+              </p>
+            )}
           </div>
         )}
       </div>

@@ -19,7 +19,11 @@
     "./access": "./src/access.ts",
     "./save": "./src/save.ts",
     "./load": "./src/load.ts",
+<<<<<<< HEAD
     "./my-signups": "./src/my-signups.ts"
+=======
+    "./repeat": "./src/repeat.ts"
+>>>>>>> 8976c0ac9a010f929e851acadd332b839b03497d
   },
   "scripts": {
     "lint": "eslint",
