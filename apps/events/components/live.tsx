@@ -24,14 +24,9 @@ export default function Live() {
       <header className="top">
         <Logo />
         <div className="top-actions">
-<<<<<<< HEAD
           {team && (team.cancelled ? <StatusDot status="cancelled" /> : <span className="live-dot">Sign-up open</span>)}
           {t && <StatusDot status={stageOf(t)} updatedAt={t.updatedAt} />}
-=======
-          {team && <span className="live-dot">Sign-up open</span>}
-          {t && <StatusDot status={t.status} />}
           <MySignupsLink />
->>>>>>> f9bc9bc81a7663993a3f7cb486407a7c19c8f1bc
           <ThemeToggle />
         </div>
       </header>

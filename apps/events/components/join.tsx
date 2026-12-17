@@ -6,18 +6,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { CancelledNotice, FinishedNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
-<<<<<<< HEAD
-import { canCancelSignup, checkSignup, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
+import { canCancelSignup, checkSignup, cleanName, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { useMySignup, type MySignupOnDevice } from "@/lib/my-signup";
 import { noCodeHint } from "@/lib/no-code-hint";
 import { fetchSignupInfo, fetchStanding, register, type MySignup, type SignupInfo, type SignupReply, type Standing } from "@/lib/signup-api";
-=======
-import { checkSignup, cleanName, spotsLeft, type SignupInput } from "@runout/domain/signup";
-import { fetchSignupInfo, register, type SignupInfo, type SignupReply } from "@/lib/signup-api";
 import { updateMySignups, withSignup } from "@/lib/my-signups";
 import { stateAtSignup } from "@runout/domain/my-signups";
 import { MySignupsLink } from "@/components/my-signups";
->>>>>>> f9bc9bc81a7663993a3f7cb486407a7c19c8f1bc
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -233,8 +228,8 @@ function SignUp({
     inFlight.current = false;
     setSending(false);
     writeMe(form);
-<<<<<<< HEAD
     const reply = result.value;
+    addToMySignups(id, info, input.name, reply.status);
     if (reply.status !== "listed" && reply.code) {
       remember(reply.code, { name: input.name.trim(), status: reply.status, withdrawnBy: null });
       setJoined(null);
@@ -251,15 +246,6 @@ function SignUp({
 
   // Shows a change to the list straight away rather than at the next refresh.
   const refreshInfo = async () => {
-=======
-    // This device's list of sign-ups (/me) keeps the event, the name typed and the answer; never the phone or email.
-    const reply = result.value.status;
-    const at = Date.now();
-    const last = { state: stateAtSignup(reply, info.waitlisted), checkedAt: at };
-    updateMySignups((now) => withSignup(now, { eventId: id, eventName: info.name, eventDate: info.date, name: cleanName(input.name), signedUpAt: at, reply, last }));
-    setJoined(result.value);
-    // Show the new name straight away rather than at the next refresh.
->>>>>>> f9bc9bc81a7663993a3f7cb486407a7c19c8f1bc
     const fresh = await fetchSignupInfo(id);
     if (fresh.ok && fresh.value) onChange(fresh.value);
   };
@@ -294,6 +280,9 @@ function SignUp({
         {/* No private code came to this phone. Point to a link only where one was
             given (lib/no-code-hint.ts); otherwise say who can take the spot off. */}
         <span className="small muted">{noCodeHint(joined)}</span>
+        <Link href="/me" className="link-btn">
+          See all my sign-ups
+        </Link>
       </div>
     );
   } else if (showHeld && held) {
@@ -303,6 +292,9 @@ function SignUp({
         <span className="label">{confirmed ? "You're in" : "You're on the waiting list"}</span>
         <span>{confirmed ? `Entry is $${info.entryFee}. Pay the host when you arrive.` : "The host will contact you if a spot opens up."}</span>
         <span className="small muted">Signed up as {held.name}.</span>
+        <Link href="/me" className="link-btn">
+          See all my sign-ups
+        </Link>
       </div>
     );
   } else if (held?.status === "withdrawn") {
@@ -346,7 +338,6 @@ function SignUp({
       <Sights />
       <div className="live-grid">
         <div className="stack">
-<<<<<<< HEAD
           <div ref={statusRef} className="live" role="status" tabIndex={-1}>
             {status}
           </div>
@@ -382,24 +373,6 @@ function SignUp({
           ) : mine.kind === "checking" ? (
             // Not the form yet: a phone that holds a sign-up shows that instead.
             <p className="empty">Loading</p>
-=======
-          {joined ? (
-            <div className="banner stack" style={{ gap: 4 }} role="status">
-              <span className="label">
-                {joined.status === "listed" ? "You're on the list" : joined.status === "confirmed" ? "You're in" : "You're on the waiting list"}
-              </span>
-              <span>
-                {joined.status === "listed"
-                  ? "This number is already signed up for this event. Ask the host if you're not sure about your spot."
-                  : joined.status === "confirmed"
-                    ? `Entry is $${info.entryFee}. Pay the host when you arrive.`
-                    : "The host will contact you if a spot opens up."}
-              </span>
-              <Link href="/me" className="link-btn">
-                See all my sign-ups
-              </Link>
-            </div>
->>>>>>> f9bc9bc81a7663993a3f7cb486407a7c19c8f1bc
           ) : closedReason ? (
             <p className="empty">{closedReason}</p>
           ) : (
@@ -511,6 +484,13 @@ function SignUp({
       </div>
     </>
   );
+}
+
+/** This device's list of sign-ups (/me) keeps the event, the name typed and the answer; never the phone or email. */
+function addToMySignups(id: string, info: SignupInfo, name: string, reply: SignupReply["status"]) {
+  const at = Date.now();
+  const last = { state: stateAtSignup(reply, info.waitlisted), checkedAt: at };
+  updateMySignups((now) => withSignup(now, { eventId: id, eventName: info.name, eventDate: info.date, name: cleanName(name), signedUpAt: at, reply, last }));
 }
 
 /** The sign-up this device holds: the private link, the way to cancel, and the way to forget it here. Its status is in the page's status line. */
