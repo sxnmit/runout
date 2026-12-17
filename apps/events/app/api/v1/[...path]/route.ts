@@ -6,7 +6,17 @@
 // way; loading this file never throws and never logs either value.
 
 import * as Sentry from "@sentry/nextjs";
-import { handle, handleAccount, isAccountPath, limitsFromEnv, staffAuthFromEnv, type AccountDeps, type Deps } from "@runout/api/server";
+import {
+  handle,
+  handleAccount,
+  handleVenueFinder,
+  isAccountPath,
+  isVenueFinderPath,
+  limitsFromEnv,
+  staffAuthFromEnv,
+  type AccountDeps,
+  type Deps,
+} from "@runout/api/server";
 import { storeFromEnv } from "@runout/db/server";
 
 const deps: Deps = {
@@ -31,6 +41,13 @@ const accountDeps: AccountDeps = {
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
 };
 
-const route = (request: Request) => (isAccountPath(new URL(request.url).pathname) ? handleAccount(request, accountDeps) : handle(request, deps));
+// The venue finder routes (/api/v1/finder, /api/v1/venue-profiles): public
+// reads work without the sign-in keys; changes need them.
+const route = (request: Request) => {
+  const path = new URL(request.url).pathname;
+  if (isAccountPath(path)) return handleAccount(request, accountDeps);
+  if (isVenueFinderPath(path)) return handleVenueFinder(request, accountDeps);
+  return handle(request, deps);
+};
 
 export { route as GET, route as POST, route as PUT, route as PATCH, route as DELETE };
