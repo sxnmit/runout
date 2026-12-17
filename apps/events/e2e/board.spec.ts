@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, createTournament, matchesOnTables, reportWinner, start, type Tournament } from "@runout/domain/engine";
+import { addPlayer, createTournament, matchesOnTables, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import { seeded } from "./flows";
@@ -204,4 +204,164 @@ test("the board is honest before the start, after the finish, and for events wit
   board = await openBoard(context, "doesnotexist");
   // The database in these tests never answers, so this waits out the request timeout.
   await expect(board.getByText("This tournament hasn't been published yet. Check back in a moment.")).toBeVisible({ timeout: 15_000 });
+});
+
+// Calls: a match that newly gets a table shows in a banner over the board.
+
+const calls = (board: Page) => board.locator(".board-call");
+const callTables = (board: Page) => board.locator(".board-call-table").allInnerTexts();
+const callNames = (board: Page) => board.locator(".board-call-names").allInnerTexts();
+/** The smallest type in the banner, in px. */
+const smallestCallText = (board: Page) =>
+  board.locator(".board-calls-banner").evaluate((banner) => {
+    const sizes = [banner, ...banner.querySelectorAll("*")].filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim())).map((el) => parseFloat(getComputedStyle(el).fontSize));
+    return Math.min(...sizes);
+  });
+/** Whether every name in the banner is shown in full, inside the banner and the screen. */
+const callsInFull = (board: Page) =>
+  board.locator(".board-calls-banner").evaluate((banner) => {
+    const box = banner.getBoundingClientRect();
+    const names = [...banner.querySelectorAll(".board-call-names")];
+    return banner.scrollHeight <= banner.clientHeight && box.bottom <= window.innerHeight && names.every((el) => el.scrollWidth <= el.clientWidth);
+  });
+/** The names of the match on table `table`, as the board will show them. */
+const onTable = (t: Tournament, table: number) => {
+  const m = matchesOnTables(t).find((x) => x.table === table);
+  return [m?.a, m?.b].map((id) => t.players.find((p) => p.id === id)?.name ?? "");
+};
+/** Reports table `table`'s match for its first player, as the director's device would. */
+function finish(t: Tournament, table: number): Tournament {
+  const m = matchesOnTables(t).find((x) => x.table === table);
+  if (!m) throw new Error(`no match on table ${table}`);
+  return reportWinner(t, m.id, m.a, seeded(table));
+}
+
+test("a match that gets a table is called over the board for 45 seconds, and its tile keeps a mark", async ({ page, context }) => {
+  const t = drawnEarlier(start(lives(NAMES, 2), seeded(5)));
+  const name = (id: string) => t.players.find((p) => p.id === id)?.name ?? "";
+  // The first match in line, which takes table 2 when it is free.
+  const third = [name(t.matches[2].a), name(t.matches[2].b)];
+  await store(context, t);
+  await context.clock.install();
+  const board = await openBoard(context, t.id);
+  await expect(tile(board, 1)).toBeVisible();
+
+  // Matches already on tables when the board opens are not called.
+  await expect(board.getByRole("status")).toHaveText("");
+  await expect(board.locator(".board-table.called")).toHaveCount(0);
+
+  // The director reports table 2: the first match in line takes it and is called.
+  await page.goto(`/t/${t.id}`);
+  await page.locator("section.card[aria-label='Table 2'] button.player").first().click();
+  await page.getByRole("button", { name: /^Confirm .+ wins$/ }).click();
+  const status = board.getByRole("status");
+  await expect(status).toContainText("Now calling", { timeout: 15_000 });
+  expect(await callTables(board)).toEqual(["Table 2"]);
+  expect(await callNames(board)).toEqual([`${third[0]} vs ${third[1]}`]);
+  await expect(tile(board, 2)).toHaveClass(/\bcalled\b/);
+  await expect(tile(board, 2)).toContainText("Just called");
+  await expect(tile(board, 1)).not.toHaveClass(/\bcalled\b/);
+
+  // Read from across the room: nothing in the banner under 32 px, names in full, still one screen, nothing to tap.
+  expect(await smallestCallText(board)).toBeGreaterThanOrEqual(32);
+  expect(await callsInFull(board)).toBe(true);
+  expect(await fitsOneScreen(board)).toBe(true);
+  await expect(board.getByRole("button")).toHaveCount(1);
+
+  // After 45 seconds the banner goes; the tile keeps its mark for a few minutes.
+  await context.clock.fastForward(46_000);
+  await expect(calls(board)).toHaveCount(0);
+  await expect(status).toHaveText("");
+  await expect(tile(board, 2)).toHaveClass(/\bcalled\b/);
+  await context.clock.fastForward(3 * 60_000);
+  await expect(tile(board, 2)).not.toHaveClass(/\bcalled\b/);
+  await expect(tile(board, 2)).not.toContainText("Just called");
+});
+
+test("several calls show together lowest table first, and a burst after a gap shows only the latest", async ({ context }) => {
+  const long = ["Bartholomew Featherstonehaugh-Cholmondeley", "Christopher Montgomery-Smythe the Third"];
+  const field = [...long, ...Array.from({ length: 18 }, (_, i) => `${NAMES[i % NAMES.length]} Longername ${i + 1}`)];
+  const t0 = drawnEarlier(start(lives(field, 2), seeded(3)));
+  await store(context, t0);
+  const board = await openBoard(context, t0.id);
+  await expect(tile(board, 1)).toBeVisible();
+
+  // Five tables open at once: three are named, lowest first, and the other two are counted.
+  const t1 = updateSettings(t0, { tables: 7 });
+  await store(context, t1);
+  await expect(calls(board)).toHaveCount(3, { timeout: 15_000 });
+  expect(await callTables(board)).toEqual(["Table 3", "Table 4", "Table 5"]);
+  expect(await callNames(board)).toEqual([3, 4, 5].map((n) => onTable(t1, n).join(" vs ")));
+  await expect(board.getByText("and 2 more", { exact: true })).toBeVisible();
+  expect(await smallestCallText(board)).toBeGreaterThanOrEqual(32);
+  expect(await callsInFull(board)).toBe(true);
+  // Names stay in full on a smaller TV too.
+  await board.setViewportSize({ width: 1280, height: 720 });
+  expect(await callsInFull(board)).toBe(true);
+  await board.setViewportSize(TV);
+
+  // The board misses a copy (the wifi dropped): two results come in at once.
+  // Only the latest change is called; the earlier one is not replayed.
+  const t2 = finish(finish(t1, 3), 4);
+  await store(context, t2);
+  await expect(board.getByText(onTable(t2, 4).join(" vs "), { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(board.getByText(onTable(t2, 3).join(" vs "), { exact: true })).toHaveCount(0);
+  // The finished matches leave the banner.
+  expect(await callTables(board)).toEqual(["Table 4", "Table 5", "Table 6"]);
+  await expect(board.getByText("and 1 more", { exact: true })).toBeVisible();
+});
+
+test("a board opened with sound on asks for one tap, then chimes on each call; without it, never", async ({ page, context }) => {
+  await context.addInitScript(() => {
+    const w = window as unknown as { chimes: number; AudioContext: typeof AudioContext };
+    w.chimes = 0;
+    const Real = w.AudioContext;
+    w.AudioContext = class extends Real {
+      createOscillator() {
+        w.chimes++;
+        return super.createOscillator();
+      }
+    };
+  });
+  const chimes = (p: Page) => p.evaluate(() => (window as unknown as { chimes: number }).chimes);
+  const t = drawnEarlier(start(lives(NAMES, 2), seeded(5)));
+  await store(context, t);
+
+  const quiet = await openBoard(context, t.id);
+  const loud = await context.newPage();
+  await loud.setViewportSize(TV);
+  await loud.goto(`/live/${t.id}/board?sound=on`);
+  await expect(tile(quiet, 1)).toBeVisible();
+
+  // Without ?sound=on there is nothing to tap; with it, one button.
+  await expect(quiet.getByRole("button")).toHaveCount(1);
+  await expect(loud.getByRole("button")).toHaveCount(2);
+  const turnOn = loud.getByRole("button", { name: "Turn on sound" });
+  await turnOn.click();
+  await expect(turnOn).toHaveCount(0);
+  await expect(loud.getByText("Sound on", { exact: true })).toBeFocused();
+  await expect(loud.getByRole("button")).toHaveCount(1);
+  const afterTap = await chimes(loud);
+  expect(afterTap).toBeGreaterThan(0);
+
+  await page.goto(`/t/${t.id}`);
+  await page.locator("section.card[aria-label='Table 2'] button.player").first().click();
+  await page.getByRole("button", { name: /^Confirm .+ wins$/ }).click();
+  await expect(loud.getByRole("status")).toContainText("Now calling", { timeout: 15_000 });
+  await expect(quiet.getByRole("status")).toContainText("Now calling", { timeout: 15_000 });
+  await expect.poll(() => chimes(loud)).toBeGreaterThan(afterTap);
+  expect(await chimes(quiet)).toBe(0);
+});
+
+test("a finished event shows no banner", async ({ context }) => {
+  const rng = seeded(4);
+  let t = drawnEarlier(start(lives(NAMES.slice(0, 4), 2), rng));
+  await store(context, t);
+  const board = await openBoard(context, t.id);
+  await expect(tile(board, 1)).toBeVisible();
+  while (t.status === "running") t = finish(t, matchesOnTables(t)[0].table ?? 1);
+  await store(context, t);
+  await expect(board.getByRole("heading", { name: "Final" })).toBeVisible({ timeout: 15_000 });
+  await expect(calls(board)).toHaveCount(0);
+  await expect(board.getByRole("status")).toHaveText("");
 });

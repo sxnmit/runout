@@ -3,15 +3,18 @@
 // The big-screen board for a bar TV or a hall: every table and the next calls,
 // sized to be read from across the room. Nobody touches this screen, so it has
 // nothing to tap and never scrolls. A new draw is dealt here first, the same
-// way phones show it, and then the tables appear.
+// way phones show it, and then the tables appear. A match that just got a
+// table is called in a banner over the top (components/now-calling.tsx).
 
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, type CSSProperties } from "react";
 import { DrawReveal, latestDraw, useEventWithDraws } from "@/components/draw";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { Balls, StatusDot, namesList } from "@/components/ui";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@runout/domain/board";
 import { isTeam } from "@/lib/use-public-event";
+import { useCalls } from "@/lib/use-calls";
+import { CallSound, NowCalling } from "@/components/now-calling";
 
 /** The next calls that fit beside the tables at a size worth reading. The rest are counted. */
 const NEXT_SHOWN = 5;
@@ -26,6 +29,9 @@ export default function BoardScreen() {
   // A cancelled event has nothing more to deal.
   const drawing = latest && latestKey !== seenDraw && !t?.cancelled ? latest : null;
   const drawn = useCallback(() => setSeenDraw(latestKey), [latestKey, setSeenDraw]);
+  // `t` is the event object itself, so it only changes when a new copy arrives.
+  const calls = useCalls(t);
+  const sound = useSearchParams().get("sound") === "on";
 
   return (
     <main className="board">
@@ -44,10 +50,14 @@ export default function BoardScreen() {
       {drawing ? (
         <DrawReveal key={drawing.key} view={drawing} onDone={drawn} screen />
       ) : board ? (
+<<<<<<< HEAD
         <BoardBody board={board} />
       ) : event?.cancelled ? (
         // A team event has no board of its own yet, but a cancellation shows all the same.
         <CalledOff reason={event.cancelled.reason} />
+=======
+        <BoardBody board={board} called={calls.marked} />
+>>>>>>> 74a4e92cf55c7bd1076a4300e7c0bc80e81030cb
       ) : (
         <p className="board-note">
           {deleted
@@ -59,14 +69,20 @@ export default function BoardScreen() {
                 : "Loading"}
         </p>
       )}
+      {/* Hidden while a draw is dealt, so it never covers the cards. */}
+      <NowCalling banner={drawing ? null : calls.banner} />
       <footer className="board-foot">
         <Logo />
-        <ThemeToggle />
+        <div className="board-foot-end">
+          {sound && <CallSound latestCall={calls.latestCall} />}
+          <ThemeToggle />
+        </div>
       </footer>
     </main>
   );
 }
 
+<<<<<<< HEAD
 function CalledOff({ reason }: { reason?: string | null }) {
   return (
     <div className="board-centre">
@@ -80,6 +96,9 @@ function CalledOff({ reason }: { reason?: string | null }) {
 }
 
 function BoardBody({ board }: { board: Board }) {
+=======
+function BoardBody({ board, called }: { board: Board; called: number[] }) {
+>>>>>>> 74a4e92cf55c7bd1076a4300e7c0bc80e81030cb
   if (board.stage === "setup") {
     return (
       <div className="board-centre">
@@ -129,12 +148,13 @@ function BoardBody({ board }: { board: Board }) {
         <h2 className="board-zone">Playing now</h2>
         <div className="board-tables" style={{ "--cols": columns, "--rows": rows } as CSSProperties}>
           {board.tables.map(({ number, match }) => (
-            <section key={number} className={`card board-table${match ? "" : " idle"}`} aria-label={`Table ${number}`}>
+            <section key={number} className={`card board-table${match ? "" : " idle"}${match && called.includes(number) ? " called" : ""}`} aria-label={`Table ${number}`}>
               <span className="board-number">
                 <span className="board-number-word">Table</span>
                 {number}
               </span>
               {match ? <Sides match={match} /> : <span className="board-open">Open</span>}
+              {match && called.includes(number) && <span className="board-called-word">Just called</span>}
             </section>
           ))}
         </div>

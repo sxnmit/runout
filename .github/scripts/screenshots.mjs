@@ -17,8 +17,8 @@ import path from "node:path";
 
 const START = "<!-- screenshots:start -->";
 const END = "<!-- screenshots:end -->";
-const DEVICES = ["phone", "desktop", "tv"];
-const WIDTH = { phone: 220, desktop: 420, tv: 420 };
+const DEVICES = ["phone", "desktop", "tv", "tv720"];
+const WIDTH = { phone: 220, desktop: 420, tv: 420, tv720: 420 };
 
 const env = (name) => {
   const value = process.env[name];
