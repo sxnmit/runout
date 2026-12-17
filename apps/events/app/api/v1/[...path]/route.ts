@@ -6,8 +6,9 @@
 // way; loading this file never throws and never logs either value.
 
 import * as Sentry from "@sentry/nextjs";
-import { handle, limitsFromEnv, type Deps } from "@runout/api/server";
-import { storeFromEnv } from "@runout/db/server";
+import { handle, handleLeague, isLeaguePath, limitsFromEnv, type Deps, type LeagueDeps } from "@runout/api/server";
+import { connectionFromEnv, storeFromEnv } from "@runout/db/server";
+import { leagueStoreOver } from "@runout/db/league";
 
 const deps: Deps = {
   store: storeFromEnv(),
@@ -19,6 +20,17 @@ const deps: Deps = {
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
 };
 
-const route = (request: Request) => handle(request, deps);
+// Leagues (docs/specs/leagues.md): their own handler, same limits and reporting.
+const connection = deps.store ? connectionFromEnv() : null;
+const leagueDeps: LeagueDeps = {
+  store: deps.store,
+  league: connection ? leagueStoreOver(connection) : null,
+  limits: deps.limits,
+  log: (line) => console.log(JSON.stringify({ api: line })),
+  report: ({ requestId, route, kind, code }) =>
+    Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
+};
+
+const route = (request: Request) => (isLeaguePath(new URL(request.url).pathname) ? handleLeague(request, leagueDeps) : handle(request, deps));
 
 export { route as GET, route as POST, route as PUT, route as PATCH, route as DELETE };
