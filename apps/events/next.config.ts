@@ -15,6 +15,9 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },
+      // The venue finder may ask for the location, only after a tap on "Use my
+      // location" and only on this page; everywhere else it stays off.
+      { source: "/venues", headers: [{ key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" }] },
       // The service worker must never be served stale, or fixes cannot reach installed phones.
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }] },
     ];

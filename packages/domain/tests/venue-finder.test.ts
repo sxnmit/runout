@@ -123,7 +123,7 @@ test("open hours follow the venue's time zone and run past midnight", () => {
   assert.equal(isOpenAt(hours, "America/Toronto", new Date("2026-12-20T04:30:00Z")), false);
   // Sunday 01:00 is not Saturday's (Saturday closes before midnight).
   assert.equal(isOpenAt(hours, "America/Toronto", new Date("2026-12-20T06:00:00Z")), false);
-  // Same instant, a venue in Vancouver: Friday 16:00 there, before 18:00.
+  // Same instant, a venue in Vancouver: Friday afternoon there, before 18:00.
   assert.equal(isOpenAt(hours, "America/Vancouver", new Date("2026-12-19T00:00:00Z")), false);
 });
 

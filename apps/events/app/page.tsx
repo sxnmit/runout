@@ -85,6 +85,9 @@ export default function Home() {
       <header className="top">
         <Logo />
         <div className="top-actions">
+          <Link href="/venues" className="icon-btn">
+            Venues
+          </Link>
           <MySignupsLink always />
           <ThemeToggle />
         </div>
