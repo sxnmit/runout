@@ -120,6 +120,7 @@ $fn$;
 drop trigger if exists membership_plans_keep_running on public.membership_plans;
 create trigger membership_plans_keep_running before delete on public.membership_plans
   for each row execute function public.membership_plans_keep_running();
+revoke all on function public.membership_plans_keep_running() from public, anon, authenticated;
 
 -- Display names of these accounts, for a venue's member list (no email or
 -- phone: accounts keep none). p_users is a JSON array of user ids.
