@@ -22,20 +22,27 @@ function publicView(x: Stored): PublicEvent {
 
 /**
  * `checked` turns true once the device and the database have both been asked,
- * so "not published yet" can be told apart from "still loading".
+ * so "not published yet" can be told apart from "still loading". `deleted`
+ * turns true when the director deleted the event; `event` is then null.
  * `onFirst` is called once, with the first copy to arrive, before it is shown.
  */
 export function usePublicEvent(id: string, onFirst?: (event: PublicEvent) => void) {
   const [event, setEvent] = useState<PublicEvent | null>(null);
   const [checked, setChecked] = useState(false);
+  const [deleted, setDeleted] = useState(false);
   const first = useRef(true);
 
   useEffect(
     () =>
       watch<PublicEvent>(
         id,
-        (next) => {
+        (next, gone) => {
           setChecked(true);
+          if (gone) {
+            setEvent(null);
+            setDeleted(true);
+            return;
+          }
           if (!next) return;
           const view = publicView(next);
           if (first.current) {
@@ -49,5 +56,5 @@ export function usePublicEvent(id: string, onFirst?: (event: PublicEvent) => voi
     [id, onFirst],
   );
 
-  return { event, checked };
+  return { event, checked, deleted };
 }

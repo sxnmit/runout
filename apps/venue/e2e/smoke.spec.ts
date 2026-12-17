@@ -54,3 +54,12 @@ test("an unknown address says so", async ({ page }) => {
   await page.getByRole("link", { name: "Go to Floor" }).click();
   await expect(heading(page, "Floor")).toBeVisible();
 });
+
+// The venue routes (slice 5) are mounted, and off in a build without the
+// server's settings: they answer use-legacy, never a pass, and nothing is cached.
+test("the venue routes answer use-legacy when the server is not set up", async ({ request }) => {
+  const res = await request.post("/api/v1/venues", { data: { name: "Hall", timezone: "UTC" } });
+  expect(res.status()).toBe(503);
+  expect(res.headers()["cache-control"]).toBe("no-store");
+  expect((await res.json()).error.code).toBe("use-legacy");
+});

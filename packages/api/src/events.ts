@@ -4,7 +4,9 @@
 
 import {
   addPlayer as addPlayerRule,
+  cancelTournament,
   createTournament,
+  endEarly as endEarlyRule,
   reportWinner,
   start,
   toPublic as toPublicTournament,
@@ -13,9 +15,11 @@ import {
   type Tournament,
 } from "@runout/domain/engine";
 import { toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "@runout/domain/teams";
+import { cancelEvent as cancelRule, cleanReason, reopenEvent as reopenRule, REASON_MAX } from "@runout/domain/lifecycle";
 import { addRegistrations as addRegistrationsRule } from "@runout/domain/signup";
+import { MAX_ENTRY } from "@runout/domain/money";
 import { newKey, secureRandom } from "@runout/domain/random";
-import { call, fail, ok, refusal, sentence, UNREACHABLE, type Db, type DbReply, type Failure, type Result } from "./db.ts";
+import { call, DELETED, fail, ok, refusal, sentence, UNREACHABLE, type Db, type DbReply, type Failure, type Result } from "./db.ts";
 import { checkRef, isId, isWhole, isWholeOrNone, type EventRef } from "./check.ts";
 import { loadRegistrations } from "./signups.ts";
 
@@ -62,6 +66,12 @@ function whole(e: DirectorEvent): DirectorEvent {
   return e;
 }
 
+/** Whether the event was deleted. False when the database can't say (unreachable, or without 0010). */
+async function wasDeleted(db: Db, id: string): Promise<boolean> {
+  const gone = await call(db, "event_deleted", { p_id: id });
+  return gone.ok && gone.value === true;
+}
+
 /** The public copy of an event, as the live view and board show it. No key needed. */
 export async function readPublicEvent(db: Db, input: { id: string }): Promise<Result<AtRev<PublicEvent>>> {
   if (!isId(input?.id)) return fail("not-found", "There is no event with that id.");
@@ -73,7 +83,12 @@ export async function readPublicEvent(db: Db, input: { id: string }): Promise<Re
   }
   if (reply.error) return refusal(reply.error);
   const row = reply.data as { state: PublicEvent; rev: number } | null;
-  if (!row) return fail("not-found", "There is no event with that id, or it has not been published yet.");
+  if (!row) {
+    // A deleted event is told apart from one not published yet. A database
+    // without 0010 cannot say, and the answer stays "not found".
+    if (await wasDeleted(db, input.id)) return fail("deleted", DELETED);
+    return fail("not-found", "There is no event with that id, or it has not been published yet.");
+  }
   const shown = readSafely(() => publicView(row.state), fail("refused", UNREADABLE));
   return shown.ok ? ok({ event: shown.value, rev: row.rev }) : shown;
 }
@@ -83,7 +98,11 @@ export async function loadEvent(db: Db, input: EventRef): Promise<Result<AtRev<D
   const bad = checkRef(input);
   if (bad) return bad;
   const result = await call(db, "load_event", { p_id: input.id, p_key: input.key });
-  if (!result.ok) return result;
+  if (!result.ok) {
+    // A deleted event has no key left to match, so the database says "wrong key". Say what happened instead.
+    if (result.reason === "not-allowed" && (await wasDeleted(db, input.id))) return fail("deleted", DELETED);
+    return result;
+  }
   const { private: priv, rev } = result.value as { private: DirectorEvent | null; rev: number };
   // Events saved before private copies existed have only the public copy.
   if (!priv) return fail("refused", "This event was saved by an older version of Runout. Open it once on the director's phone, then try again.");
@@ -138,8 +157,8 @@ export async function createEvent(db: Db, input: NewEvent = {}): Promise<Result<
   const { name, date, entryFee, houseFee, firstPct, tables } = input ?? {};
   if (name != null && (typeof name !== "string" || name.trim().length > 60)) return fail("invalid", "An event name is at most 60 characters.");
   if (date != null && (typeof date !== "string" || !/^(\d{4}-\d{2}-\d{2})?$/.test(date))) return fail("invalid", "A date is written as YYYY-MM-DD.");
-  if (!isWholeOrNone(entryFee, 0, 10000)) return fail("invalid", "The entry fee is a whole number of dollars from 0 to 10000.");
-  if (!isWholeOrNone(houseFee, 0, 10000)) return fail("invalid", "The house fee is a whole number of dollars from 0 to 10000.");
+  if (!isWholeOrNone(entryFee, 0, MAX_ENTRY)) return fail("invalid", `The entry fee is a whole number of dollars from 0 to ${MAX_ENTRY}.`);
+  if (!isWholeOrNone(houseFee, 0, MAX_ENTRY)) return fail("invalid", `The house fee is a whole number of dollars from 0 to ${MAX_ENTRY}.`);
   if (!isWholeOrNone(firstPct, 50, 100)) return fail("invalid", "First place takes a whole percentage from 50 to 100.");
   if (!isWholeOrNone(tables, 1, 100)) return fail("invalid", "Tables is a whole number from 1 to 100.");
   // The seed that fixes every round's shuffle comes from a secure random source.
@@ -150,13 +169,12 @@ export async function createEvent(db: Db, input: NewEvent = {}): Promise<Result<
   return ok({ event, key, rev: saved.value.rev });
 }
 
-/** Loads a lives tournament, applies one rule, and saves the result on top of what was loaded. */
-async function change(db: Db, ref: EventRef, rule: (t: Tournament) => Tournament): Promise<Result<AtRev<Tournament>>> {
+/** Loads an event of either kind, applies one rule, and saves the result on top of what was loaded. */
+async function changeEvent<T extends DirectorEvent>(db: Db, ref: EventRef, rule: (e: DirectorEvent) => T): Promise<Result<AtRev<T>>> {
   const loaded = await loadEvent(db, ref);
   if (!loaded.ok) return loaded;
   const { event, rev } = loaded.value;
-  if (isTeam(event)) return fail("refused", "This is a team event. Run it from the team director screen.");
-  let next: Tournament;
+  let next: T;
   try {
     next = rule(event);
   } catch (e) {
@@ -165,6 +183,14 @@ async function change(db: Db, ref: EventRef, rule: (t: Tournament) => Tournament
   const saved = await saveEvent(db, { id: ref.id, key: ref.key, event: next, baseRev: rev });
   if (!saved.ok) return saved;
   return ok({ event: next, rev: saved.value.rev });
+}
+
+/** Loads a lives tournament, applies one rule, and saves the result on top of what was loaded. */
+function change(db: Db, ref: EventRef, rule: (t: Tournament) => Tournament): Promise<Result<AtRev<Tournament>>> {
+  return changeEvent(db, ref, (e) => {
+    if (isTeam(e)) throw new Error("This is a team event. Run it from the team director screen.");
+    return rule(e);
+  });
 }
 
 /** Adds a player by hand. Lives follow the rating unless given. */
@@ -205,4 +231,52 @@ export async function reportResult(db: Db, input: EventRef & { matchId: string; 
   if (bad) return bad;
   if (typeof input.matchId !== "string" || typeof input.winnerId !== "string") return fail("invalid", "Say which match and which player won it.");
   return change(db, input, (t) => reportWinner(t, input.matchId, input.winnerId, secureRandom));
+}
+
+const isReason = (reason: unknown) => reason == null || (typeof reason === "string" && reason.trim().length <= REASON_MAX);
+const BAD_REASON = `A reason is text of at most ${REASON_MAX} characters.`;
+
+/**
+ * Calls an event off, lives or team. Players see that it was cancelled and the
+ * reason, and sign-ups are refused. Everything else is kept, so reopenEvent
+ * puts it back as it was.
+ */
+export async function cancelEvent(db: Db, input: EventRef & { reason?: string }): Promise<Result<AtRev<DirectorEvent>>> {
+  const bad = checkRef(input);
+  if (bad) return bad;
+  if (!isReason(input.reason)) return fail("invalid", BAD_REASON);
+  const reason = cleanReason(input.reason ?? "");
+  return changeEvent(db, input, (e) => (isTeam(e) ? cancelRule(e, reason) : cancelTournament(e, reason)));
+}
+
+/** Takes a cancellation back. */
+export async function reopenEvent(db: Db, input: EventRef): Promise<Result<AtRev<DirectorEvent>>> {
+  const bad = checkRef(input);
+  if (bad) return bad;
+  return changeEvent(db, input, (e) => reopenRule(e));
+}
+
+/**
+ * Stops a running lives tournament now. Matches not finished are not played,
+ * and everyone still alive shares first place and splits the prize.
+ */
+export async function endEarly(db: Db, input: EventRef & { reason?: string }): Promise<Result<AtRev<Tournament>>> {
+  const bad = checkRef(input);
+  if (bad) return bad;
+  if (!isReason(input.reason)) return fail("invalid", BAD_REASON);
+  const reason = cleanReason(input.reason ?? "");
+  return change(db, input, (t) => endEarlyRule(t, reason));
+}
+
+/**
+ * Deletes an event for good: its public page, its private copy, its sign-ups
+ * with their phone numbers, and its saved rows. There is no undo. Asking again
+ * for an event already deleted answers the same, so a retry is safe.
+ */
+export async function deleteEvent(db: Db, input: EventRef): Promise<Result<{ deleted: true }>> {
+  const bad = checkRef(input);
+  if (bad) return bad;
+  const result = await call(db, "delete_event", { p_id: input.id, p_key: input.key });
+  if (!result.ok) return result.error === "No such event." ? fail("not-found", "There is no event with that id.") : result;
+  return ok({ deleted: true });
 }
