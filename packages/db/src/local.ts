@@ -23,13 +23,13 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
 
 /**
- * Migration number blocks given to the product areas (build scope of Dec 17):
- * accounts 0100, leagues 0120, rankings 0140, drills 0160, memberships 0180,
- * twenty numbers each. An area's first migration may follow any earlier
- * number, since the areas land in any order and none depends on another's
- * block; inside a block the numbers still run with no gaps.
+ * Migration number blocks handed to the crews building in parallel
+ * (build-scope, Dec 17): Accounts 0100-0119, Leagues 0120-0139, Rankings
+ * 0140-0159, Drills 0160-0179, Memberships 0180-0199. A block's first number
+ * may follow any lower number, so each block can land before the numbers
+ * under it exist; inside a block the numbers still run with no gaps.
  */
-export const AREA_BLOCKS = ["0100", "0120", "0140", "0160", "0180"];
+export const BLOCK_STARTS = ["0100", "0120", "0140", "0160", "0180"];
 
 /**
  * The migration files in the order Supabase runs them (by file name). Throws,
@@ -47,8 +47,9 @@ export function migrationOrder(files: string[], waitingFor: string[] = WAITING_F
   const number = (n: number) => String(n).padStart(4, "0");
   let next = 1;
   sorted.forEach((file, i) => {
+    const own = Number(file.slice(0, 4));
+    if (BLOCK_STARTS.includes(file.slice(0, 4)) && own > next) next = own;
     while (waitingFor.includes(number(next)) && file.slice(0, 4) !== number(next)) next++;
-    if (AREA_BLOCKS.includes(file.slice(0, 4)) && Number(file.slice(0, 4)) > next) next = Number(file.slice(0, 4));
     const expected = number(next++);
     if (file.slice(0, 4) === expected) return;
     const same = sorted.filter((f) => f.slice(0, 4) === file.slice(0, 4));

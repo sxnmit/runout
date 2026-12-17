@@ -51,7 +51,7 @@ async function updatableColumns(db: PGlite, role: string) {
   const { rows } = await db.query<{ col: string }>(
     `select n.nspname || '.' || c.relname || '.' || a.attname as col
        from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname in ('public', 'venue') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+      where n.nspname in ('public', 'venue', 'practice') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
         and has_column_privilege($1, c.oid, a.attnum, 'UPDATE')
       order by 1`,
     [role],
@@ -74,6 +74,10 @@ test("runout_server can read and insert the event and sign-up tables, update onl
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
     assert.deepEqual(await tableGrants(db, "runout_server"), [
+      // Drills (0160): a player's own drills, sessions and scores, read, added and deleted only through the server.
+      "practice.drills: DELETE, INSERT, SELECT",
+      "practice.scores: DELETE, INSERT, SELECT",
+      "practice.sessions: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
       "public.players: INSERT, SELECT",
       "public.registrations: INSERT, SELECT",
@@ -83,6 +87,19 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       // Slice 5 (0017): nothing in the venue schema (box 8). Venue access is the functions below.
     ]);
     assert.deepEqual(await updatableColumns(db, "runout_server"), [
+      // Drills (0160): editing a drill or a session. Owner, ids and scores never change in place.
+      "practice.drills.goal",
+      "practice.drills.level",
+      "practice.drills.name",
+      "practice.drills.out_of",
+      "practice.drills.score_kind",
+      "practice.drills.setup",
+      "practice.drills.share_token",
+      "practice.drills.skill",
+      "practice.drills.updated_at",
+      "practice.sessions.notes",
+      "practice.sessions.practised_on",
+      "practice.sessions.updated_at",
       "public.api_limits.count",
       "public.registrations.created_at",
       "public.registrations.email",
