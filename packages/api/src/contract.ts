@@ -305,3 +305,6 @@ export type StaffRoleReply = { userId: string; role: VenueRole };
 
 export const SAVE_ID_HEADER = "idempotency-key";
 export const REQUEST_ID_HEADER = "x-request-id";
+
+// Drills and practice (issue #293).
+export * from "./practice-contract.ts";

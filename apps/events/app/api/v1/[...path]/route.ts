@@ -4,21 +4,28 @@
 // connection string), or without RUNOUT_LIMITS_SECRET (the request limits'
 // secret), every route answers use-legacy and the app saves and loads the old
 // way; loading this file never throws and never logs either value.
+//
+// The practice routes (/api/v1/practice, issue #293) are handed to
+// handlePractice, which also needs RUNOUT_SUPABASE_URL to check the player's
+// sign-in token; without it they answer use-legacy.
 
 import * as Sentry from "@sentry/nextjs";
 import {
   handle,
   handleAccount,
   handleLeague,
+  handlePractice,
   handleVenue,
   isAccountPath,
   isLeaguePath,
+  isPracticePath,
   isVenuePath,
   limitsFromEnv,
   staffAuthFromEnv,
   type AccountDeps,
   type Deps,
   type LeagueDeps,
+  type PracticeDeps,
   type VenueDeps,
 } from "@runout/api/server";
 import { connectionFromEnv, storeFromEnv } from "@runout/db/server";
@@ -32,6 +39,15 @@ const deps: Deps = {
   // A fixed kind and the error's code only: its message could quote stored data.
   report: ({ requestId, route, kind, code }) =>
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
+};
+
+const practice: PracticeDeps = {
+  store: deps.store,
+  limits: deps.limits,
+  auth: staffAuthFromEnv(),
+  // Method, route pattern, status, time and request id only.
+  log: (line) => console.log(JSON.stringify({ api: line })),
+  report: deps.report,
 };
 
 // Leagues (docs/specs/leagues.md): their own handler, same limits and reporting.
@@ -68,6 +84,7 @@ const route = (request: Request) => {
   if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
   if (isAccountPath(path)) return handleAccount(request, accountDeps);
   if (isVenuePath(path)) return handleVenue(request, venueDeps);
+  if (isPracticePath(path)) return handlePractice(request, practice);
   return handle(request, deps);
 };
 

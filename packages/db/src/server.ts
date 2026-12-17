@@ -13,6 +13,7 @@ import "server-only";
 import postgres from "postgres";
 import { StoreUnavailable, storeOver, type Connection, type Result, type Row, type Sql, type Statement, type Store } from "./store.ts";
 import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
+export type { DrillRow, DrillWrite, LoggedScoreRow, PracticeStore, PracticeWriter, ScoreRow, SessionRow, SessionWrite } from "./practice.ts";
 
 export {
   StoreUnavailable,

@@ -86,7 +86,7 @@ async function updatableColumns(db: PGlite, role: string) {
   const { rows } = await db.query<{ col: string }>(
     `select n.nspname || '.' || c.relname || '.' || a.attname as col
        from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname in ('public', 'venue', 'league') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+      where n.nspname in ('public', 'venue', 'league', 'practice') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
         and has_column_privilege($1, c.oid, a.attnum, 'UPDATE')
       order by 1`,
     [role],
@@ -119,6 +119,10 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.roster: DELETE, INSERT, SELECT",
       "league.seasons: DELETE, INSERT, SELECT",
       "league.teams: DELETE, INSERT, SELECT",
+      // Drills (0160): a player's own drills, sessions and scores, read, added and deleted only through the server.
+      "practice.drills: DELETE, INSERT, SELECT",
+      "practice.scores: DELETE, INSERT, SELECT",
+      "practice.sessions: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
       "public.players: INSERT, SELECT",
       // Rankings (0140): matches, corrections, appeals and leaderboard choices. Ratings are worked out by the server.
@@ -178,6 +182,19 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.teams.join_code_hash",
       "league.teams.name",
       "league.teams.withdrawn_at",
+      // Drills (0160): editing a drill or a session. Owner, ids and scores never change in place.
+      "practice.drills.goal",
+      "practice.drills.level",
+      "practice.drills.name",
+      "practice.drills.out_of",
+      "practice.drills.score_kind",
+      "practice.drills.setup",
+      "practice.drills.share_token",
+      "practice.drills.skill",
+      "practice.drills.updated_at",
+      "practice.sessions.notes",
+      "practice.sessions.practised_on",
+      "practice.sessions.updated_at",
       "public.api_limits.count",
       "public.rated_matches.corrected",
       "public.rated_matches.game_type",
