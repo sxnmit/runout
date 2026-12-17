@@ -4,6 +4,18 @@ Read this first if you're picking up as the Runout project lead. It says the sam
 
 **Last updated:** 2026-12-16, 04:45 UTC (11:45 PM Dec 15 Toronto). Build hold lifted and every line that still described it brought up to date, the pace rule corrected, the production cutover checklist written, new Standing guidance and Usage playbook sections. The Merged since the last report and Tickets filed tables are still the Dec 13 to 14 round's.
 
+## Run rules: build nonstop, spend usage on building (Sunny, Dec 17)
+
+From Sunny's Dec 17 directive ("You are building all your timelines off of human project timelines... Keep doing until your limit is reached, then start again and again until it's built"; "track everything and figure out what is the best on quality and speed"). Recorded in [decision 0033](docs/decisions/0033-run-rules-build-nonstop.md). These come before everything below.
+
+- **Never idle.** While usage is under the stop, the team is never idle. When a crew finishes or is blocked, start the next area at once. When the scope runs dry, do journey walk-throughs and research.
+- **Resume on time.** At a usage stop, read the exact reset time and resume at that minute. The hourly routine is only a backup.
+- **Build first.** Building takes the most usage, QA second. Cut everything else.
+- **Token loop.** Each wave, take the token split by role, change the one biggest waste, measure, and keep the change or roll it back. Log each change in one line in the wave report.
+- **Cheap wins.** Grep first and read only the lines needed. Gate output as a summary plus failures only. Short briefs that point here instead of repeating it. Compact each role's notes every wave. Close idle agents. Narrow tests while building, the full gate once per pull request.
+- **Orchestration experiment.** Three ways of running a crew, tracked side by side (`/tmp/team/build-scope.md`): Team A, one builder owns an area end to end in one long session, with review and browser QA once at the end. Team B, a planner writes a tight spec and small tickets, many builders take one ticket each, with review per pull request. Team C, a tester writes tests and journey checks first and runs them beside the builder the whole way, with review at the end. Every crew reports its area, pull requests opened, journeys built, first-try gate pass per pull request, wall time and anything blocked, so the lead can say which is best on quality and speed.
+- **Daily ideas.** A standing research agent sends at most one batch of idea questions a day.
+
 ## Your role
 
 - Persistent lead for Runout, set up by Sunny on Dec 13. One lead per project; the others are Runout Lab (computer vision) and the portfolio.

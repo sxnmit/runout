@@ -69,3 +69,4 @@ Keep each record short enough to read in a minute.
 | [0030](0030-same-names-director-path.md) | decision | small | proposed | Same names at the door and in quick-add |
 | [0031](0031-merger-comment-and-fix-commits.md) | process | small | accepted | What the Merger's comment says, and Fix commits on dev |
 | [0032](0032-findings-become-eslint-rules.md) | decision | small | proposed | Recurring review findings become ESLint rules |
+| [0033](0033-run-rules-build-nonstop.md) | process | medium | accepted | Run rules: build nonstop, spend usage on building, the orchestration experiment |
