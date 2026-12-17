@@ -102,7 +102,15 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.tournaments.state",
       "public.tournaments.updated_at",
     ]);
+<<<<<<< HEAD
     assert.deepEqual(await executable(db, "runout_server"), VENUE_FUNCTIONS, "only 0017's venue access functions: the other rules are in the server");
+=======
+    assert.deepEqual(
+      await executable(db, "runout_server"),
+      ["public.server_signup_code"],
+      "only 0018's private code for a sign-up it just wrote: the rules are in the server",
+    );
+>>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
     await db.exec(MIGRATION);
   }
   await db.close();
@@ -339,17 +347,26 @@ test("every table has row security on, and the public roles' write policies can 
   await db.close();
 });
 
-test("0012 may run before 0007 to 0011, and 0016 before 0015, which are waiting in open pull requests; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0011", "0015"]);
-  const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql"];
+test("0012 may run before 0007 to 0010, which are waiting in open pull requests, 0016 skips the unused 0015, and 0018 skips #229's 0017; any other gap still stops the run", () => {
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017"]);
+  const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql", "0011_signup_codes.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
-  assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"], "some have landed");
-  assert.throws(() => migrationOrder([...dev, "0013_next.sql"]), /0012 is missing: after 0006_f\.sql comes 0013_next\.sql/);
+  assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"].sort(), "some have landed");
+  assert.throws(() => migrationOrder([...dev, "0013_next.sql"]), /0012 is missing: after 0011_signup_codes\.sql comes 0013_next\.sql/);
+  assert.throws(() => migrationOrder(dev.filter((f) => !f.startsWith("0011")).concat("0012_server_role.sql")), /0011 is missing/, "0011 is on dev now, so it may not be skipped");
   assert.throws(() => migrationOrder([...dev, "0012_a.sql", "0012_b.sql"]), /0012 is used twice/);
   assert.throws(() => migrationOrder([...dev, "0012_server_role.sql"], []), /0007 is missing/, "with nothing waiting, the gap is refused");
   const slices = [...dev, "0012_server_role.sql", "0013_api_limits.sql", "0014_server_signups.sql"];
-  assert.deepEqual(migrationOrder([...slices, "0016_server_signup_admin.sql"]), [...slices, "0016_server_signup_admin.sql"], "0015 is #137's");
+  assert.deepEqual(migrationOrder([...slices, "0016_server_signup_admin.sql"]), [...slices, "0016_server_signup_admin.sql"], "0015 is unused (#137 moved to 0011)");
   assert.throws(() => migrationOrder([...slices, "0017_next.sql"]), /0016 is missing/, "only the numbers given out may be skipped");
+  const withAdmin = [...slices, "0016_server_signup_admin.sql"];
+  assert.deepEqual(migrationOrder([...withAdmin, "0018_server_signup_codes.sql"]), [...withAdmin, "0018_server_signup_codes.sql"], "0017 is #229's, still open");
+  assert.deepEqual(
+    migrationOrder([...withAdmin, "0017_server_venue_access.sql", "0018_server_signup_codes.sql"]),
+    [...withAdmin, "0017_server_venue_access.sql", "0018_server_signup_codes.sql"],
+    "and once #229 lands",
+  );
+  assert.throws(() => migrationOrder([...withAdmin, "0018_server_signup_codes.sql", "0019_next.sql", "0019_other.sql"]), /0019 is used twice/);
 });
 
 test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {

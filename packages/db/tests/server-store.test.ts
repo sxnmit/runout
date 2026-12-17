@@ -148,7 +148,10 @@ test("auth and pooler refusals, timeouts and lost connections are unavailable; o
   ]) {
     assert.equal(unavailableCode(err(code)), code, code);
   }
+<<<<<<< HEAD
   // Postgres rolled the transaction back to break a deadlock or a serialization clash: asking again goes through.
+=======
+>>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
   for (const code of ["40P01", "40001"]) assert.equal(unavailableCode(err(code)), code, code);
   await assert.rejects(
     storeOver({ transaction: async () => Promise.reject(err("40P01", "deadlock detected")) }).withSignupLocked("event001", "4165550101", async () => 1),

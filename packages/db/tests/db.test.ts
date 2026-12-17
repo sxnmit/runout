@@ -590,15 +590,21 @@ test("the public role can run the app's functions and no others", async () => {
   assert.deepEqual(
     rows.map((r) => r.name),
     [
+<<<<<<< HEAD
       "delete_event",
       "event_deleted",
+=======
+      "cancel_signup",
+>>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
       "load_event",
       "load_private",
       "load_registrations",
+      "my_signup",
       "register_player",
       "save_tournament",
       "set_registration_status",
       "set_signup",
+      "sign_up",
       "signup_info",
     ],
   );

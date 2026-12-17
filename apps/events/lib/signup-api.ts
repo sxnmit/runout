@@ -6,9 +6,29 @@
 // list, settings and status changes. Each falls back to its database function (signup_info,
 // register_player, load_registrations, set_signup, set_registration_status) only when the server
 // says its routes are off here, and then the server path rests for 10 minutes (pauseServer).
+// A player's own sign-up (see it, cancel it, with its private code: my_signup and cancel_signup in
+// 0011_signup_codes.sql) has no server route yet: that is slice 8 of the plan, so it calls the
+// database functions directly. The private code itself comes back with the sign-up on either path:
+// the server's route issues it through 0018_server_signup_codes.sql, sign_up through 0011.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+<<<<<<< HEAD
 import { isId, readPublicEvent, registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
+=======
+import {
+  cancelSignup,
+  isId,
+  mySignup,
+  registerPlayer,
+  signupInfo,
+  type Db,
+  type MySignup,
+  type Result as ApiResult,
+  type SignupAdmin,
+  type SignupInfo,
+  type SignupReply,
+} from "@runout/api";
+>>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
 import {
   registrationStatusOnServer,
   signUpOnServer,
@@ -23,7 +43,7 @@ import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
 import type { Cancelled } from "@runout/domain/lifecycle";
 import type { PublicTournament } from "@runout/domain/engine";
 
-export type { SignupAdmin, SignupInfo, SignupReply };
+export type { MySignup, SignupAdmin, SignupInfo, SignupReply };
 
 /** `notDirector`: this device's key is not the event's, so asking again will get the same answer. */
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean; notDirector?: boolean };
@@ -105,12 +125,25 @@ export async function fetchSignupInfo(id: string): Promise<Result<SignupInfo | n
   return viaApi((db) => signupInfo(db, { id }));
 }
 
+/** The sign-up this device's private code belongs to. Null when the code matches none. */
+export const fetchMySignup = (id: string, code: string) => viaApi<MySignup | null>((db) => mySignup(db, { id, code }));
+
+/** Cancels the sign-up this private code belongs to. Null value means the code matches none any more. */
+export const cancelMySignup = (id: string, code: string) =>
+  viaApi<MySignup | null>(async (db) => {
+    const result = await cancelSignup(db, { id, code });
+    return !result.ok && result.reason === "not-found" ? { ok: true, value: null } : result;
+  });
+
 /**
  * Signs a player up through the server (POST /api/v1/events/:id/signups). Only
- * when the server answers that its route is not available here does it call
- * register_player directly, as before; never on a timeout or an unclear
- * failure, because that sign-up may have gone through (signing up again with
- * the same phone then answers "listed").
+ * when the server answers that its route is not available here does it sign up
+ * through the database directly (sign_up, which hands back the private code,
+ * or register_player on a database without 0011); never on a timeout or an
+ * unclear failure, because that sign-up may have gone through (signing up
+ * again with the same phone then answers "listed"). Either answer carries the
+ * private code for a new place on the list (missing only on a database without
+ * 0011, or without 0018 for the server's route).
  */
 export async function register(id: string, player: SignupInput): Promise<Result<SignupReply>> {
   if (!cloud()) return { ok: false, error: NOT_CONNECTED };

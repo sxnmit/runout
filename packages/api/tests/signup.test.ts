@@ -9,13 +9,14 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import type { PGlite } from "@electric-sql/pglite";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
 import type { Store } from "@runout/db/server";
 import type { SignupInput } from "@runout/domain/signup";
 import { handle, type Deps, type RequestLog } from "../src/server/index.ts";
 import type { ApiError, SignupSummary } from "../src/contract.ts";
-import { registerPlayer, signupInfo, type Result } from "../src/index.ts";
+import { cancelSignup, mySignup, registerPlayer, signupInfo, type Result } from "../src/index.ts";
 import { asDb } from "../src/testing.ts";
 
 const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
@@ -96,6 +97,23 @@ async function setup(start = "2026-12-17T23:02:00Z", opts: { store?: (pg: PGlite
 }
 
 const statusOf = (sent: Sent) => (sent.body.data as { status?: string } | undefined)?.status;
+const CODE = /^[0-9a-f]{32}$/;
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+/** The private code in a sign-up's answer, failing the test when there is none or it is not 32 hex characters. */
+function codeIn(sent: Sent): string {
+  const code = (sent.body.data as { code?: unknown } | undefined)?.code;
+  assert.match(String(code), CODE, `a ${statusOf(sent)} sign-up comes with a code: ${JSON.stringify(sent.body)}`);
+  return code as string;
+}
+
+/** A sign-up's answer with its code checked and set aside, to compare the rest. */
+function withoutCode(sent: Sent) {
+  const { code, ...rest } = sent.body.data as { status: string; code?: string };
+  if (rest.status !== "listed") assert.match(String(code), CODE);
+  else assert.equal(code, undefined, "listed carries no code");
+  return rest;
+}
 
 function refused(sent: Sent, status: number, code: string, message: string) {
   assert.equal(sent.status, status, JSON.stringify(sent.body));
@@ -168,9 +186,9 @@ test("the summary says started once the event leaves setup, and counts only sign
 test("a sign-up is confirmed until the cap is exactly reached, then waitlisted, and is stored as typed, cleaned", async () => {
   const { pg, join } = await setup();
   await signupEvent(pg, "join0001", 2);
-  assert.deepEqual((await join("join0001", player(" Ann   Lee ", " (416) 555-0101 ", { email: " ann@example.com ", fargoRating: 640, skill: 5, fargoId: " 12410 " }))).body, {
-    data: { status: "confirmed" },
-  });
+  const first = await join("join0001", player(" Ann   Lee ", " (416) 555-0101 ", { email: " ann@example.com ", fargoRating: 640, skill: 5, fargoId: " 12410 " }));
+  assert.deepEqual(Object.keys(first.body), ["data"]);
+  assert.deepEqual(withoutCode(first), { status: "confirmed" });
   assert.equal(statusOf(await join("join0001", player("Ben", "416-555-0102"))), "confirmed", "the cap is exactly reached");
   assert.equal(statusOf(await join("join0001", player("Cy", "416-555-0103"))), "waitlisted");
   const rows = await registrations(pg, "join0001");
@@ -195,7 +213,7 @@ test("the same phone typed another way is 'listed', whatever its spot, and nothi
   const before = await registrations(pg, "join0002");
   const confirmedAgain = await join("join0002", player("Someone Else", "+1 416 555 0101"));
   const waitlistedAgain = await join("join0002", player("Ben B.", "1-416-555-0102"));
-  assert.deepEqual(confirmedAgain.body, { data: { status: "listed" } });
+  assert.deepEqual(confirmedAgain.body, { data: { status: "listed", privateLinks: true } }, "no code, only that sign-ups here get private links");
   assert.deepEqual(waitlistedAgain.body, confirmedAgain.body, "a confirmed and a waitlisted phone get the same answer: it never reveals a spot");
   assert.deepEqual(await registrations(pg, "join0002"), before, "nothing was written");
   assert.equal((await pg.query("select 1 from public.players")).rows.length, 2, "and no new player");
@@ -597,13 +615,165 @@ test("parity: the old path and the new one take turns on one event, and agree on
   const join = (id: string, p: SignupInput) => joinFrom(id, p, `203.0.113.${++caller}`);
   await signupEvent(pg, "mixed001", 3);
   const db = asDb(pg);
-  const viaOld = (name: string, phone: string) => asAnon(pg, async () => registerPlayer(db, { id: "mixed001", player: player(name, phone) }));
-  assert.equal(statusOf(await join("mixed001", player("Ann", "416-555-0101"))), "confirmed");
+  // Both paths hand back the private code for a new place on the list (sign_up from 0011, the route
+  // through 0018); here the code is checked and set aside, and the tests below use it.
+  const viaOld = async (name: string, phone: string) => {
+    const result = await asAnon(pg, async () => registerPlayer(db, { id: "mixed001", player: player(name, phone) }));
+    if (!result.ok || !("code" in result.value)) return result;
+    const { code, ...rest } = result.value;
+    assert.match(String(code), /^[0-9a-f]{32}$/);
+    return { ok: true, value: rest };
+  };
+  assert.deepEqual(withoutCode(await join("mixed001", player("Ann", "416-555-0101"))), { status: "confirmed" });
   assert.deepEqual(await viaOld("Ben", "416-555-0102"), { ok: true, value: { status: "confirmed" } });
   assert.equal(statusOf(await join("mixed001", player("Ben", "+1 416 555 0102"))), "listed", "the route finds a phone the old path wrote");
-  assert.deepEqual(await viaOld("Ann", "4165550101"), { ok: true, value: { status: "listed" } }, "and the other way round");
-  assert.equal(statusOf(await join("mixed001", player("Cy", "416-555-0103"))), "confirmed");
+  assert.deepEqual(await viaOld("Ann", "4165550101"), { ok: true, value: { status: "listed", privateLinks: true } }, "and the other way round");
+  assert.deepEqual(withoutCode(await join("mixed001", player("Cy", "416-555-0103"))), { status: "confirmed" });
   assert.deepEqual(await viaOld("Dee", "416-555-0104"), { ok: true, value: { status: "waitlisted" } });
   assert.deepEqual((await summary("mixed001")).body.data, (await pg.query<{ i: unknown }>("select public.signup_info($1) as i", ["mixed001"])).rows[0].i);
+  await pg.close();
+});
+
+test("a sign-up through the route after a cancel leaves the old private link dead and gets a new one that works", async () => {
+  const { pg, join } = await setup();
+  await signupEvent(pg, "relink01", 1);
+  const db = asDb(pg);
+  const first = await asAnon(pg, async () => registerPlayer(db, { id: "relink01", player: player("Ann", "416-555-0101") }));
+  assert.ok(first.ok && "code" in first.value && first.value.code);
+  const code = first.ok && "code" in first.value ? first.value.code : "";
+  await asAnon(pg, async () => cancelSignup(db, { id: "relink01", code: code ?? "" }));
+  // Ann signs up again, this time through the server's route: back on the list, with a new code.
+  const again = await join("relink01", player("Ann", "416 555 0101"));
+  assert.deepEqual(withoutCode(again), { status: "confirmed" });
+  const fresh = codeIn(again);
+  assert.notEqual(fresh, code);
+  // The old link opens nothing and cancels nothing (0011's forget_old_signup_code), as after sign_up.
+  assert.deepEqual(await asAnon(pg, async () => mySignup(db, { id: "relink01", code: code ?? "" })), { ok: true, value: null });
+  const cancelled = await asAnon(pg, async () => cancelSignup(db, { id: "relink01", code: code ?? "" }));
+  assert.equal(cancelled.ok, false);
+  const { rows } = await pg.query<{ status: string }>("select status from public.registrations where event_id = 'relink01'");
+  assert.deepEqual(rows, [{ status: "confirmed" }]);
+  // The new one shows and cancels the new spot.
+  assert.deepEqual(await asAnon(pg, async () => mySignup(db, { id: "relink01", code: fresh })), { ok: true, value: { name: "Ann", status: "confirmed", withdrawnBy: null } });
+  assert.deepEqual(await asAnon(pg, async () => cancelSignup(db, { id: "relink01", code: fresh })), { ok: true, value: { name: "Ann", status: "withdrawn", withdrawnBy: "player" } });
+  await pg.close();
+});
+
+// ---------------------------------------------------------------------------
+// The private code (0011 and 0018_server_signup_codes.sql)
+// ---------------------------------------------------------------------------
+
+test("a sign-up through the route hands back a private code that shows and cancels that sign-up, and the next person moves up", async () => {
+  const { pg, join } = await setup();
+  await signupEvent(pg, "code0001", 1);
+  const db = asDb(pg);
+  const annSent = await join("code0001", player("Ann", "416-555-0101"), "203.0.113.1");
+  const benSent = await join("code0001", player("Ben", "416-555-0102"), "203.0.113.2");
+  assert.equal(annSent.status, 200);
+  assert.equal(annSent.headers.get("cache-control"), "no-store", "the answer holding the code is never cached");
+  const ann = codeIn(annSent);
+  const ben = codeIn(benSent);
+  assert.equal(statusOf(benSent), "waitlisted");
+  assert.notEqual(ann, ben);
+  assert.deepEqual(await asAnon(pg, async () => mySignup(db, { id: "code0001", code: ann })), { ok: true, value: { name: "Ann", status: "confirmed", withdrawnBy: null } });
+  assert.deepEqual(await asAnon(pg, async () => cancelSignup(db, { id: "code0001", code: ann })), { ok: true, value: { name: "Ann", status: "withdrawn", withdrawnBy: "player" } });
+  assert.deepEqual(await asAnon(pg, async () => mySignup(db, { id: "code0001", code: ben })), { ok: true, value: { name: "Ben", status: "confirmed", withdrawnBy: null } });
+  // A phone already on the list gets no code, so typing Ben's number never hands out his.
+  assert.deepEqual((await join("code0001", player("Not Ben", "+1 416 555 0102"), "203.0.113.3")).body, { data: { status: "listed", privateLinks: true } });
+  assert.deepEqual(await asAnon(pg, async () => mySignup(db, { id: "code0001", code: ben })), { ok: true, value: { name: "Ben", status: "confirmed", withdrawnBy: null } }, "and his own link still works");
+  await pg.close();
+});
+
+test("parity: the route's code follows sign_up's rules: 32 hex characters, only its sha256 kept, one per sign-up, none for listed, a new one on return, kept on Restore", async () => {
+  // Each path on its own database, the same steps; then what each kept is compared.
+  type Path = { pg: PGlite; join: (name: string, phone: string) => Promise<{ status: string; code?: string }> };
+  const steps = async ({ pg, join }: Path) => {
+    const id = "codepar1";
+    await signupEvent(pg, id, 1);
+    const db = asDb(pg);
+    const ann = await join("Ann", "416-555-0101");
+    const ben = await join("Ben", "416-555-0102");
+    const listed = await join("Ann Again", "4165550101");
+    // Ben is removed and restored by the director: his place and his code stay.
+    const benId = (await registrations(pg, id)).find((r) => r.name === "Ben")!.id;
+    await asAnon(pg, () => pg.query("select public.set_registration_status($1, $2, $3, 'withdrawn')", [id, KEY, benId]));
+    await asAnon(pg, () => pg.query("select public.set_registration_status($1, $2, $3, 'waitlisted')", [id, KEY, benId]));
+    const benAfterRestore = await asAnon(pg, async () => mySignup(db, { id, code: ben.code ?? "" }));
+    // Ann cancels and signs up again: a new code, and the old one is dead.
+    await asAnon(pg, async () => cancelSignup(db, { id, code: ann.code ?? "" }));
+    const annAgain = await join("Ann", "416 555 0101");
+    const oldAnn = await asAnon(pg, async () => mySignup(db, { id, code: ann.code ?? "" }));
+    const newAnn = await asAnon(pg, async () => mySignup(db, { id, code: annAgain.code ?? "" }));
+    const kept = (
+      await pg.query<{ name: string; code_hash: string }>(
+        "select r.name, c.code_hash from public.signup_codes c join public.registrations r on r.id = c.registration_id order by r.name",
+      )
+    ).rows;
+    const answers = [ann, ben, listed, annAgain];
+    for (const a of answers) {
+      if (a.status === "listed") assert.equal(a.code, undefined, "listed carries no code");
+      else assert.match(a.code ?? "", CODE);
+    }
+    assert.notEqual(annAgain.code, ann.code);
+    assert.deepEqual(
+      kept,
+      [
+        { name: "Ann", code_hash: sha256(annAgain.code ?? "") },
+        { name: "Ben", code_hash: sha256(ben.code ?? "") },
+      ],
+      "one row per sign-up, holding only the current code's sha256",
+    );
+    return {
+      answers: answers.map(({ status, code }) => ({ status, hasCode: code !== undefined })),
+      benAfterRestore,
+      oldAnn,
+      newAnn,
+      rows: (await registrations(pg, id)).map(fieldsOf),
+    };
+  };
+
+  const old = await freshDatabase();
+  const oldDb = asDb(old);
+  const viaOld = await steps({
+    pg: old,
+    join: async (name, phone) => {
+      const r = await asAnon(old, async () => registerPlayer(oldDb, { id: "codepar1", player: player(name, phone) }));
+      assert.ok(r.ok, r.ok ? "" : r.error);
+      return r.value as { status: string; code?: string };
+    },
+  });
+  const { pg, join } = await setup();
+  let caller = 0;
+  const viaRoute = await steps({
+    pg,
+    join: async (name, phone) => (await join("codepar1", player(name, phone), `203.0.113.${++caller}`)).body.data as { status: string; code?: string },
+  });
+  assert.deepEqual(viaRoute, viaOld);
+  assert.deepEqual(viaRoute.benAfterRestore, { ok: true, value: { name: "Ben", status: "waitlisted", withdrawnBy: null } });
+  assert.deepEqual(viaRoute.oldAnn, { ok: true, value: null });
+  await old.close();
+  await pg.close();
+});
+
+test("a database without 0018 still signs up through the route, with no code, and keeps the sign-up", async () => {
+  const { pg, join } = await setup();
+  await signupEvent(pg, "code0003", 2);
+  await pg.exec("drop function public.server_signup_code(uuid)");
+  const sent = await join("code0003", player("Ann", "416-555-0101"));
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.deepEqual(sent.body, { data: { status: "confirmed" } });
+  assert.deepEqual((await registrations(pg, "code0003")).map((r) => [r.name, r.status]), [["Ann", "confirmed"]]);
+  await pg.close();
+});
+
+test("the code is never in the request log or an error report", async () => {
+  const reports: unknown[] = [];
+  const { pg, join, logs, deps } = await setup();
+  deps.report = (e: unknown) => void reports.push(e);
+  await signupEvent(pg, "code0004", null);
+  const code = codeIn(await join("code0004", player("Ann", "416-555-0101")));
+  const text = JSON.stringify([logs, reports]);
+  assert.ok(!text.includes(code), "the code");
+  assert.ok(!text.includes(sha256(code)), "or its hash");
   await pg.close();
 });

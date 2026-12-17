@@ -24,11 +24,14 @@ export {
   type SaveOutcome,
 } from "./events.ts";
 export {
+  cancelSignup,
   loadRegistrations,
+  mySignup,
   registerPlayer,
   setRegistrationStatus,
   setSignup,
   signupInfo,
+  type MySignup,
   type SignupAdmin,
   type SignupInfo,
   type SignupReply,

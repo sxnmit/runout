@@ -18,7 +18,7 @@ What is built, what is next and what waits on a decision is in [Runout HQ](https
 
 **For players**
 
-- `/join/<id>`: player sign-up through a shared link, with a cap and a waitlist.
+- `/join/<id>`: player sign-up through a shared link, with a cap and a waitlist. A sign-up comes back with a private code kept on that phone and shown as the player's private link (`/join/<id>#c=<code>`), with which they can see or cancel their spot from any phone (`apps/events/lib/my-signup.ts`).
 - `/live/<id>`: read-only live view.
 - `/live/<id>/board`: the big-screen board for a bar TV, sized to read from across the room, with nothing to tap.
 
@@ -76,7 +76,7 @@ The MCP server:
 RUNOUT_SUPABASE_URL=... RUNOUT_SUPABASE_ANON_KEY=... node packages/mcp/src/main.ts
 ```
 
-In an MCP client's config, the command is `node` with the absolute path to `packages/mcp/src/main.ts`, and the two variables go in its `env`. Tools that change an event or read its sign-ups need the event's director key.
+In an MCP client's config, the command is `node` with the absolute path to `packages/mcp/src/main.ts`, and the two variables go in its `env`. Tools that change an event or read its sign-ups need the event's director key. A sign-up's private code is enough to see or cancel that one sign-up (`my_signup`, `cancel_signup`).
 
 With no database settings, `apps/events` still works: everything is saved on the device, and the live view only works in the same browser.
 
@@ -185,10 +185,17 @@ npm run check                           # lint, typecheck, test, then e2e
 npm run qa && npm run qa:report         # in apps/events: the QA walk-through, into apps/events/qa-report (needs Chromium)
 ```
 
+<<<<<<< HEAD
 The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests and the gate's tests on every pull request that isn't a draft and doesn't change only Markdown files (drafts run it once marked ready); `test:e2e` and the `races` job run after merge into `dev` or `main`, or by hand. The `races` job runs concurrent saves, loads, sign-ups, the director's sign-up changes and venue access against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/api/tests/races.test.ts`, `packages/api/tests/signup-races.test.ts`, `packages/api/tests/signup-admin-races.test.ts` and `packages/api/tests/venue-races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
 
 ```bash
 RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts packages/api/tests/signup-admin-races.test.ts packages/api/tests/venue-races.test.ts
+=======
+The unit tests include 300 simulated tournaments. CI (`.github/workflows/ci.yml`) runs lint, types, unit and database tests and the gate's tests on every pull request that isn't a draft and doesn't change only Markdown files (drafts run it once marked ready); `test:e2e` and the `races` job run after merge into `dev` or `main`, or by hand. The `races` job runs concurrent saves, loads and sign-ups against a real Postgres 16 (`packages/db/tests/races.test.ts`, `packages/db/tests/signup-codes-postgres.test.ts` (self-cancel), `packages/api/tests/races.test.ts`, `packages/api/tests/signup-races.test.ts` and `packages/api/tests/signup-admin-races.test.ts`). Locally, set `RUNOUT_PG_BIN` to Postgres 16's `bin` folder to run them, or they skip:
+
+```bash
+RUNOUT_PG_BIN=/usr/lib/postgresql/16/bin node --conditions=react-server --test packages/db/tests/races.test.ts packages/db/tests/signup-codes-postgres.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts packages/api/tests/signup-admin-races.test.ts
+>>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
 ```
 
 Two more workflows run on pull requests into `dev` that change app code: `Screenshots` runs `npm run screens` in `apps/events` and `apps/venue` and puts the changed screens in the pull request's description, and `QA walk-through` runs `npm run qa`, which builds `apps/events` in production mode and walks the main journeys (director runs an event, player sign-up through the shared link, live view, bar TV board) at phone and desktop width on test data, with a full-page screenshot, an axe accessibility scan and console errors for every step. Its pictures and report are the run's `qa-walkthrough` artifact and are copied to `pr-<number>/qa/<commit>/` on the `screenshots` branch; UI QA signs off from them.
