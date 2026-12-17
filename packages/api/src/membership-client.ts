@@ -1,0 +1,83 @@
+// A typed client for the memberships routes (/api/v1/memberships, served by
+// server/memberships.ts), for the web app now and the mobile app later.
+// Browser-safe: it imports only types. Every call never throws: it answers
+// { ok: true, data } or { ok: false, ... } in plain words. The token is the
+// signed-in user's Supabase access token; null for the public reads.
+
+import type { Membership, MembershipStatus, Plan, Price } from "@runout/domain/membership";
+import type { ApiReply } from "./contract.ts";
+
+export type MembershipCall<T> =
+  | { ok: true; data: T }
+  /** code: the server's error code, or "offline" (no answer) or "bad-reply". field: the rule or input the message is about. */
+  | { ok: false; code: string; message: string; field: string | null; status: number };
+
+export type MyMembership = Membership & { planName: string; venueName: string };
+export type MemberRow = {
+  membershipId: string;
+  userId: string;
+  name: string | null;
+  planId: string;
+  planName: string;
+  status: MembershipStatus;
+  periodEnd: number | null;
+  cancelAt: number | null;
+};
+export type PlanBody = { name: string; priceCents: number; interval: "month" | "year"; eventDiscountPct: number };
+export type PlanEdit = Partial<{ name: string; priceCents: number; eventDiscountPct: number; active: boolean }>;
+
+export type MembershipClientOptions = { origin?: string; fetch?: typeof fetch; timeoutMs?: number };
+
+const OFFLINE = "Couldn't reach Runout. Check your connection and try again.";
+const BASE = "/api/v1/memberships";
+
+async function call<T>(token: string | null, method: string, path: string, body: unknown, opts: MembershipClientOptions): Promise<MembershipCall<T>> {
+  const send = opts.fetch ?? fetch;
+  let response: Response;
+  try {
+    response = await send(`${opts.origin ?? ""}${BASE}${path}`, {
+      method,
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, code: "offline", message: OFFLINE, field: null, status: 0 };
+  }
+  let reply: ApiReply<T> | null = null;
+  try {
+    reply = (await response.json()) as ApiReply<T>;
+  } catch {
+    reply = null;
+  }
+  if (reply && "data" in reply && response.ok) return { ok: true, data: reply.data };
+  if (reply && "error" in reply && reply.error && typeof reply.error.message === "string") {
+    return { ok: false, code: reply.error.code, message: reply.error.message, field: reply.error.fields?.[0]?.path ?? null, status: response.status };
+  }
+  return { ok: false, code: "bad-reply", message: "Something went wrong. Try again in a moment.", field: null, status: response.status };
+}
+
+const v = (id: string) => `/venues/${encodeURIComponent(id)}`;
+
+export const membershipClient = (token: string | null, opts: MembershipClientOptions = {}) => ({
+  plans: (venueId: string) => call<{ plans: Plan[] }>(token, "GET", `${v(venueId)}/plans`, undefined, opts),
+  /** Every plan, closed ones too: the venue's staff only. */
+  allPlans: (venueId: string) => call<{ plans: Plan[] }>(token, "GET", `${v(venueId)}/plans?all=1`, undefined, opts),
+  price: (venueId: string, entryCents: number) => call<Price>(token, "GET", `${v(venueId)}/price?entry=${entryCents}`, undefined, opts),
+  makePlan: (venueId: string, body: PlanBody) => call<{ plan: Plan }>(token, "POST", `${v(venueId)}/plans`, body, opts),
+  editPlan: (venueId: string, planId: string, body: PlanEdit) => call<{ plan: Plan }>(token, "PATCH", `${v(venueId)}/plans/${encodeURIComponent(planId)}`, body, opts),
+  closePlan: (venueId: string, planId: string) => call<{ plan: Plan }>(token, "DELETE", `${v(venueId)}/plans/${encodeURIComponent(planId)}`, undefined, opts),
+  join: (venueId: string, planId: string) =>
+    call<{ membership: Membership; checkoutUrl: string }>(token, "POST", `${v(venueId)}/plans/${encodeURIComponent(planId)}/join`, undefined, opts),
+  members: (venueId: string, status?: MembershipStatus) =>
+    call<{ members: MemberRow[] }>(token, "GET", `${v(venueId)}/members${status ? `?status=${status}` : ""}`, undefined, opts),
+  cancelMember: (venueId: string, membershipId: string) =>
+    call<{ membership: Membership }>(token, "POST", `${v(venueId)}/members/${encodeURIComponent(membershipId)}/cancel`, undefined, opts),
+  mine: () => call<{ memberships: MyMembership[] }>(token, "GET", "/me", undefined, opts),
+  cancel: (membershipId: string) => call<{ membership: Membership }>(token, "POST", `/me/${encodeURIComponent(membershipId)}/cancel`, undefined, opts),
+  resume: (membershipId: string) => call<{ membership: Membership }>(token, "POST", `/me/${encodeURIComponent(membershipId)}/resume`, undefined, opts),
+  remove: (membershipId: string) => call<{ removed: string }>(token, "DELETE", `/me/${encodeURIComponent(membershipId)}`, undefined, opts),
+});
+
+export type MembershipClient = ReturnType<typeof membershipClient>;

@@ -10,6 +10,7 @@
     "./contract": "./src/contract.ts",
     "./account-contract": "./src/account-contract.ts",
     "./account-client": "./src/account-client.ts",
+    "./membership-client": "./src/membership-client.ts",
     "./client": "./src/client.ts",
     "./server": "./src/server/index.ts"
   },
