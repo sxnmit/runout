@@ -9,7 +9,7 @@ export type Row = {
   id: string;
   name: string;
   lives: number;
-  /** "Winner", "2nd" or "Out", or null for a player still in with no place yet. */
+  /** "Winner", "Split", "2nd" or "Out", or null for a player still in with no place yet. */
   note: string | null;
 };
 
@@ -23,6 +23,8 @@ export type LiveView =
       left: number;
       entrants: number;
       rows: Row[];
+      /** A line under the title when the event was called off or stopped early, else null. */
+      notice: string | null;
       updatedAt: number;
     }
   | { kind: "team"; name: string; updatedAt: number };
@@ -49,8 +51,17 @@ export function liveView(state: unknown): LiveView | null {
       id: player.id,
       name: player.name,
       lives: player.lives,
-      note: player.lives > 0 ? (place === 1 ? "Winner" : null) : place === 2 && done ? "2nd" : "Out",
+      // Stopped early, everyone still in shares first place.
+      // Finished by the director: the runner-up may still have lives left.
+      note: player.lives > 0 ? (place === 1 ? (t.ended ? "Split" : "Winner") : place === 2 ? "2nd" : null) : place === 2 && done && !t.ended ? "2nd" : "Out",
     })),
+    notice: t.cancelled
+      ? ["This event was cancelled.", t.cancelled.reason].filter(Boolean).join(" ")
+      : t.ended
+        ? ["Play stopped early. Everyone still in splits the prize.", t.ended.reason].filter(Boolean).join(" ")
+        : done && t.finished?.note
+          ? t.finished.note
+          : null,
     updatedAt: t.updatedAt,
   };
 }

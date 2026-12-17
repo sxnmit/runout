@@ -8,6 +8,10 @@ import { checkSignup, cleanSignup, decideSignup, hasStarted, problemsMessage, re
 import type { LimitCheck, SignupSummaryRow, Store } from "@runout/db/server";
 import type { SignupBody, SignupReply, SignupSummary } from "../contract.ts";
 import { OverLimit, type RateLimited } from "./limits.ts";
+import { raisedByDatabase } from "./save-event.ts";
+
+/** What a sign-up for a cancelled event is told: the trigger's words (0010) as a sentence, as the old path shows them. */
+export const CANCELLED_SIGNUP = "This event was cancelled.";
 
 /**
  * The limits a sign-up is counted against (limits.ts, signupLimits): the
@@ -73,22 +77,35 @@ export async function signUp(store: Store, input: SignupInput): Promise<SignupOu
           case "refused":
             return { ok: false, code: "refused", message: refusalMessage(decision.refusal) };
           case "listed":
-            return { ok: true, reply: { status: "listed" } };
+            // No code, ever: whoever typed the phone may not be its owner.
+            // Only whether sign-ups here get private links, the same answer for every phone.
+            return { ok: true, reply: (await write.codesReady()) ? { status: "listed", privateLinks: true } : { status: "listed" } };
           case "same-name": {
             // A problem with what was typed, like any other: the form shows it by the name.
             const message = sameNameRefusal(decision.existing);
             return { ok: false, code: "invalid", message, problems: [message] };
           }
-          case "join":
-            if (decision.returning && row.existing) await write.rejoin(row.existing.id, person, decision.status);
-            else await write.add(person, decision.status);
-            return { ok: true, reply: { status: decision.status } };
+          case "join": {
+            // A new place on the list gets its private code, as sign_up (0011)
+            // gives one: the database makes it and keeps only its hash, and
+            // the old code (a sign-up again after a cancel) stops working. It
+            // comes back with the writes and the commit, in one round trip
+            // (issue #222). The code goes only into this reply, never a log or a report.
+            const code =
+              decision.returning && row.existing
+                ? await write.rejoin(row.existing.id, person, decision.status)
+                : await write.add(person, decision.status);
+            return { ok: true, reply: code ? { status: decision.status, code } : { status: decision.status } };
+          }
         }
       },
       beforeLock,
     );
   } catch (e) {
     if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
+    // The event is cancelled: 0010's trigger refuses the new place on the list
+    // and the transaction is rolled back, so nobody was signed up.
+    if (raisedByDatabase(e, "this event was cancelled")) return { ok: false, code: "refused", message: CANCELLED_SIGNUP };
     throw e;
   }
 }

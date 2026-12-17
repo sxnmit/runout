@@ -2,6 +2,7 @@
 // Match play for team formats (Toledo and friends) will build on these types.
 
 import { uid, type Rng } from "./engine.ts";
+import { refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
 import { nameKey } from "./names.ts";
 
 type TeamPlayer = { name: string; sl: number };
@@ -38,6 +39,8 @@ export type TeamEvent = {
   registerInfo: string;
   /** Private: costs other than prizes (table time, door prizes, raffles). */
   otherCosts: number;
+  /** Set while the director has called the event off. Public. */
+  cancelled?: Cancelled;
   teams: Team[];
   updatedAt: number;
 };
@@ -135,6 +138,7 @@ function cleanPlayers(players: TeamPlayer[]): TeamPlayer[] {
 }
 
 export function addTeam(e0: TeamEvent, input: TeamInput, paid = 0, rng: Rng = Math.random): TeamEvent {
+  refuseIfCancelled(e0);
   const errors = validateTeam(e0, input);
   if (errors.length) throw new Error(errors[0]);
   const e = clone(e0);
@@ -208,7 +212,7 @@ export function removeTeam(e0: TeamEvent, id: string): TeamEvent {
   return touch(e);
 }
 
-export function updateEvent(e0: TeamEvent, patch: Partial<Omit<TeamEvent, "v" | "kind" | "id" | "teams" | "updatedAt">>): TeamEvent {
+export function updateEvent(e0: TeamEvent, patch: Partial<Omit<TeamEvent, "v" | "kind" | "id" | "teams" | "updatedAt" | "cancelled">>): TeamEvent {
   const e = { ...clone(e0), ...patch };
   e.name = e.name.trim() || e0.name;
   e.teamFee = int(e.teamFee, 0, e0.teamFee);
@@ -216,7 +220,8 @@ export function updateEvent(e0: TeamEvent, patch: Partial<Omit<TeamEvent, "v" | 
   e.maxTeams = int(e.maxTeams, 2, e0.maxTeams);
   e.slCap = int(e.slCap, 1, e0.slCap);
   e.otherCosts = int(e.otherCosts, 0, e0.otherCosts);
-  e.prizes = e.prizes.map((p) => int(p, 0, 0));
+  // A prize that is not a number keeps what it was, like every other amount here, rather than becoming $0.
+  e.prizes = e.prizes.map((p, i) => int(p, 0, e0.prizes[i] ?? 0));
   // A lower cap or deposit must not quietly leave more teams in than there are spots.
   const secured = securedTeams(e).length;
   if (secured > e.maxTeams) {
@@ -292,6 +297,7 @@ export function toPublic(e: TeamEvent): PublicTeamEvent {
     teamSize: e.teamSize,
     prizes: e.prizes,
     registerInfo: e.registerInfo,
+    ...(e.cancelled ? { cancelled: { at: e.cancelled.at, reason: e.cancelled.reason } } : {}),
     updatedAt: e.updatedAt,
     teams: e.teams
       .filter((t) => !t.withdrawn)

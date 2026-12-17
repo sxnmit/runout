@@ -11,7 +11,7 @@
 
 import "server-only";
 import postgres from "postgres";
-import { StoreUnavailable, storeOver, type Connection, type Sql, type Store } from "./store.ts";
+import { StoreUnavailable, storeOver, type Connection, type Result, type Row, type Sql, type Statement, type Store } from "./store.ts";
 
 export {
   StoreUnavailable,
@@ -28,12 +28,19 @@ export {
   type RegistrationRow,
   type SignupAdminEvent,
   type SignupAdminWriter,
+  type SignupLine,
   type SignupList,
   type SignupPerson,
   type SignupRow,
   type SignupSummaryRow,
   type SignupWriter,
   type Store,
+  type InviteWriter,
+  type LockedInvite,
+  type LockedVenue,
+  type VenueRow,
+  type VenueSettingsWrite,
+  type VenueWriter,
 } from "./store.ts";
 
 /** The server's only database setting. Server-only: never NEXT_PUBLIC_, never in the repo. */
@@ -49,6 +56,29 @@ export const DATABASE_URL_VARIABLE = "RUNOUT_DATABASE_URL";
 export const TIME_LIMIT_MS = 6000;
 
 type Options = postgres.Options<Record<string, never>>;
+
+/** Postgres's `text` type. */
+const TEXT = 25;
+
+/**
+ * Every parameter sent as text, with its type said (text): every statement
+ * in store.ts casts each parameter itself ($2::jsonb, $7::int, $1::uuid), so
+ * the server reads the text as that type. With a type for every parameter,
+ * postgres.js sends the statement and its values in one go; with an unknown
+ * type it would first ask the server to describe the statement, a round
+ * trip of its own for every statement (prepared statements are off for the
+ * pooler). A jsonb value goes as its JSON text, a number or boolean as its
+ * text, a Date as its ISO time, null as null.
+ */
+export function asText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
+  if (value instanceof Date) return value.toISOString();
+  return JSON.stringify(value);
+}
+
+const typed = (tx: postgres.ReservedSql, params: unknown[]) => params.map((p) => tx.typed(asText(p), TEXT)) as postgres.ParameterOrJSON<never>[];
 
 /**
  * Seconds to wait before reopening the connection after a failed attempt:
@@ -80,16 +110,52 @@ export function postgresStore(target: string | Options, { timeLimitMs = TIME_LIM
   const connect = () => (typeof target === "string" ? postgres(target, { ...options, ...fromUrl }) : postgres({ ...options, ...target }));
   let client = connect();
 
-  const run = <T>(on: postgres.Sql, fn: (sql: Sql) => Promise<T>) =>
-    on.begin(async (tx) => {
-      const sql: Sql = {
-        async query(text, params = []) {
-          const rows = await tx.unsafe(text, params as postgres.ParameterOrJSON<never>[]);
-          return { rows: [...rows] as never[], count: rows.count };
-        },
-      };
-      return fn(sql);
-    }) as Promise<T>;
+  const run = async <T>(on: postgres.Sql, fn: (sql: Sql) => Promise<T>): Promise<T> => {
+    // The transaction is ours to begin and commit, on a connection reserved
+    // for it, so the begin rides with the first statements and the commit
+    // with the last (Sql.batch): a sign-up holds the event's lock for one
+    // round trip, not one per statement (issue #222).
+    const tx = await on.reserve();
+    // Where the transaction is: not begun yet, begun, or committed (or past its commit batch).
+    const at: { state: "new" | "open" | "ended" } = { state: "new" };
+    const batch = async (statements: Statement[], commit: boolean): Promise<Result[]> => {
+      if (at.state === "ended") throw new Error("the transaction has already ended");
+      const queries = statements.map((s) => tx.unsafe(s.text, typed(tx, s.params ?? [])));
+      if (at.state === "new") queries.unshift(tx.unsafe("begin"));
+      if (commit) queries.push(tx.unsafe("commit"));
+      const opened = at.state === "new";
+      at.state = commit ? "ended" : "open";
+      const answers = await tx.batch(queries);
+      // A commit the server answers with ROLLBACK did not commit.
+      if (commit && answers.at(-1)?.command !== "COMMIT") throw new Error("the server rolled back the transaction instead of committing it");
+      return answers.slice(opened ? 1 : 0, commit ? -1 : undefined).map((rows) => ({ rows: [...rows] as Row[], count: rows.count }));
+    };
+    const sql: Sql = {
+      async query(text, params) {
+        const [result] = await batch([{ text, params }], false);
+        return result as never;
+      },
+      batch: (statements, options) => batch(statements, options?.commit === true),
+    };
+    try {
+      const value = await fn(sql);
+      if (at.state === "open") {
+        at.state = "ended";
+        const [done] = await tx.batch([tx.unsafe("commit")]);
+        if (done.command !== "COMMIT") throw new Error("the server rolled back the transaction instead of committing it");
+      }
+      return value;
+    } catch (e) {
+      // A failed statement leaves the transaction aborted, and a failed batch
+      // never reaches its commit: roll back before the connection is reused.
+      // A rollback with no transaction open is only a warning. If the
+      // connection is gone, the pool drops it (it is not idle).
+      if (at.state !== "new") await tx.unsafe("rollback").catch(() => {});
+      throw e;
+    } finally {
+      tx.release();
+    }
+  };
 
   const connection: Connection = {
     async transaction(fn) {

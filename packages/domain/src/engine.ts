@@ -6,6 +6,8 @@
 // has been played, the survivors are shuffled again for the next round. Losing
 // costs a life, and the last player with a life wins.
 
+import { CANCELLED, cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
+import { isWholeDollars, MAX_ENTRY } from "./money.ts";
 import { findSameName, noteProblem, SameNameError, tidyName, withNote } from "./names.ts";
 
 export type Player = {
@@ -15,6 +17,15 @@ export type Player = {
   lives: number;
   startLives: number;
   paid: boolean;
+  /**
+   * What they paid, in whole dollars: the entry fee at the moment they were
+   * marked paid. A later change to the entry fee applies to new payments only,
+   * so money already taken stays as it was recorded. Missing on unpaid
+   * players, and on players marked paid before it was kept, who count at the
+   * current entry fee until the fee changes; then the fee before the change is
+   * recorded for them. Private: never published.
+   */
+  paidAmount?: number;
   byes: number;
   /** Elimination order (1 = first out). null while still alive. */
   out: number | null;
@@ -66,6 +77,19 @@ export type Tournament = {
    */
   depositToHold?: boolean;
   status: "setup" | "running" | "done";
+  /** Set while the director has called the tournament off. Public. */
+  cancelled?: Cancelled;
+  /**
+   * Set when the director stopped play before one player was left. The
+   * tournament is "done" and the players still alive split the prize. Public.
+   */
+  ended?: Ended;
+  /**
+   * Set when the director finished the tournament by naming the result, after
+   * play ended at the hall without the last results entered. The tournament
+   * is "done", and the places are the ones named. Public.
+   */
+  finished?: Finished;
   round: number;
   players: Player[];
   matches: Match[];
@@ -75,9 +99,36 @@ export type Tournament = {
   updatedAt: number;
 };
 
+/** How a tournament stopped early. */
+export type Ended = {
+  /** When play was stopped, in milliseconds since 1970. */
+  at: number;
+  /** What the director typed, "" when nothing. Shown to players. */
+  reason: string;
+};
+
+/** The result a director named when finishing a tournament by hand. */
+export type Finished = {
+  /** When it was finished, in milliseconds since 1970. */
+  at: number;
+  /** The winner's player id: first place. */
+  winner: string;
+  /** The runner-up's player id, second place, or null when 2nd place pays nothing or nobody else was still in. */
+  runnerUp: string | null;
+  /** What the director typed, "" when nothing. Shown to players. */
+  note: string;
+};
+
 export type Rng = () => number;
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+
+/** Refuses an entry fee or cut that is not a whole number of dollars, instead of saving it as some other amount. */
+function checkFee(n: number, what: string): number {
+  if (!isWholeDollars(n)) throw new Error(`The ${what} must be a whole number of dollars, $0 or more`);
+  if (n > MAX_ENTRY) throw new Error(`The ${what} can be at most $${MAX_ENTRY}`);
+  return n;
+}
 
 export function uid(len = 8, rng: Rng = Math.random): string {
   const chars = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -106,8 +157,8 @@ export function createTournament(
     id: uid(8, rng),
     name: init.name?.trim() || "9-Ball Lives",
     date: init.date ?? "",
-    entryFee: init.entryFee ?? 30,
-    houseFee: init.houseFee ?? 5,
+    entryFee: checkFee(init.entryFee ?? 30, "entry fee"),
+    houseFee: checkFee(init.houseFee ?? 5, "cut"),
     firstPct: init.firstPct ?? 70,
     tables: Math.max(1, init.tables ?? 2),
     status: "setup",
@@ -134,7 +185,10 @@ type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
  * until it is added here. The cut, the split, who has paid and the seed are
  * never in it.
  */
-export type PublicTournament = Pick<Tournament, "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "round" | "matches" | "draws" | "updatedAt"> & {
+export type PublicTournament = Pick<
+  Tournament,
+  "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "cancelled" | "ended" | "finished" | "round" | "matches" | "draws" | "updatedAt"
+> & {
   players: PublicPlayer[];
 };
 
@@ -147,6 +201,9 @@ export function toPublic(t: Tournament): PublicTournament {
     entryFee: t.entryFee,
     tables: t.tables,
     status: t.status,
+    ...(t.cancelled ? { cancelled: { at: t.cancelled.at, reason: t.cancelled.reason } } : {}),
+    ...(t.ended ? { ended: { at: t.ended.at, reason: t.ended.reason } } : {}),
+    ...(t.finished ? { finished: { at: t.finished.at, winner: t.finished.winner, runnerUp: t.finished.runnerUp, note: t.finished.note } } : {}),
     round: t.round,
     players: t.players.map((p) => ({ id: p.id, name: p.name, lives: p.lives, out: p.out })),
     matches: t.matches,
@@ -192,6 +249,7 @@ export function addPlayer(
 ): Tournament {
   if (!tidyName(input.name)) throw new Error("Player needs a name");
   if (t0.status === "done") throw new Error("This tournament is finished");
+  refuseIfCancelled(t0);
   const badNote = noteProblem(input.note);
   if (badNote) throw new Error(badNote);
   const name = withNote(input.name, input.note);
@@ -211,6 +269,7 @@ export function addPlayer(
     lives,
     startLives: lives,
     paid: input.paid ?? false,
+    ...(input.paid ? { paidAmount: t.entryFee } : {}),
     byes,
     out: null,
     ...(input.registrationId ? { registrationId: input.registrationId } : {}),
@@ -220,6 +279,7 @@ export function addPlayer(
 
 export function removePlayer(t0: Tournament, id: string): Tournament {
   if (t0.status !== "setup") throw new Error("Players cannot be removed once the tournament starts");
+  refuseIfCancelled(t0);
   const t = clone(t0);
   t.players = t.players.filter((p) => p.id !== id);
   return touch(t);
@@ -229,12 +289,16 @@ export function setPaid(t0: Tournament, id: string, paid: boolean): Tournament {
   const t = clone(t0);
   const p = playerById(t, id);
   if (!p) throw new Error("No such player");
+  // Marking someone paid who already is keeps what they paid the first time.
+  if (paid && !p.paid) p.paidAmount = t.entryFee;
+  if (!paid) delete p.paidAmount;
   p.paid = paid;
   return touch(t);
 }
 
 /** Manual lives change: corrections, rebuys, withdrawals. */
 export function adjustLives(t0: Tournament, id: string, delta: number): Tournament {
+  refuseIfCancelled(t0);
   const t = clone(t0);
   const p = playerById(t, id);
   if (!p) throw new Error("No such player");
@@ -344,6 +408,7 @@ function drawRound(t: Tournament, rng: Rng): void {
 
 export function start(t0: Tournament, rng: Rng = Math.random): Tournament {
   if (t0.status !== "setup") throw new Error("Already started");
+  refuseIfCancelled(t0);
   if (t0.players.length < 2) throw new Error("Need at least 2 players");
   const t = clone(t0);
   t.status = "running";
@@ -352,7 +417,9 @@ export function start(t0: Tournament, rng: Rng = Math.random): Tournament {
 }
 
 export function reportWinner(t0: Tournament, matchId: string, winnerId: string, rng: Rng = Math.random): Tournament {
+  if (t0.status === "done") throw new Error(FINISHED);
   if (t0.status !== "running") throw new Error("Tournament is not running");
+  refuseIfCancelled(t0);
   const t = clone(t0);
   const m = currentMatches(t).find((x) => x.id === matchId);
   if (!m) throw new Error("No such match in this round");
@@ -371,57 +438,170 @@ export function reportWinner(t0: Tournament, matchId: string, winnerId: string, 
 
 type Standing<P extends PublicPlayer = Player> = { player: P; place: number | null };
 
-/** Alive players first (most lives on top), then eliminated, latest out first. */
-export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tournament, "status">): Standing<P>[] {
-  const live = alive(t).sort((a, b) => b.lives - a.lives || a.name.localeCompare(b.name));
+/**
+ * Alive players first (most lives on top), then eliminated, latest out first.
+ * When play was stopped early, everyone still alive shares first place. When
+ * the director finished it by naming the result, the winner is first and the
+ * runner-up second; anyone else still in gets no place (null), and those out
+ * keep theirs, counted after everyone still in, as in a played-out event.
+ */
+export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tournament, "status" | "ended" | "finished">): Standing<P>[] {
+  const byLives = alive(t).sort((a, b) => b.lives - a.lives || a.name.localeCompare(b.name));
   const dead = t.players.filter((p) => p.lives === 0).sort((a, b) => (b.out ?? 0) - (a.out ?? 0));
+  const deadRows = dead.map((player, i) => ({ player, place: byLives.length + i + 1 }));
   const done = t.status === "done";
-  return [
-    ...live.map((player, i) => ({ player, place: done && i === 0 ? 1 : null })),
-    ...dead.map((player, i) => ({ player, place: live.length + i + 1 })),
-  ];
+  const finished = done && !t.ended ? t.finished : undefined;
+  if (finished) {
+    const named = [finished.winner, finished.runnerUp].flatMap((id) => byLives.filter((p) => p.id === id));
+    const rest = byLives.filter((p) => !named.includes(p));
+    return [...named.map((player, i) => ({ player, place: i + 1 })), ...rest.map((player) => ({ player, place: null })), ...deadRows];
+  }
+  return [...byLives.map((player, i) => ({ player, place: done && (i === 0 || t.ended != null) ? 1 : null })), ...deadRows];
 }
 
 export type Payouts = {
   entrants: number;
   paidCount: number;
+  /** The sum of what each paid player paid. */
   collected: number;
+  /** What is collected, plus the current entry fee for each player still owing. */
   expected: number;
+  /** Paid players whose payment differs from the current entry fee, because the fee changed after they paid. */
+  paidOtherFee: number;
   house: number;
   prize: number;
   first: number;
   second: number;
   unpaid: Player[];
+  /**
+   * Only when play was stopped early: the prize split evenly between the
+   * players still alive, in whole dollars. Dollars that don't divide evenly
+   * are left over for the director to settle by hand.
+   */
+  split: { players: Player[]; each: number; leftover: number } | null;
 };
+
+/** What a paid player paid. One marked paid before amounts were kept counts at the current fee, which `updateSettings` records before it changes. */
+const amountPaid = (t: Tournament, p: Player) => p.paidAmount ?? t.entryFee;
 
 export function payouts(t: Tournament): Payouts {
   const entrants = t.players.length;
-  const paidCount = t.players.filter((p) => p.paid).length;
-  const expected = entrants * t.entryFee;
+  const paid = t.players.filter((p) => p.paid);
+  const paidCount = paid.length;
+  const collected = paid.reduce((sum, p) => sum + amountPaid(t, p), 0);
+  const expected = collected + (entrants - paidCount) * t.entryFee;
   const house = Math.min(expected, entrants * t.houseFee);
   const prize = expected - house;
   const first = Math.round((prize * t.firstPct) / 100);
   return {
     entrants,
     paidCount,
-    collected: paidCount * t.entryFee,
+    collected,
     expected,
+    paidOtherFee: paid.filter((p) => amountPaid(t, p) !== t.entryFee).length,
     house,
     prize,
     first,
     second: prize - first,
     unpaid: t.players.filter((p) => !p.paid),
+    split: t.ended ? splitPrize(prize, alive(t)) : null,
   };
+}
+
+/** `prize` whole dollars shared evenly between `players`. */
+export function splitPrize(prize: number, players: Player[]): { players: Player[]; each: number; leftover: number } {
+  const n = players.length;
+  const each = n > 0 ? Math.floor(prize / n) : 0;
+  return { players, each, leftover: prize - each * n };
+}
+
+/**
+ * Stops a running tournament now: the matches still on a table or waiting are
+ * not played, nobody loses a life for them, and everyone still alive shares
+ * first place. Undo takes it back.
+ */
+export function endEarly(t0: Tournament, reason: string, now = Date.now()): Tournament {
+  if (t0.status !== "running") throw new Error(t0.status === "setup" ? "The tournament hasn't started" : "This tournament is finished");
+  refuseIfCancelled(t0);
+  const t = clone(t0);
+  t.status = "done";
+  t.ended = { at: now, reason: cleanReason(reason) };
+  t.updatedAt = now;
+  return t;
+}
+
+/** What a result entered after the finish is told. */
+export const FINISHED = "This tournament is finished";
+
+/** Whether the payout has a 2nd place, so a finish names a runner-up. */
+export const paysSecond = (t: Tournament): boolean => payouts(t).second > 0;
+
+/**
+ * Why a finish with this winner and runner-up can't go ahead, in words for the
+ * director, or null when it can. `runnerUpId` is null when none was picked.
+ */
+export function finishRefusal(t: Tournament, winnerId: string | null, runnerUpId: string | null): string | null {
+  if (t.status === "setup") return "The tournament hasn't started. Cancel or delete it instead";
+  if (t.status === "done") return FINISHED;
+  if (t.cancelled) return CANCELLED;
+  const live = alive(t);
+  const isLive = (id: string | null) => id != null && live.some((p) => p.id === id);
+  if (!isLive(winnerId)) return "Pick a winner who is still in";
+  // With one player left there is nobody to pick: the last one out is 2nd, as in a played-out final.
+  const needsRunnerUp = paysSecond(t) && live.length > 1;
+  if (!needsRunnerUp) return runnerUpId == null ? null : "There's no runner-up to pick";
+  if (runnerUpId == null) return "Pick the runner-up";
+  if (runnerUpId === winnerId) return "The runner-up has to be someone other than the winner";
+  if (!isLive(runnerUpId)) return "Pick a runner-up who is still in";
+  return null;
+}
+
+/**
+ * Finishes a running tournament with the result the director names, when play
+ * ended at the hall but the last results weren't entered. The winner takes
+ * first place and the runner-up second, so payouts() pays them exactly as a
+ * played-out final does. Matches still on a table or waiting are dropped, and
+ * nobody loses a life for them. Undo takes it back.
+ */
+export function finishWith(t0: Tournament, winnerId: string, runnerUpId: string | null, note = "", now = Date.now()): Tournament {
+  const refusal = finishRefusal(t0, winnerId, runnerUpId);
+  if (refusal) throw new Error(refusal);
+  const t = clone(t0);
+  t.status = "done";
+  t.finished = { at: now, winner: winnerId, runnerUp: runnerUpId, note: cleanReason(note) };
+  t.matches = t.matches.filter((m) => m.winner != null);
+  t.updatedAt = now;
+  return t;
+}
+
+/** Calls the tournament off. A finished tournament has nothing left to call off. */
+export function cancelTournament(t0: Tournament, reason: string, now = Date.now()): Tournament {
+  if (t0.status === "done") throw new Error("This tournament is finished. Delete it instead if it should go");
+  return cancelEvent(t0, reason, now);
 }
 
 export function updateSettings(
   t0: Tournament,
   patch: Partial<Pick<Tournament, "name" | "date" | "entryFee" | "houseFee" | "firstPct" | "tables" | "depositToHold">>,
 ): Tournament {
+  // A finished event's payouts are the record of what was handed out, so the
+  // settings they come from stay as they were. Undoing the last result reopens them.
+  const moneyChanged = (["entryFee", "houseFee", "firstPct"] as const).some((k) => k in patch && patch[k] !== t0[k]);
+  if (t0.status === "done" && moneyChanged) {
+    throw new Error("This event is finished, so the entry, your cut and the split are locked. Undo the last result to change them");
+  }
   const t = { ...clone(t0), ...patch };
   if ("depositToHold" in patch) t.depositToHold = patch.depositToHold === true;
-  t.entryFee = Math.max(0, Math.round(t.entryFee) || 0);
-  t.houseFee = Math.max(0, Math.round(t.houseFee) || 0);
+  // Only what changed is checked, so a deposit or tables change never trips on an old save.
+  if ("entryFee" in patch) {
+    t.entryFee = checkFee(t.entryFee, "entry fee");
+    // A player marked paid before amounts were kept paid the fee as it stood
+    // until now, so that is recorded before the new fee takes over.
+    if (t.entryFee !== t0.entryFee && isWholeDollars(t0.entryFee)) {
+      for (const p of t.players) if (p.paid) p.paidAmount ??= t0.entryFee;
+    }
+  }
+  if ("houseFee" in patch) t.houseFee = checkFee(t.houseFee, "cut");
   t.firstPct = Math.min(100, Math.max(50, Math.round(t.firstPct) || 70));
   t.tables = Math.max(1, Math.round(t.tables) || 1);
   if (t.status === "running") assignTables(t);

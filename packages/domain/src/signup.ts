@@ -38,6 +38,12 @@ export type Registration = {
   status: RegistrationStatus;
   /** When the player signed up, in milliseconds since 1970. */
   at: number;
+  /**
+   * When the player cancelled this sign-up themselves, in milliseconds since
+   * 1970. Null when they did not (still on the list, or the director removed
+   * them). Missing from a database without 0011_signup_codes.sql.
+   */
+  cancelledAt?: number | null;
 };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -225,12 +231,15 @@ export type SignupState = {
 /**
  * The refusals, in register_player's words. The server sends them as written
  * (refusalMessage) and the page shows them, so they match what players read
- * today word for word.
+ * today word for word. One exception: a finished event (status "done") is
+ * told it is over, in the join page's words (#197), where register_player
+ * still says "already started" until a migration changes it.
  */
 export const SIGNUP_REFUSALS = {
   "not-open": "sign-ups are not open for this event",
   closed: "sign-ups are closed",
   started: "this tournament has already started",
+  finished: "this event is over",
   full: "this event has reached its sign-up limit",
 } as const;
 
@@ -239,7 +248,8 @@ export type SignupRefusal = keyof typeof SIGNUP_REFUSALS;
 /**
  * What to do with a sign-up:
  * - refused: nothing is written. Checked in register_player's order: no
- *   settings, closed, started, then the 400-row limit.
+ *   settings, closed, started (finished when the event is done), then the
+ *   400-row limit.
  * - listed: the phone already has a sign-up for this event that is not
  *   withdrawn. Nothing is written, and the answer never says whether that
  *   sign-up has a spot: whoever typed the phone may not be its owner.
@@ -258,6 +268,7 @@ export type SignupDecision =
 export function decideSignup(state: SignupState, name = ""): SignupDecision {
   if (!state.settings) return { kind: "refused", refusal: "not-open" };
   if (!state.settings.open) return { kind: "refused", refusal: "closed" };
+  if (state.status === "done") return { kind: "refused", refusal: "finished" };
   if (hasStarted(state.status)) return { kind: "refused", refusal: "started" };
   if (state.rows >= MAX_SIGNUP_ROWS) return { kind: "refused", refusal: "full" };
   if (state.existing && state.existing.status !== "withdrawn") return { kind: "listed" };
@@ -324,6 +335,52 @@ export function sameNameSignups(t: Pick<Tournament, "players">, registrations: R
     else names.push({ name: tidyName(r.name) });
   }
   return held;
+}
+
+/**
+ * A sign-up's private code: 32 lower-case hex characters, made by the
+ * database when the sign-up is made. Whoever holds it can see and cancel that
+ * one sign-up, so it travels only in a link's fragment (`#c=`), which browsers
+ * never send to a server.
+ */
+export const isSignupCode = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{32}$/.test(s);
+
+/** The code in a private sign-up link's fragment ("#c=<code>"), or null. */
+export function signupCodeIn(hash: string): string | null {
+  const code = new URLSearchParams(hash.replace(/^#/, "")).get("c");
+  return isSignupCode(code) ? code : null;
+}
+
+/** The private link to one sign-up. */
+export const signupLink = (origin: string, eventId: string, code: string) => `${origin}/join/${eventId}#c=${code}`;
+
+/**
+ * A player may cancel their own sign-up while it is on the list (confirmed or
+ * waiting) and the tournament has not started. After the start only the
+ * director changes the player list.
+ */
+export const canCancelSignup = (status: RegistrationStatus, started: boolean) => status !== "withdrawn" && !started;
+
+/** Sign-ups the players cancelled themselves, most recent first. */
+export const cancelledByPlayers = (registrations: Registration[]): Registration[] =>
+  registrations
+    .filter((r) => r.status === "withdrawn" && r.cancelledAt != null)
+    .sort((a, b) => (b.cancelledAt ?? 0) - (a.cancelledAt ?? 0));
+
+/**
+ * Players in the list whose sign-up was cancelled by the player after the
+ * director added them, by player id. The cancel never edits the event (the
+ * director's device is the source of truth), so the director sees these
+ * flagged and removes them with a tap.
+ */
+export function cancelledInList(t: Pick<Tournament, "players">, registrations: Registration[]): Map<string, Registration> {
+  const cancelled = new Map(cancelledByPlayers(registrations).map((r) => [r.id, r]));
+  const flagged = new Map<string, Registration>();
+  for (const p of t.players) {
+    const r = p.registrationId ? cancelled.get(p.registrationId) : undefined;
+    if (r) flagged.set(p.id, r);
+  }
+  return flagged;
 }
 
 // ---------------------------------------------------------------------------

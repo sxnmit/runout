@@ -24,8 +24,21 @@ export type SaveInput = { id: string; key: DirectorKey; body: SaveEventBody; sav
 
 export type SaveOutcome =
   | { ok: true; rev: number }
-  | { ok: false; code: Extract<ErrorCode, "invalid" | "wrong-key" | "stale" | "save-id-reused">; message: string; field?: string; rev?: number }
+  | { ok: false; code: Extract<ErrorCode, "invalid" | "wrong-key" | "stale" | "save-id-reused" | "deleted">; message: string; field?: string; rev?: number }
   | { ok: false; code: "rate-limited"; message: string; retryAfter: number };
+
+/**
+ * Whether `e` is the database refusing a change because of the event's
+ * lifecycle (0010_event_lifecycle.sql): `message` is the exception's text,
+ * raised with Postgres's default code P0001. The triggers there raise
+ * "this event was deleted" for a save under a deleted id (a save that waited
+ * on the delete included) and "this event was cancelled" for a sign-up that
+ * reached a cancelled event.
+ */
+export function raisedByDatabase(e: unknown, message: string): boolean {
+  const err = e as { code?: unknown; message?: unknown } | null;
+  return err?.code === "P0001" && err?.message === message;
+}
 
 /** SHA-256 of the key, hex, as tournament_keys.key_hash has always stored it. */
 export const hashKey = (key: DirectorKey) => createHash("sha256").update(key, "utf8").digest("hex");
@@ -35,6 +48,7 @@ export const hashBody = (text: string) => createHash("sha256").update(text, "utf
 
 export const STALE = "Another device changed this event first. Nothing was changed.";
 export const WRONG_KEY = "That is not the director key for this event.";
+export const DELETED = "This event was deleted. It no longer exists.";
 export const SAVE_ID_REUSED = "This change was already sent once with different contents. Nothing was saved. Your next change will save again.";
 
 export async function saveEvent(store: Store, input: SaveInput): Promise<SaveOutcome> {
@@ -91,6 +105,9 @@ export async function saveEvent(store: Store, input: SaveInput): Promise<SaveOut
     }, beforeLock);
   } catch (e) {
     if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
+    // The event row was gone (deleted, or deleted while this save waited for
+    // its lock), so the save tried to create it and the tombstone refused.
+    if (raisedByDatabase(e, "this event was deleted")) return { ok: false, code: "deleted", message: DELETED };
     throw e;
   }
 }
