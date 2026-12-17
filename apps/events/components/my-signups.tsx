@@ -91,6 +91,9 @@ export default function MySignups() {
       <header className="top">
         <Logo />
         <div className="top-actions">
+          <Link className="icon-btn" href="/account">
+            Account
+          </Link>
           <ThemeToggle />
         </div>
       </header>
