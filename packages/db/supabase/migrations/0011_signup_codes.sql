@@ -31,6 +31,31 @@
 -- script have no code; the director can still remove them.
 
 -- ---------------------------------------------------------------------------
+-- First, the lock
+-- ---------------------------------------------------------------------------
+
+-- Sign-ups keep coming in while this runs. Without this line, the new table's
+-- reference to registrations takes a weaker lock on it first, and the
+-- "alter table registrations" lines below then wait on any sign-up in flight
+-- while that sign-up waits on us: Postgres calls it a deadlock and drops one
+-- of the two (seen in 4 of 6 runs, Dec 17). Taking the strongest lock before
+-- anything else means a sign-up in flight finishes first and the next one
+-- waits until this script is done. It is held to the end of the transaction
+-- the staging job runs this file in. A DO block, because a bare LOCK is
+-- refused outside a transaction: run without one (autocommit), it holds the
+-- lock only for this statement, and nothing else changes. signup_codes is
+-- locked too when it is already there (this script run again), so codes are
+-- not read halfway through either.
+do $lock$
+begin
+  lock table public.registrations in access exclusive mode;
+  if pg_catalog.to_regclass('public.signup_codes') is not null then
+    lock table public.signup_codes in access exclusive mode;
+  end if;
+end
+$lock$;
+
+-- ---------------------------------------------------------------------------
 -- Tables
 -- ---------------------------------------------------------------------------
 

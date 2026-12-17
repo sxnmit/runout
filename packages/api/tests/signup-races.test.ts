@@ -48,7 +48,7 @@ after(() => cluster?.stop());
 const player = (name: string, phone: string): SignupInput => ({ name, phone, email: "", fargoRating: null, skill: null, fargoId: "" });
 const phoneOf = (i: number) => `416-555-${String(1000 + i).padStart(4, "0")}`;
 
-type Answer = { status: number; body: { data?: { status: string; code?: string }; error?: { code: string; message: string } } };
+type Answer = { status: number; body: { data?: { status: string; code?: string; privateLinks?: boolean }; error?: { code: string; message: string } } };
 
 /** A fresh database, `count` callers each with their own server connection, and an admin connection. */
 function arena(count: number, template = "base") {
@@ -168,6 +168,8 @@ test("race: the same phone 50 times at once is one row; one is told confirmed an
     Array(50).fill(true),
     "only the one new place on the list gets a code",
   );
+  // The 49 "listed" answers only say that sign-ups here get private links (0018 is in).
+  assert.ok(answers.filter((a) => a.body.data?.status === "listed").every((a) => a.body.data?.privateLinks === true));
   assert.equal((await line("race0002")).length, 1);
   const [{ count }] = await admin<{ count: number }[]>`select count(*)::int as count from public.players where phone_key = '4165550101'`;
   assert.equal(count, 1);
@@ -275,6 +277,10 @@ for (const [template, scripts] of [["before_codes", "0011 and 0018"], ["before_r
     assert.deepEqual(told.map((a) => a.body.data?.code), Array(12).fill(undefined), "no private code before the scripts");
     assert.equal(told.filter((a) => a.body.data?.status === "confirmed").length, 8);
     assert.equal((await line("race0009")).length, 12);
+    // The same phone again is "listed" with no word of private links: the route gives none here.
+    const again = await join(0, "race0009", player("Early 0 again", phoneOf(0)));
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.deepEqual(again.body.data, { status: "listed" });
     const shown = await list("race0009");
     assert.equal(shown.status, 200, JSON.stringify(shown.body));
     assert.equal(shown.body.data?.registrations.length, 12);

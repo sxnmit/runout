@@ -204,6 +204,11 @@ test("each sign-up answer maps to what the page does next: only a definite 'not 
     [200, { data: { status: "confirmed", code: `${CODE}0` } }, { status: "signed-up", reply: { status: "confirmed" } }],
     [200, { data: { status: "confirmed", code: 42 } }, { status: "signed-up", reply: { status: "confirmed" } }],
     [200, { data: { status: "listed", code: CODE } }, { status: "signed-up", reply: { status: "listed" } }],
+    // "listed" passes on only whether sign-ups here get private links, and only as true.
+    [200, { data: { status: "listed", privateLinks: true } }, { status: "signed-up", reply: { status: "listed", privateLinks: true } }],
+    [200, { data: { status: "listed", privateLinks: true, code: CODE } }, { status: "signed-up", reply: { status: "listed", privateLinks: true } }],
+    [200, { data: { status: "listed", privateLinks: "yes" } }, { status: "signed-up", reply: { status: "listed" } }],
+    [200, { data: { status: "confirmed", privateLinks: true } }, { status: "signed-up", reply: { status: "confirmed" } }],
     [200, { data: { status: "confirmed", code: CODE, extra: "x" } }, { status: "signed-up", reply: { status: "confirmed", code: CODE } }],
     [400, error("invalid"), { status: "refused", code: "invalid", message: "the invalid message" }],
     [413, error("too-large"), { status: "refused", code: "too-large", message: "the too-large message" }],

@@ -192,9 +192,9 @@ export type ServerSignup =
 
 const SIGNUP_STATUSES = new Set(["confirmed", "waitlisted", "listed"]);
 
-/** Only the fields a sign-up's answer may have: the status, and a code only for a new place on the list. */
+/** Only the fields a sign-up's answer may have: the status, a code only for a new place on the list, and for "listed" whether sign-ups here get private links. */
 function signupReplyOf(data: SignupReply): SignupReply {
-  if (data.status === "listed") return { status: "listed" };
+  if (data.status === "listed") return (data as { privateLinks?: unknown }).privateLinks === true ? { status: "listed", privateLinks: true } : { status: "listed" };
   const code = (data as { code?: unknown }).code;
   return isSignupCode(code) ? { status: data.status, code } : { status: data.status };
 }

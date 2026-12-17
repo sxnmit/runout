@@ -120,9 +120,12 @@ export type SignupBody = z.infer<typeof SignupBody>;
  * characters), which sees and cancels this one sign-up, as sign_up's answer
  * does (0011 and 0018_server_signup_codes.sql). It is missing only on a
  * database without 0018. The code is the player's secret: the reply is never
- * cached and never logged.
+ * cached and never logged. "listed" carries privateLinks: true when this
+ * database gives sign-ups private codes, so the page can say a sign-up made
+ * on another phone came with a link; without it, only the host can change a
+ * spot. It is the same for every phone, so it tells nothing about this one.
  */
-export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } | { status: "listed" };
+export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } | { status: "listed"; privateLinks?: true };
 
 /**
  * 200 to GET /api/v1/events/:id/signup (no key): what signup_info has always

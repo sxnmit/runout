@@ -35,9 +35,11 @@ export type SignupAdmin = { open: boolean; cap: number | null; registrations: Re
  * A new place on the list carries the sign-up's private code, which sees and
  * cancels this one sign-up. It is missing on a database without
  * 0011_signup_codes.sql. The server's sign-up route (slice 3B) answers the
- * same, its code issued through 0018_server_signup_codes.sql.
+ * same, its code issued through 0018_server_signup_codes.sql. "listed"
+ * carries privateLinks: true when sign-ups here get codes (sign_up answered,
+ * not register_player), and nothing else.
  */
-export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } | { status: "listed" };
+export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } | { status: "listed"; privateLinks?: true };
 
 /** One sign-up, as its code holder sees it. withdrawnBy says who took it off the list. */
 export type MySignup = { name: string; status: RegistrationStatus; withdrawnBy: "player" | "director" | null };
@@ -77,10 +79,13 @@ export async function registerPlayer(db: Db, input: { id: string; player: Signup
     p_skill: p.skill,
     p_fargo_id: p.fargoId.trim() || null,
   };
-  const withCode = await call(db, "sign_up", args);
+  const withCode = (await call(db, "sign_up", args)) as Result<SignupReply>;
   // A database that has not had 0011 yet still takes sign-ups, without a code.
   if (!withCode.ok && withCode.reason === "not-set-up") return (await call(db, "register_player", args)) as Result<SignupReply>;
-  return withCode as Result<SignupReply>;
+  // sign_up answered, so sign-ups here get private links: a phone already on
+  // the list is told so (its own sign-up's link, never a new one).
+  if (withCode.ok && withCode.value?.status === "listed") return ok({ status: "listed", privateLinks: true });
+  return withCode;
 }
 
 /** The sign-up a private code belongs to. Null when the code matches no sign-up for this event. No key needed. */

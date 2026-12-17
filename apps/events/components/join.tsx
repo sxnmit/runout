@@ -7,6 +7,7 @@ import { Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { canCancelSignup, checkSignup, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { useMySignup, type MySignupOnDevice } from "@/lib/my-signup";
+import { noCodeHint } from "@/lib/no-code-hint";
 import { fetchSignupInfo, register, type MySignup, type SignupInfo, type SignupReply } from "@/lib/signup-api";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
@@ -244,13 +245,9 @@ function SignUp({
               ? `Entry is $${info.entryFee}. Pay the host when you arrive.`
               : "The host will contact you if a spot opens up."}
         </span>
-        {joined.status === "listed" ? (
-          <span className="small muted">Signed up on another phone? Open the private link from that sign-up to see or cancel it.</span>
-        ) : (
-          // No private code came back: the database has not had 0011/0018 yet,
-          // so there is no link to cancel with. Say who can take the spot off.
-          <span className="small muted">Can&apos;t make it? Ask the host to take you off the list.</span>
-        )}
+        {/* No private code came to this phone. Point to a link only where one was
+            given (lib/no-code-hint.ts); otherwise say who can take the spot off. */}
+        <span className="small muted">{noCodeHint(joined)}</span>
       </div>
     );
   } else if (showHeld && held) {

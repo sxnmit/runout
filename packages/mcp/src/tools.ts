@@ -66,7 +66,7 @@ export const TOOLS: RunoutTool[] = [
   {
     name: "register_player",
     description:
-      "Signs a player up for an event, as the public register page does. Answers confirmed or waitlisted with the sign-up's private code (give it only to the player: it cancels the sign-up), or listed, with no code, when that phone was already on the list. No key needed.",
+      "Signs a player up for an event, as the public register page does. Answers confirmed or waitlisted with the sign-up's private code (give it only to the player: it cancels the sign-up), or listed, with no code, when that phone was already on the list (privateLinks: true means that earlier sign-up came with its own private link; otherwise only the host can change it). No key needed.",
     inputSchema: object(
       {
         id,

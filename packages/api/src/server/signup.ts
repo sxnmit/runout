@@ -73,7 +73,9 @@ export async function signUp(store: Store, input: SignupInput): Promise<SignupOu
           case "refused":
             return { ok: false, code: "refused", message: refusalMessage(decision.refusal) };
           case "listed":
-            return { ok: true, reply: { status: "listed" } };
+            // No code, ever: whoever typed the phone may not be its owner.
+            // Only whether sign-ups here get private links, the same answer for every phone.
+            return { ok: true, reply: (await write.codesReady()) ? { status: "listed", privateLinks: true } : { status: "listed" } };
           case "join": {
             let registrationId: string;
             if (decision.returning && row.existing) {

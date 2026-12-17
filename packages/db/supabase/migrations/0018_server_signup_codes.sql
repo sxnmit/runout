@@ -38,6 +38,9 @@
 -- once or not at all. Not a top-level begin/commit: the staging apply job
 -- runs each file in its own transaction with its history row.
 --
+-- It takes no lock on any table (it only adds a function and its grants), so,
+-- unlike 0011, it needs no lock first to be safe while sign-ups come in.
+--
 -- It depends on 0011 (signup_codes and its trigger) and 0012
 -- (runout_server), and not on 0017 (an open pull request). Safe to run more
 -- than once.

@@ -70,6 +70,7 @@ test("without 0011 and 0018: the route signs up with no code, and the director's
   assert.deepEqual(ann.body, { data: { status: "confirmed" } }, "no code without the scripts");
   const ben = await join("pre00001", player("Ben", "416-555-0102"));
   assert.deepEqual(ben.body, { data: { status: "waitlisted" } });
+  // The same phone again: "listed", and no word of private links, since none was given here.
   assert.deepEqual((await join("pre00001", player("Ann", "416-555-0101"))).body, { data: { status: "listed" } });
 
   const first = await list("pre00001");
@@ -98,6 +99,8 @@ test("without 0011: the old self-cancel calls say the database is not set up, an
   }
   // The app's fallback from sign_up to register_player.
   assert.deepEqual(await registerPlayer(db, { id: "pre00002", player: player("Ben", "416-555-0102") }), { ok: true, value: { status: "confirmed" } });
+  // The same phone again: "listed" with no word of private links, so the page sends the player to the host.
+  assert.deepEqual(await registerPlayer(db, { id: "pre00002", player: player("Ben", "+1 416 555 0102") }), { ok: true, value: { status: "listed" } });
   await pg.exec("reset role");
   await pg.close();
 });
@@ -114,7 +117,10 @@ test("with 0011 but without 0018: the route signs up with no code, and the list 
   assert.ok(benCode, JSON.stringify(ben));
   const cancelled = await cancelSignup(db, { id: "pre00003", code: benCode });
   assert.ok(cancelled.ok, JSON.stringify(cancelled));
+  // sign_up gives codes, so its "listed" says so; the route gives none without 0018, so its "listed" doesn't.
+  assert.deepEqual(await registerPlayer(db, { id: "pre00003", player: player("Ann", "+1 416 555 0101") }), { ok: true, value: { status: "listed", privateLinks: true } });
   await pg.exec("reset role");
+  assert.deepEqual((await join("pre00003", player("Ann", "416 555 0101"))).body, { data: { status: "listed" } });
   const reply = (await list("pre00003")).body.data as SignupAdminReply;
   assert.deepEqual(reply.registrations.map((r) => [r.name, r.status, typeof r.cancelledAt]), [["Ann", "confirmed", "object"], ["Ben", "withdrawn", "number"]]);
   await pg.close();
@@ -128,5 +134,7 @@ test("once 0018 runs, the same server instance starts giving codes without a res
   await pg.exec(migrationScript());
   const ben = await join("pre00004", player("Ben", "416-555-0102"));
   assert.match(String((ben.body.data as { code?: string }).code), /^[0-9a-f]{32}$/);
+  // And a phone already on the list is now told that sign-ups here get private links.
+  assert.deepEqual((await join("pre00004", player("Ann", "+1 416 555 0101"))).body, { data: { status: "listed", privateLinks: true } });
   await pg.close();
 });

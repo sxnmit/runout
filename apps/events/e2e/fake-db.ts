@@ -170,7 +170,10 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         skill: body.p_skill,
       });
       if ("refused" in result) return json(400, { message: result.refused });
-      if (rpc === "register_player" || !result.registration) return json(200, { status: result.status });
+      if (rpc === "register_player") return json(200, { status: result.status });
+      // sign_up: a phone already on the list gets no code (the app's
+      // registerPlayer then adds that sign-ups here get private links).
+      if (!result.registration) return json(200, { status: result.status });
       return json(200, { status: result.status, code: issueCode(row!, result.registration.id) });
     }
     return json(404, { message: "not mocked" });
@@ -279,7 +282,8 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
         return json(422, { error: { code: "refused", message, requestId: "req_e2e", fields: [] } });
       }
       // A new place on the list carries its private code, as sign_up's answer does (0018).
-      if (!result.registration) return json(200, { data: { status: result.status } });
+      // A phone already on the list: no code, and word that sign-ups here get private links (0018 is in).
+      if (!result.registration) return json(200, { data: { status: result.status, privateLinks: true } });
       return json(200, { data: { status: result.status, code: issueCode(row!, result.registration.id) } });
     }
     // The director's side of sign-ups (slice 4): the key first, then the change, with promotion as promote_waitlist.

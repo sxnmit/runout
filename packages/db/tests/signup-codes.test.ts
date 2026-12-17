@@ -5,10 +5,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
 import { createTournament, toPublic } from "@runout/domain/engine";
 import { addRegistrations, type Registration } from "@runout/domain/signup";
-import { MIGRATION, freshDatabase } from "../src/local.ts";
+import { MIGRATION, freshDatabase, migrationScript } from "../src/local.ts";
 
 const KEY = "k".repeat(24);
 const CODE = /^[0-9a-f]{32}$/;
@@ -355,4 +356,26 @@ test("deleting an event takes its sign-up codes with it", async () => {
   await db.query("delete from public.tournaments where id = 'codes015'");
   assert.equal((await db.query("select 1 from public.signup_codes")).rows.length, 0);
   await db.close();
+});
+
+test("0011 takes the strongest lock on registrations before anything else, and still applies on a first run and a run again", async () => {
+  // Applied while sign-ups come in, the script would otherwise take a weaker
+  // lock first (the new table's reference) and then wait on a sign-up that is
+  // waiting on it: a deadlock (40P01). The race itself was checked on
+  // Postgres 16 with sign-ups running while the script applied (PR #137,
+  // Dec 17); here, that the lock is the first statement and the script still
+  // applies. It is a DO block because a bare LOCK is refused when psql runs
+  // the file without a transaction around it.
+  const script = readFileSync(new URL("../supabase/migrations/0011_signup_codes.sql", import.meta.url), "utf8");
+  const statements = script
+    .split("\n")
+    .filter((line) => line.trim() !== "" && !line.trim().startsWith("--"))
+    .join("\n");
+  assert.match(statements, /^do \$lock\$\nbegin\n  lock table public\.registrations in access exclusive mode;/);
+  for (const before of [migrationScript(["0011", "0018"]), MIGRATION]) {
+    const db = await freshDatabase("", before);
+    await db.exec(script);
+    assert.equal((await db.query<{ ok: boolean }>("select to_regclass('public.signup_codes') is not null as ok")).rows[0].ok, true);
+    await db.close();
+  }
 });

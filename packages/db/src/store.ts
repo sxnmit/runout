@@ -127,6 +127,12 @@ export interface SignupWriter {
    * The code is the player's secret: never log it.
    */
   issueCode(registrationId: string): Promise<string | null>;
+  /**
+   * Whether this database gives sign-ups private codes (0018 has run), so a
+   * phone already on the list can be told its sign-up came with a private
+   * link. Asks without failing on a database without 0018.
+   */
+  codesReady(): Promise<boolean>;
 }
 
 /**
@@ -262,8 +268,10 @@ export class StoreUnavailable extends Error {
 
 // Postgres error classes and codes that mean "not now", not "this is wrong":
 // connection failures (08), too many connections (53300), shutting down (57P0x),
-// a statement or lock timeout (57014, 55P03), a transaction left idle too
-// long (25P03), a refused login (28P01 wrong password, 28000 no such role or
+// a statement or lock timeout (57014, 55P03), a transaction Postgres rolled
+// back because it waited on another in a circle (40P01, deadlock) or could
+// not be put in order with it (40001, serialization), which goes through when
+// asked again, a transaction left idle too long (25P03), a refused login (28P01 wrong password, 28000 no such role or
 // not allowed), a database that does not exist (3D000), a server that offers
 // no TLS when we require it (SSL_NOT_SUPPORTED) or whose certificate does not
 // pass verify-full (Node's TLS codes below), all setup mistakes like a refused
@@ -271,7 +279,7 @@ export class StoreUnavailable extends Error {
 // address family this machine cannot reach, such as IPv6 on an IPv4-only
 // host), and the server's own time limit (server.ts).
 const UNAVAILABLE =
-  /^(08|53|57P0|57014$|55P03$|25P03$|28P01$|28000$|3D000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAFNOSUPPORT$|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|UNABLE_TO_GET_ISSUER_CERT_LOCALLY$|UNABLE_TO_GET_ISSUER_CERT$|UNABLE_TO_VERIFY_LEAF_SIGNATURE$|ERR_TLS_CERT_ALTNAME_INVALID$|CERT_HAS_EXPIRED$|CERT_NOT_YET_VALID$|CERT_UNTRUSTED$)/;
+  /^(08|53|57P0|57014$|55P03$|40P01$|40001$|25P03$|28P01$|28000$|3D000$|SSL_NOT_SUPPORTED$|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EAFNOSUPPORT$|CONNECT_TIMEOUT|CONNECTION_|QUERY_TIMEOUT$|QUEUE_TIMEOUT$|CANCEL_UNANSWERED$|TIME_LIMIT$|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|UNABLE_TO_GET_ISSUER_CERT_LOCALLY$|UNABLE_TO_GET_ISSUER_CERT$|UNABLE_TO_VERIFY_LEAF_SIGNATURE$|ERR_TLS_CERT_ALTNAME_INVALID$|CERT_HAS_EXPIRED$|CERT_NOT_YET_VALID$|CERT_UNTRUSTED$)/;
 // Supabase's pooler (Supavisor) refuses an unknown project or user with the
 // generic internal error XX000 and this message. Only that message counts:
 // any other XX000 is a bug, not an outage.
@@ -568,6 +576,16 @@ async function runLimit(sql: Sql, check: LimitCheck): Promise<LimitState> {
 }
 
 function signupWriter(sql: Sql, id: string, codes: { ready: boolean }): SignupWriter {
+  const codesReady = async () => {
+    if (!codes.ready) {
+      const { rows } = await sql.query<{ ready: boolean }>(CODES_READY);
+      if (!rows[0]?.ready) return false;
+      // Scripts only ever add it, so once seen it stays: later sign-ups on
+      // this server instance skip the question.
+      codes.ready = true;
+    }
+    return true;
+  };
   return {
     async add(person, status) {
       let found = await sql.query<{ id: string }>(ADD_PLAYER, [person.name, person.phone, person.phoneKey, person.email]);
@@ -586,16 +604,11 @@ function signupWriter(sql: Sql, id: string, codes: { ready: boolean }): SignupWr
     async issueCode(registrationId) {
       // A database without 0018 takes the sign-up with no code. Ask first
       // (CODES_READY): a failed statement would fail the whole transaction.
-      if (!codes.ready) {
-        const { rows } = await sql.query<{ ready: boolean }>(CODES_READY);
-        if (!rows[0]?.ready) return null;
-        // Scripts only ever add it, so once seen it stays: later sign-ups on
-        // this server instance skip the question.
-        codes.ready = true;
-      }
+      if (!(await codesReady())) return null;
       const { rows } = await sql.query<{ code: string | null }>(ISSUE_CODE, [registrationId]);
       return rows[0]?.code ?? null;
     },
+    codesReady,
   };
 }
 

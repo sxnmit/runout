@@ -213,7 +213,7 @@ test("the same phone typed another way is 'listed', whatever its spot, and nothi
   const before = await registrations(pg, "join0002");
   const confirmedAgain = await join("join0002", player("Someone Else", "+1 416 555 0101"));
   const waitlistedAgain = await join("join0002", player("Ben B.", "1-416-555-0102"));
-  assert.deepEqual(confirmedAgain.body, { data: { status: "listed" } });
+  assert.deepEqual(confirmedAgain.body, { data: { status: "listed", privateLinks: true } }, "no code, only that sign-ups here get private links");
   assert.deepEqual(waitlistedAgain.body, confirmedAgain.body, "a confirmed and a waitlisted phone get the same answer: it never reveals a spot");
   assert.deepEqual(await registrations(pg, "join0002"), before, "nothing was written");
   assert.equal((await pg.query("select 1 from public.players")).rows.length, 2, "and no new player");
@@ -621,7 +621,7 @@ test("parity: the old path and the new one take turns on one event, and agree on
   assert.deepEqual(withoutCode(await join("mixed001", player("Ann", "416-555-0101"))), { status: "confirmed" });
   assert.deepEqual(await viaOld("Ben", "416-555-0102"), { ok: true, value: { status: "confirmed" } });
   assert.equal(statusOf(await join("mixed001", player("Ben", "+1 416 555 0102"))), "listed", "the route finds a phone the old path wrote");
-  assert.deepEqual(await viaOld("Ann", "4165550101"), { ok: true, value: { status: "listed" } }, "and the other way round");
+  assert.deepEqual(await viaOld("Ann", "4165550101"), { ok: true, value: { status: "listed", privateLinks: true } }, "and the other way round");
   assert.deepEqual(withoutCode(await join("mixed001", player("Cy", "416-555-0103"))), { status: "confirmed" });
   assert.deepEqual(await viaOld("Dee", "416-555-0104"), { ok: true, value: { status: "waitlisted" } });
   assert.deepEqual((await summary("mixed001")).body.data, (await pg.query<{ i: unknown }>("select public.signup_info($1) as i", ["mixed001"])).rows[0].i);
@@ -673,7 +673,7 @@ test("a sign-up through the route hands back a private code that shows and cance
   assert.deepEqual(await asAnon(pg, async () => cancelSignup(db, { id: "code0001", code: ann })), { ok: true, value: { name: "Ann", status: "withdrawn", withdrawnBy: "player" } });
   assert.deepEqual(await asAnon(pg, async () => mySignup(db, { id: "code0001", code: ben })), { ok: true, value: { name: "Ben", status: "confirmed", withdrawnBy: null } });
   // A phone already on the list gets no code, so typing Ben's number never hands out his.
-  assert.deepEqual((await join("code0001", player("Not Ben", "+1 416 555 0102"), "203.0.113.3")).body, { data: { status: "listed" } });
+  assert.deepEqual((await join("code0001", player("Not Ben", "+1 416 555 0102"), "203.0.113.3")).body, { data: { status: "listed", privateLinks: true } });
   assert.deepEqual(await asAnon(pg, async () => mySignup(db, { id: "code0001", code: ben })), { ok: true, value: { name: "Ben", status: "confirmed", withdrawnBy: null } }, "and his own link still works");
   await pg.close();
 });

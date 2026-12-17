@@ -70,7 +70,7 @@ test("a phone already on the list gets no code", async () => {
   const { db, pg } = await localDb();
   const ref = await eventWithSpots(db, 4);
   value(await registerPlayer(db, { id: ref.id, player: player("Ann", "416-555-0101") }));
-  assert.deepEqual(value(await registerPlayer(db, { id: ref.id, player: player("Someone", "4165550101") })), { status: "listed" });
+  assert.deepEqual(value(await registerPlayer(db, { id: ref.id, player: player("Someone", "4165550101") })), { status: "listed", privateLinks: true });
   await pg.close();
 });
 
