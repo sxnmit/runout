@@ -463,6 +463,7 @@ async function registrationStatus(request: Request, rawId: string, rawRegistrati
   const outcome = await setRegistrationStatus(ctx.store, { id, key, registrationId, status });
   if (outcome.ok) return null;
   if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
+  if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });
   return refuse(noSuchSignup(outcome.message));
 }
 

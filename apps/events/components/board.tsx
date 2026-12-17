@@ -9,7 +9,7 @@ import { useParams } from "next/navigation";
 import { useCallback, type CSSProperties } from "react";
 import { DrawReveal, latestDraw, useEventWithDraws } from "@/components/draw";
 import { Logo, ThemeToggle } from "@runout/ui";
-import { Balls, StatusDot } from "@/components/ui";
+import { Balls, StatusDot, namesList } from "@/components/ui";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@runout/domain/board";
 import { isTeam } from "@/lib/use-public-event";
 
@@ -18,12 +18,13 @@ const NEXT_SHOWN = 5;
 
 export default function BoardScreen() {
   const { id } = useParams<{ id: string }>();
-  const { event, checked, seenDraw, setSeenDraw } = useEventWithDraws(id);
+  const { event, checked, deleted, seenDraw, setSeenDraw } = useEventWithDraws(id);
   const t = event && !isTeam(event) ? event : null;
   const board = t ? livesBoard(t) : null;
   const latest = t ? latestDraw(t) : null;
   const latestKey = latest?.key ?? "";
-  const drawing = latest && latestKey !== seenDraw ? latest : null;
+  // A cancelled event has nothing more to deal.
+  const drawing = latest && latestKey !== seenDraw && !t?.cancelled ? latest : null;
   const drawn = useCallback(() => setSeenDraw(latestKey), [latestKey, setSeenDraw]);
 
   return (
@@ -31,7 +32,7 @@ export default function BoardScreen() {
       <header className="board-top">
         <div className="board-heading">
           <span className="board-event">{event?.name ?? "Runout"}</span>
-          <h1 className="board-title">{board?.title ?? "Board"}</h1>
+          <h1 className="board-title">{board?.title ?? (deleted ? "No longer exists" : event?.cancelled ? "Cancelled" : "Board")}</h1>
         </div>
         {board && (
           <div className="board-status">
@@ -44,13 +45,18 @@ export default function BoardScreen() {
         <DrawReveal key={drawing.key} view={drawing} onDone={drawn} screen />
       ) : board ? (
         <BoardBody board={board} />
+      ) : event?.cancelled ? (
+        // A team event has no board of its own yet, but a cancellation shows all the same.
+        <CalledOff reason={event.cancelled.reason} />
       ) : (
         <p className="board-note">
-          {event
-            ? "No tables to show. Match play for team events is not on the board yet."
-            : checked
-              ? "This tournament hasn't been published yet. Check back in a moment."
-              : "Loading"}
+          {deleted
+            ? "The host deleted this event."
+            : event
+              ? "No tables to show. Match play for team events is not on the board yet."
+              : checked
+                ? "This tournament hasn't been published yet. Check back in a moment."
+                : "Loading"}
         </p>
       )}
       <footer className="board-foot">
@@ -58,6 +64,18 @@ export default function BoardScreen() {
         <ThemeToggle />
       </footer>
     </main>
+  );
+}
+
+function CalledOff({ reason }: { reason?: string | null }) {
+  return (
+    <div className="board-centre">
+      <div className="banner called-off board-winner" role="status">
+        <span className="label">Cancelled</span>
+        <span className="board-winner-name">This event was cancelled</span>
+        {reason && <span>{reason}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -72,6 +90,18 @@ function BoardBody({ board }: { board: Board }) {
               {name}
             </span>
           ))}
+        </div>
+      </div>
+    );
+  }
+  if (board.stage === "cancelled") return <CalledOff reason={board.reason} />;
+  if (board.stage === "done" && board.split.length > 0) {
+    return (
+      <div className="board-centre">
+        <div className="banner board-winner" role="status">
+          <span className="label">Ended early · Prize split</span>
+          <span className="board-winner-name">{namesList(board.split)}</span>
+          {board.reason && <span className="muted">{board.reason}</span>}
         </div>
       </div>
     );

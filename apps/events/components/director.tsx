@@ -4,23 +4,29 @@ import { useParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { NumberField } from "@/components/fields";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { CancelledBanner, EventActions, type EndPreview } from "@/components/event-actions";
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
+  alive,
+  cancelTournament,
+  endEarly,
   livesForRating,
   payouts,
   removePlayer,
   reportWinner,
   setPaid,
+  splitPrize,
   start,
   toPublic,
   updateSettings,
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
+import { reopenEvent } from "@runout/domain/lifecycle";
 import { cloudEnabled, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 
@@ -36,7 +42,7 @@ const fromLegacyPublic = (copy: Stored): Tournament | null => {
 
 export default function Director() {
   const { id } = useParams<{ id: string }>();
-  const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<Tournament>(id, {
+  const { saved, status, sync, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<Tournament>(id, {
     kind: "lives",
     route: "t",
     // The seed stays behind the director key. Everything else is public.
@@ -63,10 +69,11 @@ export default function Director() {
   const [picked, setPicked] = useState<Tab | null>(null);
 
   if (status === "loading") return <main className="app" />;
-  if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/team/${id}`} />;
+  if (status !== "ready" || !saved) return <EventUnavailable status={status === "ready" ? "missing" : status} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
   const tab = picked ?? (t.status === "setup" ? "players" : "round");
+  const reopen = () => apply((x) => reopenEvent(x));
 
   return (
     <DirectorShell
@@ -90,15 +97,47 @@ export default function Director() {
       toast={toast}
     >
       <RoundHead t={t} />
+      {t.cancelled && <CancelledBanner cancelled={t.cancelled} onReopen={reopen} />}
       <Sights />
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
       )}
       {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
       {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
-      {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
+      {tab === "payouts" && (
+        <PayoutsTab
+          t={t}
+          apply={apply}
+          share={share}
+          actions={
+            <EventActions
+              name={t.name}
+              cancelled={t.cancelled != null}
+              canCancel={t.status !== "done"}
+              endPreview={endPreviewOf(t)}
+              moneyHeld={payouts(t).collected}
+              unsent={saved.unsent === true}
+              published={(saved.rev ?? 0) > 0}
+              share={share}
+              onCancel={(reason) => apply((x) => cancelTournament(x, reason))}
+              onReopen={reopen}
+              onEndEarly={(reason) => apply((x) => endEarly(x, reason))}
+              removeHere={removeHere}
+              deleteEverywhere={deleteEverywhere}
+            />
+          }
+        />
+      )}
     </DirectorShell>
   );
+}
+
+/** What ending now would pay out, or null when the tournament can't be ended early. */
+function endPreviewOf(t: Tournament): EndPreview | null {
+  if (t.status !== "running" || t.cancelled) return null;
+  const { prize } = payouts(t);
+  const { players, each, leftover } = splitPrize(prize, alive(t));
+  return { names: players.map((p) => p.name), prize, each, leftover };
 }
 
 function RoundTab({
@@ -117,6 +156,7 @@ function RoundTab({
   goPlayers: () => void;
 }) {
   if (t.status === "setup") {
+    if (t.cancelled) return <p className="empty">This event is cancelled. Reopen it to carry on.</p>;
     return (
       <div className="stack">
         <p className="empty">Add your players, then start. Anyone who arrives late can still be added, and joins from the next round.</p>
@@ -130,7 +170,7 @@ function RoundTab({
   return (
     <div className="stack">
       <WinnerBanner t={t} />
-      <RoundBoard t={t} onReport={(matchId, winnerId) => apply((x) => reportWinner(x, matchId, winnerId))} />
+      <RoundBoard t={t} onReport={t.cancelled ? undefined : (matchId, winnerId) => apply((x) => reportWinner(x, matchId, winnerId))} />
       <span className="label muted">Standings</span>
       <StandingsList t={t} />
       <DrawHistory views={t.draws.map((d) => livesDrawView(t, d))} onReplay={onPlay} />
@@ -158,6 +198,8 @@ function PlayersTab({
   const nameRef = useRef<HTMLInputElement>(null);
 
   const ratingNum = rating === "" ? null : Number(rating);
+  // Called off: the list is shown as it stands and nothing in play can change.
+  const frozen = t.cancelled != null;
   const livesNum = Number(livesText);
 
   const add = (e: React.FormEvent) => {
@@ -189,7 +231,7 @@ function PlayersTab({
 
   return (
     <div className="stack">
-      {t.status === "setup" && (
+      {t.status === "setup" && !frozen && (
         <button
           className="btn primary"
           disabled={t.players.length < 2}
@@ -201,7 +243,7 @@ function PlayersTab({
         </button>
       )}
 
-      {t.status !== "done" && (
+      {t.status !== "done" && !frozen && (
         <form className="card" onSubmit={add}>
           <span className="label">{t.status === "setup" ? "Add a player" : "Add a late player"}</span>
           {t.status === "running" && <p className="small muted">They sit out round {t.round} and are in the next draw.</p>}
@@ -294,7 +336,7 @@ function PlayersTab({
                 >
                   {p.paid ? "Paid" : "Not paid"}
                 </button>
-                {t.status !== "done" && (
+                {t.status !== "done" && !frozen && (
                   <>
                     <button
                       className="btn small"
@@ -312,7 +354,7 @@ function PlayersTab({
                     </button>
                   </>
                 )}
-                {t.status === "setup" && (
+                {t.status === "setup" && !frozen && (
                   <button className="btn small danger" onClick={() => apply((x) => removePlayer(x, p.id))}>
                     Remove
                   </button>
@@ -330,26 +372,41 @@ function PayoutsTab({
   t,
   apply,
   share,
+  actions,
 }: {
   t: Tournament;
   apply: Apply;
   share: (which: ShareLink) => void;
+  actions: React.ReactNode;
 }) {
   const p = payouts(t);
   const deposit = t.depositToHold === true;
   return (
     <div className="stack">
       <WinnerBanner t={t} />
-      <div className="card" style={{ gap: 0 }}>
-        <div className="money big">
-          <span>1st place</span>
-          <b>${p.first}</b>
+      {p.split ? (
+        <div className="card" style={{ gap: 0 }} aria-label="Prize split">
+          <div className="money big">
+            <span>Each of {p.split.players.length} gets</span>
+            <b>${p.split.each}</b>
+          </div>
+          <p className="small muted">
+            {p.split.players.map((x) => x.name).join(", ")} split ${p.prize}.
+            {p.split.leftover > 0 ? ` $${p.split.leftover} doesn't split evenly. Settle it yourself.` : ""}
+          </p>
         </div>
-        <div className="money big">
-          <span>2nd place</span>
-          <b>${p.second}</b>
+      ) : (
+        <div className="card" style={{ gap: 0 }}>
+          <div className="money big">
+            <span>1st place</span>
+            <b>${p.first}</b>
+          </div>
+          <div className="money big">
+            <span>2nd place</span>
+            <b>${p.second}</b>
+          </div>
         </div>
-      </div>
+      )}
       <div className="list">
         <div className="money">
           <span>
@@ -417,6 +474,7 @@ function PayoutsTab({
           The live view only works on this device until the database is connected. See the README.
         </p>
       )}
+      {actions}
     </div>
   );
 }
