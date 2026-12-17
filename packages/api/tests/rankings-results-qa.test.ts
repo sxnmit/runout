@@ -92,10 +92,13 @@ async function setup() {
     const res = await server.handleRankings!(new Request(`http://localhost${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), deps);
     return { status: res.status, body: (await res.json()) as { data?: Record<string, unknown>; error?: { code: string } } };
   };
-  /** Links each of the event's players to an account (as Accounts will), so they can appeal. */
+  /** Links each of the event's players to an account through account_players, so they can appeal. */
   const linkAccounts = async () => {
     const { rows } = await pg.query<{ id: string }>("select id::text as id from public.players order by name");
-    for (const [i, p] of rows.entries()) await pg.query("update public.players set account_id = $1::uuid where id = $2::uuid", [ACCOUNTS[i], p.id]);
+    for (const [i, p] of rows.entries()) {
+      await pg.query("insert into public.accounts (user_id, display_name) values ($1::uuid, 'Player') on conflict do nothing", [ACCOUNTS[i]]);
+      await pg.query("insert into public.account_players (user_id, player_id) values ($1::uuid, $2::uuid)", [ACCOUNTS[i], p.id]);
+    }
     return new Map(rows.map((p, i) => [p.id, ACCOUNTS[i]]));
   };
   const rated = async () =>

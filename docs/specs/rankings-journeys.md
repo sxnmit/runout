@@ -71,4 +71,4 @@ number and must never be shown as one.
 ## Cross-cutting
 - When the server has no database, limits secret or sign-in keys, every route answers 503 use-legacy.
 - The request log never holds a token, a user id, a player id or a body.
-- Until Accounts lands, a caller's player is the player whose `account_id` matches the token's user; there is no second sign-in.
+- A caller's players are the player records linked to the token's account in the accounts area's `account_players` (the one link; `players.account_id` is not read). An account with several records hides, shows, sees and appeals as all of them; there is no second sign-in.

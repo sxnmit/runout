@@ -4,9 +4,10 @@
 //
 // Who may do what:
 //   - anyone: leaderboards and a public player's profile;
-//   - a signed-in player (players.account_id = the token's subject): hide or
-//     show themself, see their own profile while hidden, appeal a match they
-//     played within 14 days;
+//   - a signed-in player (the token's subject's player records in the
+//     accounts area's account_players; an account may hold several): hide or
+//     show themself (every linked record), see their own profile while
+//     hidden, appeal a match one of their records played within 14 days;
 //   - a venue's owner or manager: correct or void a match played there, read
 //     and decide its appeals;
 //   - a venue's staff holding an event's director key: send the finished
@@ -217,7 +218,8 @@ async function readProfile(store: RankingsStore, rawId: string | undefined, view
   if (!playerId) return notFound("playerId", "There is no such player.");
   return store.run(async (tx) => {
     const [me] = await tx.players([playerId]);
-    const mine = !!me && viewer !== null && me.accountId === viewer;
+    const viewers = new Set(viewer === null ? [] : await tx.playersOfAccount(viewer));
+    const mine = !!me && viewers.has(me.id);
     if (!me || (!me.public && !mine)) notFound("playerId", "There is no such player.");
     const { matches, seeds } = await everything(tx);
     const own = matches.filter((m) => !m.voided && (m.a === playerId || m.b === playerId));
@@ -228,7 +230,7 @@ async function readProfile(store: RankingsStore, rawId: string | undefined, view
     const history = stats.history.map((h) => {
       const o = opponents.get(h.opponent);
       const m = byId.get(h.matchId);
-      const shown = o && (o.public || (viewer !== null && o.accountId === viewer));
+      const shown = o && (o.public || viewers.has(o.id));
       return {
         matchId: h.matchId,
         at: h.at,
@@ -262,10 +264,12 @@ async function readProfile(store: RankingsStore, rawId: string | undefined, view
 
 async function setPrivacy(store: RankingsStore, userId: string, isPublic: boolean, now: number) {
   return store.run(async (tx) => {
-    const playerId = await tx.playerOfAccount(userId);
-    if (!playerId) return notFound("me", "No player is linked to this account yet.");
-    await tx.setPublic(playerId, isPublic, new Date(now));
-    return { playerId, public: isPublic };
+    // One account is one person: the choice covers every linked record. The
+    // reply keeps its shape and names the first-linked record.
+    const playerIds = await tx.playersOfAccount(userId);
+    if (playerIds.length === 0) return notFound("me", "No player is linked to this account yet.");
+    for (const id of playerIds) await tx.setPublic(id, isPublic, new Date(now));
+    return { playerId: playerIds[0], public: isPublic };
   });
 }
 
@@ -299,8 +303,9 @@ async function appeal(store: RankingsStore, rawId: string | undefined, userId: s
   return store.run(async (tx) => {
     const row = await tx.match(matchId, true);
     if (!row) return notFound("matchId", "There is no such match.");
-    const playerId = await tx.playerOfAccount(userId);
-    if (!playerId || (row.a !== playerId && row.b !== playerId)) forbidden(APPEAL_REFUSALS.notInMatch);
+    // The account appeals as whichever of its records played this match.
+    const playerId = (await tx.playersOfAccount(userId)).find((id) => id === row.a || id === row.b);
+    if (!playerId) forbidden(APPEAL_REFUSALS.notInMatch);
     const why = appealRefusal(asRated(row), await tx.appealsOn(matchId), playerId!, reason, now);
     if (why === "notInMatch") forbidden(APPEAL_REFUSALS.notInMatch);
     if (why) refused(APPEAL_REFUSALS[why]);
