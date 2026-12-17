@@ -11,24 +11,30 @@
 
 import * as Sentry from "@sentry/nextjs";
 import {
+  billingFromEnv,
+  endMembershipsOf,
   handle,
   handleAccount,
   handleLeague,
+  handleMemberships,
   handlePractice,
   handleVenue,
   isAccountPath,
   isLeaguePath,
+  isMembershipsPath,
   isPracticePath,
   isVenuePath,
   limitsFromEnv,
   staffAuthFromEnv,
+  STRIPE_WEBHOOK_SECRET_VARIABLE,
   type AccountDeps,
   type Deps,
   type LeagueDeps,
+  type MembershipsDeps,
   type PracticeDeps,
   type VenueDeps,
 } from "@runout/api/server";
-import { connectionFromEnv, storeFromEnv } from "@runout/db/server";
+import { connectionFromEnv, membershipsStoreFromEnv, storeFromEnv } from "@runout/db/server";
 import { leagueStoreOver } from "@runout/db/league";
 
 const deps: Deps = {
@@ -75,12 +81,34 @@ const accountDeps: AccountDeps = {
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
 };
 
+// The memberships routes (/api/v1/memberships): plans, joining, member prices,
+// the staff's member list and Stripe's webhook. Stripe in TEST MODE ONLY:
+// billingFromEnv gives no billing for a missing or live STRIPE_SECRET_KEY, and
+// the webhook answers unavailable without STRIPE_WEBHOOK_SECRET.
+const membershipDeps: MembershipsDeps = {
+  store: membershipsStoreFromEnv(),
+  billing: billingFromEnv(),
+  webhookSecret: process.env[STRIPE_WEBHOOK_SECRET_VARIABLE] || null,
+  limits: deps.limits,
+  auth: accountDeps.auth,
+  // Method, route pattern, status, time and request id, or a webhook note with no ids.
+  log: (line) => console.log(JSON.stringify({ api: line })),
+  report: ({ requestId, route, kind, code }) =>
+    Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
+};
+
+// Deleting an account first cancels its memberships' Stripe subscriptions
+// (test mode), so nobody is billed for an account that is gone. If Stripe
+// can't be reached, the account is kept and the player is asked to try again.
+accountDeps.beforeDelete = (userId) => endMembershipsOf(membershipDeps, userId);
+
 // The venue staff routes (/api/v1/venues, /api/v1/invites): the account pages
 // manage a venue's staff with the same sign-in. Same keys as the accounts routes.
 const venueDeps: VenueDeps = accountDeps;
 
 const route = (request: Request) => {
   const path = new URL(request.url).pathname;
+  if (isMembershipsPath(path)) return handleMemberships(request, membershipDeps);
   if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
   if (isAccountPath(path)) return handleAccount(request, accountDeps);
   if (isVenuePath(path)) return handleVenue(request, venueDeps);

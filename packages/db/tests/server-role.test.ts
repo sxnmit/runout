@@ -124,6 +124,12 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "practice.scores: DELETE, INSERT, SELECT",
       "practice.sessions: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
+      // Memberships 2 (0181): which venue an event is at, for member prices on its sign-up page. Relinking is a column-limited update, listed below.
+      "public.event_venues: DELETE, INSERT, SELECT",
+      // Memberships (0180): plans, memberships, their history and the Stripe events seen. Plan edits and status changes are column-limited updates, listed below.
+      "public.membership_history: INSERT, SELECT",
+      "public.membership_plans: INSERT, SELECT",
+      "public.memberships: DELETE, INSERT, SELECT",
       "public.players: INSERT, SELECT",
       // Rankings (0140): matches, corrections, appeals and leaderboard choices. Ratings are worked out by the server.
       "public.rated_matches: DELETE, INSERT, SELECT",
@@ -132,6 +138,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.rating_privacy: INSERT, SELECT, UPDATE",
       "public.registrations: INSERT, SELECT",
       "public.signup_settings: SELECT",
+      "public.stripe_events: INSERT, SELECT",
       "public.tournament_keys: INSERT, SELECT",
       "public.tournaments: INSERT, SELECT",
       // Slice 5 (0017): nothing in the venue schema (box 8). Venue access is the functions below.
@@ -196,6 +203,23 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "practice.sessions.practised_on",
       "practice.sessions.updated_at",
       "public.api_limits.count",
+      // Memberships 2 (0181): relinking an event to another venue.
+      "public.event_venues.set_at",
+      "public.event_venues.set_by",
+      "public.event_venues.venue_id",
+      // Memberships (0180): what a plan edit or a status change writes; never a venue, a player or a price paid.
+      "public.membership_plans.active",
+      "public.membership_plans.event_discount_pct",
+      "public.membership_plans.name",
+      "public.membership_plans.price_cents",
+      "public.membership_plans.updated_at",
+      "public.memberships.cancel_at",
+      "public.memberships.period_end",
+      "public.memberships.started_at",
+      "public.memberships.status",
+      "public.memberships.stripe_checkout_id",
+      "public.memberships.stripe_subscription_id",
+      "public.memberships.updated_at",
       "public.rated_matches.corrected",
       "public.rated_matches.game_type",
       "public.rated_matches.played_at",
@@ -232,7 +256,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
       "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions and 0140's rankings venue name: the other rules are in the server",
     );
     await db.exec(MIGRATION);
@@ -514,7 +538,7 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
     // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions and 0140 the rankings venue name: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort());
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);

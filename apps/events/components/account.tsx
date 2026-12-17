@@ -431,7 +431,7 @@ function Profile({ client, email, account, onChange }: { client: AccountClient; 
       <section className="card stack" aria-labelledby="delete-h">
         <h2 id="delete-h" className="account-h2">Delete your account</h2>
         <p className="small muted">
-          This removes your account, your sign-in and your consent history now. Sign-ups you made stay with their events, unlinked, so directors keep their results. It can&apos;t be undone.
+          This removes your account, your sign-in and your consent history now. Sign-ups you made stay with their events, unlinked, so directors keep their results. Venue memberships you pay for stop now, and the time already paid isn&apos;t refunded. It can&apos;t be undone.
         </p>
         <label className="field">
           <span>Type &quot;{DELETE_CONFIRMATION}&quot; to confirm</span>

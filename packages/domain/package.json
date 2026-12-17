@@ -23,7 +23,8 @@
     "./accounts": "./src/accounts.ts",
     "./drills": "./src/drills.ts",
     "./league": "./src/league.ts",
-    "./rating": "./src/rating.ts"
+    "./rating": "./src/rating.ts",
+    "./membership": "./src/membership.ts"
   },
   "scripts": {
     "lint": "eslint",
