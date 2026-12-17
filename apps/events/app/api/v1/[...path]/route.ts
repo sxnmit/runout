@@ -4,9 +4,13 @@
 // connection string), or without RUNOUT_LIMITS_SECRET (the request limits'
 // secret), every route answers use-legacy and the app saves and loads the old
 // way; loading this file never throws and never logs either value.
+//
+// The practice routes (/api/v1/practice, issue #293) are handed to
+// handlePractice, which also needs RUNOUT_SUPABASE_URL to check the player's
+// sign-in token; without it they answer use-legacy.
 
 import * as Sentry from "@sentry/nextjs";
-import { handle, limitsFromEnv, type Deps } from "@runout/api/server";
+import { handle, handlePractice, isPracticePath, limitsFromEnv, staffAuthFromEnv, type Deps, type PracticeDeps } from "@runout/api/server";
 import { storeFromEnv } from "@runout/db/server";
 
 const deps: Deps = {
@@ -19,6 +23,15 @@ const deps: Deps = {
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
 };
 
-const route = (request: Request) => handle(request, deps);
+const practice: PracticeDeps = {
+  store: deps.store,
+  limits: deps.limits,
+  auth: staffAuthFromEnv(),
+  // Method, route pattern, status, time and request id only.
+  log: (line) => console.log(JSON.stringify({ api: line })),
+  report: deps.report,
+};
+
+const route = (request: Request) => (isPracticePath(new URL(request.url).pathname) ? handlePractice(request, practice) : handle(request, deps));
 
 export { route as GET, route as POST, route as PUT, route as PATCH, route as DELETE };
