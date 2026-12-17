@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
+<<<<<<< HEAD
 import {
   cloudEnabled,
   deleteCloud,
@@ -29,6 +30,10 @@ import {
 } from "./store";
 import { kindOf, type KindOptions } from "./kinds";
 import { afterSaved, directorCopy, markOpen, nextChange, refusalNote, sentElsewhere, settleLegacy, upToDate, withEventLock } from "./sync-event";
+=======
+import { sendNext } from "./lost-reply";
+import { cloudEnabled, fetchEvent, fetchRev, loadLocal, newSaveId, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
+>>>>>>> 98347882f85b89ba9158e87b58c3785b3590b404
 
 /**
  * "unsaved" means the change is neither on this device nor in the database yet.
@@ -119,8 +124,15 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
 
   /** Sends this device's unsent changes, and follows the database when there are none. */
   const reconcile = useCallback(async (): Promise<void> => {
+<<<<<<< HEAD
     const start = latest.current;
     if (!cloudEnabled || busy.current || gone.current || !start) return;
+=======
+    if (!cloudEnabled || busy.current || !latest.current) return;
+    const held = latest.current;
+    // Never null again once set; `held` is only there for the type.
+    const current = () => latest.current ?? held;
+>>>>>>> 98347882f85b89ba9158e87b58c3785b3590b404
     busy.current = true;
     // The newest copy. Never null again once a copy is held.
     const now = () => latest.current ?? start;
@@ -143,6 +155,7 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
           else keep(settled === "none" ? { ...first, rev: 0, unsent: true } : settled);
         }
 
+<<<<<<< HEAD
         // Round again if a tap landed while the database was being checked.
         do {
           while (end === "live" && now().unsent) {
@@ -166,6 +179,37 @@ export function useSavedEvent<T extends Stored>(id: string, options: KindOptions
               refused.current = { t: sending.t, note: refusalNote(result.code, result.message) };
               end = "refused";
             } else end = "offline";
+=======
+      // Round again if a tap landed while the database was being checked.
+      do {
+        while (reached && latest.current.unsent) {
+          setSync("saving");
+          // A save whose reply was lost is sent again before a newer change (lost-reply.ts).
+          const result = await sendNext({ current, keep, push: pushCloud, publish, newSaveId });
+          switch (result.status) {
+            case "saved":
+            case "again":
+              break;
+            case "stale":
+              reached = await takeCloudCopy(latest.current.key, CONFLICT);
+              break;
+            case "refused":
+              // The copy stays here, unsent, and the director is told why once.
+              if (refused.current !== result.t) {
+                refused.current = result.t;
+                say(result.message);
+              }
+              reached = false;
+              break;
+            case "offline":
+              reached = false;
+              break;
+            default: {
+              // A new SendResult needs a case here, or the loop would spin on it.
+              const unmapped: never = result;
+              throw new Error(`unmapped send result ${JSON.stringify(unmapped)}`);
+            }
+>>>>>>> 98347882f85b89ba9158e87b58c3785b3590b404
           }
 
           if (end === "live") {
