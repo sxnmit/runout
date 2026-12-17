@@ -95,3 +95,27 @@ test("one player joining two teams at the same moment ends up on exactly one", {
   }
   await admin.end();
 });
+
+test("both captains entering a result at the same moment: one is stored, the other is told to confirm or dispute it", { skip }, async () => {
+  const { call, admin } = arena(4);
+  const made = data<{ league: { id: string }; operatorKey: string }>(await call(0, "POST", "/api/v1/leagues", { name: "Race League" }));
+  const key = made.operatorKey;
+  const L = `/api/v1/leagues/${made.league.id}`;
+  const S = `${L}/seasons/${data<{ season: { id: string } }>(await call(0, "POST", `${L}/seasons`, { name: "W", startsOn: "2027-01-12", weekday: 2, rosterMin: 1, gamesPerMatch: 3 }, key)).season.id}`;
+  const div = data<{ division: { id: string } }>(await call(0, "POST", `${S}/divisions`, { name: "A" }, key)).division.id;
+  await call(0, "POST", `${S}/status`, { status: "open" }, key);
+  const codes = new Map<string, string>();
+  for (const n of [1, 2]) {
+    const t = data<{ team: { id: string }; captainCode: string }>(await call(0, "POST", `${S}/teams`, { name: `T${n}`, divisionId: div, captain: { name: `C${n}`, phone: phone(n) } }));
+    codes.set(t.team.id, t.captainCode);
+  }
+  const f = data<{ fixtures: { id: string; home: { id: string }; away: { id: string } | null }[] }>(await call(0, "POST", `${S}/start`, undefined, key)).fixtures[0];
+  const answers = await Promise.all([
+    call(1, "POST", `${S}/fixtures/${f.id}/result`, { homeGames: 2, awayGames: 1 }, codes.get(f.home.id)),
+    call(2, "POST", `${S}/fixtures/${f.id}/result`, { homeGames: 1, awayGames: 2 }, codes.get(f.away?.id as string)),
+  ]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [201, 422], JSON.stringify(answers.map((a) => a.body)));
+  const [{ n }] = await admin<{ n: number }[]>`select count(*)::int as n from league.result_history where fixture_id = ${f.id}`;
+  assert.equal(n, 1);
+  await admin.end();
+});
