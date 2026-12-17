@@ -8,6 +8,7 @@
 import * as Sentry from "@sentry/nextjs";
 import {
   billingFromEnv,
+  endMembershipsOf,
   handle,
   handleAccount,
   handleMemberships,
@@ -59,6 +60,11 @@ const membershipDeps: MembershipsDeps = {
   report: ({ requestId, route, kind, code }) =>
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
 };
+
+// Deleting an account first cancels its memberships' Stripe subscriptions
+// (test mode), so nobody is billed for an account that is gone. If Stripe
+// can't be reached, the account is kept and the player is asked to try again.
+accountDeps.beforeDelete = (userId) => endMembershipsOf(membershipDeps, userId);
 
 const route = (request: Request) => {
   const path = new URL(request.url).pathname;

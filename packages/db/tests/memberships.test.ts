@@ -30,6 +30,10 @@ const SEED: MembershipsSeed = {
     { id: V1, name: "Shy Lounge", staff: [{ userId: OWNER, role: "owner" }, { userId: STAFF, role: "staff" }] },
     { id: V2, name: "Corner Pocket", currency: "USD", staff: [{ userId: OWNER, role: "owner" }] },
   ],
+  events: [
+    { id: "evtmemb01", name: "Friday 9-ball", keyHash: "a".repeat(64) },
+    { id: "evtmemb02", name: "Sunday 8-ball", keyHash: "b".repeat(64) },
+  ],
 };
 
 const T0 = Date.UTC(2027, 0, 31, 12);
@@ -106,6 +110,23 @@ async function everyCall(store: MembershipsStore) {
 
   assert.equal(await store.run((tx) => tx.deleteMembership(bobs.id)), true);
   assert.equal(await store.run((tx) => tx.deleteMembership(bobs.id)), false);
+
+  // Events at a venue (0181).
+  assert.deepEqual(await store.run((tx) => tx.event("evtmemb01")), { keyHash: "a".repeat(64), name: "Friday 9-ball" });
+  assert.equal(await store.run((tx) => tx.event("nosuchevt")), null);
+  assert.equal(await store.run((tx) => tx.eventVenue("evtmemb01")), null);
+  await store.run((tx) => tx.linkEvent("evtmemb01", V2, OWNER, T0));
+  await store.run((tx) => tx.linkEvent("evtmemb01", V1, OWNER, T0 + 1));
+  await store.run((tx) => tx.linkEvent("evtmemb02", V1, OWNER, T0 + 2));
+  assert.equal(await store.run((tx) => tx.eventVenue("evtmemb01")), V1);
+  assert.deepEqual(await store.run((tx) => tx.venueEvents(V1)), [
+    { eventId: "evtmemb02", name: "Sunday 8-ball", date: "2027-02-06", setAt: T0 + 2 },
+    { eventId: "evtmemb01", name: "Friday 9-ball", date: "2027-02-06", setAt: T0 + 1 },
+  ]);
+  assert.deepEqual(await store.run((tx) => tx.venueEvents(V2)), []);
+  assert.equal(await store.run((tx) => tx.unlinkEvent("evtmemb02")), true);
+  assert.equal(await store.run((tx) => tx.unlinkEvent("evtmemb02")), false);
+  assert.equal(await store.run((tx) => tx.eventVenue("evtmemb02")), null);
   return { gold, ann: pending.id };
 }
 
@@ -119,7 +140,7 @@ test("anon and signed-in users read and write none of the memberships tables", a
   const db = await freshDatabase();
   await db.exec(membershipsSeedSql(SEED));
   for (const role of ["anon", "authenticated"] as const) {
-    for (const table of ["membership_plans", "memberships", "membership_history", "stripe_events"]) {
+    for (const table of ["membership_plans", "memberships", "membership_history", "stripe_events", "event_venues"]) {
       await assert.rejects(
         db.transaction(async (tx) => {
           await tx.query(`set local role ${role}`);

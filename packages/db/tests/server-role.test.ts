@@ -100,6 +100,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.seasons: DELETE, INSERT, SELECT",
       "league.teams: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
+      // Memberships 2 (0181): which venue an event is at, for member prices on its sign-up page. Relinking is a column-limited update, listed below.
+      "public.event_venues: DELETE, INSERT, SELECT",
       // Memberships (0180): plans, memberships, their history and the Stripe events seen. Plan edits and status changes are column-limited updates, listed below.
       "public.membership_history: INSERT, SELECT",
       "public.membership_plans: INSERT, SELECT",
@@ -165,6 +167,10 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.teams.name",
       "league.teams.withdrawn_at",
       "public.api_limits.count",
+      // Memberships 2 (0181): relinking an event to another venue.
+      "public.event_venues.set_at",
+      "public.event_venues.set_by",
+      "public.event_venues.venue_id",
       // Memberships (0180): what a plan edit or a status change writes; never a venue, a player or a price paid.
       "public.membership_plans.active",
       "public.membership_plans.event_discount_pct",

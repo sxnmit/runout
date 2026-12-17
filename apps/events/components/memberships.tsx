@@ -15,7 +15,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "@runout/ui";
 import { INTERVALS, MAX_PLAN_NAME, MEMBERSHIP_STATUSES, type MembershipStatus, type Plan } from "@runout/domain/membership";
-import { membershipClient, type MemberRow, type MembershipClient, type MyMembership } from "@runout/api/membership-client";
+import { membershipClient, type MemberRow, type MembershipClient, type MyMembership, type VenueEvent } from "@runout/api/membership-client";
+import { parseDirectorLink } from "@/lib/event-venue";
 import { authClient, authEnabled } from "@/lib/auth";
 import { useNow } from "@/components/ui";
 import "@/app/memberships.css";
@@ -389,6 +390,8 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
   const token = tokenOf(session);
   const [plans, setPlans] = useState<Plan[] | null>(null);
   const [members, setMembers] = useState<MemberRow[] | null>(null);
+  const [events, setEvents] = useState<VenueEvent[] | null>(null);
+  const [link, setLink] = useState("");
   const [filter, setFilter] = useState<MembershipStatus | "">("");
   const [editing, setEditing] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -408,6 +411,8 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
     // Closed plans too, so an owner or manager can reopen one.
     const p = await c.allPlans(venueId);
     if (p.ok) setPlans(p.data.plans);
+    const e = await c.venueEvents(venueId);
+    if (e.ok) setEvents(e.data.events);
   }, [token, venueId, filter]);
 
   useEffect(() => {
@@ -500,6 +505,60 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
             return null;
           }}
         />
+      </section>
+
+      <section className="stack" aria-labelledby="events-h">
+        <h2 id="events-h" className="memberships-h2">Events at this venue</h2>
+        <p className="muted">
+          Members see their member price on these events&apos; sign-up pages. Owners and managers who run an event can add it here with its
+          director link (Copy director link, on the event). The link is only checked, never kept.
+        </p>
+        {events === null && <p className="empty">Loading</p>}
+        {events !== null && events.length === 0 && <p className="empty">No events here yet.</p>}
+        {events !== null && events.length > 0 && (
+          <ul className="memberships-list" aria-label="Events at this venue">
+            {events.map((e) => (
+              <li key={e.eventId} className="card memberships-row">
+                <span>
+                  <strong>{e.name || e.eventId}</strong>
+                  {e.date ? <span className="muted"> {e.date}</span> : null}
+                </span>
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    const r = await c.setEventVenue(e.eventId, null);
+                    if (!r.ok) return setFailed(r.message);
+                    say(`${e.name || "The event"} is no longer at this venue. Its sign-up page shows the full entry.`);
+                    await load();
+                  }}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="card stack"
+          onSubmit={async (ev) => {
+            ev.preventDefault();
+            const parsed = parseDirectorLink(link);
+            if (!parsed) return setFailed("That isn't a director link. On the event, tap Copy director link, and paste it here.");
+            const r = await c.setEventVenue(parsed.eventId, venueId, parsed.key);
+            if (!r.ok) return setFailed(r.message);
+            setLink("");
+            say("Added. Members now see their member price on that event's sign-up page.");
+            await load();
+          }}
+        >
+          <label className="field">
+            <span>Director link of an event you run here</span>
+            <input className="input" value={link} onChange={(e) => setLink(e.target.value)} autoComplete="off" spellCheck={false} />
+          </label>
+          <button className="btn" type="submit" disabled={!link.trim()}>
+            Add event
+          </button>
+        </form>
       </section>
 
       <section className="stack" aria-labelledby="members-h">

@@ -164,13 +164,24 @@ export async function exportAccount(store: AccountStore, input: { userId: string
   return ok(doc);
 }
 
-export async function deleteAccount(store: AccountStore, input: { userId: string; confirm: string }): Promise<AccountOutcome<DeleteAccountReply>> {
+/**
+ * Deletes the caller's account. `beforeDelete` runs once the deletion is
+ * confirmed and allowed, before anything is deleted: it stops what would go
+ * on without the account (memberships.ts's endMembershipsOf cancels Stripe
+ * subscriptions). If it throws, nothing is deleted.
+ */
+export async function deleteAccount(
+  store: AccountStore,
+  input: { userId: string; confirm: string },
+  beforeDelete?: (userId: string) => Promise<unknown>,
+): Promise<AccountOutcome<DeleteAccountReply>> {
   if (!isDeleteConfirmation(input.confirm)) return no("invalid", `Type "${DELETE_CONFIRMATION}" to confirm.`, "confirm");
   const row = await store.get(input.userId);
   if (row) {
     const allowed = checkDeletion({ roles: rolesFrom(row), admins: row.admins });
     if (!allowed.ok) return no("refused", allowed.message);
   }
+  if (beforeDelete) await beforeDelete(input.userId);
   const result = await store.delete(input.userId);
   if (result === "last-admin") {
     return no("refused", "You are Runout's only admin. Make someone else an admin before you delete your account.");

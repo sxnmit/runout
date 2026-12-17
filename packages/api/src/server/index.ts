@@ -9,6 +9,7 @@ export { signUp, signupSummary, type SignupInput, type SignupLimits, type Signup
 export { handleVenue, type VenueDeps, type VenueErrorReport, type VenueRequestLog } from "./venue-handle.ts";
 export { staffAuthFromEnv, SUPABASE_URL_VARIABLE, JWT_SECRET_VARIABLE, type StaffAuthConfig } from "./staff-token.ts";
 export {
+  endMembershipsOf,
   handleMemberships,
   isMembershipsPath,
   type MembershipsDeps,

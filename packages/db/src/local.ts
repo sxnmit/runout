@@ -164,6 +164,8 @@ function pgliteConnection(pg: PGlite, role: string): Connection {
 export type MembershipsSeed = {
   users: { id: string; name: string }[];
   venues: { id: string; name: string; currency?: string; staff: { userId: string; role: "owner" | "manager" | "staff" }[] }[];
+  /** Runout events, with the SHA-256 (hex) of each one's director key. */
+  events?: { id: string; name: string; keyHash: string }[];
 };
 
 const sqlText = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -180,6 +182,11 @@ export function membershipsSeedSql(seed: MembershipsSeed): string {
       `insert into venue.venues (id, name, timezone, currency) values (${sqlText(v.id)}, ${sqlText(v.name)}, 'America/Toronto', ${sqlText(v.currency ?? "CAD")});`,
     );
     for (const s of v.staff) lines.push(`insert into venue.staff (venue_id, user_id, role) values (${sqlText(v.id)}, ${sqlText(s.userId)}, ${sqlText(s.role)});`);
+  }
+  for (const e of seed.events ?? []) {
+    const state = JSON.stringify({ id: e.id, name: e.name, date: "2027-02-06", entryFee: 30 });
+    lines.push(`insert into public.tournaments (id, state) values (${sqlText(e.id)}, ${sqlText(state)}::jsonb);`);
+    lines.push(`insert into public.tournament_keys (id, key_hash) values (${sqlText(e.id)}, ${sqlText(e.keyHash)});`);
   }
   return lines.join("\n");
 }

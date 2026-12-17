@@ -24,6 +24,13 @@ Player
 3. Paid: Stripe's webhook activates the membership for one interval. Each paid invoice renews it (never shortens it,
    the same event twice applies once).
 4. Member price on events: an event's entry at that venue shows the member price (best live membership's discount).
+   An event is "at a venue" once an owner or manager there who also holds the event's director key puts it there
+   (Manage memberships, Events at this venue, paste the director link). The sign-up page (/join/:id) then shows a
+   signed-in member "Member price at <venue>: $X (you save $Y)". Routes: GET /events/:eventId/price?entry=<cents>
+   (public), PUT /events/:eventId/venue { venueId | null, directorKey? }, GET /venues/:venueId/events (staff).
+   Table public.event_venues (0181).
+9. Delete my account: every membership Stripe still bills is cancelled now at Stripe (no refund of the paid period)
+   and marked ended before the account is deleted. If Stripe can't be reached, nothing is deleted (503, try again).
 5. Cancel: stays a member to the end of the paid period, then ends. Can resume before the period ends.
 6. Payment fails: past_due; member pricing stays until the period ends while Stripe retries.
 7. Remove a membership from my list: allowed when pending (never charged) or ended; a live one must be cancelled first.
@@ -35,6 +42,11 @@ Stripe webhook
 - Unknown event types and unknown subscriptions: 200, ignored and logged.
 
 ## Decisions
+- ASSUMED (medium, Dec 17 follow-ups): putting an event at a venue needs both the director key and an owner or manager
+  role there; taking it off needs either. The member price is shown only: the host still collects the entry, and the
+  director's paid amounts are not changed.
+- ASSUMED (medium, Dec 17 follow-ups): deleting an account cancels subscriptions immediately (not at period end), with
+  no refund, since nobody could use or cancel a membership with no account.
 - ASSUMED (medium): past_due keeps member pricing until the paid period ends (Stripe retries the card meanwhile).
 - ASSUMED (small): the event discount follows the plan as it is now, not as it was when the member joined.
 - ASSUMED (small): members are accounts (auth user ids); no player record link is needed for memberships.

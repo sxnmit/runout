@@ -22,7 +22,7 @@
 // The request log holds the method, the route pattern, the status, the time
 // and the request id; never a token, a user id, a Stripe id or a body.
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   CANCEL_REFUSALS,
   JOIN_REFUSALS,
@@ -47,8 +47,9 @@ import {
   type Plan,
   type PlanInput,
 } from "@runout/domain/membership";
+import { MIN_KEY_LENGTH, MAX_KEY_LENGTH, sameKey } from "@runout/domain/access";
 import { StoreUnavailable, type MembershipRow, type MembershipsStore, type MembershipsTx } from "@runout/db/server";
-import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
+import { ERROR_STATUS, EventId, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { BillingFailed, verifyStripeSignature, type Billing } from "./billing.ts";
 import { codeOf, isJson, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
@@ -85,16 +86,20 @@ type RouteName =
   | "GET /venues/:venueId/price"
   | "GET /venues/:venueId/members"
   | "POST /venues/:venueId/members/:membershipId/cancel"
+  | "GET /venues/:venueId/events"
+  | "GET /events/:eventId/price"
+  | "PUT /events/:eventId/venue"
   | "GET /me"
   | "POST /me/:membershipId/cancel"
   | "POST /me/:membershipId/resume"
   | "DELETE /me/:membershipId"
   | "POST /stripe/webhook";
 
-type Matched = { name: RouteName; venue?: string; item?: string };
+type Matched = { name: RouteName; venue?: string; item?: string; event?: string };
 
 const PREFIX = "/api/v1/memberships";
-const VENUE_PATH = /^\/venues\/([^/]+)\/(plans|price|members)(?:\/([^/]+)(?:\/(join|cancel))?)?$/;
+const VENUE_PATH = /^\/venues\/([^/]+)\/(plans|price|members|events)(?:\/([^/]+)(?:\/(join|cancel))?)?$/;
+const EVENT_PATH = /^\/events\/([^/]+)\/(price|venue)$/;
 const ME_PATH = /^\/me(?:\/([^/]+)(?:\/(cancel|resume))?)?$/;
 
 /** Whether a path belongs to these routes (the app's catch-all sends those here). */
@@ -112,9 +117,16 @@ function route(method: string, full: string): Matched | null {
     if (method !== "POST") return null;
     return { name: action === "cancel" ? "POST /me/:membershipId/cancel" : "POST /me/:membershipId/resume", item };
   }
+  const ev = EVENT_PATH.exec(path);
+  if (ev) {
+    const [, event, kind] = ev;
+    if (kind === "price") return method === "GET" ? { name: "GET /events/:eventId/price", event } : null;
+    return method === "PUT" ? { name: "PUT /events/:eventId/venue", event } : null;
+  }
   const v = VENUE_PATH.exec(path);
   if (!v) return null;
   const [, venue, kind, item, action] = v;
+  if (kind === "events") return item === undefined && method === "GET" ? { name: "GET /venues/:venueId/events", venue } : null;
   if (kind === "price") return item === undefined && method === "GET" ? { name: "GET /venues/:venueId/price", venue } : null;
   if (kind === "members") {
     if (item === undefined) return method === "GET" ? { name: "GET /venues/:venueId/members", venue } : null;
@@ -349,6 +361,94 @@ async function price({ store, now, userId }: Ctx, venueId: string | null, entryR
 }
 
 // ---------------------------------------------------------------------------
+// Events at a venue: the member price on an event's sign-up page
+// ---------------------------------------------------------------------------
+
+const eventIdOf = (raw: string | undefined): string | null => {
+  const parsed = EventId.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+};
+
+/**
+ * An event's entry for the caller: the member price when the event is at a
+ * venue where the caller's membership runs, else the entry as it is. Anyone
+ * may ask (no token: the full price). venueId and venueName are null when the
+ * event is at no venue.
+ */
+async function eventPrice({ store, now, userId }: Ctx, eventId: string | null, entryRaw: string | null) {
+  if (entryRaw === null || !/^\d{1,10}$/.test(entryRaw) || Number(entryRaw) > MAX_PRICE_CENTS) {
+    invalid("entry", "entry is the event's entry fee in whole cents.");
+  }
+  const entry = Number(entryRaw);
+  if (!eventId) return notFound();
+  return store.run(async (tx) => {
+    if (!(await tx.event(eventId))) notFound();
+    const venueId = await tx.eventVenue(eventId);
+    const venue = venueId ? await tx.venue(venueId) : null;
+    if (!venueId || !venue) return { cents: entry, member: false, planId: null, venueId: null, venueName: null };
+    if (!userId) return { cents: entry, member: false, planId: null, venueId, venueName: venue.name };
+    const mine = (await tx.membershipsOf(userId)).filter((m) => m.venueId === venueId);
+    const plans = await tx.plansById([...new Set(mine.map((m) => m.planId))]);
+    return { ...priceFor(entry, venueId, plans, mine, now), venueId, venueName: venue.name };
+  });
+}
+
+/** SHA-256 of a director key, hex, as tournament_keys.key_hash stores it (save-event.ts's hashKey). */
+const keyHash = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
+
+const LINK_KEYS = new Set(["venueId", "directorKey"]);
+const WRONG_EVENT_PROOF = "That is not this event's director key.";
+
+/**
+ * Puts an event at a venue ({ venueId, directorKey }) or takes it off
+ * ({ venueId: null, directorKey }). Putting it at a venue needs both the
+ * event's director key and an owner or manager role there, so nobody can
+ * claim another director's event or another venue. Taking it off needs the
+ * director key, or an owner or manager role at the venue it is at.
+ */
+async function linkEventVenue({ store, now, userId }: Ctx, eventId: string | null, input: Record<string, unknown>) {
+  const extra = Object.keys(input).filter((k) => !LINK_KEYS.has(k));
+  if (extra.length) invalid(extra[0], "Send the venue's id (or null) and the event's director key, nothing else.");
+  const rawVenue = input.venueId;
+  if (rawVenue !== null && typeof rawVenue !== "string") invalid("venueId", "venueId is a venue's id, or null to take the event off its venue.");
+  const venueId = rawVenue === null ? null : idOf(rawVenue as string);
+  if (rawVenue !== null && !venueId) invalid("venueId", "venueId is a venue's id, or null to take the event off its venue.");
+  const key = input.directorKey;
+  if (key !== undefined && (typeof key !== "string" || Array.from(key).length < MIN_KEY_LENGTH || Array.from(key).length > MAX_KEY_LENGTH)) {
+    invalid("directorKey", "directorKey is the event's director key, from the director's link.");
+  }
+  if (venueId && key === undefined) invalid("directorKey", "Putting an event at a venue needs the event's director key.");
+  if (!eventId) return notFound();
+  return store.run(async (tx) => {
+    const event = await tx.event(eventId);
+    if (!event) return notFound();
+    const keyOk = typeof key === "string" && sameKey(event.keyHash, keyHash(key));
+    if (venueId) {
+      await requireRole(tx, venueId, userId as string, PLAN_MANAGERS);
+      if (!keyOk) refuse({ code: "forbidden", message: WRONG_EVENT_PROOF, fields: [{ path: "directorKey", message: WRONG_EVENT_PROOF }] });
+      await tx.linkEvent(eventId, venueId, userId as string, now);
+      const venue = await tx.venue(venueId);
+      return { eventId, venueId, venueName: venue?.name ?? "" };
+    }
+    const current = await tx.eventVenue(eventId);
+    if (!keyOk) {
+      if (typeof key === "string") refuse({ code: "forbidden", message: WRONG_EVENT_PROOF, fields: [{ path: "directorKey", message: WRONG_EVENT_PROOF }] });
+      await requireRole(tx, current, userId as string, PLAN_MANAGERS);
+    }
+    await tx.unlinkEvent(eventId);
+    return { eventId, venueId: null, venueName: null };
+  });
+}
+
+/** The events at a venue, for its staff. */
+async function venueEvents({ store, userId }: Ctx, venueId: string | null) {
+  return store.run(async (tx) => {
+    const venue = await requireRole(tx, venueId, userId as string, VENUE_STAFF);
+    return { events: await tx.venueEvents(venue) };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // The player's own memberships
 // ---------------------------------------------------------------------------
 
@@ -414,6 +514,52 @@ async function remove({ store, billing, now, userId }: Ctx, membershipId: string
   });
   if (gone.status === "pending" && gone.checkoutId) await closeCheckouts(billing, [gone.checkoutId]);
   return { removed: gone.id };
+}
+
+// ---------------------------------------------------------------------------
+// Deleting an account
+// ---------------------------------------------------------------------------
+
+/**
+ * Runs before an account is deleted (account-handle.ts's beforeDelete): ends
+ * every membership of that user that Stripe still bills, so deleting the
+ * account never leaves a test-mode subscription charging someone with no
+ * account to cancel it from. Each subscription is cancelled now at Stripe
+ * (DELETE /v1/subscriptions/:id, no refund of the period already paid), then
+ * the membership is marked ended with a history line. Unpaid Checkout pages
+ * are closed (best effort). Throws StoreUnavailable, and the account is left
+ * as it is, when Stripe can't be reached or billing is off while a
+ * subscription still runs: the player can try again. A subscription Stripe no
+ * longer has counts as ended. Answers how many memberships it ended.
+ */
+export async function endMembershipsOf(deps: Pick<MembershipsDeps, "store" | "billing" | "now">, userId: string): Promise<number> {
+  const store = deps.store;
+  if (!store) return 0;
+  const rows = await store.run((tx) => tx.membershipsOf(userId));
+  const billed = rows.filter((m) => m.subscriptionId !== null && m.status !== "cancelled");
+  const unpaid = rows.filter((m) => m.status === "pending" && m.checkoutId !== null).map((m) => m.checkoutId as string);
+  if (billed.length > 0 && !deps.billing) throw new StoreUnavailable("BILLING_OFF");
+  for (const m of billed) {
+    try {
+      await (deps.billing as Billing).cancelNow(m.subscriptionId as string);
+    } catch (e) {
+      const gone = e instanceof BillingFailed && e.status === 404 && e.stripeCode === "resource_missing";
+      if (!gone) throw e instanceof BillingFailed ? new StoreUnavailable(`STRIPE_${e.status}`) : e;
+    }
+  }
+  await closeCheckouts(deps.billing, unpaid);
+  const now = (deps.now ?? Date.now)();
+  let ended = 0;
+  await store.run(async (tx) => {
+    for (const b of billed) {
+      const m = await tx.membership(b.id, true);
+      if (!m || m.status === "cancelled") continue;
+      await tx.putMembership({ ...m, ...end(m) }, now);
+      await tx.addHistory(m.id, "ended", userId, "cancelled", now);
+      ended += 1;
+    }
+  });
+  return ended;
 }
 
 // ---------------------------------------------------------------------------
@@ -551,7 +697,7 @@ async function webhook(request: Request, deps: MembershipsDeps, store: Membershi
 // The entry point
 // ---------------------------------------------------------------------------
 
-const PUBLIC: ReadonlySet<RouteName> = new Set(["GET /venues/:venueId/plans", "GET /venues/:venueId/price"]);
+const PUBLIC: ReadonlySet<RouteName> = new Set(["GET /venues/:venueId/plans", "GET /venues/:venueId/price", "GET /events/:eventId/price"]);
 
 export async function handleMemberships(request: Request, deps: MembershipsDeps): Promise<Response> {
   const started = Date.now();
@@ -618,6 +764,15 @@ export async function handleMemberships(request: Request, deps: MembershipsDeps)
           break;
         case "POST /venues/:venueId/members/:membershipId/cancel":
           data = await change(ctx, itemId, "cancel", found.venue ?? "");
+          break;
+        case "GET /venues/:venueId/events":
+          data = await venueEvents(ctx, venueId);
+          break;
+        case "GET /events/:eventId/price":
+          data = await eventPrice(ctx, eventIdOf(found.event), url.searchParams.get("entry"));
+          break;
+        case "PUT /events/:eventId/venue":
+          data = await linkEventVenue(ctx, eventIdOf(found.event), await jsonBody(request));
           break;
         case "GET /me":
           data = await mine(ctx);

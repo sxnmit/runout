@@ -13,6 +13,8 @@ export type MembershipRow = Membership & { subscriptionId: string | null; checko
 
 export type MemberListRow = MembershipRow & { name: string | null; planName: string };
 
+export type VenueEventRow = { eventId: string; name: string; date: string; setAt: number };
+
 export type HistoryAction = "joined" | "activated" | "renewed" | "past_due" | "cancel_requested" | "resumed" | "ended";
 
 export type PlanChange = Partial<{ name: string; priceCents: number; eventDiscountPct: number; active: boolean }>;
@@ -47,6 +49,16 @@ export interface MembershipsTx {
   addHistory(membershipId: string, action: HistoryAction, by: string | null, status: MembershipStatus, at: number): Promise<void>;
   /** Records a Stripe event id; false when it was already recorded (apply it once). */
   markEvent(id: string, type: string): Promise<boolean>;
+  /** A Runout event's director key hash (null when it has no key row) and its name, or null when there is no such event. */
+  event(eventId: string): Promise<{ keyHash: string | null; name: string } | null>;
+  /** The venue an event is at (event_venues), or null. */
+  eventVenue(eventId: string): Promise<string | null>;
+  /** Puts an event at a venue, replacing any earlier venue. */
+  linkEvent(eventId: string, venueId: string, by: string, at: number): Promise<void>;
+  /** Takes an event off its venue. False when it had none. */
+  unlinkEvent(eventId: string): Promise<boolean>;
+  /** The events at a venue, newest link first, with each event's name and date from its public copy. */
+  venueEvents(venueId: string): Promise<VenueEventRow[]>;
 }
 
 export interface MembershipsStore {
@@ -252,6 +264,42 @@ function membershipsTx(sql: Sql): MembershipsTx {
     async markEvent(id, type) {
       const { count } = await sql.query(`insert into public.stripe_events (id, type) values ($1::text, $2::text) on conflict (id) do nothing`, [id, type]);
       return count > 0;
+    },
+    async event(eventId) {
+      const { rows } = await sql.query<{ key_hash: string | null; name: string | null }>(
+        `select k.key_hash, t.state ->> 'name' as name from public.tournaments t
+           left join public.tournament_keys k on k.id = t.id
+          where t.id = $1::text`,
+        [eventId],
+      );
+      const r = rows[0];
+      return r ? { keyHash: r.key_hash ?? null, name: typeof r.name === "string" ? r.name : "" } : null;
+    },
+    async eventVenue(eventId) {
+      const { rows } = await sql.query<{ venue_id: string }>(`select venue_id::text as venue_id from public.event_venues where event_id = $1::text`, [eventId]);
+      return rows[0]?.venue_id ?? null;
+    },
+    async linkEvent(eventId, venueId, by, at) {
+      await sql.query(
+        `insert into public.event_venues as e (event_id, venue_id, set_by, set_at) values ($1::text, $2::uuid, $3::uuid, ${AT(4)})
+         on conflict (event_id) do update set venue_id = excluded.venue_id, set_by = excluded.set_by, set_at = excluded.set_at`,
+        [eventId, venueId, by, at],
+      );
+    },
+    async unlinkEvent(eventId) {
+      const { count } = await sql.query(`delete from public.event_venues where event_id = $1::text`, [eventId]);
+      return count > 0;
+    },
+    async venueEvents(venueId) {
+      const { rows } = await sql.query<{ event_id: string; name: string | null; date: string | null; set_at: number | string }>(
+        `select e.event_id, t.state ->> 'name' as name, t.state ->> 'date' as date, extract(epoch from e.set_at) * 1000 as set_at
+           from public.event_venues e join public.tournaments t on t.id = e.event_id
+          where e.venue_id = $1::uuid
+          order by e.set_at desc, e.event_id
+          limit 200`,
+        [venueId],
+      );
+      return rows.map((r) => ({ eventId: r.event_id, name: r.name ?? "", date: r.date ?? "", setAt: ms(r.set_at) ?? 0 }));
     },
   };
 }

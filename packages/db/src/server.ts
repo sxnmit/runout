@@ -53,6 +53,7 @@ export {
   type MembershipsStore,
   type MembershipsTx,
   type PlanChange,
+  type VenueEventRow,
 } from "./memberships-store.ts";
 
 /** The server's only database setting. Server-only: never NEXT_PUBLIC_, never in the repo. */

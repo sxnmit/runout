@@ -23,6 +23,11 @@ export type MemberRow = {
   periodEnd: number | null;
   cancelAt: number | null;
 };
+/** An event's entry for the caller: the member price when the event is at a venue where their membership runs. */
+export type EventPrice = Price & { venueId: string | null; venueName: string | null };
+/** An event at a venue, as the venue's staff see it. */
+export type VenueEvent = { eventId: string; name: string; date: string; setAt: number };
+export type EventVenueReply = { eventId: string; venueId: string | null; venueName: string | null };
 export type PlanBody = { name: string; priceCents: number; interval: "month" | "year"; eventDiscountPct: number };
 export type PlanEdit = Partial<{ name: string; priceCents: number; eventDiscountPct: number; active: boolean }>;
 
@@ -74,6 +79,14 @@ export const membershipClient = (token: string | null, opts: MembershipClientOpt
     call<{ members: MemberRow[] }>(token, "GET", `${v(venueId)}/members${status ? `?status=${status}` : ""}`, undefined, opts),
   cancelMember: (venueId: string, membershipId: string) =>
     call<{ membership: Membership }>(token, "POST", `${v(venueId)}/members/${encodeURIComponent(membershipId)}/cancel`, undefined, opts),
+  /** The caller's entry for an event (no token: the full price). entryCents is the event's entry fee in cents. */
+  eventPrice: (eventId: string, entryCents: number) =>
+    call<EventPrice>(token, "GET", `/events/${encodeURIComponent(eventId)}/price?entry=${entryCents}`, undefined, opts),
+  /** Puts an event at a venue (venueId) or takes it off (null). directorKey is the event's director key. */
+  setEventVenue: (eventId: string, venueId: string | null, directorKey?: string) =>
+    call<EventVenueReply>(token, "PUT", `/events/${encodeURIComponent(eventId)}/venue`, directorKey === undefined ? { venueId } : { venueId, directorKey }, opts),
+  /** The events at a venue: its staff only. */
+  venueEvents: (venueId: string) => call<{ events: VenueEvent[] }>(token, "GET", `${v(venueId)}/events`, undefined, opts),
   mine: () => call<{ memberships: MyMembership[] }>(token, "GET", "/me", undefined, opts),
   cancel: (membershipId: string) => call<{ membership: Membership }>(token, "POST", `/me/${encodeURIComponent(membershipId)}/cancel`, undefined, opts),
   resume: (membershipId: string) => call<{ membership: Membership }>(token, "POST", `/me/${encodeURIComponent(membershipId)}/resume`, undefined, opts),
