@@ -16,7 +16,8 @@
 --                      No foreign keys, so it outlives a deleted account (as
 --                      bare ids). Purged after 2 years (server_audit_purge)
 --   account_deletions  auth users still to remove, for the rare database
---                      where this file's owner may not delete from auth.users
+--                      where this file's owner may not delete from auth.users.
+--                      Emptied by the retention run (server_audit_purge)
 --
 -- Row security, deny by default: anon reads and writes nothing; a signed-in
 -- user (authenticated) may read their own rows in the first four tables and
@@ -80,7 +81,7 @@ begin
     action text not null check (action in (
       'account.created', 'account.updated', 'account.exported', 'account.deleted',
       'consent.changed', 'player.linked', 'player.unlinked',
-      'role.granted', 'role.revoked', 'audit.purged'
+      'role.granted', 'role.revoked', 'audit.purged', 'account.deletion_unfinished'
     )),
     detail jsonb not null default '{}'::jsonb
   );
@@ -456,6 +457,12 @@ begin
 
   -- Retention: removes audit entries older than p_before and records how many.
   -- Run by the retention job (packages/domain RETENTION_DAYS.auditLog), or by an admin.
+  -- The same run empties account_deletions (D-A09, ASSUMED medium): it tries
+  -- each queued auth user again, drops the rows whose auth user is gone, and
+  -- after RETENTION_DAYS.deletionQueue drops what is left too, each with an
+  -- 'account.deletion_unfinished' audit entry (the id only) so an admin
+  -- finishes it in Supabase (Authentication > Users). Answers the number of
+  -- audit entries purged.
   create or replace function public.server_audit_purge(p_actor uuid, p_before timestamptz)
   returns integer
   language plpgsql
@@ -464,13 +471,34 @@ begin
   as $fn$
   declare
     v_count integer;
+    v_done integer;
+    v_dropped integer;
+    v_user uuid;
   begin
     if p_actor is not null and not public.account_is_admin(p_actor) then
       raise exception 'only an admin can purge the audit log' using errcode = '42501';
     end if;
     delete from public.audit_log where at < p_before;
     get diagnostics v_count = row_count;
-    perform public.account_audit(p_actor, null, 'audit.purged', jsonb_build_object('before', p_before, 'count', v_count));
+
+    for v_user in select d.user_id from public.account_deletions d order by d.requested_at loop
+      begin
+        delete from auth.users where id = v_user;
+      exception when insufficient_privilege then
+        null; -- still not allowed here: the row waits, and leaves after the retention period below
+      end;
+    end loop;
+    delete from public.account_deletions d where not exists (select 1 from auth.users u where u.id = d.user_id);
+    get diagnostics v_done = row_count;
+    with gone as (
+      delete from public.account_deletions d where d.requested_at < now() - interval '30 days' returning d.user_id
+    )
+    insert into public.audit_log (actor, subject, action, detail)
+      select p_actor, g.user_id, 'account.deletion_unfinished', '{}'::jsonb from gone g;
+    get diagnostics v_dropped = row_count;
+
+    perform public.account_audit(p_actor, null, 'audit.purged',
+      jsonb_build_object('before', p_before, 'count', v_count, 'deletionsDone', v_done, 'deletionsDropped', v_dropped));
     return v_count;
   end
   $fn$;
@@ -479,22 +507,21 @@ begin
   -- Who may run them: runout_server only
   -- -------------------------------------------------------------------------
 
-  revoke all on function
-    public.account_keep_an_admin(),
-    public.account_audit(uuid, uuid, text, jsonb),
-    public.account_is_admin(uuid),
-    public.server_account_get(uuid),
-    public.server_account_create(uuid, text, jsonb),
-    public.server_account_update(uuid, text),
-    public.server_account_consent(uuid, text, text, boolean),
-    public.server_account_link_player(uuid, text, text),
-    public.server_account_unlink_player(uuid, uuid),
-    public.server_account_export(uuid),
-    public.server_account_delete(uuid),
-    public.server_account_set_role(uuid, uuid, text, boolean),
-    public.server_audit_read(uuid, integer, bigint),
-    public.server_audit_purge(uuid, timestamptz)
-  from public, anon, authenticated, runout_server;
+  -- One statement per function, so each is revoked by name (checks-from-lessons).
+  revoke all on function public.account_keep_an_admin() from public, anon, authenticated, runout_server;
+  revoke all on function public.account_audit(uuid, uuid, text, jsonb) from public, anon, authenticated, runout_server;
+  revoke all on function public.account_is_admin(uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_get(uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_create(uuid, text, jsonb) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_update(uuid, text) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_consent(uuid, text, text, boolean) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_link_player(uuid, text, text) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_unlink_player(uuid, uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_export(uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_delete(uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_account_set_role(uuid, uuid, text, boolean) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_audit_read(uuid, integer, bigint) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_audit_purge(uuid, timestamptz) from public, anon, authenticated, runout_server;
 
   if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
     execute 'revoke all on function public.account_keep_an_admin(), public.account_audit(uuid, uuid, text, jsonb),'
@@ -506,18 +533,16 @@ begin
          || ' public.server_audit_purge(uuid, timestamptz) from service_role';
   end if;
 
-  grant execute on function
-    public.server_account_get(uuid),
-    public.server_account_create(uuid, text, jsonb),
-    public.server_account_update(uuid, text),
-    public.server_account_consent(uuid, text, text, boolean),
-    public.server_account_link_player(uuid, text, text),
-    public.server_account_unlink_player(uuid, uuid),
-    public.server_account_export(uuid),
-    public.server_account_delete(uuid),
-    public.server_account_set_role(uuid, uuid, text, boolean),
-    public.server_audit_read(uuid, integer, bigint),
-    public.server_audit_purge(uuid, timestamptz)
-  to runout_server;
+  grant execute on function public.server_account_get(uuid) to runout_server;
+  grant execute on function public.server_account_create(uuid, text, jsonb) to runout_server;
+  grant execute on function public.server_account_update(uuid, text) to runout_server;
+  grant execute on function public.server_account_consent(uuid, text, text, boolean) to runout_server;
+  grant execute on function public.server_account_link_player(uuid, text, text) to runout_server;
+  grant execute on function public.server_account_unlink_player(uuid, uuid) to runout_server;
+  grant execute on function public.server_account_export(uuid) to runout_server;
+  grant execute on function public.server_account_delete(uuid) to runout_server;
+  grant execute on function public.server_account_set_role(uuid, uuid, text, boolean) to runout_server;
+  grant execute on function public.server_audit_read(uuid, integer, bigint) to runout_server;
+  grant execute on function public.server_audit_purge(uuid, timestamptz) to runout_server;
 end
 $migration$;
