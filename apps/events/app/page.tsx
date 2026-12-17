@@ -86,6 +86,9 @@ export default function Home() {
         <Logo />
         <div className="top-actions">
           <MySignupsLink always />
+          <Link href="/practice" className="icon-btn">
+            Practice
+          </Link>
           <ThemeToggle />
         </div>
       </header>
