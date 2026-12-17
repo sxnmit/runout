@@ -4,7 +4,8 @@
 -- docs/legal/retention.md) and records the purge itself. Where it hasn't
 -- (a plain Postgres, PGlite in tests), nothing is scheduled and an admin runs
 -- POST /api/v1/admin/audit/purge instead. Safe to run more than once: the job
--- is replaced by name. Changes no data.
+-- is replaced by name. Changes no data. The same run empties account_deletions
+-- (0100, D-A09).
 
 do $migration$
 begin

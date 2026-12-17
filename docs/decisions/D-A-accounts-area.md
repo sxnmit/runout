@@ -1,8 +1,8 @@
-# 0033 Player accounts: data model, roles and what stays in Supabase Auth
+# D-A Player accounts: data model, roles and what stays in Supabase Auth
 
 | Field | Value |
 |---|---|
-| id | 0033 (Accounts area records D-A01 to D-A08; the Merger renumbers at merge) |
+| id | D-A (Accounts area records D-A01 to D-A10; the Merger gives it the next free NNNN at merge and renames the file) |
 | date | 2026-12-17 |
 | role | Engineer (Team A, Accounts) |
 | type | decision |
@@ -23,6 +23,8 @@ Sunny's Dec 17 scope adds player accounts, roles, privacy compliance (PIPEDA, Qu
 - **D-A06 (small) Consent:** terms and privacy are required and recorded with their document version; marketing is optional and starts off (Law 25 privacy by default). A new document version asks again (`needsConsent`). Withdrawing terms or privacy is deleting the account.
 - **D-A07 (small) Migration numbers from 0100 come in blocks of 20, one per area** (`packages/db/src/local.ts` `migrationOrder`): no gaps inside a block, and a block may be missing while its area builds.
 - **D-A08 (small) The accounts part of the store sits in its own file** (`packages/db/src/accounts-store.ts`) as an optional `Store.accounts`, so other areas' store changes don't collide with it and stand-in stores need not carry it.
+- **D-A09 (medium, ASSUMED) The deletion queue empties itself.** `account_deletions` only fills on a database whose migration owner may not delete auth users. Each retention run (`server_audit_purge`: the daily job in 0101 or an admin) retries every queued auth user, drops rows whose auth user is gone, and after 30 days (`RETENTION_DAYS.deletionQueue`) drops the rest with an `account.deletion_unfinished` audit entry (the id only) so an admin finishes it in Supabase. Alternative: keep rows until done; rejected because the queue would hold ids forever with nobody looking.
+- **D-A10 (medium, ASSUMED) The sign-in client is a permanent lint exception.** `apps/events/lib/auth.ts` talks to Supabase Auth from the browser (sign up, in, out, reset, emailed links), so `apps/events/eslint.config.mjs` lets that one file import `@supabase/*`, for auth only. It is a separate entry from the legacy list that #286 empties; `@runout/api`, server-only modules and package source files stay banned there.
 
 ## How to check
 
