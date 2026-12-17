@@ -66,4 +66,4 @@ Keep each record short enough to read in a minute.
 | [0018](0018-save-states-and-launch-flush.md) | decision | medium | proposed | A refused save stops until the next change; every unsent event is sent at launch |
 | [0020](0020-run-again.md) | decision | medium | proposed | What "Run again" copies to next week's event, and what it leaves behind |
 | [0021](0021-match-clock.md) | decision | small | proposed | How the director's match times are kept and when a match counts as long |
-| [0020](0020-board-now-calling.md) | decision | small | proposed | "Now calling" on the TV board: what counts as a call, how long it shows, sound |
+| [0022](0022-board-now-calling.md) | decision | small | proposed | "Now calling" on the TV board: what counts as a call, how long it shows, sound |
