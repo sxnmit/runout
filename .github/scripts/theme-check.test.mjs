@@ -102,7 +102,28 @@ test("dark theme token pairs meet WCAG AA contrast", async () => {
     ["muted", "ground", 4.5], ["muted", "card", 4.5], ["muted", "raised", 4.5],
     ["accent", "ground", 4.5], ["accent", "card", 4.5], ["accent-ink", "accent", 4.5], ["accent", "accent-soft", 4.5],
     ["edge", "card", 3], ["edge", "ground", 3], ["ball-ink", "ball-face", 4.5], ["ball-ring", "card", 3], ["ball-ring", "raised", 3],
+    ["amber", "amber-soft", 4.5], ["amber", "card", 4.5],
   ];
+  const low = pairs.filter(([a, b, bar]) => !(tokens[a] && tokens[b]) || ratio(a, b) < bar).map(([a, b, bar]) => `${a} on ${b} under ${bar}`);
+  assert.deepEqual(low, []);
+});
+
+// Light is still the default until slice 1, so tokens with a light value in :root must hold up there too.
+test("light :root amber pairs meet WCAG AA contrast", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL(`../../${TOKEN_FILE}`, import.meta.url), "utf8");
+  const root = css.slice(css.indexOf(":root {")).split("}")[0];
+  const tokens = {};
+  for (const m of root.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})/g)) tokens[m[1]] = m[2];
+  const lum = (hex) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const ratio = (a, b) => {
+    const [x, y] = [lum(tokens[a]), lum(tokens[b])];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  const pairs = [["amber", "amber-soft", 4.5], ["amber", "card", 4.5], ["ink", "amber-soft", 4.5], ["muted", "amber-soft", 4.5]];
   const low = pairs.filter(([a, b, bar]) => !(tokens[a] && tokens[b]) || ratio(a, b) < bar).map(([a, b, bar]) => `${a} on ${b} under ${bar}`);
   assert.deepEqual(low, []);
 });

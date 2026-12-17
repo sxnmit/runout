@@ -124,7 +124,7 @@ export function removeLocal(id: string): void {
 // What the database says to a save, or a sign-up, for an event that was deleted (0010_event_lifecycle.sql).
 const WAS_DELETED = "this event was deleted";
 
-type PushOutcome =
+export type PushOutcome =
   | { status: "saved"; rev: number }
   | { status: "stale" }
   /** The event was deleted: nothing is sent or followed after this. */

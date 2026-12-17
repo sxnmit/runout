@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
+import { heardOnSave, noteHeard, revStep } from "./heard.ts";
 import {
   cloudEnabled,
   deleteCloud,
@@ -109,6 +110,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   /** Replaces this device's copy with the database's. Returns false if it could not be fetched. */
   const takeCloudCopy = useCallback(
     async (key: string, message: string | null, onlyIfStill?: Saved<T>) => {
+      const asked = Date.now();
       const event = await fetchEvent(id, key);
       const t = event && fromCloud(event);
       if (!event || !t) return false;
@@ -116,6 +118,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       if (onlyIfStill && latest.current !== onlyIfStill) return true;
       const mine = latest.current;
       const next = mine ? adopt(mine, t, event.rev) : { t, key, undo: [], rev: event.rev, unsent: false };
+      noteHeard(id, asked);
       keep(next);
       const canTakeBack = message === FOLLOWED && mine && next.undo.length > mine.undo.length;
       if (message) say(canTakeBack ? `${message}. Undo takes it back.` : message);
@@ -170,7 +173,9 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
           // Copies queued before save ids existed get one now, kept with the copy for every retry.
           if (!latest.current.saveId) keep({ ...latest.current, saveId: newSaveId() });
           const sending = latest.current;
+          const asked = Date.now();
           const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0, sending.saveId ?? newSaveId());
+          if (heardOnSave(result.status)) noteHeard(id, asked);
           if (result.status === "saved") {
             // A change made while that save was in flight is still unsent, under its own save id.
             const now = latest.current;
@@ -198,14 +203,21 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
 
         if (reached) {
           const before = latest.current;
+          const asked = Date.now();
           const rev = await fetchRev(id);
+          // Which answers count as hearing from the database: heard.ts's revStep, tested on its own.
+          const step = revStep(rev, before.rev ?? 0);
           if (rev === "error") reached = false;
-          else if (typeof rev === "number" && rev > (before.rev ?? 0)) {
+          else if (step === "follow") {
             reached = await takeCloudCopy(before.key, FOLLOWED, before);
-          } else if (rev === "none" && (await isDeleted(id))) {
+          } else if (step === "check-deleted") {
             // Whatever revision this device holds: a save that waited on the delete can come back "saved"
             // with no revision from a database without 0001's check, which leaves 0 here.
-            deletedElsewhere();
+            // A failed or "no" answer is not word that this copy is current, so nothing is noted.
+            if (await isDeleted(id)) deletedElsewhere();
+          } else if (step === "current") {
+            // The database has nothing newer than this copy.
+            noteHeard(id, asked);
           }
         }
       } while (reached && latest.current.unsent);

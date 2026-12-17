@@ -16,6 +16,7 @@ import {
   type Match,
   type PublicTournament,
 } from "@runout/domain/engine";
+import { LongMatches, TableClockTag } from "@/components/match-clock";
 import { publicPot } from "@/lib/pot";
 
 export function Balls({ lives }: { lives: number }) {
@@ -76,7 +77,11 @@ function TableCard({
     <section className="card" aria-label={`Table ${m.table}`}>
       <Pockets />
       <div className="card-head">
-        <span className="label">Table {m.table}</span>
+        <span className="card-head-start">
+          <span className="label">Table {m.table}</span>
+          {/* Only on the director's own board (#255): the times are this device's. */}
+          {onPick && <TableClockTag eventId={t.id} matchId={m.id} />}
+        </span>
         {onPick && <span className="small muted">{picked ? "Confirm below" : "Tap the winner"}</span>}
       </div>
       {sides.map((p) => {
@@ -135,6 +140,7 @@ export function RoundBoard({
 
   return (
     <div className="stack">
+      {onReport && <LongMatches eventId={t.id} />}
       {playing.map((m) => (
         <TableCard
           key={m.id}

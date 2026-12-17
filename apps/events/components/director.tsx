@@ -35,6 +35,8 @@ import { MAX_ENTRY } from "@runout/domain/money";
 import { cancelledInList, type Registration } from "@runout/domain/signup";
 import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
+import { LongMatchSetting } from "@/components/match-clock";
+import { useWatchTables } from "@/lib/match-clock";
 import { useRegistrations } from "@/lib/use-registrations";
 
 type Tab = "round" | "players" | "signups" | "payouts";
@@ -60,6 +62,8 @@ export default function Director() {
   // The draw being played back on this screen, if any.
   const [playing, setPlaying] = useState<DrawView | null>(null);
   const stopPlaying = useCallback(() => setPlaying(null), []);
+  // When each match went on its table, as this device saw it, whatever tab is showing (#255).
+  useWatchTables(id, saved?.t ?? null, sync);
 
   const [stillPlaying, setStillPlaying, forgetStillPlaying] = useStillPlaying(id);
   // Applies a change. "Still playing" was said about this run of the event, so
@@ -596,6 +600,8 @@ function PayoutsTab({
         Just a note for you. Runout won&apos;t ask players for a deposit or track who paid, and players don&apos;t see this.
       </p>
       <NumberField label="Tables" value={t.tables} min={1} max={100} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
+
+      <LongMatchSetting />
 
       <span className="label muted">Links</span>
       <div className="grid-2">

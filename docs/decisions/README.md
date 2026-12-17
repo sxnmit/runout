@@ -62,3 +62,4 @@ Keep each record short enough to read in a minute.
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
 | [0015](0015-results-export.md) | decision | medium | proposed | Results export (games list, standings, summary) made on the director's device; button says "games list (CSV)" until Fargo's format is checked |
 | [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
+| [0021](0021-match-clock.md) | decision | small | proposed | How the director's match times are kept and when a match counts as long |
