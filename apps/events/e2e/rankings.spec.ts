@@ -34,8 +34,8 @@ async function stub(page: Page) {
             games: 101,
             stats: { played: 2, won: 1, lost: 1, winRate: 0.5, bestRating: 615, streak: { kind: "W", length: 1 }, recent: ["W", "L"], byGameType: { "9-ball": { played: 2, won: 1, lost: 1 } } },
             history: [
-              { matchId: "m2", at: AT, opponent: { id: BOB, name: "Bob Ray" }, won: true, before: 605, after: 612, corrected: true, gameType: "9-ball" },
-              { matchId: "m1", at: AT - 86_400_000, opponent: { id: null, name: "Hidden player" }, won: false, before: 615, after: 605, corrected: false, gameType: "9-ball" },
+              { matchId: "m2", at: AT, opponent: { id: BOB, name: "Bob Ray" }, won: true, before: 605, after: 612, corrected: true, gameType: "9-ball", appealUntil: AT + 14 * 86_400_000 },
+              { matchId: "m1", at: AT - 86_400_000, opponent: { id: null, name: "Hidden player" }, won: false, before: 615, after: 605, corrected: false, gameType: "9-ball", appealUntil: AT + 13 * 86_400_000 },
             ],
           },
         },

@@ -8,7 +8,6 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { appealOnServer, profileFromServer, setPublicOnServer, type RankingsResult } from "@runout/api/rankings-client";
 import type { ProfileHistoryPoint, ProfileReply } from "@runout/api/rankings";
-import { APPEAL_WINDOW_MS } from "@runout/domain/rating";
 import { useAccountToken } from "@/lib/account-token";
 import { useNow } from "@/components/ui";
 import { GAME_LABEL, NOT_FARGO, Page, pct, PROVISIONAL_NOTE, when } from "./common";
@@ -141,7 +140,7 @@ function Chart({ history }: { history: ProfileHistoryPoint[] }) {
 function Match({ h, mine, token, now }: { h: ProfileHistoryPoint; mine: boolean; token: string | null; now: number }) {
   const [open, setOpen] = useState(false);
   const moved = h.after - h.before;
-  const appealable = mine && now - h.at <= APPEAL_WINDOW_MS;
+  const appealable = mine && now <= h.appealUntil;
   return (
     <li className="rk-match">
       <div className="rk-match-top">
