@@ -6,7 +6,7 @@
 // way; loading this file never throws and never logs either value.
 
 import * as Sentry from "@sentry/nextjs";
-import { handle, limitsFromEnv, type Deps } from "@runout/api/server";
+import { handle, handleAccount, isAccountPath, limitsFromEnv, staffAuthFromEnv, type AccountDeps, type Deps } from "@runout/api/server";
 import { storeFromEnv } from "@runout/db/server";
 
 const deps: Deps = {
@@ -19,6 +19,18 @@ const deps: Deps = {
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
 };
 
-const route = (request: Request) => handle(request, deps);
+// The accounts routes (/api/v1/account, /api/v1/admin) also need the sign-in
+// keys (RUNOUT_SUPABASE_URL): without them they answer use-legacy.
+const accountDeps: AccountDeps = {
+  store: deps.store,
+  limits: deps.limits,
+  auth: staffAuthFromEnv(),
+  // Method, route pattern, status, time and request id only.
+  log: (line) => console.log(JSON.stringify({ api: line })),
+  report: ({ requestId, route, kind, code }) =>
+    Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
+};
+
+const route = (request: Request) => (isAccountPath(new URL(request.url).pathname) ? handleAccount(request, accountDeps) : handle(request, deps));
 
 export { route as GET, route as POST, route as PUT, route as PATCH, route as DELETE };
