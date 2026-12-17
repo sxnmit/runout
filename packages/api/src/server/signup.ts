@@ -4,7 +4,7 @@
 // here (handle.ts maps the outcome to a response) and no rule here
 // (packages/domain/src/signup.ts: checkSignup, cleanSignup, decideSignup).
 
-import { checkSignup, cleanSignup, decideSignup, hasStarted, problemsMessage, refusalMessage } from "@runout/domain/signup";
+import { checkSignup, cleanSignup, decideSignup, hasStarted, problemsMessage, refusalMessage, sameNameRefusal } from "@runout/domain/signup";
 import type { LimitCheck, SignupSummaryRow, Store } from "@runout/db/server";
 import type { SignupBody, SignupReply, SignupSummary } from "../contract.ts";
 import { OverLimit, type RateLimited } from "./limits.ts";
@@ -72,7 +72,7 @@ export async function signUp(store: Store, input: SignupInput): Promise<SignupOu
       input.id,
       person.phoneKey,
       async (row, write) => {
-        const decision = decideSignup(row);
+        const decision = decideSignup(row, person.name);
         switch (decision.kind) {
           case "refused":
             return { ok: false, code: "refused", message: refusalMessage(decision.refusal) };
@@ -80,6 +80,11 @@ export async function signUp(store: Store, input: SignupInput): Promise<SignupOu
             // No code, ever: whoever typed the phone may not be its owner.
             // Only whether sign-ups here get private links, the same answer for every phone.
             return { ok: true, reply: (await write.codesReady()) ? { status: "listed", privateLinks: true } : { status: "listed" } };
+          case "same-name": {
+            // A problem with what was typed, like any other: the form shows it by the name.
+            const message = sameNameRefusal(decision.existing);
+            return { ok: false, code: "invalid", message, problems: [message] };
+          }
           case "join": {
             // A new place on the list gets its private code, as sign_up (0011)
             // gives one: the database makes it and keeps only its hash, and

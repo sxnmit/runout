@@ -117,7 +117,7 @@ test("spots left counts down to zero and is unlimited without a cap", () => {
 
 test("only confirmed registrations that are not in the list yet get added", () => {
   const t = createTournament({ name: "Night" });
-  const registrations = [registration({ id: "a" }), registration({ id: "b", status: "waitlisted" }), registration({ id: "c", status: "withdrawn" }), registration({ id: "d" })];
+  const registrations = [registration({ id: "a" }), registration({ id: "b", status: "waitlisted" }), registration({ id: "c", status: "withdrawn" }), registration({ id: "d", name: "Dee Ray" })];
   assert.deepEqual(registrationsToAdd(t, registrations).map((e) => e.id), ["a", "d"]);
   const once = addRegistrations(t, registrations);
   assert.equal(once.players.length, 2);

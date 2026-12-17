@@ -177,7 +177,10 @@ test("two players with the same name are separate choices, each picked by id wit
   const rng = rngFrom(10);
   let t = createTournament({ name: "Lives", tables: 2 }, rng);
   t = addPlayer(t, { name: "Alex W.", rating: 650, paid: true }, rng);
-  t = addPlayer(t, { name: "Alex W.", rating: 380, paid: true }, rng);
+  // addPlayer refuses a second Alex W. without a note (#166), but an event
+  // saved before that rule, or a started one from an older tab, can hold two.
+  const other = addPlayer(createTournament({ name: "Lives", tables: 2 }, rng), { name: "Alex W.", rating: 380, paid: true }, rng);
+  t = { ...t, players: [...t.players, other.players[0]] };
   t = addPlayer(t, { name: "Sam R.", rating: 500, paid: true }, rng);
   const choices = followChoices(pub(t), "alex");
   assert.equal(choices.length, 2);

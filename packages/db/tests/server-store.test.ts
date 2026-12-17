@@ -52,8 +52,11 @@ test("with no answer from before the lock, the row is locked and read again befo
   const { statements, store } = recording(ROW);
   const answer = await store.withEventLocked("event001", async (row) => `under lock at ${row?.rev}`, () => undefined);
   assert.equal(answer, "under lock at 3");
-  const kinds = statements.map((s) => (/^select set_config\(/.test(s) ? "limits" : /for update/.test(s) ? "lock" : /^select k\.key_hash/.test(s) ? "read" : s));
-  assert.deepEqual(kinds, ["limits", "read", "lock", "read"]);
+  const kinds = statements.map((s) =>
+    /^select set_config\(/.test(s) ? "limits" : /for update/.test(s) ? "lock" : /^select k\.key_hash/.test(s) ? "read" : / as players from /.test(s) ? "players" : s,
+  );
+  // The stored players' names are read only once the lock is held (#166).
+  assert.deepEqual(kinds, ["limits", "read", "lock", "read", "players"]);
   // One round trip sets all three, each local to the transaction (the third argument, true).
   assert.equal(
     statements[0],
@@ -179,6 +182,10 @@ function roundTrips(answer: (text: string) => Result) {
     const t = text.replace(/\s+/g, " ").trim();
     return /^select set_config\(/.test(t)
       ? "limits"
+      : /^select k\.key_hash, t\.rev/.test(t)
+        ? "read"
+        : /^select \(select case when jsonb_typeof\(s\.private/.test(t)
+          ? "names"
       : /^with swept/.test(t)
         ? "limit"
         : /for update$/.test(t)
@@ -271,6 +278,36 @@ test("a sign-up holds the event's lock across one round trip: the lock and the r
     ["lock", "event row", "read sign-up", "has code"],
     ["add player", "add sign-up", "code", "commit"],
   ]);
+});
+
+test("a save holds the event's lock across one round trip: the lock, the read and the stored names go together (#166)", async () => {
+  const answers = (text: string): Result =>
+    /^\s*select k\.key_hash, t\.rev/.test(text)
+      ? { rows: [{ key_hash: "h", rev: 3, last_save_id: null, last_save_hash: null }], count: 1 }
+      : /^\s*select \(select case when jsonb_typeof/.test(text)
+        ? { rows: [{ status: "setup", players: [{ id: "p1", name: "Ann Lee" }] }], count: 1 }
+        : none;
+  const plain = roundTrips(answers);
+  await plain.store.withEventLocked("event001", async (row) => {
+    assert.equal(row?.rev, 3);
+    assert.equal(row?.status, "setup");
+    assert.deepEqual(row?.players, [{ id: "p1", name: "Ann Lee" }]);
+  });
+  assert.deepEqual(plain.trips, [["begin", "limits", "lock", "read", "names"], ["commit"]]);
+
+  // With the early check: one plain read first (it never waits on the lock), then the same one trip under the lock.
+  const early = roundTrips(answers);
+  await early.store.withEventLocked(
+    "event001",
+    async (row) => assert.equal(row?.rev, 3),
+    () => undefined,
+  );
+  assert.deepEqual(early.trips, [["begin", "limits", "read"], ["lock", "read", "names"], ["commit"]]);
+
+  // No such event: nothing is read as stored names.
+  const missing = roundTrips(() => none);
+  await missing.store.withEventLocked("event001", async (row) => assert.equal(row, null));
+  assert.deepEqual(missing.trips, [["begin", "limits", "lock", "read", "names"], ["commit"]]);
 });
 
 test("a director's change holds the event's lock across one round trip: lock, change and line together, then promotion with the commit", async () => {

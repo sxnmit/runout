@@ -22,6 +22,8 @@ export {
   type LimitState,
   type LoadedEvent,
   type LockedEvent,
+  type LockedEventRow,
+  type StoredPlayerName,
   type LockedEventWriter,
   type EventWrite,
   type RegistrationRow,

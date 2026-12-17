@@ -8,6 +8,8 @@
 
 import { CANCELLED, cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
 import { isWholeDollars, MAX_ENTRY } from "./money.ts";
+import { findSameName, noteProblem, SameNameError, tidyName, withNote } from "./names.ts";
+
 export type Player = {
   id: string;
   name: string;
@@ -232,15 +234,27 @@ function inOpenMatch(t: Tournament, playerId: string): boolean {
   return currentMatches(t).some((m) => !m.winner && (m.a === playerId || m.b === playerId));
 }
 
+/**
+ * Adds a player. A name that looks the same as one already on the list
+ * (names.ts: case, spaces, hidden characters and look-alike letters aside) is
+ * refused with SameNameError, because the board could not tell the two apart.
+ * When two real people share a name, the director gives this one a `note`,
+ * and the player is listed as "Alex Smith (blue shirt)". A note made only of
+ * hidden characters, or holding a bidi mark, is refused (noteProblem).
+ */
 export function addPlayer(
   t0: Tournament,
-  input: { name: string; rating?: number | null; lives?: number; paid?: boolean; registrationId?: string },
+  input: { name: string; note?: string; rating?: number | null; lives?: number; paid?: boolean; registrationId?: string },
   rng: Rng = Math.random,
 ): Tournament {
-  const name = input.name.trim();
-  if (!name) throw new Error("Player needs a name");
+  if (!tidyName(input.name)) throw new Error("Player needs a name");
   if (t0.status === "done") throw new Error("This tournament is finished");
   refuseIfCancelled(t0);
+  const badNote = noteProblem(input.note);
+  if (badNote) throw new Error(badNote);
+  const name = withNote(input.name, input.note);
+  const same = findSameName(t0.players, name);
+  if (same) throw new SameNameError(same.name, name !== tidyName(input.name));
   const t = clone(t0);
   const rating = input.rating ?? null;
   const lives = Math.max(1, input.lives ?? livesForRating(rating));

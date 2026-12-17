@@ -887,10 +887,11 @@ test("players typed in without a phone are never merged with anyone by name", as
   const db = await freshDatabase();
   await db.exec("set role anon");
   const rng = seeded(5);
-  const twoAlexes = typedIn(rng, [
-    { name: "Alex W.", rating: null },
-    { name: "Alex W.", rating: 500 },
-  ]);
+  // The app no longer adds a second Alex W. without a note (#166), but an
+  // event saved before that rule, or through the old function, can hold two.
+  const oneAlex = typedIn(rng, [{ name: "Alex W.", rating: null }]);
+  const secondAlex = typedIn(rng, [{ name: "Alex W.", rating: 500 }]).players[0];
+  const twoAlexes = { ...oneAlex, players: [...oneAlex.players, secondAlex] };
   const elsewhere = typedIn(rng, [{ name: "Alex W.", rating: null }]);
   await saveEvent(db, twoAlexes, 0);
   await saveEvent(db, elsewhere, 0);

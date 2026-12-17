@@ -30,6 +30,7 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
+import { findSameName, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
 import { MAX_ENTRY } from "@runout/domain/money";
 import { cancelledInList, type Registration } from "@runout/domain/signup";
@@ -297,15 +298,25 @@ function PlayersTab({
   const [livesText, setLivesText] = useState("3");
   const [problem, setProblem] = useState<string | null>(null);
   const [paidNow, setPaidNow] = useState(true);
+  // A note tells two players with the same name apart on the board (#166).
+  const [note, setNote] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLInputElement>(null);
 
   const ratingNum = rating === "" ? null : Number(rating);
   // Called off: the list is shown as it stands and nothing in play can change.
   const frozen = t.cancelled != null;
   const livesNum = Number(livesText);
+  // The name as typed is already on the list: ask for a note. The note field
+  // stays while it is needed, and the warning stays until the note makes the
+  // name one the board can tell apart.
+  const needsNote = tidyName(name) !== "" && findSameName(t.players, name) !== undefined;
+  const listedAs = withNote(name, needsNote ? note : "");
+  const clash = needsNote ? findSameName(t.players, listedAs) : undefined;
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
+    if (clash) return noteRef.current?.focus();
     if (!unrated && ratingNum == null) {
       return setProblem("Enter a Fargo rating, or tap “Don't have a Fargo rating?”");
     }
@@ -313,6 +324,7 @@ function PlayersTab({
     const ok = apply((x) =>
       addPlayer(x, {
         name,
+        note: needsNote ? note : "",
         rating: unrated ? null : ratingNum,
         lives: unrated ? livesNum : livesForRating(ratingNum),
         paid: paidNow,
@@ -320,6 +332,7 @@ function PlayersTab({
     );
     if (!ok) return;
     setName("");
+    setNote("");
     setRating("");
     setLivesText("3");
     setProblem(null);
@@ -358,9 +371,41 @@ function PlayersTab({
               onChange={(e) => setName(e.target.value)}
               autoComplete="off"
               autoCapitalize="words"
+              aria-invalid={clash ? true : undefined}
+              aria-describedby={needsNote ? "name-same" : undefined}
               required
             />
           </label>
+          {/* Always in the page and empty until a name clashes, so a screen reader announces the warning as it appears. Not shown: the line below the field says the same. */}
+          <span
+            className="name-same-live"
+            aria-live="polite"
+            aria-atomic="true"
+            style={{ position: "absolute", width: 1, height: 1, margin: -1, padding: 0, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 }}
+          >
+            {clash ? sameNameMessage(clash.name, tidyName(note) !== "") : ""}
+          </span>
+          {needsNote && (
+            <>
+              <p id="name-same" className="small" style={clash ? { color: "var(--warn)", fontWeight: 600 } : undefined}>
+                {clash ? sameNameMessage(clash.name, tidyName(note) !== "") : `Listed as ${listedAs}.`}
+              </p>
+              <label className="field">
+                <span>Note to tell them apart</span>
+                <input
+                  ref={noteRef}
+                  className="input"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Last initial or nickname"
+                  maxLength={30}
+                  autoComplete="off"
+                  aria-describedby="name-same"
+                  aria-invalid={clash && tidyName(note) !== "" ? true : undefined}
+                />
+              </label>
+            </>
+          )}
           {unrated ? (
             <div className="field">
               <label htmlFor="lives">Lives</label>

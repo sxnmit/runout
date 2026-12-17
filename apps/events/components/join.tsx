@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { CancelledNotice, FinishedNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
+import { isSameNameSignupMessage } from "@runout/domain/names";
 import { useHydrated } from "@/lib/hydrated";
 import { canCancelSignup, checkSignup, cleanName, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { useMySignup, type MySignupOnDevice } from "@/lib/my-signup";
@@ -146,6 +147,8 @@ function SignUp({
   // Optional details this phone remembers are shown, not sent unseen.
   const showMore = more || Boolean(me.email || me.fargoRating || me.skill || me.fargoId);
   const [problem, setProblem] = useState<string | null>(null);
+  // The server's same-name refusal (#166) is about the name, so it shows under the Name field.
+  const [nameProblem, setNameProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   // An answer that came without a code: a phone already on the list, or a database without codes yet.
   const [joined, setJoined] = useState<SignupReply | null>(null);
@@ -190,6 +193,7 @@ function SignUp({
     setEdits({});
     setMore(false);
     setProblem(null);
+    setNameProblem(null);
     setJoined(null);
     setAnother(false);
     setForgotHere(false);
@@ -214,7 +218,15 @@ function SignUp({
     inFlight.current = true;
     setSending(true);
     setProblem(null);
+    setNameProblem(null);
     const result = await register(id, input);
+    if (!result.ok && isSameNameSignupMessage(result.error)) {
+      // The server's same-name refusal (#166) is about the name: it shows under the Name field.
+      inFlight.current = false;
+      setSending(false);
+      setNameProblem(result.error);
+      return nameRef.current?.focus();
+    }
     if (!result.ok) {
       // The event finished after this page loaded. The old path's refusal
       // still says "already started", so show what a reload would: the
@@ -410,8 +422,25 @@ function SignUp({
                 ))}
               <label className="field">
                 <span>Name</span>
-                <input ref={nameRef} className="input" value={form.name} onChange={set("name")} autoComplete="name" autoCapitalize="words" />
+                <input
+                  ref={nameRef}
+                  className="input"
+                  value={form.name}
+                  onChange={(e) => {
+                    setNameProblem(null);
+                    set("name")(e);
+                  }}
+                  autoComplete="name"
+                  autoCapitalize="words"
+                  aria-invalid={nameProblem ? true : undefined}
+                  aria-describedby={nameProblem ? "name-problem" : undefined}
+                />
               </label>
+              {nameProblem && (
+                <p id="name-problem" className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
+                  {nameProblem}
+                </p>
+              )}
               <div className="field">
                 <label htmlFor="signup-phone">Phone</label>
                 <input
