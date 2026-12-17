@@ -6,7 +6,7 @@
 // way; loading this file never throws and never logs either value.
 
 import * as Sentry from "@sentry/nextjs";
-import { handle, handleLeague, isLeaguePath, limitsFromEnv, type Deps, type LeagueDeps } from "@runout/api/server";
+import { handle, handleLeague, isLeaguePath, limitsFromEnv, staffAuthFromEnv, type Deps, type LeagueDeps } from "@runout/api/server";
 import { connectionFromEnv, storeFromEnv } from "@runout/db/server";
 import { leagueStoreOver } from "@runout/db/league";
 
@@ -26,6 +26,8 @@ const leagueDeps: LeagueDeps = {
   store: deps.store,
   league: connection ? leagueStoreOver(connection) : null,
   limits: deps.limits,
+  // Supabase sign-in, for "my leagues" (GET /api/v1/leagues/me). Without it only that route answers use-legacy.
+  auth: staffAuthFromEnv(),
   log: (line) => console.log(JSON.stringify({ api: line })),
   report: ({ requestId, route, kind, code }) =>
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),

@@ -12,7 +12,8 @@
     "./league/teams": "./src/league/teams.ts",
     "./league/schedule": "./src/league/schedule.ts",
     "./league/results": "./src/league/results.ts",
-    "./league/playoffs": "./src/league/playoffs.ts"
+    "./league/playoffs": "./src/league/playoffs.ts",
+    "./league/privacy": "./src/league/privacy.ts"
   },
   "scripts": {
     "lint": "eslint",
