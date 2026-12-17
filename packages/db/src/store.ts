@@ -678,7 +678,6 @@ async function runLimit(sql: Sql, check: LimitCheck): Promise<LimitState> {
   return { counts: countsOf(check.counters, row?.counts ?? {}), blockedUntil: until === null ? null : new Date(until) };
 }
 
-<<<<<<< HEAD
 // ---------------------------------------------------------------------------
 // Venue access (slice 5). Box 8 (decision log RUNDEC-55, #48): the server's
 // login has no table in the venue schema. Every read and write here is a call
@@ -821,8 +820,6 @@ function venueWriter(sql: Sql, venueId: string, userId: string): VenueWriter {
   };
 }
 
-function signupWriter(sql: Sql, id: string): SignupWriter {
-=======
 function signupWriter(sql: Sql, id: string, codes: { ready: boolean }): SignupWriter {
   const codesReady = async () => {
     if (!codes.ready) {
@@ -834,7 +831,6 @@ function signupWriter(sql: Sql, id: string, codes: { ready: boolean }): SignupWr
     }
     return true;
   };
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
   return {
     async add(person, status) {
       let found = await sql.query<{ id: string }>(ADD_PLAYER, [person.name, person.phone, person.phoneKey, person.email]);

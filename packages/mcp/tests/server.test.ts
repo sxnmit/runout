@@ -135,7 +135,6 @@ test("without the key, a caller can only read public data", async () => {
   await pg.close();
 });
 
-<<<<<<< HEAD
 test("a director cancels, reopens, ends early and deletes through the tools", async () => {
   const { client, pg } = await connect();
   const { event, key } = await value<Live & { key: string }>(call(client, "create_event", { name: "Sunday 8-Ball", tables: 1 }));
@@ -154,7 +153,9 @@ test("a director cancels, reopens, ends early and deletes through the tools", as
   await refused(call(client, "read_public_event", { id: event.id }), "deleted");
   await refused(call(client, "load_event", ref), "deleted");
   await refused(call(client, "cancel_event", ref), "deleted");
-=======
+  await pg.close();
+});
+
 test("a player who holds their sign-up's code can see and cancel it, and nobody else's", async () => {
   const { client, pg } = await connect();
   const { event, key } = await value<Live & { key: string }>(call(client, "create_event", { name: "Friday 8-Ball", tables: 1 }));
@@ -176,7 +177,6 @@ test("a player who holds their sign-up's code can see and cancel it, and nobody 
     confirmed: ["Ben"],
     waitlisted: 0,
   });
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
   await pg.close();
 });
 
@@ -205,13 +205,9 @@ test("lists one tool per action, and every tool that changes or reads private da
     const required = (tool.inputSchema.required ?? []) as string[];
     assert.equal(required.includes("key"), !open.includes(tool.name), tool.name);
   }
-<<<<<<< HEAD
-  assert.equal(tools.length, 16);
+  assert.equal(tools.length, 18);
   // Only steps that cannot be taken back from here are marked destructive, so an assistant asks before them.
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name), ["end_event_early", "delete_event"]);
-=======
-  assert.equal(tools.length, 14);
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name), ["cancel_signup", "end_event_early", "delete_event"]);
   await pg.close();
 });
 

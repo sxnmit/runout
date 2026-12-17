@@ -74,31 +74,6 @@ export const MIGRATION = migrationScript();
  * the request settings as Supabase's does, so a test signs someone in with
  * `select set_config('request.jwt.claim.sub', '<user id>', false)`. Roles
  * belong to the whole server, so they are made only if missing.
-<<<<<<< HEAD
- */
-export const SUPABASE_SETUP = `
-  do $$ begin create role anon nologin; exception when duplicate_object then null; end $$;
-  do $$ begin create role authenticated nologin; exception when duplicate_object then null; end $$;
-  create publication supabase_realtime;
-  alter default privileges in schema public grant all on tables to anon, authenticated;
-  alter default privileges in schema public grant all on functions to anon, authenticated;
-  create schema auth;
-  create table auth.users (id uuid primary key);
-  create function auth.uid() returns uuid language sql stable as $$
-    select coalesce(
-      nullif(current_setting('request.jwt.claim.sub', true), ''),
-      nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
-    )::uuid
-  $$;
-  grant usage on schema auth to anon, authenticated;
-`;
-
-/**
- * A fresh in-memory database set up the way Supabase sets one up
- * (SUPABASE_SETUP), with every migration run. `before` runs first, to stand in
- * for a database an older script made.
-=======
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
  */
 export const SUPABASE_SETUP = `
   do $$ begin create role anon nologin; exception when duplicate_object then null; end $$;

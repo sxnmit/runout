@@ -56,17 +56,12 @@ export function SignupsTab({
   const { open, cap, registrations } = data;
   const confirmed = registrations.filter((e) => e.status === "confirmed");
   const waiting = registrations.filter((e) => e.status === "waitlisted");
-<<<<<<< HEAD
-  const removed = registrations.filter((e) => e.status === "withdrawn");
-  const cancelled = t.cancelled != null;
-  const locked = t.status !== "setup" || cancelled;
-=======
   // People who cancelled are listed apart, with when and no Restore: they chose to leave, and signing up
   // again sends them to the back of the line. People the director removed are listed with Restore.
   const cancelled = cancelledByPlayers(registrations);
   const removed = registrations.filter((e) => e.status === "withdrawn" && e.cancelledAt == null);
-  const locked = t.status !== "setup";
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
+  const eventCancelled = t.cancelled != null;
+  const locked = t.status !== "setup" || eventCancelled;
   const toAdd = registrationsToAdd(t, registrations);
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
@@ -145,7 +140,7 @@ export function SignupsTab({
           disabled={locked}
           onClick={() => configure(!open, cap)}
         >
-          {cancelled ? "Closed: the event is cancelled" : locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
+          {eventCancelled ? "Closed: the event is cancelled" : locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
         </button>
         <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
         <button className="btn" onClick={() => share("register")}>

@@ -5,15 +5,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { CancelledNotice, FinishedNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
-<<<<<<< HEAD
-import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
-import { fetchSignupInfo, fetchStanding, register, type SignupInfo, type SignupReply, type Standing } from "@/lib/signup-api";
-=======
 import { canCancelSignup, checkSignup, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { useMySignup, type MySignupOnDevice } from "@/lib/my-signup";
 import { noCodeHint } from "@/lib/no-code-hint";
-import { fetchSignupInfo, register, type MySignup, type SignupInfo, type SignupReply } from "@/lib/signup-api";
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
+import { fetchSignupInfo, fetchStanding, register, type MySignup, type SignupInfo, type SignupReply, type Standing } from "@/lib/signup-api";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -110,16 +105,13 @@ export default function Join() {
         ) : !view.info ? (
           <p className="empty">Sign-ups are not open for this event.</p>
         ) : (
-<<<<<<< HEAD
           <SignUp
             id={id}
             info={view.info}
+            device={device}
             onChange={(info) => setView((now) => (now.kind === "ready" ? { ...now, info } : now))}
             onFinished={(standing) => setView({ kind: "ready", info: null, standing })}
           />
-=======
-          <SignUp id={id} info={view.info} device={device} onChange={(info) => setView({ kind: "ready", info })} />
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
         )}
       </div>
     </main>
@@ -129,23 +121,15 @@ export default function Join() {
 function SignUp({
   id,
   info,
-<<<<<<< HEAD
+  device,
   onChange,
   onFinished,
 }: {
   id: string;
   info: SignupInfo;
-  onChange: (info: SignupInfo) => void;
-  onFinished: (standing: Standing) => void;
-=======
-  device,
-  onChange,
-}: {
-  id: string;
-  info: SignupInfo;
   device: MySignupOnDevice;
   onChange: (info: SignupInfo) => void;
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
+  onFinished: (standing: Standing) => void;
 }) {
   const hydrated = useHydrated();
   const [forgotten, setForgotten] = useState(false);

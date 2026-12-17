@@ -7,11 +7,7 @@ import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPreview, type FinishPreview } from "@/components/event-actions";
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
-<<<<<<< HEAD
-import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, useNow } from "@/components/ui";
-=======
-import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, formatWhen } from "@/components/ui";
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
+import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, formatWhen, useNow } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
@@ -32,13 +28,9 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
-<<<<<<< HEAD
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
-import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
-=======
 import { cancelledInList, type Registration } from "@runout/domain/signup";
-import { cloudEnabled, type Stored } from "@/lib/store";
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
+import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 
@@ -93,32 +85,25 @@ export default function Director() {
     return ok;
   };
   const [picked, setPicked] = useState<Tab | null>(null);
-<<<<<<< HEAD
   // The question the left-running banner opened in the "This event" section, and a count so a second tap opens it again.
   const [ask, setAsk] = useState<{ which: Ask; n: number } | null>(null);
   const now = useNow();
-=======
   const shownTab = picked ?? (saved?.t.status === "setup" ? "players" : "round");
   // The Players tab asks too while anyone in the list came from a sign-up, so a
   // player who cancels after being added is flagged there within one poll.
   const fromSignups = saved?.t.status === "setup" && saved.t.players.some((p) => p.registrationId);
   const signups = useRegistrations(id, saved?.key ?? "", shownTab === "signups" || (shownTab === "players" && Boolean(fromSignups)));
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
 
   if (status === "loading") return <main className="app" />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "ready" ? "missing" : status} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
-<<<<<<< HEAD
-  const tab = picked ?? (t.status === "setup" ? "players" : "round");
+  const tab = shownTab;
   const reopen = () => applyAndForget((x) => reopenEvent(x));
   const askFor = (which: Ask) => {
     setPicked("payouts");
     setAsk((a) => ({ which, n: (a?.n ?? 0) + 1 }));
   };
-=======
-  const tab = shownTab;
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
 
   return (
     <DirectorShell
@@ -150,9 +135,15 @@ export default function Director() {
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
       )}
-<<<<<<< HEAD
-      {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
-      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
+      {tab === "players" && (
+        <PlayersTab
+          t={t}
+          apply={applyAndShowDraw}
+          goRound={() => setPicked("round")}
+          cancelled={cancelledInList(t, signups.data?.registrations ?? [])}
+        />
+      )}
+      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} signups={signups} apply={apply} share={share} say={say} />}
       {tab === "payouts" && (
         <PayoutsTab
           t={t}
@@ -181,18 +172,6 @@ export default function Director() {
           }
         />
       )}
-=======
-      {tab === "players" && (
-        <PlayersTab
-          t={t}
-          apply={applyAndShowDraw}
-          goRound={() => setPicked("round")}
-          cancelled={cancelledInList(t, signups.data?.registrations ?? [])}
-        />
-      )}
-      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} signups={signups} apply={apply} share={share} say={say} />}
-      {tab === "payouts" && <PayoutsTab t={t} apply={apply} share={share} />}
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
     </DirectorShell>
   );
 }

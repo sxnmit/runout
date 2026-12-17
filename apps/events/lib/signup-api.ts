@@ -12,13 +12,11 @@
 // the server's route issues it through 0018_server_signup_codes.sql, sign_up through 0011.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-<<<<<<< HEAD
-import { isId, readPublicEvent, registerPlayer, signupInfo, type Db, type Result as ApiResult, type SignupAdmin, type SignupInfo, type SignupReply } from "@runout/api";
-=======
 import {
   cancelSignup,
   isId,
   mySignup,
+  readPublicEvent,
   registerPlayer,
   signupInfo,
   type Db,
@@ -28,7 +26,6 @@ import {
   type SignupInfo,
   type SignupReply,
 } from "@runout/api";
->>>>>>> 1982b58e7f13404d91a46f21b5c643ee05020f8c
 import {
   registrationStatusOnServer,
   signUpOnServer,
