@@ -27,6 +27,26 @@ const VENUE_FUNCTIONS = [
   "public.server_venue_set_role",
 ];
 
+/** 0102's venue staff functions (Accounts area): email invites, the staff and invite lists, an invite's preview. */
+const VENUE_STAFF_FUNCTIONS = [
+  "public.server_invite_email_check",
+  "public.server_invite_peek",
+  "public.server_my_venues",
+  "public.server_venue_add_email_invite",
+  "public.server_venue_invite_list",
+  "public.server_venue_staff_list",
+];
+
+/** 0102's helpers and triggers: run only from inside 0102's functions and triggers, by nobody directly. */
+const VENUE_STAFF_HELPERS = [
+  "public.account_joined_venues",
+  "venue.invite_changed",
+  "venue.staff_actor",
+  "venue.staff_changed",
+  "venue.sync_staff_role",
+  "venue.user_email",
+];
+
 /** 0100's accounts functions (Accounts area): the server's only way into the accounts tables and the audit log. */
 const ACCOUNT_FUNCTIONS = [
   "public.server_account_consent",
@@ -196,7 +216,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort(),
       "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions and 0140's rankings venue name: the other rules are in the server",
     );
     await db.exec(MIGRATION);
@@ -477,8 +497,8 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the sign-up code and 0140 the rankings venue name; 0100 (accounts) adds its own: all held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort());
+    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions and 0140 the rankings venue name: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
@@ -539,7 +559,7 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
 test("0017's functions are for runout_server alone: anon and authenticated can't run them", async () => {
   const db = await freshDatabase();
   for (const role of ["anon", "authenticated"]) {
-    const theirs = (await executable(db, role)).filter((f) => VENUE_FUNCTIONS.includes(f) || f === "venue.server_require_role");
+    const theirs = (await executable(db, role)).filter((f) => VENUE_FUNCTIONS.includes(f) || VENUE_STAFF_FUNCTIONS.includes(f) || VENUE_STAFF_HELPERS.includes(f) || f === "venue.server_require_role");
     assert.deepEqual(theirs, [], role);
   }
   assert.ok(!(await executable(db, "runout_server")).includes("venue.server_require_role"), "the role check is only called from inside the functions");

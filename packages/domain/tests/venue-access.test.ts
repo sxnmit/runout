@@ -6,6 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as staff from "../src/venue-access.ts";
 import {
   ALLOWED,
   checkVenueSettings,
@@ -125,6 +126,7 @@ test("an invite works once, until 7 days after it was made, in accept_invite's o
     used: "This invite has already been used. Ask the venue for a new one.",
     expired: "This invite has expired. Ask the venue for a new one.",
     "already-staff": "You are already on this venue's staff.",
+    "wrong-email": "This invite was sent to a different email address. Sign in with the address it was sent to.",
   });
 });
 
@@ -186,4 +188,44 @@ test("a currency changes only with no rates and nothing open, in the triggers' w
   assert.equal(currencyRefusal("CAD", "USD", true, false), "This venue has rates in CAD. Remove them before changing its currency, then add them again in USD.");
   assert.equal(currencyRefusal("CAD", "USD", false, true), "This venue has sessions or tabs open in CAD. End them before changing its currency.");
   assert.match(currencyRefusal("CAD", "USD", true, true) ?? "", /rates in CAD/, "rates first, as check_venue runs first");
+});
+
+// ---------------------------------------------------------------------------
+// Invites by email (0102)
+// ---------------------------------------------------------------------------
+
+
+test("checkInviteEmail stores an address trimmed and lower case, and refuses anything else with one message", () => {
+  assert.deepEqual(staff.checkInviteEmail("  Sam@Example.COM "), { ok: true, email: "sam@example.com" });
+  for (const bad of ["", "   ", "sam", "sam@", "@example.com", "sam@example", "s am@example.com", 42, null, `${"a".repeat(250)}@x.co`, "sa\u200bm@example.com"]) {
+    assert.deepEqual(staff.checkInviteEmail(bad), { ok: false, message: staff.INVITE_EMAIL_MESSAGE }, String(bad));
+  }
+});
+
+test("inviteRefusal: a wrong address comes after used and expired, before already on the staff", () => {
+  const open = { acceptedAt: null, expiresAt: 2_000 };
+  assert.equal(staff.inviteRefusal(open, false, 1_000, false), "wrong-email");
+  assert.equal(staff.inviteRefusal(open, true, 1_000, false), "wrong-email");
+  assert.equal(staff.inviteRefusal(open, true, 1_000, true), "already-staff");
+  assert.equal(staff.inviteRefusal({ acceptedAt: 500, expiresAt: 2_000 }, false, 1_000, false), "used");
+  assert.equal(staff.inviteRefusal(open, false, 2_000, false), "expired");
+  assert.equal(staff.inviteRefusal(open, false, 1_000), null, "a link-only invite matches anyone");
+  assert.match(staff.INVITE_REFUSALS["wrong-email"], /different email/);
+});
+
+test("an invite link carries its token in the fragment, and the fragment gives it back", () => {
+  const token = "A".repeat(43);
+  assert.equal(staff.inviteLink("https://runout.app/", token), `https://runout.app/venue-invite#${token}`);
+  assert.equal(staff.tokenFromFragment(`#${token}`), token);
+  assert.equal(staff.tokenFromFragment(token), token);
+  assert.equal(staff.tokenFromFragment(""), null);
+  assert.equal(staff.tokenFromFragment("#short"), null);
+  assert.equal(staff.tokenFromFragment("#" + "A".repeat(42) + "<"), null);
+});
+
+test("every role has a label and plain help", () => {
+  for (const r of staff.VENUE_ROLES) {
+    assert.ok(staff.ROLE_LABELS[r].length > 0);
+    assert.ok(staff.ROLE_HELP[r].length > 0);
+  }
 });
