@@ -16,6 +16,7 @@ import { postgresConnection } from "@runout/db/server";
 import { leagueStoreOver, type LeagueStore } from "@runout/db/league";
 import type { SeasonSettings } from "@runout/domain/league";
 import * as teams from "@runout/db/league/teams";
+import * as schedule from "@runout/db/league/schedule";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real Postgres checks";
@@ -126,9 +127,33 @@ async function teamCalls(ids: { seasonId: string; divisionId: string }) {
   return { home, away, roster };
 }
 
+/** L4: the schedule. Returns the fixture between the two teams. */
+async function scheduleCalls(ids: { leagueId: string; seasonId: string; divisionId: string }, t: { home: string; away: string }) {
+  const { seasonId, divisionId } = ids;
+  const drafts = [
+    { divisionId, week: 1, playDate: "2027-01-05", home: t.home, away: t.away },
+    { divisionId, week: 2, playDate: "2027-01-12", home: t.away, away: null },
+  ];
+  assert.equal(await store.transaction((tx) => schedule.insertFixtures(tx, seasonId, drafts)), 2);
+  await store.transaction((tx) => schedule.deleteRegularFixtures(tx, seasonId));
+  assert.equal(await store.transaction((tx) => schedule.insertFixtures(tx, seasonId, drafts)), 2);
+  assert.equal(await store.transaction((tx) => schedule.resultCount(tx, seasonId)), 0);
+  await store.transaction((tx) => schedule.setSeasonDates(tx, seasonId, { startsOn: "2027-01-05", weekday: 2, skipDates: ["2027-03-02"] }));
+  assert.deepEqual((await store.transaction((tx) => tx.lockSeason(ids.leagueId, seasonId)))?.skipDates, ["2027-03-02"]);
+  const rows = await store.transaction((tx) => schedule.fixtures(tx, seasonId, true));
+  assert.equal(rows.length, 2);
+  const first = rows.find((f) => f.week === 1) as (typeof rows)[number];
+  await store.transaction((tx) => schedule.updateFixture(tx, first.id, { playDate: "2027-01-06", status: "postponed" }));
+  await store.transaction((tx) => schedule.updateFixture(tx, first.id, { playDate: "2027-01-05", status: "scheduled" }));
+  assert.equal((await store.transaction((tx) => schedule.fixtures(tx, seasonId))).find((f) => f.id === first.id)?.playDate, "2027-01-05");
+  return first.id;
+}
+
 test("every league store call runs on real Postgres: casts on every parameter, lists sent as JSON", { skip }, async () => {
   const ids = await setupCalls();
   const t = await teamCalls(ids);
+  const fixtureId = await scheduleCalls(ids, t);
+  assert.ok(fixtureId);
   await store.transaction((tx) => teams.removeFromRoster(tx, t.roster.Ben, "delete"));
 
   // Last: deleting a season, then the league.
