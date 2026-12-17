@@ -7,6 +7,11 @@ name: Agent retro
 # with the write-up. The Coordinator approves the lessons pull request, mirrors the issue into
 # Notion and sends Sunny a short list of what changed (see .claude/README.md).
 #
+# Off switch: the job starts only when the repository variable AGENT_BOTS is "on"
+# (Settings > Secrets and variables > Actions > Variables). The check sits in the job's own
+# "if", so while the variable is unset no runner starts and no Actions minutes are spent.
+# Turning the bots on is Sunny's step; agents never set it.
+#
 # GitHub runs schedule and workflow_dispatch only from the default branch (main), so this file
 # goes to main on its own, ahead of dev. It reads everything else from dev, and passes quietly
 # until dev has the retro script and the process gate's parser (#142 and #100), or without
@@ -25,6 +30,7 @@ concurrency:
 
 jobs:
   retro:
+    if: vars.AGENT_BOTS == 'on'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -94,7 +100,9 @@ jobs:
             4. If any lessons file changed: `git checkout -b agent/retro-WEEK`, commit with the
                message "Weekly retro WEEK: lessons", push with exactly
                `git push -u origin agent/retro-WEEK` (no other push is allowed), and open a pull
-               request into dev with `gh pr create --base dev`. Its description uses every section of
+               request into dev with a command that starts exactly
+               `gh pr create --base dev --head agent/retro-WEEK` (one --base, one --head; add
+               --title and --body after them). Its description uses every section of
                .github/pull_request_template.md: Ticket "Process", Before, After (each lesson
                added, changed or retired, with its evidence), How, Decisions and assumptions,
                Test evidence ("Lessons files only; no code").
@@ -107,10 +115,13 @@ jobs:
           # The branch rules are exact commands with no ":*", so nothing can follow them: no
           # refspec like "x:dev", no second branch, no delete. The retro reads comments with
           # gh pr view and gh issue view, so it has no gh api rule (that would allow -X DELETE).
+          # gh pr create must start with this week's --base dev --head. No git diff/log/show rule:
+          # --output=<path> writes a file, which would get around the Edit and Write limits.
           claude_args: >-
             --model sonnet
             --max-turns 60
-            --allowedTools "Read,Glob,Grep,Edit(.claude/agent-memory/**),Write(.claude/agent-memory/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(git checkout -b agent/retro-${{ steps.week.outputs.date }}),Bash(git add .claude/agent-memory:*),Bash(git commit:*),Bash(git push -u origin agent/retro-${{ steps.week.outputs.date }}),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
+            --allowedTools "Read,Glob,Grep,Edit(.claude/agent-memory/**),Write(.claude/agent-memory/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create --base dev --head agent/retro-${{ steps.week.outputs.date }}:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(git checkout -b agent/retro-${{ steps.week.outputs.date }}),Bash(git add .claude/agent-memory:*),Bash(git commit:*),Bash(git push -u origin agent/retro-${{ steps.week.outputs.date }}),Bash(git status:*)"
+            --disallowedTools "Bash(git *--output*),Bash(git *--no-index*),Read(//proc/**),Grep(//proc/**),Glob(//proc/**)"
       - name: Only lessons files changed
         # always(): the check runs even when the retro step failed after a push.
         if: always() && steps.ready.outputs.ok == 'true'
@@ -121,13 +132,19 @@ jobs:
           # "git push -u origin agent/retro-<week>", which sends the local branch of that name,
           # so every state it could have pushed is a tip in that branch's reflog. Each tip
           # (amended or later reverted ones too) is checked against the dev commit it started
-          # from. A failed diff fails the step, so the check can't pass without running.
+          # from, and so is every commit between that dev commit and the tip, so a change made
+          # and reverted in the pushed history (on local dev before checkout -b, say) is caught.
+          # A failed diff fails the step, so the check can't pass without running.
           set -euo pipefail
           for b in $(git for-each-ref --format='%(refname:short)' 'refs/heads/agent/retro-*'); do
             tips=$( { git reflog show --format=%H "refs/heads/$b" 2>/dev/null || true; git rev-parse "refs/heads/$b"; } | sort -u)
             for t in $tips; do
               files=$(git diff --name-only "$BASE" "$t")
-              bad=$(printf '%s\n' "$files" | grep -v -e '^\.claude/agent-memory/' -e '^$' || true)
+              commits=$(git rev-list "$BASE..$t")
+              for c in $commits; do
+                files="$files"$'\n'"$(git diff-tree -m -r --no-commit-id --name-only "$c")"
+              done
+              bad=$(printf '%s\n' "$files" | grep -v -e '^\.claude/agent-memory/' -e '^$' | sort -u || true)
               if [ -n "$bad" ]; then
                 echo "::error::The retro changed files outside .claude/agent-memory/ on $b ($t): $bad"
                 exit 1
