@@ -497,7 +497,7 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the sign-up code, 0100 the accounts functions and 0140 the rankings venue name: held to the same rules.
+    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions and 0140 the rankings venue name: held to the same rules.
     assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);

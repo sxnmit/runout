@@ -9,3 +9,4 @@ export { signUp, signupSummary, type SignupInput, type SignupLimits, type Signup
 export { handleVenue, isVenuePath, type VenueDeps, type VenueErrorReport, type VenueRequestLog } from "./venue-handle.ts";
 export { staffAuthFromEnv, SUPABASE_URL_VARIABLE, JWT_SECRET_VARIABLE, type StaffAuthConfig } from "./staff-token.ts";
 export { handleAccount, isAccountPath, type AccountDeps, type AccountErrorReport, type AccountRequestLog } from "./account-handle.ts";
+export { handleRankings, type RankingsDeps, type RankingsErrorReport, type RankingsRequestLog } from "./rankings-handle.ts";

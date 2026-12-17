@@ -1,0 +1,194 @@
+/* Rankings (/rankings, /rankings/players/:id, /rankings/manage/:venueId). Imported by
+   components/rankings/*, kept out of globals.css so parallel branches merge cleanly.
+   Colours only through the theme's tokens (docs/design/theme.md). */
+.rk-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: end;
+}
+
+.rk-filters .field {
+  min-width: 140px;
+}
+
+.rk-board {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rk-row {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rk-row:last-child {
+  border-bottom: 0;
+}
+
+.rk-rank {
+  font-family: var(--display);
+  color: var(--muted);
+  text-align: right;
+}
+
+.rk-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rk-rating {
+  font-family: var(--display);
+  font-size: 20px;
+  text-align: right;
+}
+
+.rk-sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.rk-big {
+  font-family: var(--display);
+  font-size: 48px;
+  line-height: 1;
+}
+
+.rk-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+
+.rk-stat {
+  padding: 10px 12px;
+}
+
+.rk-stat strong {
+  display: block;
+  font-family: var(--display);
+  font-size: 22px;
+}
+
+.rk-form {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.rk-w,
+.rk-l {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.rk-w {
+  background: var(--ok);
+  color: var(--ground);
+}
+
+.rk-l {
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.rk-chart {
+  width: 100%;
+  height: 140px;
+  display: block;
+}
+
+.rk-chart .rk-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.rk-chart .rk-axis {
+  stroke: var(--line);
+}
+
+.rk-chart text {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.rk-history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rk-match {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+}
+
+.rk-match:last-child {
+  border-bottom: 0;
+}
+
+.rk-match-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.rk-match-top > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rk-up {
+  color: var(--ok);
+}
+
+.rk-down {
+  color: var(--warn);
+}
+
+.rk-form-box {
+  display: grid;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.rk-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.rk-pill.accent {
+  border-color: currentColor;
+  color: var(--accent);
+}
+
+.rk-pill.warn {
+  border-color: currentColor;
+  color: var(--warn);
+}
