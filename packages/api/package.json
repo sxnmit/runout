@@ -11,7 +11,8 @@
     "./account-contract": "./src/account-contract.ts",
     "./account-client": "./src/account-client.ts",
     "./client": "./src/client.ts",
-    "./server": "./src/server/index.ts"
+    "./server": "./src/server/index.ts",
+    "./venue-staff-client": "./src/venue-staff-client.ts"
   },
   "scripts": {
     "lint": "eslint",

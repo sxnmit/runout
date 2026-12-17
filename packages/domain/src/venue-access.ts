@@ -12,12 +12,21 @@
 // Anyone signed in may make a venue (they become its owner) and accept an
 // invite. Nobody may leave a venue on their own (staff_delete is the owner's).
 
+import { checkEmail } from "./accounts.ts";
 import { cleanName, hasHiddenCharacter } from "./signup.ts";
 
 export const VENUE_ROLES = ["owner", "manager", "staff"] as const;
 export type VenueRole = (typeof VENUE_ROLES)[number];
 
 export const isVenueRole = (x: unknown): x is VenueRole => VENUE_ROLES.includes(x as VenueRole);
+
+/** A role's name on screen, and what it lets someone do there (the table below, in words). */
+export const ROLE_LABELS: Readonly<Record<VenueRole, string>> = { owner: "Owner", manager: "Manager", staff: "Staff" };
+export const ROLE_HELP: Readonly<Record<VenueRole, string>> = {
+  owner: "Everything, including staff, invites and deleting the venue",
+  manager: "Settings, tables and rates",
+  staff: "Sees the venue, its tables and rates",
+};
 
 /** Everything a member of a venue's staff may be allowed to do there. */
 export const VENUE_ACTIONS = [
@@ -137,6 +146,7 @@ export const INVITE_REFUSALS = {
   used: "This invite has already been used. Ask the venue for a new one.",
   expired: "This invite has expired. Ask the venue for a new one.",
   "already-staff": "You are already on this venue's staff.",
+  "wrong-email": "This invite was sent to a different email address. Sign in with the address it was sent to.",
 } as const;
 export type InviteRefusal = keyof typeof INVITE_REFUSALS;
 
@@ -145,16 +155,42 @@ export type InviteState = { acceptedAt: number | null; expiresAt: number };
 
 /**
  * Whether an invite may be accepted now by someone, in accept_invite's
- * order: no such invite, then used, then expired, then already on the staff.
- * An invite expires at the moment of expiresAt (as `expires_at <= now()`).
+ * order: no such invite, then used, then expired, then sent to another
+ * email address than the caller's (an invite made by email is for that
+ * address only; an old link-only invite matches anyone), then already on the
+ * staff. An invite expires at the moment of expiresAt (as `expires_at <= now()`).
  */
-export function inviteRefusal(invite: InviteState | null, alreadyStaff: boolean, now: number): InviteRefusal | null {
+export function inviteRefusal(invite: InviteState | null, alreadyStaff: boolean, now: number, emailMatches = true): InviteRefusal | null {
   if (!invite) return "not-valid";
   if (invite.acceptedAt !== null) return "used";
   if (invite.expiresAt <= now) return "expired";
+  if (!emailMatches) return "wrong-email";
   if (alreadyStaff) return "already-staff";
   return null;
 }
+
+export const INVITE_EMAIL_MESSAGE = "Type the email address of the person you're inviting, like sam@example.com.";
+
+/**
+ * The address an invite is sent to, as stored: trimmed and lower case, the
+ * way Supabase Auth keeps a user's email, so the match at accept time is
+ * exact. Null with the reason when it isn't an email address.
+ */
+export function checkInviteEmail(raw: unknown): { ok: true; email: string } | { ok: false; message: string } {
+  const checked = checkEmail(raw);
+  if (!checked.ok) return { ok: false, message: INVITE_EMAIL_MESSAGE };
+  if (hasHiddenCharacter(checked.email)) return { ok: false, message: INVITE_EMAIL_MESSAGE };
+  return checked;
+}
+
+/** An email invite for someone whose sign-in already has that address and who is on the venue's staff. */
+export const ALREADY_ON_STAFF = "Someone with this email is already on this venue's staff.";
+
+/** The link an owner shares: the token rides in the fragment, so it never reaches a server log or a Referer header. */
+export const inviteLink = (origin: string, token: string) => `${origin.replace(/\/+$/, "")}/venue-invite#${token}`;
+
+/** The token from an invite link's fragment ("#abc" or "abc"), or null when it isn't one. */
+export const tokenFromFragment = (hash: string): InviteToken | null => parseInviteToken(hash.replace(/^#/, "").replace(/^t=/, ""));
 
 /** When an invite made at `now` stops working. */
 export const inviteExpiry = (now: number) => now + INVITE_TTL_MS;
