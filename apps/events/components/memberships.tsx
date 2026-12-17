@@ -18,6 +18,7 @@ import { INTERVALS, MAX_PLAN_NAME, MEMBERSHIP_STATUSES, type MembershipStatus, t
 import { membershipClient, type MemberRow, type MembershipClient, type MyMembership } from "@runout/api/membership-client";
 import { authClient, authEnabled } from "@/lib/auth";
 import { useNow } from "@/components/ui";
+import { rowView } from "@/lib/membership-row";
 import "@/app/memberships.css";
 
 type Session = { kind: "off" } | { kind: "loading" } | { kind: "signed-out" } | { kind: "ready"; token: string };
@@ -184,7 +185,8 @@ function MyRow({ m, client, onChange, onSay }: { m: MyMembership; client: Member
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<"cancel" | "remove" | null>(null);
   const now = useNow();
-  const live = (m.status === "active" || m.status === "cancelling" || m.status === "past_due") && (m.periodEnd ?? 0) > now;
+  const v = rowView(m, now, STATUS_WORDS);
+  const live = v.live;
   const act = async (kind: "cancel" | "resume" | "remove") => {
     setBusy(true);
     const r = kind === "cancel" ? await client.cancel(m.id) : kind === "resume" ? await client.resume(m.id) : await client.remove(m.id);
@@ -192,7 +194,11 @@ function MyRow({ m, client, onChange, onSay }: { m: MyMembership; client: Member
     setConfirm(null);
     if (!r.ok) return onSay(r.message, true);
     onSay(
-      kind === "cancel" ? `Cancelled. You stay a member until ${day(m.periodEnd)}.` : kind === "resume" ? "Resumed. Your membership keeps renewing." : "Removed from your list.",
+      kind === "cancel"
+        ? v.cancel === "now"
+          ? "Cancelled. Stripe stops retrying the payment."
+          : `Cancelled. You stay a member until ${day(m.periodEnd)}.`
+        : kind === "resume" ? "Resumed. Your membership keeps renewing." : "Removed from your list.",
       false,
     );
     onChange();
@@ -201,26 +207,33 @@ function MyRow({ m, client, onChange, onSay }: { m: MyMembership; client: Member
     <li className="card stack">
       <div className="memberships-row">
         <span className="memberships-h2">{m.venueName}</span>
-        <span className={`memberships-status ${m.status}`}>{live || m.status === "pending" ? STATUS_WORDS[m.status] : "Ended"}</span>
+        <span className={`memberships-status ${m.status}`}>{v.label}</span>
       </div>
       <p className="muted">
         {m.planName}
-        {m.periodEnd !== null && (m.status === "cancelling" ? `, ends ${day(m.cancelAt ?? m.periodEnd)}` : live ? `, paid through ${day(m.periodEnd)}` : `, ended ${day(m.periodEnd)}`)}
+        {m.periodEnd !== null &&
+          (m.status === "cancelling"
+            ? `, ends ${day(m.cancelAt ?? m.periodEnd)}`
+            : live
+              ? `, paid through ${day(m.periodEnd)}`
+              : v.cancel === "now"
+                ? `, paid through ${day(m.periodEnd)}; the renewal payment failed`
+                : `, ended ${day(m.periodEnd)}`)}
       </p>
       <div className="memberships-actions">
-        {m.status === "cancelling" && live && (
+        {v.resume && (
           <button className="btn" disabled={busy} onClick={() => void act("resume")}>
             Keep my membership
           </button>
         )}
-        {live && m.status !== "cancelling" && confirm !== "cancel" && (
+        {v.cancel !== null && confirm !== "cancel" && (
           <button className="btn" disabled={busy} onClick={() => setConfirm("cancel")}>
             Cancel membership
           </button>
         )}
         {confirm === "cancel" && (
           <>
-            <span>Stop at the end of the paid period ({day(m.periodEnd)})?</span>
+            <span>{v.cancel === "now" ? "End it now? Stripe stops retrying the payment." : `Stop at the end of the paid period (${day(m.periodEnd)})?`}</span>
             <button className="btn danger" disabled={busy} onClick={() => void act("cancel")}>
               Yes, cancel
             </button>
@@ -229,7 +242,7 @@ function MyRow({ m, client, onChange, onSay }: { m: MyMembership; client: Member
             </button>
           </>
         )}
-        {!live && confirm !== "remove" && (
+        {v.remove && confirm !== "remove" && (
           <button className="btn" disabled={busy} onClick={() => setConfirm("remove")}>
             Remove from my list
           </button>
@@ -394,6 +407,7 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
   const [said, setSaid] = useState("");
   const [failed, setFailed] = useState("");
   const [forbidden, setForbidden] = useState(false);
+  const now = useNow();
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -537,11 +551,15 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
                     onClick={async () => {
                       const r = await c.cancelMember(venueId, m.membershipId);
                       if (!r.ok) return setFailed(r.message);
-                      say(`${m.name ?? "The member"}'s membership ends on ${day(m.periodEnd)}.`);
+                      say(
+                        r.data.membership.status === "cancelled"
+                          ? `${m.name ?? "The member"}'s membership has ended. Stripe stops retrying the payment.`
+                          : `${m.name ?? "The member"}'s membership ends on ${day(m.periodEnd)}.`,
+                      );
                       await load();
                     }}
                   >
-                    Cancel at period end
+                    {m.status === "past_due" && (m.periodEnd ?? 0) <= now ? "End now" : "Cancel at period end"}
                   </button>
                 )}
               </li>
