@@ -9,16 +9,20 @@ import * as Sentry from "@sentry/nextjs";
 import {
   handle,
   handleAccount,
+  handleLeague,
   handleVenue,
   isAccountPath,
+  isLeaguePath,
   isVenuePath,
   limitsFromEnv,
   staffAuthFromEnv,
   type AccountDeps,
   type Deps,
+  type LeagueDeps,
   type VenueDeps,
 } from "@runout/api/server";
-import { storeFromEnv } from "@runout/db/server";
+import { connectionFromEnv, storeFromEnv } from "@runout/db/server";
+import { leagueStoreOver } from "@runout/db/league";
 
 const deps: Deps = {
   store: storeFromEnv(),
@@ -26,6 +30,17 @@ const deps: Deps = {
   // Method, route pattern, status, time, request id and event id only.
   log: (line) => console.log(JSON.stringify({ api: line })),
   // A fixed kind and the error's code only: its message could quote stored data.
+  report: ({ requestId, route, kind, code }) =>
+    Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
+};
+
+// Leagues (docs/specs/leagues.md): their own handler, same limits and reporting.
+const connection = deps.store ? connectionFromEnv() : null;
+const leagueDeps: LeagueDeps = {
+  store: deps.store,
+  league: connection ? leagueStoreOver(connection) : null,
+  limits: deps.limits,
+  log: (line) => console.log(JSON.stringify({ api: line })),
   report: ({ requestId, route, kind, code }) =>
     Sentry.captureMessage(`api ${route}: ${kind}${code ? ` ${code}` : ""}`, { level: "error", tags: { requestId, route, kind, code: code || "none" } }),
 };
@@ -48,6 +63,7 @@ const venueDeps: VenueDeps = accountDeps;
 
 const route = (request: Request) => {
   const path = new URL(request.url).pathname;
+  if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
   if (isAccountPath(path)) return handleAccount(request, accountDeps);
   if (isVenuePath(path)) return handleVenue(request, venueDeps);
   return handle(request, deps);
