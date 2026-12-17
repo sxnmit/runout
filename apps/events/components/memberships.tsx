@@ -13,7 +13,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Logo } from "@runout/ui";
+import { SiteHeader } from "@/components/site-nav";
 import { INTERVALS, MAX_PLAN_NAME, MEMBERSHIP_STATUSES, type MembershipStatus, type Plan } from "@runout/domain/membership";
 import { membershipClient, type MemberRow, type MembershipClient, type MyMembership, type VenueEvent } from "@runout/api/membership-client";
 import { parseDirectorLink } from "@/lib/event-venue";
@@ -66,9 +66,7 @@ function Page({ eyebrow, title, children }: { eyebrow: string; title: string; ch
   useEffect(() => heading.current?.focus(), []);
   return (
     <main className="app">
-      <header className="top">
-        <Logo />
-      </header>
+      <SiteHeader />
       <div className="content memberships">
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">{eyebrow}</span>
