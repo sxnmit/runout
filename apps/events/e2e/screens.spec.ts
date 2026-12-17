@@ -62,7 +62,6 @@ function runningEvent(): Tournament {
   });
 }
 
-<<<<<<< HEAD
 /** Called off before the start, with a reason. */
 const cancelledEvent = (): Tournament => madeEarlier(() => cancelTournament(setupEvent(), "Venue lost power. Back next Thursday."));
 
@@ -100,9 +99,11 @@ function cancelledTeamEvent(): TeamEvent {
     e = addTeam(e, { name: "Rail Birds", players: [{ name: NAMES[0], sl: 3 }, { name: NAMES[1], sl: 5 }, { name: NAMES[2], sl: 7 }] }, e.deposit, rng);
     e = addTeam(e, { name: "Hill Hill", players: [{ name: NAMES[3], sl: 4 }, { name: NAMES[4], sl: 5 }, { name: NAMES[5], sl: 7 }] }, e.teamFee, rng);
     return cancelEvent(e, "Hall double-booked. Deposits are being returned.");
-=======
-/** Played to the end, every result going to the first player of the match on table 1. */
-function finishedEvent(): Tournament {
+  });
+}
+
+/** Played to the end, every result going to the first player of the match on table 1. Named playedOutEvent since #197's finishedEvent (finished by the director) came first. */
+function playedOutEvent(): Tournament {
   return madeEarlier(() => {
     const rng = seeded(7);
     let t = start(setupEvent(), rng);
@@ -112,7 +113,6 @@ function finishedEvent(): Tournament {
       t = reportWinner(t, next.id, next.a, rng);
     }
     return t;
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
   });
 }
 
@@ -222,7 +222,6 @@ async function payouts(d: Devices, deposit: boolean) {
   return page;
 }
 
-<<<<<<< HEAD
 /** The "This event" section at the foot of the Payouts tab of a round in play. */
 async function eventActions(d: Devices) {
   const page = await d.director(runningEvent());
@@ -236,13 +235,14 @@ async function publicPage(d: Devices, t: Tournament | TeamEvent, path: string) {
   await d.director(t);
   const page = await d.open();
   await page.goto(path.replace(":id", t.id));
-=======
+  return page;
+}
+
 /** The Payouts tab of the given event. */
 async function payoutsOf(d: Devices, t: Tournament) {
   const page = await d.director(t);
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
   await expect(page.getByLabel("Entry ($)")).toBeVisible();
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
   return page;
 }
 
@@ -374,7 +374,7 @@ const SCREENS: Screen[] = [
     name: "director-payouts-finished",
     title: "Director: Payouts tab of a finished event, money settings locked",
     open: async (d) => {
-      const page = await payoutsOf(d, finishedEvent());
+      const page = await payoutsOf(d, playedOutEvent());
       await expect(page.getByLabel("Entry ($)")).toBeDisabled();
       return page;
     },

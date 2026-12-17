@@ -356,7 +356,6 @@ test("a sign-up that cannot reach the server says so in plain words, and works o
   await expect(player.getByRole("status")).toContainText("You're in");
 });
 
-<<<<<<< HEAD
 test("a database without the private codes still signs players up, and says the host takes a spot off", async ({ browser }) => {
   const db: Db = new Map();
   const { page: director, id } = await directorWithEvent(browser, db);
@@ -384,7 +383,8 @@ test("a database without the private codes still signs players up, and says the 
   await expect(player.getByRole("status")).toContainText("Can't make it? Ask the host to take you off the list.");
   await expect(player.getByRole("status")).not.toContainText("private link");
   expect((db.get(id)?.signup?.registrations ?? []).map((r) => r.name)).toEqual(["Ann Lee"]);
-=======
+});
+
 // #161: the most common way to set up sign-ups is to type the spots and tap open.
 test("spots typed and open tapped straight away keep the limit, and the next player waits", async ({ browser }) => {
   const db: Db = new Map();
@@ -512,7 +512,6 @@ test("a double tap on open leaves sign-ups open", async ({ browser }) => {
   await director.getByRole("button", { name: "Sign-ups are open" }).click();
   await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
   await expect.poll(() => db.get(id)?.signup?.open).toBe(false);
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
 });
 
 // Slice 3B: the sign-up page reads the summary and signs up through

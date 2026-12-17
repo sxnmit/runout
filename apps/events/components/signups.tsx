@@ -1,21 +1,13 @@
 "use client";
 
-<<<<<<< HEAD
-import { useRef, useState } from "react";
-import { NumberField } from "@/components/fields";
+import { useEffect, useRef, useState } from "react";
+import { NumberField, type FieldHandle } from "@/components/fields";
 import { formatWhen } from "@/components/ui";
 import { removePlayer, type Tournament } from "@runout/domain/engine";
-import { addRegistrations, cancelledByPlayers, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
-import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
-=======
-import { useCallback, useEffect, useRef, useState } from "react";
-import { NumberField, type FieldHandle } from "@/components/fields";
-import type { Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
-import { addRegistrations, MAX_CAP, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
-import { fetchRegistrations, saveSignup, setRegistrationStatus, type SignupAdmin } from "@/lib/signup-api";
+import { addRegistrations, cancelledByPlayers, MAX_CAP, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
 import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
 import type { Registrations } from "@/lib/use-registrations";
@@ -49,36 +41,15 @@ export function SignupsTab({
   // While an open or close tap is being saved, another tap does nothing.
   const [toggling, setToggling] = useState(false);
 
-<<<<<<< HEAD
-=======
-  const refresh = useCallback(async () => {
-    const result = await fetchRegistrations(id, directorKey);
-    if (result.ok) {
-      sender.loaded({ open: result.value.open, cap: result.value.cap });
-      setData(result.value);
-      setProblem(null);
-    } else {
-      setProblem({ message: result.error, scriptMissing: Boolean(result.scriptMissing) });
-      if (result.notDirector) setRefusedKey(directorKey);
-    }
-  }, [id, directorKey, sender]);
-
+  // The sender builds on the settings as last loaded: from every poll, and straight after each save (reload),
+  // before the next change is built on them (#161).
   useEffect(() => {
-    if (!cloudEnabled || notDirector) return;
-    const tick = () => {
-      if (!document.hidden) void refresh();
-    };
-    const first = setTimeout(tick, 0);
-    const timer = setInterval(tick, POLL_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [refresh, notDirector]);
-
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
+    if (data) sender.loaded({ open: data.open, cap: data.cap });
+  }, [data, sender]);
+  const reload = async () => {
+    const loaded = await refresh();
+    if (loaded) sender.loaded({ open: loaded.open, cap: loaded.cap });
+  };
   if (!cloudEnabled) {
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
   }
@@ -111,17 +82,10 @@ export function SignupsTab({
   const locked = t.status !== "setup" || eventCancelled;
   const toAdd = registrationsToAdd(t, registrations);
 
-<<<<<<< HEAD
-  const configure = async (nextOpen: boolean, nextCap: number | null) => {
-    const result = await saveSignup(id, directorKey, nextOpen, nextCap);
-    if (!result.ok) {
-      if (result.notDirector) refuse();
-      return say(result.error);
-=======
   const configure = async (fn: (s: SignupSettings) => SignupSettings, { spotsChanged }: { spotsChanged: boolean }) => {
-    const result = await sender.change(fn, { save: (s) => saveSignup(id, directorKey, s.open, s.cap), reload: refresh });
+    const result = await sender.change(fn, { save: (s) => saveSignup(id, directorKey, s.open, s.cap), reload });
     if (result.ok) return;
-    if (result.notDirector) setRefusedKey(directorKey);
+    if (result.notDirector) refuse();
     say(result.error);
     // Back to the field, so the spots can be typed again. Only when the spots were refused: a network
     // error on venue wifi should not pull the focus into the field and open the keyboard.
@@ -140,7 +104,6 @@ export function SignupsTab({
       await configure(toggleOpen(open, typedSpots ? typedSpots.value : null), { spotsChanged: typedSpots != null });
     } finally {
       setToggling(false);
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
     }
   };
 

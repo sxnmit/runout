@@ -7,12 +7,8 @@ import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPreview, type FinishPreview } from "@/components/event-actions";
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
-<<<<<<< HEAD
 import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, formatWhen, useNow } from "@/components/ui";
-=======
-import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner } from "@/components/ui";
 import { directorPot } from "@/lib/pot";
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
 import {
   addPlayer,
   adjustLives,
@@ -33,14 +29,10 @@ import {
   upgrade,
   type Tournament,
 } from "@runout/domain/engine";
-<<<<<<< HEAD
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
+import { MAX_ENTRY } from "@runout/domain/money";
 import { cancelledInList, type Registration } from "@runout/domain/signup";
 import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
-=======
-import { MAX_ENTRY } from "@runout/domain/money";
-import { cloudEnabled, type Stored } from "@/lib/store";
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 
@@ -136,15 +128,11 @@ export default function Director() {
       onTab={setPicked}
       toast={toast}
     >
-<<<<<<< HEAD
-      <RoundHead t={t} />
+      <RoundHead t={t} pot={directorPot(t)} />
       {t.cancelled && <CancelledBanner cancelled={t.cancelled} onReopen={reopen} />}
       {leftRunning(t, now, stillPlaying) && (
         <LeftRunningBanner onFinish={() => askFor("finish")} onEndEarly={() => askFor("end")} onStillPlaying={() => setStillPlaying(Date.now())} />
       )}
-=======
-      <RoundHead t={t} pot={directorPot(t)} />
->>>>>>> 7847acf10fa8f4c6a01229ccba1f3c35d7fbb88f
       <Sights />
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
