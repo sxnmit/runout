@@ -106,6 +106,10 @@ test("without the key, a caller can only read public data", async () => {
     ["set_signup", { open: false, cap: 8 }],
     ["report_result", { matchId: match.id, winnerId: match.a }],
     ["set_registration_status", { registrationId: ann.id, status: "withdrawn" }],
+    ["cancel_event", { reason: "Hijacked" }],
+    ["reopen_event", {}],
+    ["end_event_early", {}],
+    ["delete_event", {}],
   ] as const) {
     await refused(call(client, name, { id: event.id, ...extra }), "not-allowed");
     await refused(call(client, name, { id: event.id, key: wrong, ...extra }), "not-allowed");
@@ -126,6 +130,27 @@ test("without the key, a caller can only read public data", async () => {
   await value(call(client, "set_registration_status", { ...ref, registrationId: ann.id, status: "withdrawn" }));
   const withdrawn = await value<SignupAdmin>(call(client, "load_registrations", ref));
   assert.equal(withdrawn.registrations.find((r) => r.id === ann.id)?.status, "withdrawn");
+  await pg.close();
+});
+
+test("a director cancels, reopens, ends early and deletes through the tools", async () => {
+  const { client, pg } = await connect();
+  const { event, key } = await value<Live & { key: string }>(call(client, "create_event", { name: "Sunday 8-Ball", tables: 1 }));
+  const ref = { id: event.id, key };
+  for (const name of ["Ann", "Ben", "Cy"]) await value(call(client, "add_player", { ...ref, name, lives: 2 }));
+
+  const cancelled = await value<Live>(call(client, "cancel_event", { ...ref, reason: "Snow" }));
+  assert.equal(cancelled.event.cancelled?.reason, "Snow");
+  await refused(call(client, "start_event", ref), "refused");
+  await value(call(client, "reopen_event", ref));
+  await value(call(client, "start_event", ref));
+  const ended = await value<Live>(call(client, "end_event_early", { ...ref, reason: "Closing" }));
+  assert.equal(ended.event.status, "done");
+
+  assert.deepEqual(await value(call(client, "delete_event", ref)), { deleted: true });
+  await refused(call(client, "read_public_event", { id: event.id }), "deleted");
+  await refused(call(client, "load_event", ref), "deleted");
+  await refused(call(client, "cancel_event", ref), "deleted");
   await pg.close();
 });
 
@@ -153,7 +178,9 @@ test("lists one tool per action, and every tool that changes or reads private da
     const required = (tool.inputSchema.required ?? []) as string[];
     assert.equal(required.includes("key"), !open.includes(tool.name), tool.name);
   }
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 16);
+  // Only steps that cannot be taken back from here are marked destructive, so an assistant asks before them.
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name), ["end_event_early", "delete_event"]);
   await pg.close();
 });
 

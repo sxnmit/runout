@@ -8,6 +8,10 @@ import { checkSignup, cleanSignup, decideSignup, hasStarted, problemsMessage, re
 import type { LimitCheck, SignupSummaryRow, Store } from "@runout/db/server";
 import type { SignupBody, SignupReply, SignupSummary } from "../contract.ts";
 import { OverLimit, type RateLimited } from "./limits.ts";
+import { raisedByDatabase } from "./save-event.ts";
+
+/** What a sign-up for a cancelled event is told: the trigger's words (0010) as a sentence, as the old path shows them. */
+export const CANCELLED_SIGNUP = "This event was cancelled.";
 
 /**
  * The limits a sign-up is counted against (limits.ts, signupLimits): the
@@ -84,6 +88,9 @@ export async function signUp(store: Store, input: SignupInput): Promise<SignupOu
     );
   } catch (e) {
     if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
+    // The event is cancelled: 0010's trigger refuses the new place on the list
+    // and the transaction is rolled back, so nobody was signed up.
+    if (raisedByDatabase(e, "this event was cancelled")) return { ok: false, code: "refused", message: CANCELLED_SIGNUP };
     throw e;
   }
 }

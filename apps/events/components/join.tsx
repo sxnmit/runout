@@ -3,10 +3,10 @@
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
-import { Sights, formatDate } from "@/components/ui";
+import { CancelledNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
-import { fetchSignupInfo, register, type SignupInfo, type SignupReply } from "@/lib/signup-api";
+import { fetchSignupInfo, fetchStanding, register, type SignupInfo, type SignupReply, type Standing } from "@/lib/signup-api";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -46,7 +46,7 @@ const toInput = (f: Form): SignupInput => ({
   fargoId: f.fargoId,
 });
 
-type View = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; info: SignupInfo | null };
+type View = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; info: SignupInfo | null; standing: Standing };
 
 const POLL_MS = 8000;
 
@@ -59,9 +59,11 @@ export default function Join() {
     let stopped = false;
     const pull = async () => {
       if (document.hidden) return;
-      const result = await fetchSignupInfo(id);
+      // The settings say whether sign-up is open; the public copy says whether the event was called off or deleted.
+      const [result, standing] = await Promise.all([fetchSignupInfo(id), fetchStanding(id)]);
       if (stopped) return;
-      if (result.ok) setView({ kind: "ready", info: result.value });
+      if (standing.kind === "deleted") setView({ kind: "ready", info: null, standing });
+      else if (result.ok) setView({ kind: "ready", info: result.value, standing });
       // A blip after the page has loaded should not replace what is on screen.
       else setView((now) => (now.kind === "ready" ? now : { kind: "error", message: result.scriptMissing ? "Sign-up is not available yet." : result.error }));
     };
@@ -88,10 +90,14 @@ export default function Join() {
           <p className="empty">Loading</p>
         ) : view.kind === "error" ? (
           <p className="empty">{view.message}</p>
+        ) : view.standing.kind === "deleted" ? (
+          <GoneNotice />
+        ) : view.standing.kind === "cancelled" ? (
+          <CancelledNotice cancelled={view.standing.cancelled} />
         ) : !view.info ? (
           <p className="empty">Sign-ups are not open for this event.</p>
         ) : (
-          <SignUp id={id} info={view.info} onChange={(info) => setView({ kind: "ready", info })} />
+          <SignUp id={id} info={view.info} onChange={(info) => setView((now) => (now.kind === "ready" ? { ...now, info } : now))} />
         )}
       </div>
     </main>

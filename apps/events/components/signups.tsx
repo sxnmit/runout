@@ -87,7 +87,8 @@ export function SignupsTab({
   const confirmed = registrations.filter((e) => e.status === "confirmed");
   const waiting = registrations.filter((e) => e.status === "waitlisted");
   const removed = registrations.filter((e) => e.status === "withdrawn");
-  const locked = t.status !== "setup";
+  const cancelled = t.cancelled != null;
+  const locked = t.status !== "setup" || cancelled;
   const toAdd = registrationsToAdd(t, registrations);
 
   const configure = async (nextOpen: boolean, nextCap: number | null) => {
@@ -166,7 +167,7 @@ export function SignupsTab({
           disabled={locked}
           onClick={() => configure(!open, cap)}
         >
-          {locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
+          {cancelled ? "Closed: the event is cancelled" : locked ? "Closed: the tournament has started" : open ? "Sign-ups are open" : "Sign-ups are closed. Tap to open"}
         </button>
         <NumberField label="Spots (0 for no limit)" value={cap ?? 0} onCommit={(n) => configure(open, n === 0 ? null : n)} />
         <button className="btn" onClick={() => share("register")}>
