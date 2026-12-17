@@ -37,6 +37,10 @@ import {
 import { WRONG_KEY_BLOCK_MS } from "../limit-numbers.ts";
 import { hashKey } from "../save-event.ts";
 import { SETUP_ROUTES } from "./setup.ts";
+import { TEAM_ROUTES } from "./teams.ts";
+import { WrongCode } from "./wrong-code.ts";
+
+export { WrongCode };
 
 /** Biggest league request body: a season's settings with 52 skipped dates fit in well under this. */
 export const MAX_LEAGUE_BYTES = 8 * 1024;
@@ -61,6 +65,8 @@ export type LeagueContext = {
   tx: LeagueTx;
   /** The locked league, when the route needs the operator key (null for public and create routes). */
   league: LockedLeague | null;
+  /** SHA-256 of the bearer key or code sent, for "code" routes, which check it themselves; null otherwise. */
+  keyHash: string | null;
   read<T>(schema: z.ZodType<T>, shape: string): Promise<T>;
   now: number;
 };
@@ -69,13 +75,17 @@ export type LeagueRoute = {
   method: "GET" | "POST" | "PATCH" | "DELETE";
   /** Like /api/v1/leagues/:leagueId/seasons/:seasonId. Ids are UUIDs. */
   pattern: string;
-  /** operator: the league's key is needed and the league is locked for the transaction. */
-  access: "public" | "operator" | "create";
+  /**
+   * operator: the league's key is needed and the league is locked for the transaction.
+   * code: a bearer key or code is needed and the route checks it (a captain code, a
+   * player's leave code, or the operator key); it throws WrongCode when none fits.
+   */
+  access: "public" | "operator" | "create" | "code";
   run(ctx: LeagueContext): Promise<{ status?: number; data: unknown }>;
 };
 
 /** Every league route. L3 to L6 add their lists here (one line each). */
-export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES];
+export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES];
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -135,7 +145,7 @@ export const WRITES_PER_MINUTE = 120;
 
 function blockedAnswer(until: number, now: number): never {
   const retryAfter = secondsUntil(until, now);
-  return refuse({ code: "rate-limited", message: `Too many wrong operator keys were tried for this league from this connection. Nothing was changed. Try again ${waitInWords(retryAfter)}.`, retryAfter });
+  return refuse({ code: "rate-limited", message: `Too many wrong keys or codes were tried here from this connection. Nothing was changed. Try again ${waitInWords(retryAfter)}.`, retryAfter });
 }
 
 /**
@@ -143,8 +153,7 @@ function blockedAnswer(until: number, now: number): never {
  * otherwise counted, and the 10th in a minute starts the block (still 403),
  * the 11th on are 429. The right key always goes through (it never gets here).
  */
-async function wrongKey(store: Store, leagueId: string, caller: string, now: number): Promise<never> {
-  const id = `league:${leagueId}`;
+async function wrongKey(store: Store, id: string, caller: string, now: number): Promise<never> {
   const { blockedUntil } = await store.limit(check(now, [], [keyBlockBucket(id, caller)]));
   if (blockedUntil && blockedUntil.getTime() > now) blockedAnswer(blockedUntil.getTime(), now);
   const { counts } = await store.limit(check(now, [wrongKeyCounter(id, caller, now)], []));
@@ -173,7 +182,7 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
     const caller = callerOf(request.headers, limits.secret);
 
     let key: DirectorKey | null = null;
-    if (route.access === "operator") {
+    if (route.access === "operator" || route.access === "code") {
       key = parseDirectorKey(request.headers.get("authorization"));
       if (!key) refuse({ code: "no-key" });
     }
@@ -186,7 +195,10 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
       if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
     }
 
-    const result = await leagues.transaction(async (tx) => {
+    const keyHash = route.access === "code" ? hashKey(key as DirectorKey) : null;
+    let result;
+    try {
+      result = await leagues.transaction(async (tx) => {
       let locked: LockedLeague | null = null;
       if (route.access === "operator") {
         locked = await tx.lockLeague(leagueId as string);
@@ -194,10 +206,15 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
       }
       return {
         wrong: false as const,
-        out: await route.run({ params, tx, league: locked, now, read: (schema, shape) => readBody(request, schema, shape) }),
+        out: await route.run({ params, tx, league: locked, keyHash, now, read: (schema, shape) => readBody(request, schema, shape) }),
       };
-    });
-    if (result.wrong) await wrongKey(store, leagueId as string, caller, now);
+      });
+    } catch (e) {
+      // Nothing was written: the transaction rolled back.
+      if (e instanceof WrongCode) await wrongKey(store, e.scope, caller, now);
+      throw e;
+    }
+    if (result.wrong) await wrongKey(store, `league:${leagueId}`, caller, now);
     else {
       status = result.out.status ?? 200;
       data = result.out.data;

@@ -64,7 +64,7 @@ Acceptance:
 - playoffSeeds pairs 1 v N in each division and refuses a playoff size larger than the division.
 
 ### L2 League API base and operator setup
-Migration 0121 (only if a grant or column is missing). Files: packages/api/src/server/league/handle.ts, packages/api/src/server/league/setup.ts, packages/db/src/league/store.ts, packages/db/src/league/setup.ts, apps/events/app/api/v1/[...path]/route.ts (send /api/v1/leagues* to handleLeague), packages/api/tests/league-setup.test.ts.
+No migration (it needed none). Files: packages/api/src/server/league/handle.ts, packages/api/src/server/league/setup.ts, packages/db/src/league/store.ts, packages/db/src/league/setup.ts, apps/events/app/api/v1/[...path]/route.ts (send /api/v1/leagues* to handleLeague), packages/api/tests/league-setup.test.ts.
 Acceptance:
 - POST /api/v1/leagues makes a league and answers its operator key once; the database holds only the hash.
 - With the right key the operator edits and archives the league, creates, edits, opens, starts, cancels and deletes seasons and divisions as the status rules allow; a wrong key is refused and counted like a wrong director key.
@@ -73,7 +73,7 @@ Acceptance:
 - League handle.ts exposes a route table each later ticket adds to from its own file (teams.ts, schedule.ts, results.ts, playoffs.ts).
 
 ### L3 Teams and rosters (depends on L2)
-Migration 0122. Files: packages/api/src/server/league/teams.ts, packages/db/src/league/teams.ts, packages/api/tests/league-teams.test.ts.
+Migration 0121 (roster leave codes). Files: packages/api/src/server/league/teams.ts, packages/db/src/league/teams.ts, packages/api/tests/league-teams.test.ts.
 Acceptance:
 - A captain creates a team in an open season and gets a captain code and a join code once.
 - A player joins with the join code (name and phone, reusing public.players by phone like sign-up); a second team in the same season is refused with a plain message.
@@ -83,7 +83,7 @@ Acceptance:
 - Withdraw before the start deletes the team; after the start it marks the team withdrawn and its unplayed fixtures become forfeits.
 
 ### L4 Schedule (depends on L2)
-Migration 0123. Files: packages/api/src/server/league/schedule.ts, packages/db/src/league/schedule.ts, packages/api/tests/league-schedule.test.ts.
+Migration 0122 if needed. Files: packages/api/src/server/league/schedule.ts, packages/db/src/league/schedule.ts, packages/api/tests/league-schedule.test.ts.
 Acceptance:
 - Starting a season writes a round-robin schedule per division on the season's weekday from starts_on, skipping skip_dates.
 - Regenerating is allowed until a week-1 result exists, and refused after.
@@ -91,7 +91,7 @@ Acceptance:
 - Adding a team after the start is refused (teams lock at the start).
 
 ### L5 Results and standings (depends on L2)
-Migration 0124. Files: packages/api/src/server/league/results.ts, packages/db/src/league/results.ts, packages/api/tests/league-results.test.ts.
+Migration 0123 if needed. Files: packages/api/src/server/league/results.ts, packages/db/src/league/results.ts, packages/api/tests/league-results.test.ts.
 Acceptance:
 - A captain enters a result for their own fixture only; games must add up to games_per_match.
 - The other captain confirms or disputes; the operator confirms, corrects or records a forfeit; each change writes result_history.
@@ -99,7 +99,7 @@ Acceptance:
 - Two captains entering at once: one wins, the other gets a conflict (race test).
 
 ### L6 Playoffs and season finish (depends on L5)
-Migration 0125. Files: packages/api/src/server/league/playoffs.ts, packages/db/src/league/playoffs.ts, packages/api/tests/league-playoffs.test.ts.
+Migration 0124 if needed. Files: packages/api/src/server/league/playoffs.ts, packages/db/src/league/playoffs.ts, packages/api/tests/league-playoffs.test.ts.
 Acceptance:
 - The operator seeds playoffs from final standings (playoff_teams per division); fixtures are stage 'playoff'.
 - A playoff result with a tie is refused; the winner moves to the next round; the last winner is the division champion.
@@ -114,7 +114,7 @@ No migration. Files: apps/events/app/leagues/(public)/**, apps/events/app/league
 Acceptance: a captain creates a team and shares the join link; a player joins and leaves; a captain enters a result and the other confirms; the public page shows standings and schedule with no private field. Dark theme, screenshots.
 
 ### L9 Accounts link and privacy (after Team A's Accounts lands)
-Migration 0126. Files: packages/db/src/league/privacy.ts, packages/api/src/server/league/privacy.ts, packages/api/tests/league-privacy.test.ts.
+Migration 0125 if needed. Files: packages/db/src/league/privacy.ts, packages/api/src/server/league/privacy.ts, packages/api/tests/league-privacy.test.ts.
 Acceptance: a signed-in account links its roster rows by player record; data export includes league rows; account deletion anonymizes roster rows and keeps results; operator keys can be moved onto an account.
 
-Reserved: 0127-0139 for follow-ups.
+Reserved: 0126-0139 for follow-ups. Numbers in a block can't skip (packages/db/src/local.ts), so a ticket that turns out to need no migration hands its number to the next ticket that lands; the Merger renumbers if two land at once.
