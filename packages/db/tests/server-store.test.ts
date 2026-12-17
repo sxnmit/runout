@@ -6,8 +6,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type AddressInfo, type Socket } from "node:net";
-import { storeOver, StoreUnavailable, unavailableCode, type Connection, type LockedEvent } from "../src/store.ts";
-import { connectionOptions, isConnectionString, parseConnectionString, postgresStore, reconnectBackoff, storeFromEnv } from "../src/server.ts";
+import { storeOver, StoreUnavailable, unavailableCode, type Connection, type LockedEvent, type Result, type Statement } from "../src/store.ts";
+import { asText, connectionOptions, isConnectionString, parseConnectionString, postgresStore, reconnectBackoff, storeFromEnv } from "../src/server.ts";
 
 /** A connection that records every statement and answers the read with `row`. */
 function recording(row: Record<string, unknown> | null) {
@@ -163,6 +163,174 @@ test("auth and pooler refusals, timeouts and lost connections are unavailable; o
   await assert.rejects(failing(err("28P01", "password authentication failed for user")).withEventLocked("event001", async () => 1), (e: unknown) => e instanceof StoreUnavailable && e.code === "28P01");
   await assert.rejects(failing(err("23514")).withEventLocked("event001", async () => 1), (e: unknown) => !(e instanceof StoreUnavailable));
   await assert.rejects(failing(err("DEPTH_ZERO_SELF_SIGNED_CERT", "self-signed certificate")).withEventLocked("event001", async () => 1), (e: unknown) => e instanceof StoreUnavailable && e.code === "DEPTH_ZERO_SELF_SIGNED_CERT");
+});
+
+/**
+ * A connection that sends in round trips, as server.ts does: each batch (and
+ * each lone query) is one trip, a commit rides with the batch that asks for
+ * it, and a transaction left open is committed in a trip of its own. Each
+ * trip is written down as the kinds of statement in it, so a test can see
+ * how many round trips the event's lock is held across. Answers are given by
+ * `answer`, by statement text.
+ */
+function roundTrips(answer: (text: string) => Result) {
+  const trips: string[][] = [];
+  const kind = (text: string) => {
+    const t = text.replace(/\s+/g, " ").trim();
+    return /^select set_config\(/.test(t)
+      ? "limits"
+      : /^with swept/.test(t)
+        ? "limit"
+        : /for update$/.test(t)
+          ? "lock"
+          : /for share$/.test(t)
+            ? "event row"
+            : /^select to_regprocedure\('public\.server_signup_code/.test(t)
+              ? "has code"
+              : /^select public\.server_signup_code\(/.test(t)
+                ? "code"
+                : /^insert into public\.players/.test(t)
+            ? "add player"
+            : /^insert into public\.registrations/.test(t)
+              ? "add sign-up"
+              : /^insert into public\.signup_settings/.test(t)
+                ? "add settings"
+                : /^update public\.signup_settings/.test(t)
+                  ? "put settings"
+                  : /^update public\.registrations set status = \$3/.test(t)
+                    ? "set status"
+                    : /^update public\.registrations set status = 'confirmed'/.test(t)
+                      ? "promote"
+                      : /^select \(select count\(\*\)/.test(t)
+                        ? "read line"
+                        : /^select t\.state ->> 'status'/.test(t)
+                          ? "read sign-up"
+                          : /^select s\.open, s\.cap/.test(t)
+                            ? "read summary"
+                            : /^select k\.key_hash, t\.state ->> 'kind'/.test(t)
+                              ? "read key"
+                              : t;
+  };
+  const connection: Connection = {
+    async transaction(fn) {
+      let committed = false;
+      let begun = false;
+      const trip = (statements: Statement[], commit: boolean) => {
+        const kinds = statements.map((s) => kind(s.text));
+        trips.push([...(begun ? [] : ["begin"]), ...kinds, ...(commit ? ["commit"] : [])]);
+        begun = true;
+        committed ||= commit;
+        return statements.map((s) => answer(s.text));
+      };
+      const value = await fn({
+        async query(text) {
+          return trip([{ text }], false)[0] as never;
+        },
+        async batch(statements, options) {
+          return trip(statements, options?.commit === true);
+        },
+      });
+      if (begun && !committed) trips.push(["commit"]);
+      return value;
+    },
+  };
+  return { trips, store: storeOver(connection) };
+}
+
+const none: Result = { rows: [], count: 0 };
+
+test("a sign-up holds the event's lock across one round trip: the lock and the read go together, then the writes with the commit", async () => {
+  const { trips, store } = roundTrips((text) =>
+    /for update$/.test(text.trim())
+      ? { rows: [{ open: true, cap: 12 }], count: 1 }
+      : /^\s*select t\.state/.test(text)
+        ? { rows: [{ status: "setup", rows: 3, confirmed: 3, existing: null }], count: 1 }
+        : /^\s*insert into public\.registrations/.test(text)
+          ? { rows: [{ id: "r1" }], count: 1 }
+          : /^\s*with swept/.test(text)
+            ? { rows: [{ counts: { a: 1 }, blocked_until: null }], count: 1 }
+            : /^\s*select to_regprocedure/.test(text)
+              ? { rows: [{ has_code: true }], count: 1 }
+              : /^\s*select public\.server_signup_code/.test(text)
+                ? { rows: [{ code: "c0de" }], count: 1 }
+                : none,
+  );
+  const person = { name: "Ann", phone: "416-555-0101", phoneKey: "4165550101", email: null, fargoId: null, fargoRating: null, skill: null };
+  const check = { counters: [{ bucket: "a", windowStart: new Date(0), windowEnd: new Date(1) }], blocks: [], now: new Date(0), sweepBefore: new Date(0), sweepBatch: 5 };
+  await store.withSignupLocked(
+    "event001",
+    "4165550101",
+    async (row, write) => {
+      assert.equal(row.confirmed, 3);
+      assert.equal(await write.add(person, "confirmed"), "c0de");
+    },
+    async (limit) => void (await limit(check)),
+  );
+  assert.deepEqual(trips, [
+    ["begin", "limits", "limit"],
+    ["lock", "event row", "read sign-up", "has code"],
+    ["add player", "add sign-up", "code", "commit"],
+  ]);
+});
+
+test("a director's change holds the event's lock across one round trip: lock, change and line together, then promotion with the commit", async () => {
+  const answers = (text: string): Result =>
+    /^\s*select k\.key_hash/.test(text)
+      ? { rows: [{ key_hash: "h", kind: null }], count: 1 }
+      : /for update$/.test(text.trim())
+        ? { rows: [{ open: true, cap: 2 }], count: 1 }
+        : /^\s*update public\.registrations set status = \$3/.test(text)
+          ? { rows: [], count: 1 }
+          : /^\s*update public\.signup_settings/.test(text)
+            ? { rows: [], count: 1 }
+            : /^\s*select \(select count/.test(text)
+              ? { rows: [{ confirmed: 1, waiting: [{ id: "w1", at: 5 }] }], count: 1 }
+              : /^\s*update public\.registrations set status = 'confirmed'/.test(text)
+                ? { rows: [], count: 1 }
+                : /^\s*select s\.open, s\.cap/.test(text)
+                  ? { rows: [{ open: true, cap: 2, name: null, date: null, entry_fee: null, status: null, confirmed: ["A", "B"], waitlisted: 0 }], count: 1 }
+                  : none;
+
+  const status = roundTrips(answers);
+  await status.store.withSignupAdmin("event001", () => true, async (_event, write) => {
+    const { settings, changed, line } = await write.setStatus("r1", "withdrawn");
+    assert.deepEqual([settings, changed, line], [{ open: true, cap: 2 }, true, { confirmed: 1, waiting: [{ id: "w1", at: 5 }] }]);
+    await write.finish(["w1"]);
+  });
+  assert.deepEqual(status.trips, [
+    ["begin", "limits", "read key"],
+    ["lock", "event row", "set status", "read line"],
+    ["promote", "commit"],
+  ]);
+
+  const settings = roundTrips(answers);
+  const summary = await settings.store.withSignupAdmin("event001", () => true, async (_event, write) => {
+    const line = await write.putSettings(true, 2);
+    return write.finish(line.waiting.map((w) => w.id), { summary: true });
+  });
+  assert.deepEqual(summary !== null && summary !== "refused" && summary.confirmed, ["A", "B"]);
+  assert.deepEqual(settings.trips, [
+    ["begin", "limits", "read key"],
+    ["add settings", "lock", "event row", "put settings", "read line"],
+    ["promote", "read summary", "commit"],
+  ]);
+});
+
+test("a request's own limit check is one round trip, the commit with it", async () => {
+  const { trips, store } = roundTrips(() => ({ rows: [{ counts: {}, blocked_until: null }], count: 1 }));
+  await store.limit({ counters: [], blocks: ["key-block:x"], now: new Date(0), sweepBefore: new Date(0), sweepBatch: 5 });
+  assert.deepEqual(trips, [["begin", "limits", "limit", "commit"]]);
+});
+
+test("every parameter goes to the server as text, so no statement waits on a describe round trip", () => {
+  assert.equal(asText(null), null);
+  assert.equal(asText(undefined), null);
+  assert.equal(asText("Ann"), "Ann");
+  assert.equal(asText(12), "12");
+  assert.equal(asText(false), "false");
+  assert.equal(asText(new Date(Date.UTC(2026, 11, 16, 1, 2, 3))), "2026-12-16T01:02:03.000Z");
+  assert.equal(asText({ ids: ["a", "b"] }), '{"ids":["a","b"]}');
+  assert.equal(asText([{ bucket: "x" }]), '[{"bucket":"x"}]');
 });
 
 const HOST = "aws-0-ca-central-1.pooler.supabase.com:6543/postgres";
