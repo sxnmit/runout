@@ -215,11 +215,14 @@ type Ctx = { store: MembershipsStore; billing: Billing | null; now: number; user
 // Plans
 // ---------------------------------------------------------------------------
 
-async function listPlans({ store }: Ctx, venueId: string | null) {
-  if (!venueId) notFound();
+/** Open plans, cheapest first, for anyone. With ?all=1, the venue's staff also see closed plans (to reopen one). */
+async function listPlans({ store, userId }: Ctx, venueId: string | null, all: boolean) {
+  if (all && !userId) refuse({ code: "not-signed-in" });
+  if (!venueId && !all) notFound();
   return store.run(async (tx) => {
-    if (!(await tx.venue(venueId as string))) notFound();
-    return { plans: await tx.plans(venueId as string, true) };
+    if (all) await requireRole(tx, venueId, userId as string, VENUE_STAFF);
+    else if (!(await tx.venue(venueId as string))) notFound();
+    return { plans: await tx.plans(venueId as string, !all) };
   });
 }
 
@@ -579,7 +582,7 @@ export async function handleMemberships(request: Request, deps: MembershipsDeps)
       const ctx: Ctx = { store, billing: deps.billing, now, userId: caller?.userId ?? null };
       switch (found.name) {
         case "GET /venues/:venueId/plans":
-          data = await listPlans(ctx, venueId);
+          data = await listPlans(ctx, venueId, url.searchParams.get("all") === "1");
           break;
         case "GET /venues/:venueId/price":
           data = await price(ctx, venueId, url.searchParams.get("entry"));
