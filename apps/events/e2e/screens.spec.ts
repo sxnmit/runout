@@ -351,6 +351,7 @@ const SCREENS: Screen[] = [
     },
   },
   {
+<<<<<<< HEAD
     name: "director-not-saved",
     title: "Director: a change the server refused (Not saved, server path)",
     open: async (d) => {
@@ -375,6 +376,21 @@ const SCREENS: Screen[] = [
       await page.reload();
       await expect(page.getByText("1 event is only on this phone. It will be sent when the connection is back.")).toBeVisible();
       await expect(page.locator(".list-row").getByText("Not sent")).toBeVisible();
+=======
+    name: "director-running-long",
+    title: "Director: round in play, one match on its table past the limit (#255)",
+    open: async (d) => {
+      const t = runningEvent();
+      const page = await d.director(t);
+      // What this phone saw: one match on for 24 minutes, the other for 6.
+      const [long, short] = t.matches.filter((m) => m.round === t.round && m.table != null && !m.winner).sort((a, b) => (a.table ?? 0) - (b.table ?? 0));
+      const seen = (m: typeof long, minutes: number) => ({ table: m.table, since: NOW - minutes * 60_000, exact: true });
+      const watch = { v: 1, checkedAt: NOW - 10_000, trustedAt: NOW - 10_000, on: { [long.id]: seen(long, 24), [short.id]: seen(short, 6) }, left: {} };
+      // Written before the app's own code runs on the reload, so the open screen can't write over it first.
+      await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [`runout:tables-seen:${t.id}`, JSON.stringify(watch)]);
+      await page.reload();
+      await expect(page.locator(".long-matches")).toHaveText(`1 match running long: table ${long.table}`);
+>>>>>>> d37fad055d848265b29967c594c3b58c420f6540
       return page;
     },
   },

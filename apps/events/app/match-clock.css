@@ -1,0 +1,79 @@
+/* How long each match has been on its table (#255). Amber for "go and look", kept apart from
+   --warn (red), which means something is wrong. The words always say it too. */
+:root {
+  --clock-amber: #b54708;
+  --clock-amber-soft: #fffaeb;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --clock-amber: #fdb022;
+    --clock-amber-soft: #2a1f0b;
+  }
+}
+
+:root[data-theme="dark"] {
+  --clock-amber: #fdb022;
+  --clock-amber-soft: #2a1f0b;
+}
+
+.card-head-start {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.match-clock {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.match-clock.long {
+  color: var(--clock-amber);
+  font-weight: 700;
+}
+
+/* The whole table card turns amber, not just the words. */
+.card:has(> .card-head .match-clock.long) {
+  border-color: var(--clock-amber);
+  box-shadow: 0 0 0 1px var(--clock-amber);
+  background: var(--clock-amber-soft);
+}
+
+.long-matches {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--clock-amber);
+  color: var(--clock-amber);
+  background: var(--clock-amber-soft);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+/* No room taken until a match is on a table; then one line's room (20 + 16 padding + 2 border),
+   so the cards stay put when the line fills or empties. */
+.long-matches-slot {
+  display: contents;
+}
+
+.long-matches-slot.reserve {
+  display: block;
+  min-height: 38px;
+}
+
+/* Kept in the page while empty so screen readers hear it when it fills, but takes no room. */
+.long-matches:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

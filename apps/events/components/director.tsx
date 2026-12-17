@@ -37,7 +37,12 @@ import { LIVES } from "@/lib/kinds";
 import { startRunAgain } from "@/lib/repeat";
 import { cloudEnabled, stillPlayingKey } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
+<<<<<<< HEAD
 import { useRegistrations } from "@/lib/use-registrations";
+=======
+import { LongMatchSetting } from "@/components/match-clock";
+import { useWatchTables } from "@/lib/match-clock";
+>>>>>>> d37fad055d848265b29967c594c3b58c420f6540
 
 type Tab = "round" | "players" | "signups" | "payouts";
 /** The longest Start waits for a fresh sign-up list before going by the last one read. */
@@ -55,6 +60,8 @@ function DirectorFor({ id }: { id: string }) {
   // The draw being played back on this screen, if any.
   const [playing, setPlaying] = useState<DrawView | null>(null);
   const stopPlaying = useCallback(() => setPlaying(null), []);
+  // When each match went on its table, as this device saw it, whatever tab is showing (#255).
+  useWatchTables(id, saved?.t ?? null, sync);
 
   const [stillPlaying, setStillPlaying, forgetStillPlaying] = useStillPlaying(id);
   // Applies a change. "Still playing" was said about this run of the event, so
@@ -742,6 +749,8 @@ function PayoutsTab({
         Just a note for you. Runout won&apos;t ask players for a deposit or track who paid, and players don&apos;t see this.
       </p>
       <NumberField label="Tables" value={t.tables} min={1} max={100} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
+
+      <LongMatchSetting />
 
       <span className="label muted">Links</span>
       <div className="grid-2">

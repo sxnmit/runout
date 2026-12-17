@@ -19,8 +19,12 @@
     "./access": "./src/access.ts",
     "./save": "./src/save.ts",
     "./load": "./src/load.ts",
+<<<<<<< HEAD
     "./my-signups": "./src/my-signups.ts",
     "./repeat": "./src/repeat.ts"
+=======
+    "./match-clock": "./src/match-clock.ts"
+>>>>>>> d37fad055d848265b29967c594c3b58c420f6540
   },
   "scripts": {
     "lint": "eslint",
