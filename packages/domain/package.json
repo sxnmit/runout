@@ -20,7 +20,8 @@
     "./save": "./src/save.ts",
     "./load": "./src/load.ts",
     "./my-signups": "./src/my-signups.ts",
-    "./league": "./src/league.ts"
+    "./league": "./src/league.ts",
+    "./rating": "./src/rating.ts"
   },
   "scripts": {
     "lint": "eslint",

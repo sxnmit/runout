@@ -4,7 +4,8 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { storeOver, type Store } from "./store.ts";
+import { storeOver, type Connection, type Store } from "./store.ts";
+import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
 
 const folder = new URL("../supabase/migrations/", import.meta.url);
 
@@ -130,7 +131,16 @@ export async function freshDatabase(before = "", script = MIGRATION): Promise<PG
  * transactions run one after another; the real races are in the race tests.
  */
 export function pgliteStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): Store {
-  return storeOver({
+  return storeOver(pgliteConnection(pg, role));
+}
+
+/** The rankings routes' store over a local PGlite database, run as `role` as pgliteStore is. */
+export function pgliteRankingsStore(pg: PGlite, role: "runout_server" | "anon" | "authenticated" = "runout_server"): RankingsStore {
+  return rankingsStoreOver(pgliteConnection(pg, role));
+}
+
+function pgliteConnection(pg: PGlite, role: string): Connection {
+  return {
     transaction: (fn) =>
       pg.transaction(async (tx) => {
         await tx.query(`set local role ${role}`);
@@ -141,5 +151,5 @@ export function pgliteStore(pg: PGlite, role: "runout_server" | "anon" | "authen
           },
         });
       }),
-  });
+  };
 }
