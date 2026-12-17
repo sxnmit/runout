@@ -66,3 +66,18 @@ test("a Stripe failure while joining leaves nothing behind and answers unavailab
   assert.ok(r.status === 503 || r.status === 500, String(r.status));
   assert.equal((await s.call("GET", "/me", { as: U_ANN })).body.data.memberships.length, 0);
 });
+
+test("joining again or removing an unpaid membership closes its Checkout page when billing can", async () => {
+  const billing = fakeBilling() as ReturnType<typeof fakeBilling> & { expireCheckout?: (id: string) => Promise<void> };
+  billing.expireCheckout = async (id) => {
+    billing.calls.push({ fn: "expireCheckout", args: id });
+  };
+  const s = await setup({ billing });
+  const made = await s.call("POST", `/venues/${SHY}/plans`, { as: U_OWNER, body: { name: "Monthly", priceCents: 2500, interval: "month", eventDiscountPct: 10 } });
+  const plan = made.body.data.plan.id as string;
+  await s.call("POST", `/venues/${SHY}/plans/${plan}/join`, { as: U_ANN });
+  const again = await s.call("POST", `/venues/${SHY}/plans/${plan}/join`, { as: U_ANN });
+  assert.deepEqual(billing.calls.filter((c) => c.fn === "expireCheckout").map((c) => c.args), ["cs_test_1"]);
+  assert.equal((await s.call("DELETE", `/me/${again.body.data.membership.id}`, { as: U_ANN })).status, 200);
+  assert.deepEqual(billing.calls.filter((c) => c.fn === "expireCheckout").map((c) => c.args), ["cs_test_1", "cs_test_2"]);
+});

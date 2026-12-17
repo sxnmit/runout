@@ -290,8 +290,9 @@ async function join({ store, billing, now, userId }: Ctx, venueId: string | null
     if (!plan || !venueId) return notFound();
     await tx.lockMember(plan.venueId, user);
     const mine = await tx.membershipsOf(user);
-    // Joining the same plan again before paying replaces the unpaid one (its Checkout page lapses).
-    for (const m of mine.filter((x) => x.status === "pending" && x.planId === plan.id)) await tx.deleteMembership(m.id);
+    // Joining the same plan again before paying replaces the unpaid one; its Checkout page is closed below.
+    const replaced = mine.filter((x) => x.status === "pending" && x.planId === plan.id);
+    for (const m of replaced) await tx.deleteMembership(m.id);
     const refusal = joinRefusal(plan, venueId, mine.filter((x) => !(x.status === "pending" && x.planId === plan.id)), now);
     if (refusal) conflict(refusal, JOIN_REFUSALS[refusal]);
     const venue = await tx.venue(plan.venueId);
@@ -300,8 +301,9 @@ async function join({ store, billing, now, userId }: Ctx, venueId: string | null
       now,
     );
     await tx.addHistory(m.id, "joined", user, "pending", now);
-    return { m, plan, venueName: venue?.name ?? "" };
+    return { m, plan, venueName: venue?.name ?? "", stale: replaced.map((x) => x.checkoutId).filter((x): x is string => x !== null) };
   });
+  await closeCheckouts(billing, made.stale);
   let checkout: { url: string; sessionId: string };
   try {
     checkout = await stripe(() =>
@@ -394,16 +396,24 @@ async function change(ctx: Ctx, membershipId: string | null, kind: Change, staff
   });
 }
 
+/** Best effort: a page that stays open still can't activate anything (the webhook cancels such a subscription at once). */
+async function closeCheckouts(billing: Billing | null, sessions: string[]) {
+  if (!billing?.expireCheckout) return;
+  for (const id of sessions) await billing.expireCheckout(id).catch(() => {});
+}
+
 /** Removes an unpaid or ended membership from the player's list (and the venue's). A running one has to be cancelled first. */
-async function remove({ store, now, userId }: Ctx, membershipId: string | null) {
-  return store.run(async (tx) => {
+async function remove({ store, billing, now, userId }: Ctx, membershipId: string | null) {
+  const gone = await store.run(async (tx) => {
     const m = membershipId ? await tx.membership(membershipId, true) : null;
     if (!m || m.userId !== userId) return notFound();
     const refusal = removeRefusal(m, now);
     if (refusal) conflict(refusal, REMOVE_REFUSALS[refusal]);
     await tx.deleteMembership(m.id);
-    return { removed: m.id };
+    return m;
   });
+  if (gone.status === "pending" && gone.checkoutId) await closeCheckouts(billing, [gone.checkoutId]);
+  return { removed: gone.id };
 }
 
 // ---------------------------------------------------------------------------
@@ -472,6 +482,8 @@ async function applyEvent(tx: MembershipsTx, e: StripeEvent, now: number): Promi
         return { applied: false, note: "checkout for an unknown membership", ...(subscription ? { cancelSubscription: subscription } : {}) };
       }
       if (m.status !== "pending") return { applied: false, note: "checkout for a membership already paid" };
+      // Only a subscription Checkout can renew and end through Stripe: anything else leaves it unpaid.
+      if (o.mode !== "subscription" || !subscription) return { applied: false, note: "checkout without a subscription" };
       const plan = await tx.plan(m.planId);
       if (!plan) return { applied: false, note: "checkout for a plan that is gone" };
       const next = { ...m, ...activate(m, plan, e.created * 1000), subscriptionId: subscription, checkoutId: str(o.id) ?? m.checkoutId };

@@ -28,6 +28,8 @@ export type Billing = {
   resume(subscriptionId: string): Promise<void>;
   /** Ends the subscription now (a payment for a membership that no longer exists). */
   cancelNow(subscriptionId: string): Promise<void>;
+  /** Closes an unpaid Checkout page, so a replaced or removed membership can't be paid for later. Optional: best effort. */
+  expireCheckout?(sessionId: string): Promise<void>;
 };
 
 export const STRIPE_KEY_VARIABLE = "STRIPE_SECRET_KEY";
@@ -122,6 +124,9 @@ export function billingFromEnv(
     },
     async cancelNow(subscriptionId) {
       await call("DELETE", `subscriptions/${encodeURIComponent(subscriptionId)}`);
+    },
+    async expireCheckout(sessionId) {
+      await call("POST", `checkout/sessions/${encodeURIComponent(sessionId)}/expire`);
     },
   };
 }
