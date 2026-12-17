@@ -108,9 +108,13 @@ export function saveLocal<T extends Stored>(saved: Saved<T>): boolean {
  * Takes the event off this device: its copy and its line in the list. The
  * database copy, if there is one, is not touched.
  */
+/** Where the director's "Still playing" time for an event is kept on this phone (director.tsx). */
+export const stillPlayingKey = (id: string) => `runout:still-playing:${id}`;
+
 export function removeLocal(id: string): void {
   try {
     localStorage.removeItem(slot(id));
+    localStorage.removeItem(stillPlayingKey(id));
   } catch {
     // Storage is blocked: there was nothing stored to remove.
   }

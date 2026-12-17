@@ -11,7 +11,7 @@ import { toPublic as toPublicTeamEvent, type TeamEvent } from "@runout/domain/te
 
 export type Row = {
   key: string;
-  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string; cancelled?: unknown };
+  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string; cancelled?: unknown; finished?: { winner: string; runnerUp: string | null } };
   priv: unknown;
   rev: number;
   /** Set once the director has opened sign-ups, as the database does with signup_settings. */

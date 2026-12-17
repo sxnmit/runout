@@ -36,7 +36,7 @@ export default function BoardScreen() {
         </div>
         {board && (
           <div className="board-status">
-            <StatusDot status={board.stage} />
+            <StatusDot status={board.stage} updatedAt={t?.updatedAt} />
             <span className="board-summary">{board.summary}</span>
           </div>
         )}

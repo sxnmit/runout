@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, cancelTournament, createTournament, endEarly, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
+import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import type { Registration } from "@runout/domain/signup";
 import { addTeam, createTeamEvent, type TeamEvent } from "@runout/domain/teams";
@@ -67,6 +67,29 @@ const cancelledEvent = (): Tournament => madeEarlier(() => cancelTournament(setu
 
 /** Stopped during round 1 with everyone still in. */
 const endedEvent = (): Tournament => madeEarlier(() => endEarly(runningEvent(), "Bar closing early"));
+
+/** Finished by the director with the result named at the hall (#197): Priya S. won, Marcus T. was runner-up. */
+const finishedEvent = (): Tournament =>
+  madeEarlier(() => {
+    const t = runningEvent();
+    const id = (name: string) => t.players.find((p) => p.name === name)!.id;
+    return finishWith(t, id("Priya S."), id("Marcus T."), "Final played at the bar");
+  });
+
+/** Round 1 under way with no change for 13 hours: left running (#197). */
+function leftRunningEvent(): Tournament {
+  const realNow = Date.now;
+  Date.now = () => NOW - 13 * 60 * 60_000;
+  try {
+    const rng = seeded(7);
+    const t = start(setupEvent(), rng);
+    const first = t.matches.find((m) => m.table != null && !m.winner);
+    const played = first ? reportWinner(t, first.id, first.a, rng) : t;
+    return { ...played, updatedAt: NOW - 13 * 60 * 60_000 };
+  } finally {
+    Date.now = realNow;
+  }
+}
 
 /** A team event with two teams in, called off. */
 function cancelledTeamEvent(): TeamEvent {
@@ -357,7 +380,7 @@ const SCREENS: Screen[] = [
   },
   {
     name: "director-event-actions",
-    title: "Director: This event (cancel, end early, remove, delete)",
+    title: "Director: This event (finish, end early, cancel, remove, delete)",
     open: eventActions,
   },
   {
@@ -367,6 +390,52 @@ const SCREENS: Screen[] = [
       const page = await eventActions(d);
       await page.getByRole("region", { name: "This event" }).getByRole("button", { name: "End early" }).click();
       await expect(page.getByRole("region", { name: "End the tournament early" })).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-finish-confirm",
+    title: "Director: finish the tournament, winner and runner-up picked",
+    open: async (d) => {
+      const page = await eventActions(d);
+      await page.getByRole("region", { name: "This event" }).getByRole("button", { name: "Finish the tournament" }).click();
+      const card = page.getByRole("region", { name: "Finish the tournament" });
+      await card.getByLabel(/^Winner/).selectOption({ label: "Priya S." });
+      await card.getByLabel(/^Runner-up/).selectOption({ label: "Marcus T." });
+      await card.getByLabel("Note, shown to players (optional)").fill("Final played at the bar");
+      await expect(card.getByRole("button", { name: "Finish it" })).toBeEnabled();
+      return page;
+    },
+  },
+  {
+    name: "director-finish-refused",
+    title: "Director: finish card refusing the same player twice",
+    open: async (d) => {
+      const page = await eventActions(d);
+      await page.getByRole("region", { name: "This event" }).getByRole("button", { name: "Finish the tournament" }).click();
+      const card = page.getByRole("region", { name: "Finish the tournament" });
+      await card.getByLabel(/^Winner/).selectOption({ label: "Priya S." });
+      await card.getByLabel(/^Runner-up/).selectOption({ label: "Priya S." });
+      await expect(card.getByRole("alert")).toHaveText("The runner-up has to be someone other than the winner.");
+      return page;
+    },
+  },
+  {
+    name: "director-finished",
+    title: "Director: Payouts after a finish with a named winner",
+    open: async (d) => {
+      const page = await d.director(finishedEvent());
+      await tabs(page).getByRole("button", { name: "Payouts" }).click();
+      await expect(page.getByRole("status", { name: "Result" })).toContainText("Priya S.");
+      return page;
+    },
+  },
+  {
+    name: "director-left-running",
+    title: "Director: \"Did this tournament finish?\" after 12 quiet hours",
+    open: async (d) => {
+      const page = await d.director(leftRunningEvent());
+      await expect(page.getByRole("status", { name: "Did this tournament finish?" })).toBeVisible();
       return page;
     },
   },
@@ -474,6 +543,38 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "live-finished",
+    title: "Live view after the director finished it with a winner (public)",
+    open: async (d) => {
+      const page = await publicPage(d, finishedEvent(), "/live/:id");
+      await expect(page.getByRole("status", { name: "Result" })).toContainText("Priya S.");
+      await expect(page.locator("header .live-dot")).toHaveText("Finished");
+      return page;
+    },
+  },
+  {
+    name: "live-left-running",
+    title: "Live view of an event left running: \"Last updated\" instead of Live (public)",
+    open: async (d) => {
+      const page = await publicPage(d, leftRunningEvent(), "/live/:id");
+      await expect(page.locator("header .live-dot")).toContainText("Last updated");
+      return page;
+    },
+  },
+  {
+    name: "join-finished",
+    title: "Player sign-up page of a finished event",
+    open: async (d) => {
+      const t = finishedEvent();
+      await d.director(t);
+      d.openSignups(t.id, 16);
+      const page = await d.open();
+      await page.goto(`/join/${t.id}`);
+      await expect(page.getByText("This event is over")).toBeVisible();
+      return page;
+    },
+  },
+  {
     name: "live-deleted",
     title: "Live view of a deleted event (public)",
     open: async (d) => {
@@ -534,6 +635,16 @@ const SCREENS: Screen[] = [
     open: async (d) => {
       const page = await publicPage(d, endedEvent(), "/live/:id/board");
       await expect(page.getByText("Ended early · Prize split")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "board-finished",
+    title: "Big-screen board after a finish with a named winner",
+    devices: ["tv"],
+    open: async (d) => {
+      const page = await publicPage(d, finishedEvent(), "/live/:id/board");
+      await expect(page.locator(".board-winner-name")).toHaveText("Priya S.");
       return page;
     },
   },

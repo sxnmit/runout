@@ -218,12 +218,15 @@ export type SignupState = {
 /**
  * The refusals, in register_player's words. The server sends them as written
  * (refusalMessage) and the page shows them, so they match what players read
- * today word for word.
+ * today word for word. One exception: a finished event (status "done") is
+ * told it is over, in the join page's words (#197), where register_player
+ * still says "already started" until a migration changes it.
  */
 export const SIGNUP_REFUSALS = {
   "not-open": "sign-ups are not open for this event",
   closed: "sign-ups are closed",
   started: "this tournament has already started",
+  finished: "this event is over",
   full: "this event has reached its sign-up limit",
 } as const;
 
@@ -232,7 +235,8 @@ export type SignupRefusal = keyof typeof SIGNUP_REFUSALS;
 /**
  * What to do with a sign-up:
  * - refused: nothing is written. Checked in register_player's order: no
- *   settings, closed, started, then the 400-row limit.
+ *   settings, closed, started (finished when the event is done), then the
+ *   400-row limit.
  * - listed: the phone already has a sign-up for this event that is not
  *   withdrawn. Nothing is written, and the answer never says whether that
  *   sign-up has a spot: whoever typed the phone may not be its owner.
@@ -247,6 +251,7 @@ export type SignupDecision =
 export function decideSignup(state: SignupState): SignupDecision {
   if (!state.settings) return { kind: "refused", refusal: "not-open" };
   if (!state.settings.open) return { kind: "refused", refusal: "closed" };
+  if (state.status === "done") return { kind: "refused", refusal: "finished" };
   if (hasStarted(state.status)) return { kind: "refused", refusal: "started" };
   if (state.rows >= MAX_SIGNUP_ROWS) return { kind: "refused", refusal: "full" };
   if (state.existing && state.existing.status !== "withdrawn") return { kind: "listed" };

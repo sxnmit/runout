@@ -6,7 +6,7 @@
 // has been played, the survivors are shuffled again for the next round. Losing
 // costs a life, and the last player with a life wins.
 
-import { cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
+import { CANCELLED, cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
 
 export type Player = {
   id: string;
@@ -73,6 +73,12 @@ export type Tournament = {
    * tournament is "done" and the players still alive split the prize. Public.
    */
   ended?: Ended;
+  /**
+   * Set when the director finished the tournament by naming the result, after
+   * play ended at the hall without the last results entered. The tournament
+   * is "done", and the places are the ones named. Public.
+   */
+  finished?: Finished;
   round: number;
   players: Player[];
   matches: Match[];
@@ -88,6 +94,18 @@ export type Ended = {
   at: number;
   /** What the director typed, "" when nothing. Shown to players. */
   reason: string;
+};
+
+/** The result a director named when finishing a tournament by hand. */
+export type Finished = {
+  /** When it was finished, in milliseconds since 1970. */
+  at: number;
+  /** The winner's player id: first place. */
+  winner: string;
+  /** The runner-up's player id, second place, or null when 2nd place pays nothing or nobody else was still in. */
+  runnerUp: string | null;
+  /** What the director typed, "" when nothing. Shown to players. */
+  note: string;
 };
 
 export type Rng = () => number;
@@ -151,7 +169,7 @@ type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
  */
 export type PublicTournament = Pick<
   Tournament,
-  "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "cancelled" | "ended" | "round" | "matches" | "draws" | "updatedAt"
+  "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "cancelled" | "ended" | "finished" | "round" | "matches" | "draws" | "updatedAt"
 > & {
   players: PublicPlayer[];
 };
@@ -167,6 +185,7 @@ export function toPublic(t: Tournament): PublicTournament {
     status: t.status,
     ...(t.cancelled ? { cancelled: { at: t.cancelled.at, reason: t.cancelled.reason } } : {}),
     ...(t.ended ? { ended: { at: t.ended.at, reason: t.ended.reason } } : {}),
+    ...(t.finished ? { finished: { at: t.finished.at, winner: t.finished.winner, runnerUp: t.finished.runnerUp, note: t.finished.note } } : {}),
     round: t.round,
     players: t.players.map((p) => ({ id: p.id, name: p.name, lives: p.lives, out: p.out })),
     matches: t.matches,
@@ -364,6 +383,7 @@ export function start(t0: Tournament, rng: Rng = Math.random): Tournament {
 }
 
 export function reportWinner(t0: Tournament, matchId: string, winnerId: string, rng: Rng = Math.random): Tournament {
+  if (t0.status === "done") throw new Error(FINISHED);
   if (t0.status !== "running") throw new Error("Tournament is not running");
   refuseIfCancelled(t0);
   const t = clone(t0);
@@ -386,16 +406,23 @@ type Standing<P extends PublicPlayer = Player> = { player: P; place: number | nu
 
 /**
  * Alive players first (most lives on top), then eliminated, latest out first.
- * When play was stopped early, everyone still alive shares first place.
+ * When play was stopped early, everyone still alive shares first place. When
+ * the director finished it by naming the result, the winner is first and the
+ * runner-up second; anyone else still in gets no place (null), and those out
+ * keep theirs, counted after everyone still in, as in a played-out event.
  */
-export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tournament, "status" | "ended">): Standing<P>[] {
-  const live = alive(t).sort((a, b) => b.lives - a.lives || a.name.localeCompare(b.name));
+export function standings<P extends PublicPlayer>(t: WithPlayers<P> & Pick<Tournament, "status" | "ended" | "finished">): Standing<P>[] {
+  const byLives = alive(t).sort((a, b) => b.lives - a.lives || a.name.localeCompare(b.name));
   const dead = t.players.filter((p) => p.lives === 0).sort((a, b) => (b.out ?? 0) - (a.out ?? 0));
+  const deadRows = dead.map((player, i) => ({ player, place: byLives.length + i + 1 }));
   const done = t.status === "done";
-  return [
-    ...live.map((player, i) => ({ player, place: done && (i === 0 || t.ended != null) ? 1 : null })),
-    ...dead.map((player, i) => ({ player, place: live.length + i + 1 })),
-  ];
+  const finished = done && !t.ended ? t.finished : undefined;
+  if (finished) {
+    const named = [finished.winner, finished.runnerUp].flatMap((id) => byLives.filter((p) => p.id === id));
+    const rest = byLives.filter((p) => !named.includes(p));
+    return [...named.map((player, i) => ({ player, place: i + 1 })), ...rest.map((player) => ({ player, place: null })), ...deadRows];
+  }
+  return [...byLives.map((player, i) => ({ player, place: done && (i === 0 || t.ended != null) ? 1 : null })), ...deadRows];
 }
 
 export type Payouts = {
@@ -455,6 +482,50 @@ export function endEarly(t0: Tournament, reason: string, now = Date.now()): Tour
   const t = clone(t0);
   t.status = "done";
   t.ended = { at: now, reason: cleanReason(reason) };
+  t.updatedAt = now;
+  return t;
+}
+
+/** What a result entered after the finish is told. */
+export const FINISHED = "This tournament is finished";
+
+/** Whether the payout has a 2nd place, so a finish names a runner-up. */
+export const paysSecond = (t: Tournament): boolean => payouts(t).second > 0;
+
+/**
+ * Why a finish with this winner and runner-up can't go ahead, in words for the
+ * director, or null when it can. `runnerUpId` is null when none was picked.
+ */
+export function finishRefusal(t: Tournament, winnerId: string | null, runnerUpId: string | null): string | null {
+  if (t.status === "setup") return "The tournament hasn't started. Cancel or delete it instead";
+  if (t.status === "done") return FINISHED;
+  if (t.cancelled) return CANCELLED;
+  const live = alive(t);
+  const isLive = (id: string | null) => id != null && live.some((p) => p.id === id);
+  if (!isLive(winnerId)) return "Pick a winner who is still in";
+  // With one player left there is nobody to pick: the last one out is 2nd, as in a played-out final.
+  const needsRunnerUp = paysSecond(t) && live.length > 1;
+  if (!needsRunnerUp) return runnerUpId == null ? null : "There's no runner-up to pick";
+  if (runnerUpId == null) return "Pick the runner-up";
+  if (runnerUpId === winnerId) return "The runner-up has to be someone other than the winner";
+  if (!isLive(runnerUpId)) return "Pick a runner-up who is still in";
+  return null;
+}
+
+/**
+ * Finishes a running tournament with the result the director names, when play
+ * ended at the hall but the last results weren't entered. The winner takes
+ * first place and the runner-up second, so payouts() pays them exactly as a
+ * played-out final does. Matches still on a table or waiting are dropped, and
+ * nobody loses a life for them. Undo takes it back.
+ */
+export function finishWith(t0: Tournament, winnerId: string, runnerUpId: string | null, note = "", now = Date.now()): Tournament {
+  const refusal = finishRefusal(t0, winnerId, runnerUpId);
+  if (refusal) throw new Error(refusal);
+  const t = clone(t0);
+  t.status = "done";
+  t.finished = { at: now, winner: winnerId, runnerUp: runnerUpId, note: cleanReason(note) };
+  t.matches = t.matches.filter((m) => m.winner != null);
   t.updatedAt = now;
   return t;
 }

@@ -258,14 +258,16 @@ test("every refusal, in register_player's words and order", () => {
   assert.deepEqual(decideSignup(state({ rows: MAX_SIGNUP_ROWS })), { kind: "refused", refusal: "full" });
   // Checked in order: a closed event that has also started says closed.
   assert.deepEqual(decideSignup(state({ settings: { open: false, cap: 1 }, status: "done", rows: 500 })), { kind: "refused", refusal: "closed" });
-  assert.deepEqual(decideSignup(state({ status: "done", rows: 500 })), { kind: "refused", refusal: "started" });
+  assert.deepEqual(decideSignup(state({ status: "done", rows: 500 })), { kind: "refused", refusal: "finished" }, "a finished event says it is over (#197)");
+  assert.deepEqual(decideSignup(state({ status: "running", rows: 500 })), { kind: "refused", refusal: "started" });
+  assert.equal(refusalMessage("finished"), "This event is over.");
   // The row limit comes before the phone check: a phone already listed on a full event is refused too, as before.
   assert.deepEqual(decideSignup(state({ rows: 400, existing: { status: "confirmed" } })), { kind: "refused", refusal: "full" });
 
   assert.deepEqual(
     (Object.keys(SIGNUP_REFUSALS) as (keyof typeof SIGNUP_REFUSALS)[]).map(refusalMessage),
-    ["Sign-ups are not open for this event.", "Sign-ups are closed.", "This tournament has already started.", "This event has reached its sign-up limit."],
-    "word for word what the page has always shown",
+    ["Sign-ups are not open for this event.", "Sign-ups are closed.", "This tournament has already started.", "This event is over.", "This event has reached its sign-up limit."],
+    "word for word what the page has always shown, and the join page's words for a finished event",
   );
 });
 

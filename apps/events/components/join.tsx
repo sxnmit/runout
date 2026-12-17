@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
-import { CancelledNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
+import { CancelledNotice, FinishedNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { checkSignup, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { fetchSignupInfo, fetchStanding, register, type SignupInfo, type SignupReply, type Standing } from "@/lib/signup-api";
@@ -62,7 +62,8 @@ export default function Join() {
       // The settings say whether sign-up is open; the public copy says whether the event was called off or deleted.
       const [result, standing] = await Promise.all([fetchSignupInfo(id), fetchStanding(id)]);
       if (stopped) return;
-      if (standing.kind === "deleted") setView({ kind: "ready", info: null, standing });
+      // Gone or over: nothing to sign up for, whatever the sign-up settings say.
+      if (standing.kind === "deleted" || standing.kind === "finished") setView({ kind: "ready", info: null, standing });
       else if (result.ok) setView({ kind: "ready", info: result.value, standing });
       // A blip after the page has loaded should not replace what is on screen.
       else setView((now) => (now.kind === "ready" ? now : { kind: "error", message: result.scriptMissing ? "Sign-up is not available yet." : result.error }));
@@ -94,17 +95,34 @@ export default function Join() {
           <GoneNotice />
         ) : view.standing.kind === "cancelled" ? (
           <CancelledNotice cancelled={view.standing.cancelled} />
+        ) : view.standing.kind === "finished" ? (
+          <FinishedNotice id={id} />
         ) : !view.info ? (
           <p className="empty">Sign-ups are not open for this event.</p>
         ) : (
-          <SignUp id={id} info={view.info} onChange={(info) => setView((now) => (now.kind === "ready" ? { ...now, info } : now))} />
+          <SignUp
+            id={id}
+            info={view.info}
+            onChange={(info) => setView((now) => (now.kind === "ready" ? { ...now, info } : now))}
+            onFinished={(standing) => setView({ kind: "ready", info: null, standing })}
+          />
         )}
       </div>
     </main>
   );
 }
 
-function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange: (info: SignupInfo) => void }) {
+function SignUp({
+  id,
+  info,
+  onChange,
+  onFinished,
+}: {
+  id: string;
+  info: SignupInfo;
+  onChange: (info: SignupInfo) => void;
+  onFinished: (standing: Standing) => void;
+}) {
   const hydrated = useHydrated();
   const [forgotten, setForgotten] = useState(false);
   const me = useMemo(() => (hydrated && !forgotten ? readMe() : EMPTY), [hydrated, forgotten]);
@@ -143,9 +161,18 @@ function SignUp({ id, info, onChange }: { id: string; info: SignupInfo; onChange
     setSending(true);
     setProblem(null);
     const result = await register(id, input);
+    if (!result.ok) {
+      // The event finished after this page loaded. The old path's refusal
+      // still says "already started", so show what a reload would: the
+      // finished notice with the results link.
+      const standing = await fetchStanding(id);
+      inFlight.current = false;
+      setSending(false);
+      if (standing.kind === "finished") return onFinished(standing);
+      return setProblem(result.error);
+    }
     inFlight.current = false;
     setSending(false);
-    if (!result.ok) return setProblem(result.error);
     writeMe(form);
     setJoined(result.value);
     // Show the new name straight away rather than at the next refresh.

@@ -30,7 +30,7 @@ export type Board = {
   runnerUp: string | null;
   /** When play was stopped early: everyone who shares first place. Empty otherwise. */
   split: string[];
-  /** Why the director cancelled or stopped early, "" when they gave no reason. */
+  /** Why the director cancelled or stopped early, or their note on a finish, "" when they gave none. */
   reason: string;
 };
 
@@ -71,10 +71,10 @@ export function livesBoard(t: PublicTournament): Board {
     next: running ? matchesWaiting(t).map(match) : [],
     byes: bye ? [side(bye).name] : [],
     entrants: t.players.map((p) => p.name),
-    winner: split.length ? null : (places[0]?.player.name ?? null),
-    runnerUp: split.length ? null : (places[1]?.player.name ?? null),
+    winner: split.length ? null : (places.find((s) => s.place === 1)?.player.name ?? null),
+    runnerUp: split.length ? null : (places.find((s) => s.place === 2)?.player.name ?? null),
     split,
-    reason: t.cancelled?.reason ?? t.ended?.reason ?? "",
+    reason: t.cancelled?.reason ?? t.ended?.reason ?? t.finished?.note ?? "",
   };
 }
 
