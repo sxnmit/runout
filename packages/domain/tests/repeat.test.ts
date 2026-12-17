@@ -182,3 +182,29 @@ test("last time's players can only be added before the start", () => {
   const running = start(t, rngFrom(10));
   assert.throws(() => addRegulars(running, [{ name: "New Person", rating: 500, lives: 3 }]), /before the start/);
 });
+
+// Same names (#166, #278): quick-add uses the one same-name rule every add uses, so a
+// regular whose name the list already has by that rule is skipped, never refused with no
+// note field to answer it. Each pair below matched addPlayer's rule but not quick-add's old one.
+test("quick-add skips a name the player list has by the shared same-name rule, and never throws", () => {
+  const clashes: [string, string][] = [
+    ["Strauß", "STRAUSS"],
+    ["Ann Lee", "\u0410nn Lee"],
+    ["Ann Lee", "Ann\u200b Lee"],
+    ["Ann Lee", "\uff21nn Lee"],
+    ["Ann Lee", "Ann\u2800Lee"],
+  ];
+  for (const [listed, regular] of clashes) {
+    let t = runAgain(lastWeek(), "2026-12-16", rngFrom(21));
+    t = addPlayer(t, { name: listed, rating: 500 });
+    const list = [{ name: regular, rating: 500, lives: livesForRating(500) }];
+    assert.deepEqual(regularsToAdd(t, list), [], JSON.stringify(regular));
+    const after = addRegulars(t, list);
+    assert.deepEqual(after.players.map((p) => p.name), [listed], JSON.stringify(regular));
+  }
+  // Last time's list itself has each such name once.
+  let old = runAgain(lastWeek(), "2026-12-16", rngFrom(22));
+  old = addPlayer(old, { name: "Strauß", rating: 500 });
+  old = { ...old, players: [...old.players, { ...old.players[0], id: "older", name: "STRAUSS" }] };
+  assert.equal(lastTime(old).length, 1);
+});

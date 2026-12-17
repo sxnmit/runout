@@ -3,10 +3,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { addPlayer, createTournament, livesForRating, setPaid, start, type Tournament } from "../src/engine.ts";
+import { SameNameError } from "../src/names.ts";
 import {
   addRegistrations,
   checkIn,
   checkInCount,
+  checkInNeedsNote,
   checkInRows,
   foldForSearch,
   hereLabel,
@@ -183,4 +185,36 @@ test("Start's confirm counts the confirmed sign-ups not checked in, and has noth
   assert.equal(registrationsToAdd(t, regs).length, 0);
   // Waiting-list sign-ups don't hold up the start.
   assert.equal(registrationsToAdd(t, [...regs, registration({ id: "w", status: "waitlisted" })]).length, 0);
+});
+
+// Same names (#166, #278): check-in is an add, so a sign-up whose name is already on the
+// player list is refused like any add. The check-in view asks for a note on that row first.
+
+test("checking in a sign-up whose name is on the list needs a note; with one it is added, shown with the note", () => {
+  let t = addPlayer(createTournament({ name: "Thursday" }, () => 0.5), { name: "Ann Lee" }, () => 0.3);
+  const other = registration({ id: "r9", playerId: "p9", name: "ann  LEE" });
+  assert.equal(checkInNeedsNote(t, other)?.name, "Ann Lee");
+  assert.throws(() => checkIn(t, other), SameNameError);
+  assert.throws(() => checkIn(t, other, "   "), SameNameError, "a blank note is no note");
+  t = checkIn(t, other, "blue shirt");
+  assert.deepEqual(
+    t.players.map((p) => [p.name, p.registrationId ?? null]),
+    [
+      ["Ann Lee", null],
+      ["ann LEE (blue shirt)", "r9"],
+    ],
+  );
+  // Here now: no note asked, and a second tap changes nothing.
+  assert.equal(checkInNeedsNote(t, other), undefined);
+  assert.equal(checkIn(t, other), t);
+  // Undo takes them off like any check-in.
+  assert.deepEqual(undoCheckIn(t, "r9").players.map((p) => p.name), ["Ann Lee"]);
+  // Once started the list is locked, so no note is asked for.
+  assert.equal(checkInNeedsNote({ ...t, status: "running" }, registration({ id: "r10", name: "Ann Lee" })), undefined);
+});
+
+test("a sign-up with no clash is checked in with no note, and needs none", () => {
+  const t = createTournament({ name: "Thursday" }, () => 0.5);
+  assert.equal(checkInNeedsNote(t, registration()), undefined);
+  assert.deepEqual(checkIn(t, registration()).players.map((p) => p.name), ["Ann Lee"]);
 });

@@ -6,6 +6,7 @@
 // the engine's own addPlayer.
 
 import { addPlayer, createTournament, livesForRating, updateSettings, type Rng, type Tournament } from "./engine.ts";
+import { findSameName, nameKey, tidyName } from "./names.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -56,10 +57,14 @@ export function runAgain(old: Tournament, today: string, rng: Rng): Tournament {
 export type Regular = { name: string; rating: number | null; lives: number };
 
 /**
- * Two names count as the same player when they match after trimming,
- * collapsing inner spaces and ignoring case (the duplicate-name rule of #166).
+ * Two names count as the same player by the one same-name rule every add uses
+ * (names.ts, #166): case, spaces, hidden characters, full-width and look-alike
+ * letters. Quick-add skips a name the player list already has by that rule,
+ * so it can never hit addPlayer's same-name refusal with no note field to
+ * answer it. A different person with the same name is added on the Players
+ * tab, with a note.
  */
-export const nameKey = (name: string): string => name.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+export { nameKey };
 
 /**
  * Last time's players, by name, each name once. Only the name, the rating and
@@ -71,7 +76,7 @@ export function lastTime(old: Pick<Tournament, "players">): Regular[] {
   const seen = new Set<string>();
   const out: Regular[] = [];
   for (const p of old.players) {
-    const name = p.name.trim().replace(/\s+/g, " ");
+    const name = tidyName(p.name);
     const key = nameKey(name);
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -82,8 +87,7 @@ export function lastTime(old: Pick<Tournament, "players">): Regular[] {
 }
 
 /** True when the tournament already has a player with this name. */
-export const hasName = (t: Pick<Tournament, "players">, name: string): boolean =>
-  t.players.some((p) => nameKey(p.name) === nameKey(name));
+export const hasName = (t: Pick<Tournament, "players">, name: string): boolean => findSameName(t.players, name) !== undefined;
 
 /** The regulars not in the tournament yet. */
 export const regularsToAdd = (t: Pick<Tournament, "players">, regulars: Regular[]): Regular[] =>
