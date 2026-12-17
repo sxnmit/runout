@@ -10,7 +10,7 @@ Since Dec 13 only production needs his approval: staging `runout_local`, the `ru
 
 ## Who posts as whom
 
-Each role has a definition in `.claude/agents/` and lessons in `.claude/agent-memory/<role>/MEMORY.md` (these arrive with PR #142); read both before working in a role. Don't edit lessons during a ticket: end your sign-off or comment with `Lesson (<role>): ...` and the weekly retro picks it up.
+Each role has a definition in `.claude/agents/` and lessons in `.claude/agent-memory/<role>/MEMORY.md` (these arrive with PR #142); read both before working in a role. Don't edit lessons during a ticket: end your sign-off or comment with `Lesson (<role>): ...` and the weekly retro picks it up. When a run has extra agents of one role, the lead also merges that run's shared lessons into the role's file at the end of the run (LEAD.md, Usage playbook).
 
 Session agents post through the same GitHub account. The automated roles in PR #142 post as bots: the Reviewer (`.github/workflows/agent-review.yml`) and UI QA (`agent-ui-qa.yml`) as the Claude GitHub App's `claude[bot]`, and Backend QA (a job in `agent-review.yml` that runs the pull request's code, so it gets no App token) as `github-actions[bot]`. Their sign-offs are advisory for now (see below). So every comment an agent leaves on an issue or pull request starts with its role, for example `Reviewer:` or `UI QA:`, and sign-offs use the strict format in [workflow.md](workflow.md#sign-offs). That is how the trail shows who said what.
 
