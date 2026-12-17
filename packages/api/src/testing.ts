@@ -48,6 +48,7 @@ export async function localDb(): Promise<{ db: Db; pg: PGlite }> {
 // ---------------------------------------------------------------------------
 
 export type RankingsSeed = {
+  /** public: true chose to be listed, false chose not to; left out = never chose, so hidden (opt-in). */
   players: { id: string; name: string; accountId?: string | null; public?: boolean }[];
   venues: { id: string; name: string; staff: { userId: string; role: "owner" | "manager" | "staff" }[] }[];
   matches: {
@@ -78,7 +79,8 @@ export async function rankingsTestPg(seed: RankingsSeed): Promise<PGlite> {
   for (const [i, p] of seed.players.entries()) {
     const digits = `1416555${String(i).padStart(4, "0")}`;
     await pg.query("insert into public.players (id, name, phone, phone_key, account_id) values ($1::uuid, $2, $3, $4, $5::uuid)", [p.id, p.name, `+${digits}`, digits, p.accountId ?? null]);
-    if (p.public === false) await pg.query("insert into public.rating_privacy (player_id, public) values ($1::uuid, false)", [p.id]);
+    // Leaving public out means the player never chose: hidden (opt-in).
+    if (p.public !== undefined) await pg.query("insert into public.rating_privacy (player_id, public) values ($1::uuid, $2)", [p.id, p.public]);
   }
   for (const m of seed.matches) {
     await pg.query(

@@ -54,6 +54,13 @@ number and must never be shown as one.
 - Refused: not in the match or no linked player (403), after 14 days, a second appeal by the same player on the same match, or a voided match (422), no reason (400). Either player may appeal; one player's appeal doesn't block the other's.
 - Tests: `appealRefusal`, `decisionRefusal` (domain), the three appeals tests (server).
 
+### 5a. Rankings are opt-in (Quebec Law 25, privacy by default)
+1. A player with rated matches who never chose is on no leaderboard (overall, per venue, per game type, with provisional), their profile is 404 to everyone else, and opponents see them as "Hidden player". They still see their own profile, marked not public. Their rating still counts.
+2. They turn on "Show me on public rankings" (`PATCH /api/v1/rankings/me` with `{ "public": true }`): listed everywhere they played, their name shows in opponents' histories.
+3. They turn it off again (`{ "public": false }`): off every leaderboard and 404 again.
+- Storage: listed only while `rating_privacy.public` is true (0141); no row means hidden.
+- Tests: `opt-in: ...` (server, rankings-routes), opt-in lines in rankings-postgres (real Postgres).
+
 ### 5. A player removes themself from public leaderboards (privacy)
 1. Signed-in player turns off "Show me on public leaderboards" (`PATCH /api/v1/rankings/me` with `{ "public": false }`).
 - Expected: gone from every leaderboard (overall, per venue, per game type, with provisional); their profile is 404 to everyone else, the same answer as a player who doesn't exist; they still see their own profile, marked not public; in other players' histories they show as "Hidden player" with no id; nobody's rating changes.

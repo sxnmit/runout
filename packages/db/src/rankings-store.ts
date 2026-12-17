@@ -50,8 +50,8 @@ export interface RankingsTx {
   match(id: string, lock?: boolean): Promise<RatedMatchRow | null>;
   /** Names, account links and leaderboard choice of these players. */
   players(ids: string[]): Promise<RankingsPlayer[]>;
-  /** Players who opted out of public leaderboards. */
-  hidden(): Promise<Set<string>>;
+  /** Players who chose to be on public leaderboards (opt-in: everyone else is hidden). */
+  shown(): Promise<Set<string>>;
   /** Each player's latest Fargo rating typed on a sign-up, as a starting point. */
   seeds(): Promise<Record<string, number>>;
   /** A venue's name, or null when there is no such venue. */
@@ -173,10 +173,11 @@ function rankingsTx(sql: Sql): RankingsTx {
           where p.id in (select jsonb_array_elements_text($1::jsonb)::uuid)`,
         [ids],
       );
-      return rows.map((r) => ({ id: r.id, name: r.name, accountId: r.account_id, public: r.public !== false }));
+      // Opt-in: only a row saying true lists a player; no row is hidden.
+      return rows.map((r) => ({ id: r.id, name: r.name, accountId: r.account_id, public: r.public === true }));
     },
-    async hidden() {
-      const { rows } = await sql.query<{ id: string }>("select player_id::text as id from public.rating_privacy where not public");
+    async shown() {
+      const { rows } = await sql.query<{ id: string }>("select player_id::text as id from public.rating_privacy where public");
       return new Set(rows.map((r) => r.id));
     },
     async seeds() {

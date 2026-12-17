@@ -103,7 +103,11 @@ test("a finished event's results become rated matches at the venue, and sending 
   const { rows } = await env.pg.query<{ n: number }>("select count(*)::int as n from public.rated_matches where event_id = $1", [t.id]);
   assert.equal(rows[0].n, played);
 
-  const board = await env.send("GET", `/api/v1/rankings/leaderboard?venueId=${SHY}&includeProvisional=true`);
+  const url = `/api/v1/rankings/leaderboard?venueId=${SHY}&includeProvisional=true`;
+  // Rankings are opt-in: sent results list nobody until each player chooses to be listed.
+  assert.deepEqual((await env.send("GET", url)).body.data.rows, []);
+  await env.pg.query("insert into public.rating_privacy (player_id, public) select id, true from public.players");
+  const board = await env.send("GET", url);
   assert.equal(board.status, 200);
   assert.equal(board.body.data.venueName, "Shy Lounge");
   assert.deepEqual(board.body.data.rows.map((r: { name: string }) => r.name).sort(), ["Ann", "Bob", "Cal", "Dee"]);

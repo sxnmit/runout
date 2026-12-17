@@ -75,8 +75,17 @@ test("every rankings store call runs on real Postgres: casts on every parameter,
     const players = await store.run((tx) => tx.players([ADA, BEN]));
     assert.deepEqual(players.map((p) => p.name).sort(), ["Ada", "Ben"]);
 
+    // Opt-in (0141, Quebec Law 25): nobody is shown until they choose to be,
+    // turning it off takes them off again, and a bare row means hidden.
+    assert.deepEqual([...(await store.run((tx) => tx.shown()))], []);
+    assert.deepEqual(players.map((p) => p.public), [false, false]);
+    await store.run((tx) => tx.setPublic(BEN, true, new Date()));
+    assert.deepEqual([...(await store.run((tx) => tx.shown()))], [BEN]);
+    assert.equal((await store.run((tx) => tx.players([BEN])))[0].public, true);
     await store.run((tx) => tx.setPublic(BEN, false, new Date()));
-    assert.deepEqual([...(await store.run((tx) => tx.hidden()))], [BEN]);
+    assert.deepEqual([...(await store.run((tx) => tx.shown()))], []);
+    const [bare] = await admin`insert into public.rating_privacy (player_id) values (${CY}) returning public`;
+    assert.equal(bare.public, false, "a row with no choice in it is hidden");
     await store.run((tx) => tx.seeds());
     assert.equal(await store.run((tx) => tx.venueName(VENUE)), "Test Hall");
     assert.equal(await store.run((tx) => tx.venueRole(VENUE, STAFF)), null);

@@ -202,7 +202,10 @@ async function readLeaderboard(store: RankingsStore, url: URL): Promise<Leaderbo
       if (venueName === null) notFound("venueId", "There is no such venue.");
     }
     const { matches, seeds } = await everything(tx);
-    const hidden = await tx.hidden();
+    // Opt-in: everyone in the matches who hasn't chosen to be listed is hidden.
+    const shown = await tx.shown();
+    const hidden = new Set<string>();
+    for (const m of matches) for (const id of [m.a, m.b]) if (!shown.has(id)) hidden.add(id);
     const board = leaderboard(matches, { venueId, gameType, hidden, includeProvisional, limit, seeds });
     const names = new Map((await tx.players(board.map((r) => r.playerId))).map((p) => [p.id, p.name]));
     return { rows: board.map((r) => ({ ...r, name: names.get(r.playerId) ?? "" })), scope: { venueId, gameType }, venueName };
