@@ -22,7 +22,8 @@
     "./my-signups": "./src/my-signups.ts",
     "./league": "./src/league.ts",
     "./rating": "./src/rating.ts",
-    "./accounts": "./src/accounts.ts"
+    "./accounts": "./src/accounts.ts",
+    "./venue-finder": "./src/venue-finder.ts"
   },
   "scripts": {
     "lint": "eslint",
