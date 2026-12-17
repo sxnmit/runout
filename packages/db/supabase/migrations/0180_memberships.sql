@@ -13,9 +13,9 @@
 --                       Deleting a venue deletes its plans and their ended
 --                       memberships, but is refused while a membership is
 --                       still running (Stripe would keep charging).
---   memberships         an account's membership in a plan. Members are
---                       accounts (0100), so deleting an account deletes its
---                       memberships. price_cents is the price when they joined.
+--   memberships         a signed-in user's membership in a plan. Members are
+--                       Supabase Auth users (the token's subject), so
+--                       deleting the account deletes its memberships. price_cents is the price when they joined.
 --                       stripe_subscription_id ties it to the test-mode
 --                       subscription the webhook reports on.
 --   membership_history  every change to a membership, with who made it: the
@@ -47,7 +47,7 @@ create table if not exists public.memberships (
   id uuid primary key default gen_random_uuid(),
   plan_id uuid not null references public.membership_plans (id) on delete cascade,
   venue_id uuid not null,
-  user_id uuid not null references public.accounts (user_id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
   status text not null check (status in ('pending', 'active', 'cancelling', 'past_due', 'cancelled')),
   price_cents integer not null check (price_cents between 0 and 10000000),
   started_at timestamptz,

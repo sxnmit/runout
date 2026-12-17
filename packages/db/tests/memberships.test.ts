@@ -154,7 +154,7 @@ test("deleting an account deletes its memberships and their history", async () =
   const db = await freshDatabase();
   await db.exec(membershipsSeedSql(SEED));
   await everyCall(pgliteMembershipsStore(db));
-  await db.query(`delete from public.accounts where user_id = $1`, [ANN]);
+  await db.query(`delete from auth.users where id = $1`, [ANN]);
   const left = await db.query<{ m: number; h: number }>(
     `select (select count(*)::int from public.memberships) as m, (select count(*)::int from public.membership_history) as h`,
   );
