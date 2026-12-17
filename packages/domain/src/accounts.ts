@@ -203,9 +203,11 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
  *   account          until the person deletes it (then erased at once)
  *   consent history  as long as the account (proof of consent), erased with it
  *   audit log        2 years, then purged; entries keep only ids, never names or contact details
+ *   deletion queue   30 days (D-A09, ASSUMED medium): an auth user the database couldn't remove
+ *                    is retried by each retention run, then dropped with an audit entry for an admin
  *   export           built on request, never stored
  */
-export const RETENTION_DAYS = { auditLog: 730 } as const;
+export const RETENTION_DAYS = { auditLog: 730, deletionQueue: 30 } as const;
 
 /** The oldest audit entry time kept at `now`: anything older is purged. */
 export const auditCutoff = (now: number): Date => new Date(now - RETENTION_DAYS.auditLog * DAY_MS);
@@ -226,6 +228,7 @@ export const AUDIT_ACTIONS = [
   "role.granted",
   "role.revoked",
   "audit.purged",
+  "account.deletion_unfinished",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
