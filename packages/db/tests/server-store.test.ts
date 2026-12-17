@@ -183,7 +183,13 @@ function roundTrips(answer: (text: string) => Result) {
         ? "limit"
         : /for update$/.test(t)
           ? "lock"
-          : /^insert into public\.players/.test(t)
+          : /for share$/.test(t)
+            ? "event row"
+            : /^select to_regprocedure\('public\.server_signup_code/.test(t)
+              ? "has code"
+              : /^select public\.server_signup_code\(/.test(t)
+                ? "code"
+                : /^insert into public\.players/.test(t)
             ? "add player"
             : /^insert into public\.registrations/.test(t)
               ? "add sign-up"
@@ -240,10 +246,14 @@ test("a sign-up holds the event's lock across one round trip: the lock and the r
       : /^\s*select t\.state/.test(text)
         ? { rows: [{ status: "setup", rows: 3, confirmed: 3, existing: null }], count: 1 }
         : /^\s*insert into public\.registrations/.test(text)
-          ? { rows: [], count: 1 }
+          ? { rows: [{ id: "r1" }], count: 1 }
           : /^\s*with swept/.test(text)
             ? { rows: [{ counts: { a: 1 }, blocked_until: null }], count: 1 }
-            : none,
+            : /^\s*select to_regprocedure/.test(text)
+              ? { rows: [{ has_code: true }], count: 1 }
+              : /^\s*select public\.server_signup_code/.test(text)
+                ? { rows: [{ code: "c0de" }], count: 1 }
+                : none,
   );
   const person = { name: "Ann", phone: "416-555-0101", phoneKey: "4165550101", email: null, fargoId: null, fargoRating: null, skill: null };
   const check = { counters: [{ bucket: "a", windowStart: new Date(0), windowEnd: new Date(1) }], blocks: [], now: new Date(0), sweepBefore: new Date(0), sweepBatch: 5 };
@@ -252,14 +262,14 @@ test("a sign-up holds the event's lock across one round trip: the lock and the r
     "4165550101",
     async (row, write) => {
       assert.equal(row.confirmed, 3);
-      await write.add(person, "confirmed");
+      assert.equal(await write.add(person, "confirmed"), "c0de");
     },
     async (limit) => void (await limit(check)),
   );
   assert.deepEqual(trips, [
     ["begin", "limits", "limit"],
-    ["lock", "read sign-up"],
-    ["add player", "add sign-up", "commit"],
+    ["lock", "event row", "read sign-up", "has code"],
+    ["add player", "add sign-up", "code", "commit"],
   ]);
 });
 
@@ -289,7 +299,7 @@ test("a director's change holds the event's lock across one round trip: lock, ch
   });
   assert.deepEqual(status.trips, [
     ["begin", "limits", "read key"],
-    ["lock", "set status", "read line"],
+    ["lock", "event row", "set status", "read line"],
     ["promote", "commit"],
   ]);
 
@@ -301,7 +311,7 @@ test("a director's change holds the event's lock across one round trip: lock, ch
   assert.deepEqual(summary !== null && summary !== "refused" && summary.confirmed, ["A", "B"]);
   assert.deepEqual(settings.trips, [
     ["begin", "limits", "read key"],
-    ["add settings", "lock", "put settings", "read line"],
+    ["add settings", "lock", "event row", "put settings", "read line"],
     ["promote", "read summary", "commit"],
   ]);
 });

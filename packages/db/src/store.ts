@@ -129,24 +129,22 @@ export interface SignupWriter {
    * A new sign-up with `status`: finds the player by phone key or adds them
    * (a later sign-up never changes the player row: anyone can type any
    * phone), then adds the registration, stamped with the database's clock.
-   * Answers the new registration's id.
+   * The transaction's last step: the writes, the sign-up's new private code
+   * (0018_server_signup_codes.sql: the database makes the code, keeps only
+   * its hash and refuses any sign-up not written in this transaction) and
+   * the commit go in one round trip (issue #222). Answers the code, or null
+   * on a database without 0018, which still takes the sign-up, with no code,
+   * as sign_up's fallback to register_player does. The code is the player's
+   * secret: never log it.
    */
-  add(person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<string>;
+  add(person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<string | null>;
   /**
    * A withdrawn sign-up coming back: the registration `id` takes everything
    * typed this time and `status`, and is stamped now, so it goes to the back
-   * of the line.
+   * of the line. The last step, as `add`, with its new private code: answers
+   * the code, or null on a database without 0018.
    */
-  rejoin(id: string, person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<void>;
-  /**
-   * A new private code for the sign-up `registrationId`, which `add` or
-   * `rejoin` wrote in this transaction (0018_server_signup_codes.sql: the
-   * database makes the code, keeps only its hash and refuses any other
-   * sign-up). Null on a database without 0018, which still takes the
-   * sign-up, with no code, as sign_up's fallback to register_player does.
-   * The code is the player's secret: never log it.
-   */
-  issueCode(registrationId: string): Promise<string | null>;
+  rejoin(id: string, person: SignupPerson, status: "confirmed" | "waitlisted"): Promise<string | null>;
   /**
    * Whether this database gives sign-ups private codes (0018 has run), so a
    * phone already on the list can be told its sign-up came with a private
@@ -587,12 +585,8 @@ const ADD_PLAYER = `
  */
 const ADD_REGISTRATION = `
   insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status, created_at)
-<<<<<<< HEAD
-  values ($1::text, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::int, $8::int, $9::text, clock_timestamp())
+  values ($1::text, (select id from public.players where phone_key = $9::text), $2::text, $3::text, $4::text, $5::text, $6::int, $7::int, $8::text, clock_timestamp())
   returning id`;
-=======
-  values ($1::text, (select id from public.players where phone_key = $9::text), $2::text, $3::text, $4::text, $5::text, $6::int, $7::int, $8::text, clock_timestamp())`;
->>>>>>> 315650dd6d2a74fba72771aeab13f37c4db6a3ca
 
 /** A withdrawn sign-up coming back, to the back of the line. Only a withdrawn row is changed. */
 const REJOIN = `
@@ -601,17 +595,25 @@ const REJOIN = `
          fargo_id = $6::text, fargo_rating = $7::int, skill = $8::int, created_at = clock_timestamp()
    where id = $1::uuid and source = 'signup' and status = 'withdrawn'`;
 
-/**
- * Whether 0018_server_signup_codes.sql has run. Asked before ISSUE_CODE rather
- * than catching its error: postgres.js fails the whole transaction once any
- * statement in it has failed, even one rolled back to a savepoint, so a missing
- * function would lose the sign-up itself (staging before 0018, Dec 17).
- * to_regprocedure answers null for a missing function and never errors.
- */
-const CODES_READY = "select to_regprocedure('public.server_signup_code(uuid)') is not null as ready";
-
-/** A private code for a sign-up written in this transaction (0018). */
+/** A private code for a sign-up written in this transaction (0018), sent with the writes and the commit. */
 const ISSUE_CODE = "select public.server_signup_code($1::uuid) as code";
+
+/** The same for a new sign-up, found by its event and its player's phone key (one sign-up per player and event). */
+const ISSUE_NEW_CODE = `
+  select public.server_signup_code(
+    (select r.id from public.registrations r join public.players p on p.id = r.player_id
+      where r.event_id = $1::text and p.phone_key = $2::text)) as code`;
+
+/**
+ * Whether the database has 0018's code function, read with the lock (no lock
+ * of its own). A database without 0018 still takes the sign-up, with no code.
+ * Asked rather than catching the call's error: postgres.js fails the whole
+ * transaction once any statement in it has failed, even one rolled back to a
+ * savepoint, so a missing function would lose the sign-up itself (staging
+ * before 0018, Dec 17). It also keeps the writes and the commit in one round
+ * trip. to_regprocedure answers null for a missing function and never errors.
+ */
+const HAS_CODE = "select to_regprocedure('public.server_signup_code(uuid)') is not null as has_code";
 
 /** The key hash and the kind of event, read without a lock before a director's change. */
 const READ_KEY_AND_KIND =
@@ -716,7 +718,6 @@ async function runLimit(sql: Sql, check: LimitCheck, commit = false): Promise<Li
   return { counts: countsOf(check.counters, row?.counts ?? {}), blockedUntil: until === null ? null : new Date(until) };
 }
 
-<<<<<<< HEAD
 // ---------------------------------------------------------------------------
 // Venue access (slice 5). Box 8 (decision log RUNDEC-55, #48): the server's
 // login has no table in the venue schema. Every read and write here is a call
@@ -859,38 +860,16 @@ function venueWriter(sql: Sql, venueId: string, userId: string): VenueWriter {
   };
 }
 
-function signupWriter(sql: Sql, id: string, codes: { ready: boolean }): SignupWriter {
-  const codesReady = async () => {
-    if (!codes.ready) {
-      const { rows } = await sql.query<{ ready: boolean }>(CODES_READY);
-      if (!rows[0]?.ready) return false;
-      // Scripts only ever add it, so once seen it stays: later sign-ups on
-      // this server instance skip the question.
-      codes.ready = true;
-    }
-    return true;
-  };
-  return {
-    async add(person, status) {
-      let found = await sql.query<{ id: string }>(ADD_PLAYER, [person.name, person.phone, person.phoneKey, person.email]);
-      if (found.rows.length === 0) found = await sql.query<{ id: string }>(FIND_PLAYER, [person.phoneKey]);
-      const playerId = found.rows[0]?.id;
-      if (!playerId) throw new Error("the player was neither added nor found");
-      const added = await sql.query<{ id: string }>(ADD_REGISTRATION, [id, playerId, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill, status]);
-      const registrationId = added.rows[0]?.id;
-      if (!registrationId) throw new Error("the registration was not added");
-      return registrationId;
-=======
 /**
  * A sign-up's writes. Each is the transaction's last step: its statements and
  * the commit go in one round trip, so the event's lock is held for one round
  * trip in all (the read's answer coming back, and these going out), not one
  * per statement.
  */
-function signupWriter(sql: Sql, id: string): SignupWriter {
+function signupWriter(sql: Sql, id: string, withCode: boolean): SignupWriter {
   return {
     async add(person, status) {
-      const [, added] = await send(
+      const [, added, issued] = await send(
         sql,
         [
           { text: ADD_PLAYER, params: [person.name, person.phone, person.phoneKey, person.email] },
@@ -898,28 +877,31 @@ function signupWriter(sql: Sql, id: string): SignupWriter {
             text: ADD_REGISTRATION,
             params: [id, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill, status, person.phoneKey],
           },
+          // The new sign-up's private code (0018), found by the event and the phone's player in a
+          // statement of its own, so it sees the row the statement before it wrote.
+          ...(withCode ? [{ text: ISSUE_NEW_CODE, params: [id, person.phoneKey] }] : []),
         ],
         true,
       );
       if (added.count !== 1) throw new Error("the sign-up was not added");
->>>>>>> 315650dd6d2a74fba72771aeab13f37c4db6a3ca
+      return withCode ? ((issued?.rows[0] as { code: string | null } | undefined)?.code ?? null) : null;
     },
     async rejoin(registrationId, person, status) {
-      const [{ count }] = await send(
+      const [{ count }, issued] = await send(
         sql,
-        [{ text: REJOIN, params: [registrationId, status, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill] }],
+        [
+          { text: REJOIN, params: [registrationId, status, person.name, person.phone, person.email, person.fargoId, person.fargoRating, person.skill] },
+          ...(withCode ? [{ text: ISSUE_CODE, params: [registrationId] }] : []),
+        ],
         true,
       );
       if (count !== 1) throw new Error("the withdrawn sign-up changed under the lock");
+      return withCode ? ((issued?.rows[0] as { code: string | null } | undefined)?.code ?? null) : null;
     },
-    async issueCode(registrationId) {
-      // A database without 0018 takes the sign-up with no code. Ask first
-      // (CODES_READY): a failed statement would fail the whole transaction.
-      if (!(await codesReady())) return null;
-      const { rows } = await sql.query<{ code: string | null }>(ISSUE_CODE, [registrationId]);
-      return rows[0]?.code ?? null;
+    // Read with the lock (HAS_CODE), so the "listed" answer costs no round trip.
+    async codesReady() {
+      return withCode;
     },
-    codesReady,
   };
 }
 
@@ -966,22 +948,10 @@ const lineOf = (row: LineRow | undefined): SignupLine => ({
 
 function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
   return {
-<<<<<<< HEAD
-    async lockSettings() {
-      const { rows } = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
-      await sql.query(LOCK_EVENT_FOR_SIGNUP, [id]);
-      return settingsOf(rows[0]);
-    },
-    async putSettings(open, cap) {
-      await sql.query(ADD_SIGNUP_SETTINGS, [id, open, cap]);
-      await sql.query(LOCK_SIGNUP_SETTINGS, [id]);
-      await sql.query(LOCK_EVENT_FOR_SIGNUP, [id]);
-      const { count } = await sql.query(PUT_SIGNUP_SETTINGS, [id, open, cap]);
-      if (count !== 1) throw new Error("the sign-up settings row is missing under the lock");
-=======
     async setStatus(registrationId, status) {
-      const [locked, set, line] = await send(sql, [
+      const [locked, , set, line] = await send(sql, [
         { text: LOCK_SIGNUP_SETTINGS, params: [id] },
+        { text: LOCK_EVENT_FOR_SIGNUP, params: [id] },
         { text: SET_STATUS, params: [id, registrationId, status] },
         { text: READ_LINE, params: [id] },
       ]);
@@ -992,15 +962,15 @@ function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
       };
     },
     async putSettings(open, cap) {
-      const [, , put, line] = await send(sql, [
+      const [, , , put, line] = await send(sql, [
         { text: ADD_SIGNUP_SETTINGS, params: [id, open, cap] },
         { text: LOCK_SIGNUP_SETTINGS, params: [id] },
+        { text: LOCK_EVENT_FOR_SIGNUP, params: [id] },
         { text: PUT_SIGNUP_SETTINGS, params: [id, open, cap] },
         { text: READ_LINE, params: [id] },
       ]);
       if (put.count !== 1) throw new Error("the sign-up settings row is missing under the lock");
       return lineOf(line.rows[0] as LineRow | undefined);
->>>>>>> 315650dd6d2a74fba72771aeab13f37c4db6a3ca
     },
     async finish(promote, options = {}) {
       const statements: Statement[] = [];
@@ -1106,8 +1076,6 @@ async function guarded<T>(connection: Connection, fn: (sql: Sql) => Promise<T>):
 }
 
 export function storeOver(connection: Connection): Store {
-  // Whether this database has 0018's server_signup_code, once a sign-up has seen it (issueCode).
-  const codes = { ready: false };
   const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
     connection.transaction(async (raw) => {
       const sql = limited(raw);
@@ -1149,29 +1117,23 @@ export function storeOver(connection: Connection): Store {
     withSignupLocked(id, phoneKey, fn, beforeLock) {
       return guarded(connection, async (sql) => {
         if (beforeLock) await beforeLock((check) => runLimit(sql, check));
-<<<<<<< HEAD
-        const locked = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
-        const settings = locked.rows[0] ? { open: locked.rows[0].open, cap: locked.rows[0].cap ?? null } : null;
-        const write = signupWriter(sql, id, codes);
-        if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null }, write);
-        await sql.query(LOCK_EVENT_FOR_SIGNUP, [id]);
-        const { rows } = await sql.query<SignupReadRow>(READ_SIGNUP, [id, phoneKey]);
-        const row = rows[0];
-=======
         // The lock and the read in one round trip: the read is its own
         // statement, after the lock, so it sees every sign-up committed before
         // the lock was ours. The writes and the commit are the next and last
         // round trip (signupWriter).
-        const [locked, read] = await send(sql, [
+        // The event row is locked for share right after the settings row, the
+        // order every way a sign-up comes back takes them (PR #131).
+        const [locked, , read, codes] = await send(sql, [
           { text: LOCK_SIGNUP_SETTINGS, params: [id] },
+          { text: LOCK_EVENT_FOR_SIGNUP, params: [id] },
           { text: READ_SIGNUP, params: [id, phoneKey] },
+          { text: HAS_CODE },
         ]);
         const lockedRow = locked.rows[0] as { open: boolean; cap: number | null } | undefined;
         const settings = lockedRow ? { open: lockedRow.open, cap: lockedRow.cap ?? null } : null;
-        const write = signupWriter(sql, id);
+        const write = signupWriter(sql, id, (codes.rows[0] as { has_code?: boolean } | undefined)?.has_code === true);
         if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null }, write);
         const row = read.rows[0] as SignupReadRow | undefined;
->>>>>>> 315650dd6d2a74fba72771aeab13f37c4db6a3ca
         const existing = row?.existing ?? null;
         return fn(
           {
