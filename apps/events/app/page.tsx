@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { formatDate } from "@/components/ui";
 import { FLASH, showQuestion } from "@/components/event-actions";
+import { MySignupsLink } from "@/components/my-signups";
 import { createTournament } from "@runout/domain/engine";
 import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
@@ -83,7 +84,10 @@ export default function Home() {
     <main className="app">
       <header className="top">
         <Logo />
-        <ThemeToggle />
+        <div className="top-actions">
+          <MySignupsLink always />
+          <ThemeToggle />
+        </div>
       </header>
       <div className="content">
         {flash && (

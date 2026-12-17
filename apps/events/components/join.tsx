@@ -1,14 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Logo, ThemeToggle } from "@runout/ui";
 import { CancelledNotice, FinishedNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
-import { canCancelSignup, checkSignup, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
+import { canCancelSignup, checkSignup, cleanName, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
 import { useMySignup, type MySignupOnDevice } from "@/lib/my-signup";
 import { noCodeHint } from "@/lib/no-code-hint";
 import { fetchSignupInfo, fetchStanding, register, type MySignup, type SignupInfo, type SignupReply, type Standing } from "@/lib/signup-api";
+import { updateMySignups, withSignup } from "@/lib/my-signups";
+import { stateAtSignup } from "@runout/domain/my-signups";
+import { MySignupsLink } from "@/components/my-signups";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -88,6 +92,7 @@ export default function Join() {
       <header className="top">
         <Logo />
         <div className="top-actions">
+          <MySignupsLink always />
           <ThemeToggle />
         </div>
       </header>
@@ -224,6 +229,7 @@ function SignUp({
     setSending(false);
     writeMe(form);
     const reply = result.value;
+    addToMySignups(id, info, input.name, reply.status);
     if (reply.status !== "listed" && reply.code) {
       remember(reply.code, { name: input.name.trim(), status: reply.status, withdrawnBy: null });
       setJoined(null);
@@ -274,6 +280,9 @@ function SignUp({
         {/* No private code came to this phone. Point to a link only where one was
             given (lib/no-code-hint.ts); otherwise say who can take the spot off. */}
         <span className="small muted">{noCodeHint(joined)}</span>
+        <Link href="/me" className="link-btn">
+          See all my sign-ups
+        </Link>
       </div>
     );
   } else if (showHeld && held) {
@@ -283,6 +292,9 @@ function SignUp({
         <span className="label">{confirmed ? "You're in" : "You're on the waiting list"}</span>
         <span>{confirmed ? `Entry is $${info.entryFee}. Pay the host when you arrive.` : "The host will contact you if a spot opens up."}</span>
         <span className="small muted">Signed up as {held.name}.</span>
+        <Link href="/me" className="link-btn">
+          See all my sign-ups
+        </Link>
       </div>
     );
   } else if (held?.status === "withdrawn") {
@@ -472,6 +484,13 @@ function SignUp({
       </div>
     </>
   );
+}
+
+/** This device's list of sign-ups (/me) keeps the event, the name typed and the answer; never the phone or email. */
+function addToMySignups(id: string, info: SignupInfo, name: string, reply: SignupReply["status"]) {
+  const at = Date.now();
+  const last = { state: stateAtSignup(reply, info.waitlisted), checkedAt: at };
+  updateMySignups((now) => withSignup(now, { eventId: id, eventName: info.name, eventDate: info.date, name: cleanName(name), signedUpAt: at, reply, last }));
 }
 
 /** The sign-up this device holds: the private link, the way to cancel, and the way to forget it here. Its status is in the page's status line. */
