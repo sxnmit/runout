@@ -256,9 +256,6 @@ export function useNow(everyMs = 60_000): number {
   return now;
 }
 
-/** "Dec 15, 9:40 PM", in the viewer's own time zone. */
-export const formatWhen = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-
 /**
  * Whether play is under way, in the header of every public screen. A running
  * event with no change for 12 hours (`updatedAt`) says when it last changed
@@ -344,4 +341,12 @@ export function formatDate(iso: string): string {
   const d = new Date(`${iso}T12:00:00`);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+/** A moment as "8:05 PM", with the day in front when it was not today: "Dec 9, 8:05 PM". */
+export function formatWhen(ms: number): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return time;
+  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
 }

@@ -7,7 +7,7 @@ import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { CancelledBanner, EventActions, LeftRunningBanner, type Ask, type EndPreview, type FinishPreview } from "@/components/event-actions";
 import { SignupsTab } from "@/components/signups";
 import { DrawHistory, DrawReveal, livesDrawView, type DrawView } from "@/components/draw";
-import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, useNow } from "@/components/ui";
+import { Balls, RoundBoard, RoundHead, Sights, StandingsList, WinnerBanner, formatWhen, useNow } from "@/components/ui";
 import {
   addPlayer,
   adjustLives,
@@ -29,8 +29,10 @@ import {
   type Tournament,
 } from "@runout/domain/engine";
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
+import { cancelledInList, type Registration } from "@runout/domain/signup";
 import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
+import { useRegistrations } from "@/lib/use-registrations";
 
 type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
@@ -86,12 +88,17 @@ export default function Director() {
   // The question the left-running banner opened in the "This event" section, and a count so a second tap opens it again.
   const [ask, setAsk] = useState<{ which: Ask; n: number } | null>(null);
   const now = useNow();
+  const shownTab = picked ?? (saved?.t.status === "setup" ? "players" : "round");
+  // The Players tab asks too while anyone in the list came from a sign-up, so a
+  // player who cancels after being added is flagged there within one poll.
+  const fromSignups = saved?.t.status === "setup" && saved.t.players.some((p) => p.registrationId);
+  const signups = useRegistrations(id, saved?.key ?? "", shownTab === "signups" || (shownTab === "players" && Boolean(fromSignups)));
 
   if (status === "loading") return <main className="app" />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "ready" ? "missing" : status} fixHref={`/team/${id}`} />;
 
   const t = saved.t;
-  const tab = picked ?? (t.status === "setup" ? "players" : "round");
+  const tab = shownTab;
   const reopen = () => applyAndForget((x) => reopenEvent(x));
   const askFor = (which: Ask) => {
     setPicked("payouts");
@@ -128,8 +135,15 @@ export default function Director() {
       {tab === "round" && (
         <RoundTab t={t} apply={applyAndShowDraw} playing={playing} onPlay={setPlaying} onPlayed={stopPlaying} goPlayers={() => setPicked("players")} />
       )}
-      {tab === "players" && <PlayersTab t={t} apply={applyAndShowDraw} goRound={() => setPicked("round")} />}
-      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} apply={apply} share={share} say={say} />}
+      {tab === "players" && (
+        <PlayersTab
+          t={t}
+          apply={applyAndShowDraw}
+          goRound={() => setPicked("round")}
+          cancelled={cancelledInList(t, signups.data?.registrations ?? [])}
+        />
+      )}
+      {tab === "signups" && <SignupsTab t={t} directorKey={saved.key} signups={signups} apply={apply} share={share} say={say} />}
       {tab === "payouts" && (
         <PayoutsTab
           t={t}
@@ -263,10 +277,13 @@ function PlayersTab({
   t,
   apply,
   goRound,
+  cancelled,
 }: {
   t: Tournament;
   apply: Apply;
   goRound: () => void;
+  /** Players whose sign-up was cancelled after they were added, by player id. */
+  cancelled: Map<string, Registration>;
 }) {
   const [name, setName] = useState("");
   const [rating, setRating] = useState("");
@@ -409,6 +426,11 @@ function PlayersTab({
                 </span>
                 {p.lives > 0 ? <Balls lives={p.lives} /> : <span className="small">Out</span>}
               </div>
+              {cancelled.has(p.id) && (
+                <span className="small tag warn">
+                  Cancelled their sign-up · {formatWhen(cancelled.get(p.id)?.cancelledAt ?? 0)}
+                </span>
+              )}
               <div className="person-actions">
                 <button
                   className={`btn small${p.paid ? "" : " danger"}`}

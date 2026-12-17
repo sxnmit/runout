@@ -12,13 +12,15 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 
 /**
  * Numbers the Coordinator has given to migrations in open pull requests, which
- * a later migration on this branch may skip until they land: 0007 to 0011 for
- * #79, #76, #80, #131 and #137, skipped by 0012 (logic migration slice 1),
- * and 0015 for #137 (renumbered), skipped by 0016 (slice 4). Once they are
- * all on dev this list is emptied; a number in it that is present changes
- * nothing.
+ * a later migration on this branch may skip until they land: 0007 to 0010 for
+ * #79, #76, #80 and #131, skipped by 0012 (logic migration slice 1). 0015 is
+ * unused for good (#137 was renumbered from it to 0011), so 0016 (slice 4)
+ * always skips it. 0017 is #229's (slice 5, venue access), skipped by #137's
+ * 0018 (the sign-up route's private code) until #229 lands. Once 0007 to 0010
+ * and 0017 are on dev only "0015" stays; a number in it that is present
+ * changes nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0011", "0015"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
 
 /**
  * The migration files in the order Supabase runs them (by file name). Throws,
@@ -49,10 +51,20 @@ export function migrationOrder(files: string[], waitingFor: string[] = WAITING_F
   return sorted;
 }
 
+/**
+ * The migration scripts joined in the order Supabase runs them, leaving out
+ * the numbers in `without`: a database a script has not reached yet, such as
+ * staging before this branch's migrations run, for tests that the code copes.
+ */
+export function migrationScript(without: string[] = []): string {
+  return migrationOrder(readdirSync(folder))
+    .filter((file) => !without.includes(file.slice(0, 4)))
+    .map((file) => readFileSync(new URL(file, folder), "utf8"))
+    .join("\n");
+}
+
 /** Every migration script, joined in the order Supabase runs them. */
-export const MIGRATION = migrationOrder(readdirSync(folder))
-  .map((file) => readFileSync(new URL(file, folder), "utf8"))
-  .join("\n");
+export const MIGRATION = migrationScript();
 
 /**
  * What Supabase sets up before any script runs: the roles, the realtime
@@ -82,15 +94,16 @@ export const SUPABASE_SETUP = `
 
 /**
  * A fresh in-memory database set up the way Supabase sets one up
- * (SUPABASE_SETUP), with every migration run. `before` runs first, to stand in
- * for a database an older script made.
+ * (SUPABASE_SETUP), with every migration run (or `script`, from
+ * migrationScript). `before` runs first, to stand in for a database an older
+ * script made.
  */
-export async function freshDatabase(before = ""): Promise<PGlite> {
+export async function freshDatabase(before = "", script = MIGRATION): Promise<PGlite> {
   const db = new PGlite();
   await db.exec(SUPABASE_SETUP);
   try {
     if (before) await db.exec(before);
-    await db.exec(MIGRATION);
+    await db.exec(script);
   } catch (e) {
     await db.close();
     throw e;

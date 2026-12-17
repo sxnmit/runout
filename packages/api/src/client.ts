@@ -1,7 +1,7 @@
 // A typed client for the /api/v1 routes, for the web app now and the mobile
-// app and MCP server later. Browser-safe: it imports only the contract and domain types.
+// app and MCP server later. Browser-safe: it imports only the contract and the domain's types and rules.
 
-import type { Registration, RegistrationStatus } from "@runout/domain/signup";
+import { isSignupCode, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import {
   SAVE_ID_HEADER,
   type ApiReply,
@@ -178,7 +178,8 @@ export async function signupSummaryFromServer(id: string, opts: Options = {}): P
 
 /**
  * How a sign-up through the server ended.
- * - signed-up: the server's answer (confirmed, waitlisted or listed).
+ * - signed-up: the server's answer (confirmed, waitlisted or listed), with the sign-up's private code for a
+ *   new place on the list when the server gave a well-formed one. The code is the player's secret.
  * - refused: the server will not sign this up (400, 413, 415, 422, or 429 too many sign-ups). Nobody
  *   was signed up; `message` is for the player.
  * - use-legacy: the route is not available here (404, 405, 501, or 503 use-legacy). Only these definite
@@ -193,6 +194,13 @@ export type ServerSignup =
   | { status: "error" };
 
 const SIGNUP_STATUSES = new Set(["confirmed", "waitlisted", "listed"]);
+
+/** Only the fields a sign-up's answer may have: the status, a code only for a new place on the list, and for "listed" whether sign-ups here get private links. */
+function signupReplyOf(data: SignupReply): SignupReply {
+  if (data.status === "listed") return (data as { privateLinks?: unknown }).privateLinks === true ? { status: "listed", privateLinks: true } : { status: "listed" };
+  const code = (data as { code?: unknown }).code;
+  return isSignupCode(code) ? { status: data.status, code } : { status: data.status };
+}
 
 /** POST /api/v1/events/:id/signups. No key: anyone with the link may sign up. Never throws. */
 export async function signUpOnServer(request: { id: string; player: SignupBody }, opts: Options = {}): Promise<ServerSignup> {
@@ -216,7 +224,7 @@ export async function signUpOnServer(request: { id: string; player: SignupBody }
   } catch {
     reply = null;
   }
-  if (response.ok && reply && "data" in reply && SIGNUP_STATUSES.has(reply.data?.status)) return { status: "signed-up", reply: { status: reply.data.status } };
+  if (response.ok && reply && "data" in reply && SIGNUP_STATUSES.has(reply.data?.status)) return { status: "signed-up", reply: signupReplyOf(reply.data) };
   const error = reply && "error" in reply ? reply.error : null;
   if (response.status === 503 && error?.code === "use-legacy") return { status: "use-legacy" };
   if ([400, 413, 415, 422, 429].includes(response.status) && error && typeof error.message === "string") return { status: "refused", code: error.code, message: error.message };
@@ -277,7 +285,8 @@ const isRegistration = (x: unknown): x is Registration =>
   isWholeOrNull(x.fargoRating) &&
   isWholeOrNull(x.skill) &&
   STATUSES.has(x.status) &&
-  Number.isFinite(x.at);
+  Number.isFinite(x.at) &&
+  (x.cancelledAt == null || Number.isFinite(x.cancelledAt));
 
 const isSignupList = (x: unknown): x is SignupAdminReply =>
   isObject(x) && typeof x.open === "boolean" && isWholeOrNull(x.cap) && Array.isArray(x.registrations) && x.registrations.every(isRegistration);
