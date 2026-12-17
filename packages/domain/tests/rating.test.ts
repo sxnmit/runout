@@ -243,7 +243,8 @@ rt("replay: ratings come from recorded matches in time order, whatever order the
     assert.equal(h[i].before, h[i - 1].after, "each match starts where the last ended");
   }
   assert.equal(h[0].before, r.RATING_START);
-  assert.equal(forward.players.ann.rating, h[h.length - 1].after);
+  // History points may be whole numbers (shown as is); the state keeps the exact rating.
+  assert.equal(Math.round(forward.players.ann.rating), Math.round(h[h.length - 1].after));
 });
 
 rt("replay: two matches at the same moment are taken in id order", (r) => {

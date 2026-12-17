@@ -351,7 +351,7 @@ rt("corrections: 401 signed out, 403 for plain staff, another venue's owner and 
   const env = await setup();
   const target = firstShyMatch(env.seed);
   const path = `/api/v1/rankings/matches/${target.id}/corrections`;
-  const body = { kind: "change-winner", winner: BOB, reason: "x wrong" };
+  const body = { kind: "change-winner", winner: BOB, reason: "Wrong winner entered" };
   const before = JSON.stringify((await env.send("GET", "/api/v1/rankings/leaderboard")).body.data);
   const anon = await env.send("POST", path, body);
   assert.equal(anon.status, 401);
@@ -371,19 +371,19 @@ rt("corrections: 400 on a bad body, 422 on a rule (winner not in the match, same
   const path = `/api/v1/rankings/matches/${target.id}/corrections`;
   for (const [body, field] of [
     [{ kind: "change-winner", winner: BOB }, "reason"],
-    [{ kind: "flip", reason: "r" }, "kind"],
-    [{ kind: "change-winner", reason: "r" }, "winner"],
-    [{ kind: "change-winner", winner: "not-a-uuid", reason: "r" }, "winner"],
+    [{ kind: "flip", reason: "Wrong player marked as the winner" }, "kind"],
+    [{ kind: "change-winner", reason: "Wrong player marked as the winner" }, "winner"],
+    [{ kind: "change-winner", winner: "not-a-uuid", reason: "Wrong player marked as the winner" }, "winner"],
   ] as const) {
     const res = await env.send("POST", path, body, U_OWNER);
     assert.equal(res.status, 400, JSON.stringify(body));
     assert.ok(fieldsOf(res).includes(field), `${JSON.stringify(body)}: ${JSON.stringify(fieldsOf(res))}`);
   }
-  const notIn = await env.send("POST", path, { kind: "change-winner", winner: CAL, reason: "r" }, U_OWNER);
+  const notIn = await env.send("POST", path, { kind: "change-winner", winner: CAL, reason: "Wrong player marked as the winner" }, U_OWNER);
   assert.equal(notIn.status, 422);
   assert.equal(notIn.body.error?.code, "refused");
-  assert.equal((await env.send("POST", path, { kind: "change-winner", winner: ANN, reason: "r" }, U_OWNER)).status, 422);
-  assert.equal((await env.send("POST", path, { kind: "void", reason: "r" }, U_OWNER)).status, 200);
+  assert.equal((await env.send("POST", path, { kind: "change-winner", winner: ANN, reason: "Wrong player marked as the winner" }, U_OWNER)).status, 422);
+  assert.equal((await env.send("POST", path, { kind: "void", reason: "Wrong player marked as the winner" }, U_OWNER)).status, 200);
   assert.equal((await env.send("POST", path, { kind: "void", reason: "again" }, U_OWNER)).status, 422);
 });
 
@@ -409,7 +409,7 @@ rt("a player appeals, the director sees it, upholds it with the right winner, an
   assert.equal(decided.body.data.appeal.status, "upheld");
   const bobAfter = (await env.send("GET", `/api/v1/rankings/players/${BOB}`)).body.data.rating as number;
   assert.ok(bobAfter > bobBefore);
-  const again = await env.send("POST", `/api/v1/rankings/appeals/${appealId}/decision`, { decision: "rejected", note: "oops" }, U_OWNER);
+  const again = await env.send("POST", `/api/v1/rankings/appeals/${appealId}/decision`, { decision: "rejected", note: "Changed my mind" }, U_OWNER);
   assert.equal(again.status, 422);
   const empty = await env.send("GET", `/api/v1/rankings/appeals?venueId=${SHY}`, undefined, U_MANAGER);
   assert.deepEqual(empty.body.data.appeals, []);
@@ -419,27 +419,27 @@ rt("a rejected appeal changes nothing and can't be filed again", async () => {
   const env = await setup();
   const target = firstShyMatch(env.seed);
   env.tick(-9 * DAY);
-  const opened = await env.send("POST", `/api/v1/rankings/matches/${target.id}/appeals`, { reason: "I won" }, U_BOB);
+  const opened = await env.send("POST", `/api/v1/rankings/matches/${target.id}/appeals`, { reason: "I won that one" }, U_BOB);
   const before = JSON.stringify((await env.send("GET", "/api/v1/rankings/leaderboard")).body.data);
   const res = await env.send("POST", `/api/v1/rankings/appeals/${opened.body.data.appeal.id}/decision`, { decision: "rejected", note: "Sheet says Ann" }, U_MANAGER);
   assert.equal(res.status, 200);
   assert.equal(res.body.data.appeal.status, "rejected");
   assert.equal(JSON.stringify((await env.send("GET", "/api/v1/rankings/leaderboard")).body.data), before);
-  assert.equal((await env.send("POST", `/api/v1/rankings/matches/${target.id}/appeals`, { reason: "again" }, U_BOB)).status, 422);
+  assert.equal((await env.send("POST", `/api/v1/rankings/matches/${target.id}/appeals`, { reason: "Trying a second time" }, U_BOB)).status, 422);
 });
 
 rt("appeals: 401 signed out, 403 for someone not in the match or with no player, 422 after 14 days or twice, 400 without a reason", async () => {
   const env = await setup();
   const target = firstShyMatch(env.seed);
   const path = `/api/v1/rankings/matches/${target.id}/appeals`;
-  assert.equal((await env.send("POST", path, { reason: "r" })).status, 401);
-  assert.equal((await env.send("POST", path, { reason: "r" }, U_CAL)).status, 403);
-  assert.equal((await env.send("POST", path, { reason: "r" }, U_NOBODY)).status, 403);
+  assert.equal((await env.send("POST", path, { reason: "Wrong player marked as the winner" })).status, 401);
+  assert.equal((await env.send("POST", path, { reason: "Wrong player marked as the winner" }, U_CAL)).status, 403);
+  assert.equal((await env.send("POST", path, { reason: "Wrong player marked as the winner" }, U_NOBODY)).status, 403);
   assert.equal((await env.send("POST", path, {}, U_BOB)).status, 400);
-  assert.equal((await env.send("POST", `/api/v1/rankings/matches/${mid()}/appeals`, { reason: "r" }, U_BOB)).status, 404);
+  assert.equal((await env.send("POST", `/api/v1/rankings/matches/${mid()}/appeals`, { reason: "Wrong player marked as the winner" }, U_BOB)).status, 404);
   // START is about 10 days after the seeded matches; move past the 14-day window.
   env.tick(10 * DAY);
-  const late = await env.send("POST", path, { reason: "r" }, U_BOB);
+  const late = await env.send("POST", path, { reason: "Wrong player marked as the winner" }, U_BOB);
   assert.equal(late.status, 422);
   assert.equal(late.body.error?.code, "refused");
 });
@@ -448,14 +448,14 @@ rt("appeal decisions and the appeal list are for the match venue's owner or mana
   const env = await setup();
   const target = firstShyMatch(env.seed);
   env.tick(-9 * DAY);
-  const opened = await env.send("POST", `/api/v1/rankings/matches/${target.id}/appeals`, { reason: "I won" }, U_BOB);
+  const opened = await env.send("POST", `/api/v1/rankings/matches/${target.id}/appeals`, { reason: "I won that one" }, U_BOB);
   const id = opened.body.data.appeal.id as string;
   for (const user of [U_STAFF, U_OTHER_OWNER, U_BOB, U_ANN]) {
-    assert.equal((await env.send("POST", `/api/v1/rankings/appeals/${id}/decision`, { decision: "rejected", note: "n" }, user)).status, 403, user);
+    assert.equal((await env.send("POST", `/api/v1/rankings/appeals/${id}/decision`, { decision: "rejected", note: "Not enough evidence" }, user)).status, 403, user);
     assert.equal((await env.send("GET", `/api/v1/rankings/appeals?venueId=${SHY}`, undefined, user)).status, 403, user);
   }
-  assert.equal((await env.send("POST", `/api/v1/rankings/appeals/${id}/decision`, { decision: "rejected", note: "n" })).status, 401);
-  assert.equal((await env.send("POST", `/api/v1/rankings/appeals/${id}/decision`, { decision: "maybe", note: "n" }, U_OWNER)).status, 400);
+  assert.equal((await env.send("POST", `/api/v1/rankings/appeals/${id}/decision`, { decision: "rejected", note: "Not enough evidence" })).status, 401);
+  assert.equal((await env.send("POST", `/api/v1/rankings/appeals/${id}/decision`, { decision: "maybe", note: "Not enough evidence" }, U_OWNER)).status, 400);
 });
 
 // ---- the request log ----
