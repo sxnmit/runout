@@ -114,7 +114,10 @@ test("undoing a result calls the match that goes back on the table", () => {
 test("names are kept as entered, long or the same", () => {
   const long = "Bartholomew Featherstonehaugh-Cholmondeley";
   const rng = rngFrom(2);
-  const before = start(field(6, 1, ["Alex", "Alex", long, "Sam", "Alex", "Jo"]), rng);
+  // addPlayer refuses a name already on the list (#166), so the two later Alexes are
+  // renamed after: a copy saved before that rule, or kept once started, can hold them.
+  const sameNames = (t: Tournament): Tournament => ({ ...t, players: t.players.map((p) => ({ ...p, name: p.name.replace(/^Alex \d$/, "Alex") })) });
+  const before = start(sameNames(field(6, 1, ["Alex", "Alex 2", long, "Sam", "Alex 3", "Jo"])), rng);
   const after = finish(before, 1, rng);
   const [call] = spotCalls(pub(before), pub(after));
   assert.deepEqual(call.names, names(after, call.matchId));

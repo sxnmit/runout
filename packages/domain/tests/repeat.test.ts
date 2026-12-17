@@ -127,7 +127,9 @@ test("last time's list has name, rating and lives only, never registrations, pai
 test("last time's list shows a repeated name once", () => {
   let old = createTournament({}, rngFrom(4));
   old = addPlayer(old, { name: "Ann Lee", rating: 500 });
-  old = addPlayer(old, { name: "  ann   LEE ", rating: 600 });
+  old = addPlayer(old, { name: "Ann Lee 2", rating: 600 });
+  // addPlayer refuses a name already on the list (#166): last week's copy may be older than that rule.
+  old = { ...old, players: old.players.map((p) => (p.name === "Ann Lee 2" ? { ...p, name: "  ann   LEE " } : p)) };
   assert.deepEqual(lastTime(old), [{ name: "Ann Lee", rating: 500, lives: livesForRating(500) }]);
 });
 
