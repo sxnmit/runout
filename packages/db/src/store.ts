@@ -3,6 +3,8 @@
 // pooled Postgres connection in production (server.ts) and on PGlite in tests
 // (local.ts). The rules that decide what to write are in packages/domain.
 
+import { practiceStoreOver, type PracticeStore } from "./practice.ts";
+
 export type Row = Record<string, unknown>;
 
 /**
@@ -346,6 +348,13 @@ export interface Store {
    * invite has that hash (or it, or its venue, was deleted meanwhile).
    */
   withInviteLocked<T>(tokenHash: string, userId: string, fn: (invite: LockedInvite | null, write: InviteWriter) => Promise<T>): Promise<T>;
+  /**
+   * Drills and practice (issue #293, migration 0160), every statement scoped
+   * to one player. Always set by storeOver; optional only so test doubles of
+   * the other routes need not build one (the practice routes answer
+   * use-legacy without it).
+   */
+  practice?: PracticeStore;
 }
 
 /** The database could not be reached or gave up waiting (timeouts, a full pool). Answered as 503 unavailable. */
@@ -1117,6 +1126,7 @@ export function storeOver(connection: Connection): Store {
         });
       });
     },
+    practice: practiceStoreOver(connection, guarded),
     async withEventLocked(id, fn, beforeLock) {
       try {
         try {
