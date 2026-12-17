@@ -25,6 +25,7 @@ import {
   CORRECTION_REFUSALS,
   EVENT_REFUSALS,
   HIDDEN_NAME,
+  APPEAL_WINDOW_MS,
   appealRefusal,
   applyCorrection,
   cleanReason,
@@ -223,6 +224,7 @@ async function readProfile(store: RankingsStore, rawId: string | undefined, view
     const opponents = new Map((await tx.players([...new Set(stats.history.map((h) => h.opponent))])).map((p) => [p.id, p]));
     const history = stats.history.map((h) => {
       const o = opponents.get(h.opponent);
+      const m = byId.get(h.matchId);
       const shown = o && (o.public || (viewer !== null && o.accountId === viewer));
       return {
         matchId: h.matchId,
@@ -232,7 +234,9 @@ async function readProfile(store: RankingsStore, rawId: string | undefined, view
         before: h.before,
         after: h.after,
         corrected: h.corrected,
-        gameType: byId.get(h.matchId)?.gameType ?? "other",
+        gameType: m?.gameType ?? "other",
+        // The 14 days run from when the server recorded it (see appealRefusal).
+        appealUntil: m ? Math.max(m.playedAt, m.recordedAt ?? 0) + APPEAL_WINDOW_MS : h.at + APPEAL_WINDOW_MS,
       };
     });
     const { played, won, lost, winRate, bestRating, streak, recent, byGameType } = stats;

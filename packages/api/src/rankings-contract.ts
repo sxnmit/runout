@@ -52,6 +52,8 @@ export type ProfileHistoryPoint = {
   after: number;
   corrected: boolean;
   gameType: GameType;
+  /** Until when a player in the match can appeal it, in milliseconds since 1970. */
+  appealUntil: number;
 };
 
 export type ProfileReply = {
