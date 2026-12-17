@@ -19,6 +19,14 @@
   border-top: 1px solid var(--line);
 }
 
+/* The tab bar stays over the foot of the page. Whatever the browser scrolls
+   into view (a confirm card as it opens, a button reached with Tab) stops
+   above it, so the bar never hides a focused control. Keep the 64px in step
+   with .tabs height (tests/tab-bar-clearance.test.ts checks). */
+html:has(.tabs) {
+  scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom) + 16px);
+}
+
 .tabs button {
   border: 0;
   background: none;
@@ -221,7 +229,8 @@
   font-size: 13px;
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -309,6 +318,21 @@
   font-size: 16px;
 }
 
+.input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+.input:disabled {
+  opacity: 0.6;
+}
+
+/* What is wrong with what was typed in the field above, shown until it is fixed. */
+.field-error {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
 /* iPhone Safari gives date fields their own width and centred text, which
    pushed the box past the edge of its card. Make it behave like a text field. */
 .input[type="date"] {
@@ -333,6 +357,29 @@
   align-items: end;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+}
+
+/* Each field in a row of three spans three rows of the grid: its label, its
+   input and the reason under it. The inputs share one row, so they stay level
+   when a reason shows under one field or a label wraps to two lines. Browsers
+   without subgrid keep the bottom-aligned row above. */
+@supports (grid-template-rows: subgrid) {
+  .grid-3 > .field {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+  }
+
+  .grid-3 > .field > label,
+  .grid-3 > .field > span:first-child {
+    align-self: end;
+    margin-bottom: 6px;
+  }
+
+  .grid-3 > .field > .field-error {
+    margin-top: 6px;
+  }
 }
 
 .check {
@@ -507,6 +554,16 @@
   font-size: 14px;
   font-weight: 600;
   z-index: 10;
+}
+
+/* A called-off event: the warning colour rather than the accent, so it never reads as good news. */
+.banner.called-off {
+  background: transparent;
+  border-color: var(--warn);
+}
+
+.banner.called-off .label {
+  color: var(--warn);
 }
 
 .empty {
@@ -1275,4 +1332,17 @@
     grid-template-rows: none;
     font-size: 5vw;
   }
+}
+
+/* Buttons side by side that wrap on a narrow phone, like a confirm and its way back. */
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The sign-up page's status line is always in the page, so a screen reader reads
+   out each change; with nothing to say it takes no room in its column. */
+.stack > .live:empty {
+  margin-bottom: -12px;
 }

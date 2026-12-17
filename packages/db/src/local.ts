@@ -12,13 +12,15 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
 
 /**
  * Numbers the Coordinator has given to migrations in open pull requests, which
- * a later migration on this branch may skip until they land: 0007 to 0011 for
- * #79, #76, #80, #131 and #137, skipped by 0012 (logic migration slice 1),
- * and 0015 for #137 (renumbered), skipped by 0016 (slice 4). Once they are
- * all on dev this list is emptied; a number in it that is present changes
- * nothing.
+ * a later migration on this branch may skip until they land: 0007 to 0010 for
+ * #79, #76, #80 and #131, skipped by 0012 (logic migration slice 1). 0015 is
+ * unused for good (#137 was renumbered from it to 0011), so 0016 (slice 4)
+ * always skips it. 0017 is #229's (slice 5, venue access), skipped by #137's
+ * 0018 (the sign-up route's private code) until #229 lands. Once 0007 to 0010
+ * and 0017 are on dev only "0015" stays; a number in it that is present
+ * changes nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0011", "0015"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
 
 /**
  * The migration files in the order Supabase runs them (by file name). Throws,
@@ -49,41 +51,59 @@ export function migrationOrder(files: string[], waitingFor: string[] = WAITING_F
   return sorted;
 }
 
+/**
+ * The migration scripts joined in the order Supabase runs them, leaving out
+ * the numbers in `without`: a database a script has not reached yet, such as
+ * staging before this branch's migrations run, for tests that the code copes.
+ */
+export function migrationScript(without: string[] = []): string {
+  return migrationOrder(readdirSync(folder))
+    .filter((file) => !without.includes(file.slice(0, 4)))
+    .map((file) => readFileSync(new URL(file, folder), "utf8"))
+    .join("\n");
+}
+
 /** Every migration script, joined in the order Supabase runs them. */
-export const MIGRATION = migrationOrder(readdirSync(folder))
-  .map((file) => readFileSync(new URL(file, folder), "utf8"))
-  .join("\n");
+export const MIGRATION = migrationScript();
 
 /**
- * A database set up the way Supabase sets one up: the roles, the realtime
+ * What Supabase sets up before any script runs: the roles, the realtime
  * publication, its default grants, which give anon and authenticated every
  * new table and function in public unless a script takes them back by name,
  * and a stand-in for its auth schema. auth.uid() reads the signed-in user from
  * the request settings as Supabase's does, so a test signs someone in with
- * `select set_config('request.jwt.claim.sub', '<user id>', false)`.
- * `before` runs first, to stand in for a database an older script made.
+ * `select set_config('request.jwt.claim.sub', '<user id>', false)`. Roles
+ * belong to the whole server, so they are made only if missing.
  */
-export async function freshDatabase(before = ""): Promise<PGlite> {
+export const SUPABASE_SETUP = `
+  do $$ begin create role anon nologin; exception when duplicate_object then null; end $$;
+  do $$ begin create role authenticated nologin; exception when duplicate_object then null; end $$;
+  create publication supabase_realtime;
+  alter default privileges in schema public grant all on tables to anon, authenticated;
+  alter default privileges in schema public grant all on functions to anon, authenticated;
+  create schema auth;
+  create table auth.users (id uuid primary key);
+  create function auth.uid() returns uuid language sql stable as $$
+    select coalesce(
+      nullif(current_setting('request.jwt.claim.sub', true), ''),
+      nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+    )::uuid
+  $$;
+  grant usage on schema auth to anon, authenticated;
+`;
+
+/**
+ * A fresh in-memory database set up the way Supabase sets one up
+ * (SUPABASE_SETUP), with every migration run (or `script`, from
+ * migrationScript). `before` runs first, to stand in for a database an older
+ * script made.
+ */
+export async function freshDatabase(before = "", script = MIGRATION): Promise<PGlite> {
   const db = new PGlite();
-  await db.exec(`
-    create role anon nologin;
-    create role authenticated nologin;
-    create publication supabase_realtime;
-    alter default privileges in schema public grant all on tables to anon, authenticated;
-    alter default privileges in schema public grant all on functions to anon, authenticated;
-    create schema auth;
-    create table auth.users (id uuid primary key);
-    create function auth.uid() returns uuid language sql stable as $$
-      select coalesce(
-        nullif(current_setting('request.jwt.claim.sub', true), ''),
-        nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
-      )::uuid
-    $$;
-    grant usage on schema auth to anon, authenticated;
-  `);
+  await db.exec(SUPABASE_SETUP);
   try {
     if (before) await db.exec(before);
-    await db.exec(MIGRATION);
+    await db.exec(script);
   } catch (e) {
     await db.close();
     throw e;

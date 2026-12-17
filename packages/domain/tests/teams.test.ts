@@ -106,3 +106,11 @@ test("settings changes cannot overfill the event", () => {
   assert.equal(e.teamFee, 40);
   assert.equal(e.deposit, 40);
 });
+
+test("an amount that is not a number keeps what it was, never becomes $0", () => {
+  const e = base();
+  const next = updateEvent(e, { teamFee: Number.NaN, otherCosts: Number.NaN, prizes: [Number.NaN, 800, 300] });
+  assert.equal(next.teamFee, 180);
+  assert.equal(next.otherCosts, 600);
+  assert.deepEqual(next.prizes, [1500, 800, 300]);
+});

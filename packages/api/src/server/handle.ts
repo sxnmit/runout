@@ -8,12 +8,12 @@ import { parseDirectorKey } from "@runout/domain/access";
 import { MAX_SAVE_BYTES } from "@runout/domain/save";
 import { CAP_MESSAGE, MAX_SIGNUP_BYTES, OPEN_MESSAGE, STATUS_MESSAGE } from "@runout/domain/signup";
 import { StoreUnavailable, type Store } from "@runout/db/server";
+import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import {
   ERROR_STATUS,
   EventId,
   RegistrationId,
   RegistrationStatusBody,
-  REQUEST_ID_HEADER,
   REV_CACHE_CONTROL,
   SAVE_ID_HEADER,
   SaveEventBody,
@@ -164,54 +164,13 @@ const MAX_SIGNUP_ADMIN_BYTES = 1_024;
  */
 const UNSTORABLE_TEXT = new Set(["22021", "22P05"]);
 const UNSTORABLE_SIGNUP = "That sign-up has a character that can't be saved. Nobody was signed up.";
-const codeOf = (e: unknown) => {
-  const code = (e as { code?: unknown } | null)?.code;
-  return typeof code === "string" ? code : "";
-};
 
 /** What a sign-up says when it is not the shape the route takes: the words @runout/api's action has always used. */
 const SIGNUP_SHAPE = "A sign-up needs a name, phone, email, Fargo ID, Fargo rating and skill level (blank or null when not given).";
 
-type Failure = { code: ErrorCode; message?: string; fields?: ApiError["fields"]; rev?: number; retryAfter?: number };
 
-class Refused extends Error {
-  readonly failure: Failure;
-  constructor(failure: Failure) {
-    super(failure.code);
-    this.failure = failure;
-  }
-}
 
-function refuse(failure: Failure): never {
-  throw new Refused(failure);
-}
 
-/** Reads the body as text, stopping as soon as it passes `limit` bytes, so a huge body is never held in memory. */
-async function readLimited(request: Request, limit: number): Promise<string> {
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > limit) refuse({ code: "too-large" });
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      refuse({ code: "too-large" });
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-/** application/json, in any case, with or without parameters such as charset. */
-const isJson = (header: string | null) => header !== null && header.split(";")[0].trim().toLowerCase() === "application/json";
-
-const issues = (error: { issues: { path: PropertyKey[]; message: string }[] }, prefix = "") =>
-  error.issues.map((i) => ({ path: [prefix, ...i.path.map(String)].filter(Boolean).join("."), message: i.message }));
 
 /** The event id from the address, or a 400 naming it. A malformed id is never 404, so a client does not mistake it for "no route". */
 function eventId(rawId: string): string {
@@ -463,6 +422,7 @@ async function registrationStatus(request: Request, rawId: string, rawRegistrati
   const outcome = await setRegistrationStatus(ctx.store, { id, key, registrationId, status });
   if (outcome.ok) return null;
   if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
+  if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });
   return refuse(noSuchSignup(outcome.message));
 }
 
@@ -487,17 +447,6 @@ async function rev(request: Request, rawId: string, ctx: Context): Promise<Event
   return { rev: await ctx.memo.read(eventId(rawId), ctx.now) };
 }
 
-const reply = (status: number, body: unknown, requestId: string, cacheControl = "no-store", retryAfter?: number) =>
-  new Response(JSON.stringify(body), {
-    status,
-    // No CORS headers: a page on another origin cannot call the API. No cookies are read or set.
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": cacheControl,
-      [REQUEST_ID_HEADER]: requestId,
-      ...(retryAfter === undefined ? {} : { "retry-after": String(retryAfter) }),
-    },
-  });
 
 /** One memo per store, so per server instance in production and per test database in tests. */
 const memos = new WeakMap<Store, RevMemo>();

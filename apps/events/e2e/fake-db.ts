@@ -11,11 +11,15 @@ import { toPublic as toPublicTeamEvent, type TeamEvent } from "@runout/domain/te
 
 export type Row = {
   key: string;
-  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string };
+  state: { id: string; updatedAt: number; name?: string; date?: string; entryFee?: number; status?: string; cancelled?: unknown; finished?: { winner: string; runnerUp: string | null } };
   priv: unknown;
   rev: number;
-  /** Set once the director has opened sign-ups, as the database does with signup_settings. */
-  signup?: { open: boolean; cap: number | null; registrations: Registration[] };
+  /**
+   * Set once the director has opened sign-ups, as the database does with signup_settings.
+   * `codes` maps each sign-up's private code to its registration id (0011_signup_codes.sql
+   * keeps only a hash; this stand-in has nothing to hide).
+   */
+  signup?: { open: boolean; cap: number | null; registrations: Registration[]; codes?: Record<string, string> };
 };
 export type Db = Map<string, Row>;
 export type Options = {
@@ -50,6 +54,15 @@ export type Options = {
   calls?: string[];
 };
 
+// Ids of deleted events, as packages/db/supabase/migrations/0010_event_lifecycle.sql keeps them.
+const tombstones = new WeakMap<Db, Set<string>>();
+/** The deleted events of one stand-in database. */
+export const deletedIds = (db: Db): Set<string> => {
+  let ids = tombstones.get(db);
+  if (!ids) tombstones.set(db, (ids = new Set()));
+  return ids;
+};
+
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
 const NO_SUCH_FUNCTION = { code: "PGRST202", message: "Could not find the function" };
 const NO_SUCH_COLUMN = { code: "42703", message: "column tournaments.rev does not exist" };
@@ -70,6 +83,8 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       const { p_id, p_key, p_state, p_private } = body;
       const sendsRevision = "p_base_rev" in body;
       if (sendsRevision && opts.beforeRevisions) return json(404, NO_SUCH_FUNCTION);
+      // A device that missed the delete can never bring the event back.
+      if (deletedIds(db).has(p_id)) return json(400, { code: "P0001", message: "this event was deleted" });
       const row = db.get(p_id);
       if (row && row.key !== p_key) return json(400, { message: "wrong key" });
       const stale = row && (sendsRevision ? body.p_base_rev !== row.rev : p_state.updatedAt < row.state.updatedAt);
@@ -100,17 +115,59 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       if (wantsObject) return found ? json(200, found) : json(406, { message: "no rows" });
       return json(200, found ? [found] : []);
     }
-    // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql.
     const rpc = url.pathname.split("/rpc/")[1];
-    if (rpc && ["signup_info", "register_player", "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
+    // Deleting. Follows packages/db/supabase/migrations/0010_event_lifecycle.sql.
+    if (rpc === "event_deleted") return json(200, deletedIds(db).has(request.postDataJSON().p_id));
+    if (rpc === "delete_event") {
+      const { p_id, p_key } = request.postDataJSON();
+      if (deletedIds(db).has(p_id)) return json(200, { status: "deleted" });
+      const row = db.get(p_id);
+      if (!row) return json(400, { code: "P0001", message: "no such event" });
+      if (row.key !== p_key) return json(400, { message: "wrong key" });
+      // Sign-ups, their contact details and the private copy go with it.
+      db.delete(p_id);
+      deletedIds(db).add(p_id);
+      return json(200, { status: "deleted" });
+    }
+    // Player sign-up. Follows the same rules as packages/db/supabase/migrations/0002_signups.sql
+    // and 0011_signup_codes.sql.
+    const open = ["signup_info", "register_player", "sign_up", "my_signup", "cancel_signup"];
+    if (rpc && [...open, "set_signup", "load_registrations", "set_registration_status"].includes(rpc)) {
       const body = request.postDataJSON();
       const row = db.get(body.p_event_id ?? body.p_id);
-      const directorOnly = rpc !== "signup_info" && rpc !== "register_player";
+      const directorOnly = !open.includes(rpc);
       if (directorOnly && !(row && row.key === body.p_key)) return json(400, { message: "wrong key" });
       if (rpc === "signup_info") return json(200, row ? info(row) : null);
+      // The sign-up a code belongs to, as the code holder sees it.
+      const byCode = (code: unknown) => {
+        const id = typeof code === "string" ? row?.signup?.codes?.[code] : undefined;
+        return row?.signup?.registrations.find((e) => e.id === id);
+      };
+      const mine = (e: Registration) => ({
+        name: e.name,
+        status: e.status,
+        withdrawnBy: e.status !== "withdrawn" ? null : e.cancelledAt != null ? "player" : "director",
+      });
+      if (rpc === "my_signup") {
+        const e = byCode(body.p_code);
+        return json(200, e ? mine(e) : null);
+      }
+      if (rpc === "cancel_signup") {
+        const e = byCode(body.p_code);
+        if (!row?.signup || !e) return json(400, { code: "P0001", message: "this sign-up link does not work. Ask the host" });
+        if (row.state.status !== "setup") return json(400, { code: "P0001", message: "the tournament has started. Ask the host" });
+        if (e.status !== "withdrawn") {
+          e.status = "withdrawn";
+          e.cancelledAt = Date.now();
+          // The waiting list moves up, as a director's Remove does, even on a
+          // cancelled event (#82), as 0011 says.
+          promote(row.signup);
+        }
+        return json(200, mine(e));
+      }
       if (rpc === "set_signup") {
         if (!row) return json(400, { message: "wrong key" });
-        row.signup = { open: body.p_open, cap: body.p_cap, registrations: row.signup?.registrations ?? [] };
+        row.signup = { open: body.p_open, cap: body.p_cap, registrations: row.signup?.registrations ?? [], codes: row.signup?.codes ?? {} };
         promote(row.signup);
         return json(200, info(row));
       }
@@ -122,10 +179,12 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         const registration = row?.signup?.registrations.find((e) => e.id === body.p_registration_id);
         if (!row?.signup || !registration) return json(400, { message: "no such registration" });
         registration.status = body.p_status;
+        // A director's change is never a player's cancel.
+        registration.cancelledAt = null;
         promote(row.signup);
         return json(200, null);
       }
-      // register_player
+      // register_player, and sign_up, which also hands back a code
       const result = register(row, {
         name: body.p_name,
         phone: body.p_phone,
@@ -134,10 +193,27 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
         fargoRating: body.p_fargo_rating,
         skill: body.p_skill,
       });
-      return "refused" in result ? json(400, { message: result.refused }) : json(200, result);
+      if ("refused" in result) return json(400, { message: result.refused });
+      if (rpc === "register_player") return json(200, { status: result.status });
+      // sign_up: a phone already on the list gets no code (the app's
+      // registerPlayer then adds that sign-ups here get private links).
+      if (!result.registration) return json(200, { status: result.status });
+      return json(200, { status: result.status, code: issueCode(row!, result.registration.id) });
     }
     return json(404, { message: "not mocked" });
   });
+}
+
+/**
+ * A new code for a new place on the list, as sign_up (0011) and the sign-up
+ * route (0018's server_signup_code) give one; any older code for the same
+ * sign-up stops working.
+ */
+function issueCode(row: Row, registrationId: string) {
+  const code = crypto.randomUUID().replaceAll("-", "");
+  const codes = Object.fromEntries(Object.entries(row.signup!.codes ?? {}).filter(([, id]) => id !== registrationId));
+  row.signup!.codes = { ...codes, [code]: registrationId };
+  return code;
 }
 
 /** Lets people off the waiting list, in line order, while spots are free (promote_waitlist). */
@@ -168,10 +244,11 @@ function info(r: Row) {
 type Typed = { name: string; phone: string; email: string | null; fargoId: string | null; fargoRating: number | null; skill: number | null };
 
 /** Signs a player up by the rules register_player and the sign-up route share (decideSignup). Refusals in the database's words. */
-function register(row: Row | undefined, p: Typed): { status: string } | { refused: string } {
+function register(row: Row | undefined, p: Typed): { status: string; registration?: Registration } | { refused: string } {
   const s = row?.signup;
   if (!row || !s) return { refused: "sign-ups are not open for this event" };
   if (!s.open) return { refused: "sign-ups are closed" };
+  if (row.state.cancelled) return { refused: "this event was cancelled" };
   if (row.state.status !== "setup") return { refused: "this tournament has already started" };
   const phone = trimPhone(String(p.phone));
   const existing = s.registrations.find((e) => phoneKey(e.phone) === phoneKey(phone));
@@ -191,7 +268,7 @@ function register(row: Row | undefined, p: Typed): { status: string } | { refuse
     at: Date.now(),
   };
   s.registrations = [...s.registrations.filter((e) => e !== existing), registration];
-  return { status };
+  return { status, registration };
 }
 
 /** The /api/v1 event routes, answered as the server answers them (packages/api/src/server/handle.ts). */
@@ -229,7 +306,10 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
         const message = `${result.refused[0].toUpperCase()}${result.refused.slice(1)}.`;
         return json(422, { error: { code: "refused", message, requestId: "req_e2e", fields: [] } });
       }
-      return json(200, { data: result });
+      // A new place on the list carries its private code, as sign_up's answer does (0018).
+      // A phone already on the list: no code, and word that sign-ups here get private links (0018 is in).
+      if (!result.registration) return json(200, { data: { status: result.status, privateLinks: true } });
+      return json(200, { data: { status: result.status, code: issueCode(row!, result.registration.id) } });
     }
     // The director's side of sign-ups (slice 4): the key first, then the change, with promotion as promote_waitlist.
     const director =
@@ -247,17 +327,21 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
       }
       if (request.method() === "GET") {
         const s = row.signup;
-        return json(200, { data: { open: s?.open ?? false, cap: s?.cap ?? null, registrations: [...(s?.registrations ?? [])].sort((a, b) => a.at - b.at) } });
+        // Every sign-up in line order, with when a player cancelled their own (cancelledAt), as load_registrations.
+        const registrations = [...(s?.registrations ?? [])].sort((a, b) => a.at - b.at).map((e) => ({ ...e, cancelledAt: e.cancelledAt ?? null }));
+        return json(200, { data: { open: s?.open ?? false, cap: s?.cap ?? null, registrations } });
       }
       if (request.method() === "PUT") {
         const { open, cap } = request.postDataJSON() as { open: boolean; cap: number | null };
-        row.signup = { open, cap, registrations: row.signup?.registrations ?? [] };
+        row.signup = { open, cap, registrations: row.signup?.registrations ?? [], codes: row.signup?.codes ?? {} };
         promote(row.signup);
         return json(200, { data: info(row) });
       }
       const registration = row.signup?.registrations.find((e) => e.id === registrationId);
       if (!row.signup || !registration) return error(404, "not-found", { fields: [{ path: "registrationId", message: "There is no such sign-up for this event." }] });
       registration.status = (request.postDataJSON() as { status: Registration["status"] }).status;
+      // A director's change is never a player's cancel (0011's stamp_withdrawal).
+      registration.cancelledAt = null;
       promote(row.signup);
       return json(200, { data: null });
     }
