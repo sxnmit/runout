@@ -278,6 +278,43 @@ test("audit read and purge: admins only; purge keeps newer entries and records i
   await db.close();
 });
 
+test("retention empties account_deletions: retried, done rows leave, unfinished ones leave after the queue's period with an audit entry", async () => {
+  const { RETENTION_DAYS, AUDIT_ACTIONS } = await import("@runout/domain/accounts");
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../supabase/migrations/0100_accounts.sql", import.meta.url), "utf8");
+  assert.match(sql, new RegExp(`interval '${RETENTION_DAYS.deletionQueue} days'`));
+  for (const action of AUDIT_ACTIONS) assert.ok(sql.includes(`'${action}'`), `0100's audit_log check allows ${action}`);
+  const db = await database();
+  await asOwner(db);
+  // BOB's auth user can't be removed here (as on a database whose owner may not delete auth
+  // users); CAL's can now; a third row's auth user is already gone.
+  await db.exec(`
+    create function public.test_block_bob() returns trigger language plpgsql as $$
+    begin
+      if old.id = '${BOB}' then raise exception 'not allowed' using errcode = '42501'; end if;
+      return old;
+    end $$;
+    create trigger test_block_bob before delete on auth.users for each row execute function public.test_block_bob();
+  `);
+  await db.query(
+    "insert into public.account_deletions (user_id, requested_at) values ($1, now() - interval '1 day'), ($2, now() - interval '40 days'), ($3, now())",
+    [CAL, BOB, "00000000-0000-4000-8000-0000000000d4"],
+  );
+  assert.equal(await server(db, "select public.server_audit_purge(null, now() - interval '2 years') as r"), 0);
+  await asOwner(db);
+  assert.equal((await db.query("select 1 from public.account_deletions")).rows.length, 0, "queue empty");
+  assert.equal((await db.query("select 1 from auth.users where id = $1", [CAL])).rows.length, 0, "CAL's auth user removed on retry");
+  const log = await audit(db);
+  assert.deepEqual(log.map((e) => [e.action, e.subject]), [["account.deletion_unfinished", BOB], ["audit.purged", null]]);
+  assert.deepEqual(log[1].detail, { before: log[1].detail.before, count: 0, deletionsDone: 2, deletionsDropped: 1 });
+  // A recent row that still can't be finished waits for the next run.
+  await db.query("insert into public.account_deletions (user_id) values ($1)", [BOB]);
+  await server(db, "select public.server_audit_purge(null, now() - interval '2 years') as r");
+  await asOwner(db);
+  assert.equal((await db.query("select 1 from public.account_deletions")).rows.length, 1, "BOB waits");
+  await db.close();
+});
+
 test("the store's accounts calls, as runout_server over PGlite", async () => {
   const { pgliteStore } = await import("../src/local.ts");
   const db = await database();
