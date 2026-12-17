@@ -21,7 +21,8 @@
     "./load": "./src/load.ts",
     "./my-signups": "./src/my-signups.ts",
     "./league": "./src/league.ts",
-    "./rating": "./src/rating.ts"
+    "./rating": "./src/rating.ts",
+    "./accounts": "./src/accounts.ts"
   },
   "scripts": {
     "lint": "eslint",
