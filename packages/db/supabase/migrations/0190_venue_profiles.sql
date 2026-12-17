@@ -372,49 +372,50 @@ begin
   $fn$;
 
   -- -------------------------------------------------------------------------
-  -- Who may run them: runout_server only
+  -- Who may run them: runout_server only. One revoke per function, by name:
+  -- Supabase's default privileges grant anon and authenticated execute on a
+  -- new function directly, so revoking from public alone would not do.
   -- -------------------------------------------------------------------------
 
-  revoke all on function
-    public.venue_distance_km(double precision, double precision, double precision, double precision),
-    public.venue_may_change(uuid, uuid),
-    public.venue_profile_json(public.venue_profiles),
-    public.server_venue_profile_get(uuid, timestamptz),
-    public.server_venue_profiles_owned(uuid),
-    public.server_venue_find_city(text, timestamptz, integer),
-    public.server_venue_find_near(double precision, double precision, double precision, timestamptz, integer),
-    public.server_venue_profile_create(uuid, jsonb, integer),
-    public.server_venue_profile_update(uuid, uuid, jsonb),
-    public.server_venue_profile_set_hidden(uuid, uuid, boolean),
-    public.server_venue_profile_delete(uuid, uuid),
-    public.server_venue_event_add(uuid, uuid, jsonb, timestamptz, integer),
-    public.server_venue_event_delete(uuid, uuid, uuid)
-  from public, anon, authenticated, runout_server;
+  revoke all on function public.venue_distance_km(double precision, double precision, double precision, double precision) from public, anon, authenticated, runout_server;
+  revoke all on function public.venue_may_change(uuid, uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.venue_profile_json(public.venue_profiles) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_profile_get(uuid, timestamptz) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_profiles_owned(uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_find_city(text, timestamptz, integer) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_find_near(double precision, double precision, double precision, timestamptz, integer) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_profile_create(uuid, jsonb, integer) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_profile_update(uuid, uuid, jsonb) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_profile_set_hidden(uuid, uuid, boolean) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_profile_delete(uuid, uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_event_add(uuid, uuid, jsonb, timestamptz, integer) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_venue_event_delete(uuid, uuid, uuid) from public, anon, authenticated, runout_server;
 
   if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
-    execute 'revoke all on function'
-         || ' public.venue_distance_km(double precision, double precision, double precision, double precision),'
-         || ' public.venue_may_change(uuid, uuid), public.venue_profile_json(public.venue_profiles),'
-         || ' public.server_venue_profile_get(uuid, timestamptz), public.server_venue_profiles_owned(uuid),'
-         || ' public.server_venue_find_city(text, timestamptz, integer),'
-         || ' public.server_venue_find_near(double precision, double precision, double precision, timestamptz, integer),'
-         || ' public.server_venue_profile_create(uuid, jsonb, integer), public.server_venue_profile_update(uuid, uuid, jsonb),'
-         || ' public.server_venue_profile_set_hidden(uuid, uuid, boolean), public.server_venue_profile_delete(uuid, uuid),'
-         || ' public.server_venue_event_add(uuid, uuid, jsonb, timestamptz, integer),'
-         || ' public.server_venue_event_delete(uuid, uuid, uuid) from service_role';
+    execute 'revoke all on function public.venue_distance_km(double precision, double precision, double precision, double precision) from service_role';
+    execute 'revoke all on function public.venue_may_change(uuid, uuid) from service_role';
+    execute 'revoke all on function public.venue_profile_json(public.venue_profiles) from service_role';
+    execute 'revoke all on function public.server_venue_profile_get(uuid, timestamptz) from service_role';
+    execute 'revoke all on function public.server_venue_profiles_owned(uuid) from service_role';
+    execute 'revoke all on function public.server_venue_find_city(text, timestamptz, integer) from service_role';
+    execute 'revoke all on function public.server_venue_find_near(double precision, double precision, double precision, timestamptz, integer) from service_role';
+    execute 'revoke all on function public.server_venue_profile_create(uuid, jsonb, integer) from service_role';
+    execute 'revoke all on function public.server_venue_profile_update(uuid, uuid, jsonb) from service_role';
+    execute 'revoke all on function public.server_venue_profile_set_hidden(uuid, uuid, boolean) from service_role';
+    execute 'revoke all on function public.server_venue_profile_delete(uuid, uuid) from service_role';
+    execute 'revoke all on function public.server_venue_event_add(uuid, uuid, jsonb, timestamptz, integer) from service_role';
+    execute 'revoke all on function public.server_venue_event_delete(uuid, uuid, uuid) from service_role';
   end if;
 
-  grant execute on function
-    public.server_venue_profile_get(uuid, timestamptz),
-    public.server_venue_profiles_owned(uuid),
-    public.server_venue_find_city(text, timestamptz, integer),
-    public.server_venue_find_near(double precision, double precision, double precision, timestamptz, integer),
-    public.server_venue_profile_create(uuid, jsonb, integer),
-    public.server_venue_profile_update(uuid, uuid, jsonb),
-    public.server_venue_profile_set_hidden(uuid, uuid, boolean),
-    public.server_venue_profile_delete(uuid, uuid),
-    public.server_venue_event_add(uuid, uuid, jsonb, timestamptz, integer),
-    public.server_venue_event_delete(uuid, uuid, uuid)
-  to runout_server;
+  grant execute on function public.server_venue_profile_get(uuid, timestamptz) to runout_server;
+  grant execute on function public.server_venue_profiles_owned(uuid) to runout_server;
+  grant execute on function public.server_venue_find_city(text, timestamptz, integer) to runout_server;
+  grant execute on function public.server_venue_find_near(double precision, double precision, double precision, timestamptz, integer) to runout_server;
+  grant execute on function public.server_venue_profile_create(uuid, jsonb, integer) to runout_server;
+  grant execute on function public.server_venue_profile_update(uuid, uuid, jsonb) to runout_server;
+  grant execute on function public.server_venue_profile_set_hidden(uuid, uuid, boolean) to runout_server;
+  grant execute on function public.server_venue_profile_delete(uuid, uuid) to runout_server;
+  grant execute on function public.server_venue_event_add(uuid, uuid, jsonb, timestamptz, integer) to runout_server;
+  grant execute on function public.server_venue_event_delete(uuid, uuid, uuid) to runout_server;
 end
 $migration$;
