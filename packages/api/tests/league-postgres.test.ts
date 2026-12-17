@@ -15,6 +15,7 @@ import { startCluster, supabaseLike, type Cluster } from "@runout/db/cluster";
 import { postgresConnection } from "@runout/db/server";
 import { leagueStoreOver, type LeagueStore } from "@runout/db/league";
 import type { SeasonSettings } from "@runout/domain/league";
+import * as teams from "@runout/db/league/teams";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real Postgres checks";
@@ -83,8 +84,52 @@ async function setupCalls() {
   return { leagueId, seasonId, divisionId: divisionId as string };
 }
 
+/** L3: teams and rosters. Returns two teams with a captain each. */
+async function teamCalls(ids: { seasonId: string; divisionId: string }) {
+  const { seasonId, divisionId } = ids;
+  const make = (name: string, n: string) =>
+    store.transaction((tx) => teams.insertTeam(tx, { seasonId, divisionId, name, captainCodeHash: n.repeat(64), joinCodeHash: n.repeat(63) + "0" }));
+  const home = (await make("Breakers", "b")) as string;
+  const away = (await make("Sharks", "c")) as string;
+  assert.ok(home && away);
+  assert.equal(await make("Breakers", "d"), null);
+  assert.equal((await store.transaction((tx) => teams.lockTeam(tx, seasonId, home)))?.name, "Breakers");
+  assert.equal((await store.transaction((tx) => teams.findTeamByJoinCode(tx, "b".repeat(63) + "0")))?.id, home);
+  assert.equal(await store.transaction((tx) => teams.updateTeam(tx, away, { name: "Breakers" })), false);
+  assert.equal(await store.transaction((tx) => teams.updateTeam(tx, away, { name: "Sharks II", divisionId })), true);
+  await store.transaction((tx) => teams.setJoinCode(tx, away, "e".repeat(64)));
+
+  const roster: Record<string, string> = {};
+  for (const [team, name, phoneKey, role] of [
+    [home, "Ada", "+14165550101", "captain"],
+    [away, "Ben", "+14165550102", "captain"],
+    [home, "Cy", "+14165550103", "player"],
+  ] as const) {
+    const playerId = await store.transaction((tx) => teams.playerFor(tx, { name, phone: phoneKey, phoneKey, email: null }));
+    assert.equal(await store.transaction((tx) => teams.playerFor(tx, { name, phone: phoneKey, phoneKey, email: null })), playerId);
+    roster[name] = await store.transaction((tx) =>
+      teams.addToRoster(tx, { teamId: team, seasonId, playerId, displayName: name, role, leaveCodeHash: String(name.charCodeAt(0) % 10).repeat(64) }),
+    );
+    assert.equal(await store.transaction((tx) => teams.activeTeamOf(tx, seasonId, playerId)), team);
+  }
+  await store.transaction((tx) => teams.setRole(tx, roster.Cy, "captain"));
+  await store.transaction((tx) => teams.setRole(tx, roster.Cy, "player"));
+  assert.deepEqual((await store.transaction((tx) => teams.activeRoster(tx, home))).map((r) => r.displayName), ["Ada", "Cy"]);
+  await store.transaction((tx) => teams.removeFromRoster(tx, roster.Cy, "mark-left"));
+  assert.equal((await store.transaction((tx) => teams.activeRoster(tx, home))).length, 1);
+
+  // A spare team to withdraw and delete.
+  const spare = (await make("Spare", "f")) as string;
+  await store.transaction((tx) => teams.withdrawTeam(tx, spare));
+  assert.equal((await store.transaction((tx) => teams.lockTeam(tx, seasonId, spare)))?.withdrawn, true);
+  await store.transaction((tx) => teams.deleteTeam(tx, spare));
+  return { home, away, roster };
+}
+
 test("every league store call runs on real Postgres: casts on every parameter, lists sent as JSON", { skip }, async () => {
   const ids = await setupCalls();
+  const t = await teamCalls(ids);
+  await store.transaction((tx) => teams.removeFromRoster(tx, t.roster.Ben, "delete"));
 
   // Last: deleting a season, then the league.
   const spare = await store.transaction((tx) => tx.insertSeason(ids.leagueId, { ...SETTINGS, name: "Spare" }));

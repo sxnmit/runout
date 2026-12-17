@@ -117,7 +117,6 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.results.home_games",
       "league.results.rev",
       "league.results.state",
-      "league.roster.account_id",
       "league.roster.display_name",
       "league.roster.left_at",
       "league.roster.player_id",
