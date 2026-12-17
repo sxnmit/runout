@@ -23,6 +23,7 @@ const ADA = "0a000000-0000-4000-8000-0000000000b1";
 const BEN = "0a000000-0000-4000-8000-0000000000b2";
 const CY = "0a000000-0000-4000-8000-0000000000b3";
 const STAFF = "0a000000-0000-4000-8000-0000000000c1";
+const ACCOUNT = "0a000000-0000-4000-8000-0000000000c2";
 
 let cluster: Cluster | null = null;
 
@@ -89,7 +90,13 @@ test("every rankings store call runs on real Postgres: casts on every parameter,
     await store.run((tx) => tx.seeds());
     assert.equal(await store.run((tx) => tx.venueName(VENUE)), "Test Hall");
     assert.equal(await store.run((tx) => tx.venueRole(VENUE, STAFF)), null);
-    assert.equal(await store.run((tx) => tx.playerOfAccount(STAFF)), null);
+    // "Me" is the account's player records in account_players (0100), read
+    // through server_account_get: none for a staff account with no links.
+    assert.deepEqual(await store.run((tx) => tx.playersOfAccount(STAFF)), []);
+    await admin`insert into auth.users (id) values (${ACCOUNT})`;
+    await admin`insert into public.accounts (user_id, display_name) values (${ACCOUNT}, 'Ada')`;
+    await admin`insert into public.account_players (user_id, player_id, linked_at) values (${ACCOUNT}, ${CY}, now() - interval '1 day'), (${ACCOUNT}, ${ADA}, now())`;
+    assert.deepEqual(await store.run((tx) => tx.playersOfAccount(ACCOUNT)), [CY, ADA], "oldest link first");
 
     const appeal = await store.run((tx) => tx.addAppeal({ matchId: match.id, playerId: BEN, reason: "I won that one", at: new Date() }));
     assert.equal(appeal.status, "open");
