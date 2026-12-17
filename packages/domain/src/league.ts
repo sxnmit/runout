@@ -412,3 +412,31 @@ export function nextPlayoffRound(winners: readonly (string | null)[]): { slot: n
   for (let i = 0; i < winners.length; i += 2) out.push({ slot: i / 2, home: winners[i] as string, away: winners[i + 1] as string });
   return out;
 }
+
+// ---------- Starting a season ----------
+
+export type StartCheck = {
+  status: SeasonStatus;
+  rosterMin: number;
+  divisions: { name: string; teams: { name: string; players: number; withdrawn: boolean }[] }[];
+};
+
+/** Plain reasons a season can't start yet; empty when it can. Teams lock at the start (L4). */
+export function startRefusals(c: StartCheck): string[] {
+  if (c.status !== "open") return [`A season that is ${c.status} can't start. Open it for teams first.`];
+  const out: string[] = [];
+  const active = c.divisions.map((d) => ({ ...d, teams: d.teams.filter((t) => !t.withdrawn) }));
+  if (active.length === 0) out.push("Add a division first.");
+  for (const d of active) {
+    if (d.teams.length < 2) out.push(`Division ${d.name} needs at least 2 teams.`);
+    const short = d.teams.filter((t) => t.players < c.rosterMin).map((t) => t.name);
+    if (short.length) out.push(`${short.join(", ")} ${short.length === 1 ? "has" : "have"} fewer than ${c.rosterMin} players.`);
+  }
+  return out;
+}
+
+/** The schedule can be made again only while no result has been entered. */
+export function regenerateRefusal(status: SeasonStatus, results: number): string | null {
+  if (status !== "running") return "Only a running season's schedule can be made again.";
+  return results > 0 ? "Results are in, so the schedule can't be made again. Postpone or move single nights instead." : null;
+}
