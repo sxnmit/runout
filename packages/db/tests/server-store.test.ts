@@ -52,8 +52,11 @@ test("with no answer from before the lock, the row is locked and read again befo
   const { statements, store } = recording(ROW);
   const answer = await store.withEventLocked("event001", async (row) => `under lock at ${row?.rev}`, () => undefined);
   assert.equal(answer, "under lock at 3");
-  const kinds = statements.map((s) => (/^select set_config\(/.test(s) ? "limits" : /for update/.test(s) ? "lock" : /^select k\.key_hash/.test(s) ? "read" : s));
-  assert.deepEqual(kinds, ["limits", "read", "lock", "read"]);
+  const kinds = statements.map((s) =>
+    /^select set_config\(/.test(s) ? "limits" : /for update/.test(s) ? "lock" : /^select k\.key_hash/.test(s) ? "read" : / as players from /.test(s) ? "players" : s,
+  );
+  // The stored players' names are read only once the lock is held (#166).
+  assert.deepEqual(kinds, ["limits", "read", "lock", "read", "players"]);
   // One round trip sets all three, each local to the transaction (the third argument, true).
   assert.equal(
     statements[0],

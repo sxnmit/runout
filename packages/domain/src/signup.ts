@@ -5,7 +5,12 @@
 // register_player (packages/db/supabase/migrations/0002_signups.sql) still
 // holds its own copy until slice 3's close-out revokes it.
 
+<<<<<<< HEAD
 import { addPlayer, livesForRating, removePlayer, type Tournament } from "./engine.ts";
+=======
+import { addPlayer, livesForRating, type Tournament } from "./engine.ts";
+import { findSameName, sameNameSignupMessage, tidyName } from "./names.ts";
+>>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 
 export type RegistrationStatus = "confirmed" | "waitlisted" | "withdrawn";
 
@@ -219,6 +224,12 @@ export type SignupState = {
   confirmed: number;
   /** This phone's sign-up for this event, if it has one. */
   existing: { status: RegistrationStatus } | null;
+  /**
+   * The names of the event's confirmed sign-ups, this phone's own left out.
+   * Only names anyone can already read on the register page, so a refusal
+   * for the same name tells nobody anything new. Not read by register_player.
+   */
+  confirmedNames?: string[];
 };
 
 /**
@@ -246,21 +257,27 @@ export type SignupRefusal = keyof typeof SIGNUP_REFUSALS;
  * - listed: the phone already has a sign-up for this event that is not
  *   withdrawn. Nothing is written, and the answer never says whether that
  *   sign-up has a spot: whoever typed the phone may not be its owner.
+ * - same-name: another phone has a confirmed spot under a name that looks
+ *   the same as `name` (names.ts). Nothing is written; the player is asked to
+ *   add an initial or a nickname, so the board can tell the two apart (#166).
  * - join: write a sign-up with `status`. `returning` when this phone had
  *   withdrawn: its row is reused and goes to the back of the line.
  */
 export type SignupDecision =
   | { kind: "refused"; refusal: SignupRefusal }
   | { kind: "listed" }
+  | { kind: "same-name"; existing: string }
   | { kind: "join"; status: "confirmed" | "waitlisted"; returning: boolean };
 
-export function decideSignup(state: SignupState): SignupDecision {
+export function decideSignup(state: SignupState, name = ""): SignupDecision {
   if (!state.settings) return { kind: "refused", refusal: "not-open" };
   if (!state.settings.open) return { kind: "refused", refusal: "closed" };
   if (state.status === "done") return { kind: "refused", refusal: "finished" };
   if (hasStarted(state.status)) return { kind: "refused", refusal: "started" };
   if (state.rows >= MAX_SIGNUP_ROWS) return { kind: "refused", refusal: "full" };
   if (state.existing && state.existing.status !== "withdrawn") return { kind: "listed" };
+  const same = findSameName((state.confirmedNames ?? []).map((n) => ({ name: n })), name);
+  if (same) return { kind: "same-name", existing: same.name };
   const { cap } = state.settings;
   const status = cap == null || state.confirmed < cap ? "confirmed" : "waitlisted";
   return { kind: "join", status, returning: state.existing !== null };
@@ -271,6 +288,9 @@ export const refusalMessage = (refusal: SignupRefusal) => {
   const s = SIGNUP_REFUSALS[refusal];
   return `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
 };
+
+/** What the sign-up page shows for a same-name decision. */
+export const sameNameRefusal = (existing: string) => sameNameSignupMessage(existing);
 
 /** Spots left for a cap, or null when there is no limit. */
 export const spotsLeft = (cap: number | null, confirmed: number): number | null => (cap == null ? null : Math.max(0, cap - confirmed));
@@ -287,18 +307,25 @@ export const registrationsToAdd = (t: Pick<Tournament, "players">, registrations
  * Someone with no Fargo rating starts on the default lives, for the director
  * to adjust after sizing them up. The phone and email stay in the database and
  * are never copied into the tournament.
+ *
+ * A sign-up whose name is already on the player list (or comes twice in the
+ * batch) is refused like any add (SameNameError), unless `notes` gives it a
+ * note by registration id. Nothing is added then, so check first with
+ * sameNameSignups and add the others on their own.
  */
-export function addRegistrations(t0: Tournament, registrations: Registration[]): Tournament {
+export function addRegistrations(t0: Tournament, registrations: Registration[], notes: Readonly<Record<string, string>> = {}): Tournament {
   // Sign-ups close at the start, as the director's Sign-ups tab shows. A player who
   // turns up after that is added by name as a late player (addPlayer), not from here.
   if (t0.status !== "setup") throw new Error("The player list is locked once the tournament starts");
   return registrationsToAdd(t0, registrations).reduce(
-    (t, r) => addPlayer(t, { name: r.name, rating: r.fargoRating, lives: livesForRating(r.fargoRating), paid: false, registrationId: r.id }),
+    (t, r) =>
+      addPlayer(t, { name: r.name, note: notes[r.id], rating: r.fargoRating, lives: livesForRating(r.fargoRating), paid: false, registrationId: r.id }),
     t0,
   );
 }
 
 /**
+<<<<<<< HEAD
  * A sign-up's private code: 32 lower-case hex characters, made by the
  * database when the sign-up is made. Whoever holds it can see and cancel that
  * one sign-up, so it travels only in a link's fragment (`#c=`), which browsers
@@ -342,6 +369,22 @@ export function cancelledInList(t: Pick<Tournament, "players">, registrations: R
     if (r) flagged.set(p.id, r);
   }
   return flagged;
+=======
+ * The confirmed sign-ups not in the player list yet whose name is already on
+ * it, or on an earlier sign-up in the same batch, in the order
+ * addRegistrations would add them, each with the name it clashes with. The
+ * Sign-ups tab adds the others and asks the director for a note for these.
+ */
+export function sameNameSignups(t: Pick<Tournament, "players">, registrations: Registration[]): { registration: Registration; existing: string }[] {
+  const names: { name: string }[] = t.players.map((p) => ({ name: p.name }));
+  const held: { registration: Registration; existing: string }[] = [];
+  for (const r of registrationsToAdd(t, registrations)) {
+    const same = findSameName(names, r.name);
+    if (same) held.push({ registration: r, existing: same.name });
+    else names.push({ name: tidyName(r.name) });
+  }
+  return held;
+>>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 }
 
 // ---------------------------------------------------------------------------

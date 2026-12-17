@@ -42,6 +42,17 @@ export interface Connection {
 /** An event's row as the server reads it. A missing value is null, never undefined. */
 export type LockedEvent = { keyHash: string | null; rev: number; lastSaveId: string | null; lastSaveHash: string | null };
 
+/** A player in the stored director's copy: only what the same-name rule needs (#166). Either may be missing in a malformed copy. */
+export type StoredPlayerName = { id: string | null; name: string | null };
+
+/** The event as a save sees it once the row is locked: the locked revision, the stored copy's status and its players' names. */
+export type LockedEventRow = LockedEvent & {
+  /** The stored director's copy's status ("setup", "running", "done"), or null when it has none or it is not a string. */
+  status: string | null;
+  /** The stored director's copy's players, in order; empty for a team event or a copy with no player list. */
+  players: StoredPlayerName[];
+};
+
 /** What a save writes. `state` is the public copy, `priv` the director's, `saveHash` the SHA-256 of the request body. */
 export type EventWrite = { state: unknown; priv: unknown; saveId: string | null; saveHash: string };
 
@@ -110,6 +121,8 @@ export type SignupRow = {
   rows: number;
   confirmed: number;
   existing: { id: string; status: "confirmed" | "waitlisted" | "withdrawn" } | null;
+  /** The names of the event's confirmed sign-ups, this phone's own left out (#166). */
+  confirmedNames: string[];
 };
 
 /** What a sign-up writes, already cleaned and checked by the server. */
@@ -301,7 +314,7 @@ export interface Store {
    */
   withEventLocked<T>(
     id: string,
-    fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>,
+    fn: (row: LockedEventRow | null, write: LockedEventWriter) => Promise<T>,
     beforeLock?: (row: LockedEvent | null) => T | undefined,
   ): Promise<T>;
   /**
@@ -457,6 +470,22 @@ const READ = `
     left join public.tournament_keys k on k.id = t.id
    where t.id = $1::text`;
 
+/**
+ * The stored director's copy's status and players (id and name only), read
+ * once the lock is held, so a save can tell a player it adds from one already
+ * stored, and whether the stored event had started (#166). Anything that is
+ * not a list of players reads as an empty list; a status that is not a string
+ * reads as null.
+ */
+const READ_PLAYER_NAMES = `
+  select (select case when jsonb_typeof(s.private -> 'status') = 'string' then s.private ->> 'status' end
+            from public.tournament_keys s where s.id = $1::text) as status,
+         coalesce(jsonb_agg(jsonb_build_object('id', p ->> 'id', 'name', p ->> 'name') order by n), '[]'::jsonb) as players
+    from public.tournament_keys k,
+         jsonb_array_elements(case when jsonb_typeof(k.private -> 'players') = 'array' then k.private -> 'players' else '[]'::jsonb end)
+           with ordinality as e(p, n)
+   where k.id = $1::text and jsonb_typeof(p) = 'object'`;
+
 /** The key hash alone, for the check before anything else is read. */
 const READ_KEY = "select k.key_hash from public.tournaments t left join public.tournament_keys k on k.id = t.id where t.id = $1::text";
 
@@ -555,7 +584,11 @@ const READ_SIGNUP = `
            where r.event_id = $1::text and r.source = 'signup' and r.status = 'confirmed')::int as confirmed,
          (select jsonb_build_object('id', r.id, 'status', r.status)
             from public.registrations r join public.players p on p.id = r.player_id
-           where r.event_id = $1::text and r.source = 'signup' and p.phone_key = $2::text) as existing
+           where r.event_id = $1::text and r.source = 'signup' and p.phone_key = $2::text) as existing,
+         coalesce((select jsonb_agg(r.name)
+                     from public.registrations r join public.players p on p.id = r.player_id
+                    where r.event_id = $1::text and r.source = 'signup' and r.status = 'confirmed'
+                      and p.phone_key is distinct from $2::text), '[]'::jsonb) as confirmed_names
     from public.tournaments t
    where t.id = $1::text`;
 
@@ -983,7 +1016,7 @@ function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
   };
 }
 
-type SignupReadRow = { status: string | null; rows: number; confirmed: number; existing: { id: string; status: string } | null };
+type SignupReadRow = { status: string | null; rows: number; confirmed: number; existing: { id: string; status: string } | null; confirmed_names: unknown };
 
 function writer(sql: Sql, id: string, locked: LockedEvent | null): LockedEventWriter {
   return {
@@ -1023,6 +1056,18 @@ async function read(sql: Sql, id: string): Promise<LockedEvent | null> {
   const { rows } = await sql.query<ReadRow>(READ, [id]);
   const row = rows[0];
   return row ? { keyHash: row.key_hash ?? null, rev: Number(row.rev), lastSaveId: row.last_save_id ?? null, lastSaveHash: row.last_save_hash ?? null } : null;
+}
+
+async function readPlayerNames(sql: Sql, id: string): Promise<{ status: string | null; players: StoredPlayerName[] }> {
+  const { rows } = await sql.query<{ status: unknown; players: unknown }>(READ_PLAYER_NAMES, [id]);
+  const status = typeof rows[0]?.status === "string" ? rows[0].status : null;
+  const list = rows[0]?.players;
+  if (!Array.isArray(list)) return { status, players: [] };
+  const players = list.map((p: { id?: unknown; name?: unknown }) => ({
+    id: typeof p.id === "string" ? p.id : null,
+    name: typeof p.name === "string" ? p.name : null,
+  }));
+  return { status, players };
 }
 
 /** Throws `e` again, as StoreUnavailable when it means the database cannot be reached or used right now. */
@@ -1076,9 +1121,15 @@ async function guarded<T>(connection: Connection, fn: (sql: Sql) => Promise<T>):
 }
 
 export function storeOver(connection: Connection): Store {
+<<<<<<< HEAD
   const attempt = <T>(id: string, fn: (row: LockedEvent | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
     connection.transaction(async (raw) => {
       const sql = limited(raw);
+=======
+  const attempt = <T>(id: string, fn: (row: LockedEventRow | null, write: LockedEventWriter) => Promise<T>, beforeLock?: (row: LockedEvent | null) => T | undefined) =>
+    connection.transaction(async (sql) => {
+      await sql.query(LIMITS);
+>>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
       if (beforeLock) {
         // A plain read never waits on a row lock, so this answers at once even while a save holds the row.
         const early = beforeLock(await read(sql, id));
@@ -1086,7 +1137,8 @@ export function storeOver(connection: Connection): Store {
       }
       await sql.query(LOCK, [id]);
       const locked = await read(sql, id);
-      return fn(locked, writer(sql, id, locked));
+      const stored = locked ? await readPlayerNames(sql, id) : null;
+      return fn(locked && stored && { ...locked, ...stored }, writer(sql, id, locked));
     });
 
   return {
@@ -1117,6 +1169,7 @@ export function storeOver(connection: Connection): Store {
     withSignupLocked(id, phoneKey, fn, beforeLock) {
       return guarded(connection, async (sql) => {
         if (beforeLock) await beforeLock((check) => runLimit(sql, check));
+<<<<<<< HEAD
         // The lock and the read in one round trip: the read is its own
         // statement, after the lock, so it sees every sign-up committed before
         // the lock was ours. The writes and the commit are the next and last
@@ -1134,6 +1187,14 @@ export function storeOver(connection: Connection): Store {
         const write = signupWriter(sql, id, (codes.rows[0] as { has_code?: boolean } | undefined)?.has_code === true);
         if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null }, write);
         const row = read.rows[0] as SignupReadRow | undefined;
+=======
+        const locked = await sql.query<{ open: boolean; cap: number | null }>(LOCK_SIGNUP_SETTINGS, [id]);
+        const settings = locked.rows[0] ? { open: locked.rows[0].open, cap: locked.rows[0].cap ?? null } : null;
+        const write = signupWriter(sql, id);
+        if (!settings) return fn({ settings: null, status: null, rows: 0, confirmed: 0, existing: null, confirmedNames: [] }, write);
+        const { rows } = await sql.query<SignupReadRow>(READ_SIGNUP, [id, phoneKey]);
+        const row = rows[0];
+>>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
         const existing = row?.existing ?? null;
         return fn(
           {
@@ -1142,6 +1203,7 @@ export function storeOver(connection: Connection): Store {
             rows: Number(row?.rows ?? 0),
             confirmed: Number(row?.confirmed ?? 0),
             existing: existing ? { id: existing.id, status: existing.status as NonNullable<SignupRow["existing"]>["status"] } : null,
+            confirmedNames: Array.isArray(row?.confirmed_names) ? row.confirmed_names.filter((n): n is string => typeof n === "string") : [],
           },
           write,
         );

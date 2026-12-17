@@ -2,7 +2,11 @@
 // Match play for team formats (Toledo and friends) will build on these types.
 
 import { uid, type Rng } from "./engine.ts";
+<<<<<<< HEAD
 import { refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
+=======
+import { nameKey } from "./names.ts";
+>>>>>>> b13e9e20f38de5ff0d5c8d62404b6e694dc1cef8
 
 type TeamPlayer = { name: string; sl: number };
 
@@ -104,7 +108,8 @@ export function validateTeam(e: TeamEvent, input: TeamInput, ignoreId?: string):
   const errors: string[] = [];
   const name = input.name.trim();
   if (!name) errors.push("Team needs a name");
-  if (e.teams.some((t) => t.id !== ignoreId && !t.withdrawn && t.name.trim().toLowerCase() === name.toLowerCase())) {
+  // Names compared as the board would show them (names.ts): case, spaces, hidden characters and look-alike letters aside.
+  if (e.teams.some((t) => t.id !== ignoreId && !t.withdrawn && nameKey(t.name) === nameKey(name))) {
     errors.push("Another team already has that name");
   }
   if (input.players.length !== e.teamSize) errors.push(`A team needs exactly ${e.teamSize} players`);
@@ -118,11 +123,11 @@ export function validateTeam(e: TeamEvent, input: TeamInput, ignoreId?: string):
   const taken = new Map<string, string>();
   for (const t of e.teams) {
     if (t.id === ignoreId || t.withdrawn) continue;
-    for (const p of t.players) taken.set(p.name.trim().toLowerCase(), t.name);
+    for (const p of t.players) taken.set(nameKey(p.name), t.name);
   }
   const seen = new Set<string>();
   for (const p of input.players) {
-    const key = p.name.trim().toLowerCase();
+    const key = nameKey(p.name);
     if (!key) continue;
     if (seen.has(key)) errors.push(`${p.name.trim()} is listed twice`);
     seen.add(key);
