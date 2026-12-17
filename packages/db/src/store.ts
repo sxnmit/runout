@@ -163,6 +163,68 @@ export interface SignupAdminWriter {
   summary(): Promise<SignupSummaryRow | null>;
 }
 
+/**
+ * A venue's row as the server reads it (slice 5), in the API's names. Peak
+ * days come sorted as stored.
+ */
+export type VenueRow = {
+  id: string;
+  name: string;
+  timezone: string;
+  currency: string;
+  taxRateBp: number;
+  dayCutoffHour: number;
+  peakDays: number[];
+  peakStartHour: number | null;
+  peakEndHour: number | null;
+};
+
+/** The settings a venue's change writes: every column venues_change covers. */
+export type VenueSettingsWrite = Omit<VenueRow, "id">;
+
+/** A venue locked for a change, and the caller's role there read after the lock (null: not on its staff). */
+export type LockedVenue = { venue: VenueRow; role: string | null };
+
+/** The writes allowed while one venue's row is locked. Every member and invite is this venue's: another venue's id changes nothing. */
+export interface VenueWriter {
+  /** A member's role at this venue, read under the lock, or null when they are not on its staff. */
+  memberRole(userId: string): Promise<string | null>;
+  /** How many owners the venue has, read under the lock. */
+  owners(): Promise<number>;
+  /** Whether the venue has any rate, and any session or tab still open (the currency checks). */
+  currencyUse(): Promise<{ rates: boolean; open: boolean }>;
+  /** Writes every settings column and answers the row as stored. */
+  putSettings(settings: VenueSettingsWrite): Promise<VenueRow>;
+  /** Sets a member's role. False when they are not on this venue's staff. */
+  setRole(userId: string, role: string): Promise<boolean>;
+  /** Removes a member. False when they are not on this venue's staff. */
+  remove(userId: string): Promise<boolean>;
+  /** Adds an invite with only its token's hash. Answers its id. */
+  addInvite(invite: { role: string; tokenHash: string; createdBy: string; expiresAt: Date }): Promise<string>;
+  /** Deletes one of this venue's invites. False when the venue has no invite with that id. */
+  cancelInvite(inviteId: string): Promise<boolean>;
+}
+
+/** An invite found by its token's hash, read with its venue and the invite locked, and whether the caller is on that venue's staff already. */
+export type LockedInvite = {
+  id: string;
+  venueId: string;
+  role: string;
+  acceptedAt: Date | null;
+  expiresAt: Date;
+  alreadyStaff: boolean;
+};
+
+/** What accepting may write while the invite and its venue are locked. */
+export interface InviteWriter {
+  /**
+   * Adds the caller to the venue's staff with the invite's role, and marks the
+   * invite used by them at `at`. False, with nothing written, when they are on
+   * the staff already (an old-path accept_invite may add them at the same moment).
+   */
+  accept(at: Date): Promise<boolean>;
+}
+
 export interface Store {
   /**
    * A director's load. Reads the key hash first (null when the event row has
@@ -236,6 +298,36 @@ export interface Store {
     mayChange: (keyHash: string | null) => boolean,
     fn: (event: SignupAdminEvent, write: SignupAdminWriter) => Promise<T>,
   ): Promise<T | "refused" | null>;
+  /**
+   * Makes a venue with its settings' defaults and `userId` as its owner, in
+   * one transaction (create_venue). Answers the row as stored.
+   */
+  createVenue(venue: { name: string; timezone: string; userId: string }): Promise<VenueRow>;
+  /**
+   * A change at one venue, in one transaction. The caller's role there is
+   * read first, without a lock, and `beforeLock` asked: when it answers, that
+   * answer is returned and nothing is locked, so someone who is not allowed
+   * never waits on, or holds up, the venue's lock. Then the venue's row is
+   * locked `for no key update` (which waits for keep_an_owner's `for update`
+   * and makes it wait, but not a foreign key's check, so the old functions
+   * never deadlock against it), the venue and the caller's role are read
+   * again under it, and `fn` checks and writes. Null
+   * when the venue does not exist (or was deleted while this waited).
+   */
+  withVenueLocked<T>(
+    venueId: string,
+    userId: string,
+    beforeLock: (role: string | null) => T | undefined,
+    fn: (locked: LockedVenue, write: VenueWriter) => Promise<T>,
+  ): Promise<T | null>;
+  /**
+   * Accepting an invite, in one transaction. The invite is found by its
+   * token's hash without a lock; then its venue's row is locked (so this
+   * takes turns with every other change at the venue, in the same order),
+   * then the invite row, and both are read again. `fn` gets null when no
+   * invite has that hash (or it, or its venue, was deleted meanwhile).
+   */
+  withInviteLocked<T>(tokenHash: string, userId: string, fn: (invite: LockedInvite | null, write: InviteWriter) => Promise<T>): Promise<T>;
 }
 
 /** The database could not be reached or gave up waiting (timeouts, a full pool). Answered as 503 unavailable. */
@@ -548,6 +640,148 @@ async function runLimit(sql: Sql, check: LimitCheck): Promise<LimitState> {
   return { counts: countsOf(check.counters, row?.counts ?? {}), blockedUntil: until === null ? null : new Date(until) };
 }
 
+// ---------------------------------------------------------------------------
+// Venue access (slice 5). Box 8 (decision log RUNDEC-55, #48): the server's
+// login has no table in the venue schema. Every read and write here is a call
+// to one of 0017's approved functions in public, each of which takes the
+// verified caller (the acting user) and checks their venue role itself. Every
+// call names its venue, so a member, an invite or a role of another venue is
+// never read or changed through it.
+// ---------------------------------------------------------------------------
+
+const VENUE_COLUMNS =
+  "id::text as id, name, timezone, currency, tax_rate_bp, day_cutoff_hour, peak_days, peak_start_hour, peak_end_hour";
+
+/** The caller's own role at a venue (null: not on its staff). */
+const READ_ROLE = "select public.server_venue_role($1::uuid, $2::uuid) as role";
+
+/**
+ * Locks the venue's row (`for no key update`) and reads it and the caller's
+ * role again, for an owner or a manager. It takes turns with every other
+ * change through the server and with keep_an_owner's `for update`, but not
+ * with the `key share` a foreign key check takes. The old accept_invite locks
+ * the invite and then checks its new staff row's foreign key against the
+ * venue; with `for update` here, a route holding the venue and waiting for
+ * that invite, and accept_invite holding the invite and waiting for the
+ * venue, would wait on each other in opposite orders. For anyone else the
+ * function locks nothing and answers only their role, with no settings.
+ */
+const LOCK_VENUE = `select ${VENUE_COLUMNS}, role from public.server_venue_lock($1::uuid, $2::uuid)`;
+
+const MEMBER_ROLE = "select public.server_venue_member_role($1::uuid, $2::uuid, $3::uuid) as role";
+
+const COUNT_OWNERS = "select public.server_venue_owners($1::uuid, $2::uuid) as owners";
+
+/** Whether the venue has a rate, and a session or tab still open: what check_venue and keep_open_currency refuse a currency change for. */
+const CURRENCY_USE = "select rates, open from public.server_venue_currency_use($1::uuid, $2::uuid)";
+
+const PUT_VENUE = `
+  select ${VENUE_COLUMNS}
+    from public.server_venue_put_settings($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::int, $7::int, $8::jsonb -> 'days', $9::int, $10::int)`;
+
+const ADD_VENUE = `select ${VENUE_COLUMNS} from public.server_venue_create($1::uuid, $2::text, $3::text)`;
+
+const SET_ROLE = "select public.server_venue_set_role($1::uuid, $2::uuid, $3::uuid, $4::text) as done";
+
+const REMOVE_MEMBER = "select public.server_venue_remove_member($1::uuid, $2::uuid, $3::uuid) as done";
+
+const ADD_INVITE = "select public.server_venue_add_invite($1::uuid, $2::uuid, $3::text, $4::text, $5::timestamptz)::text as id";
+
+const CANCEL_INVITE = "select public.server_venue_cancel_invite($1::uuid, $2::uuid, $3::uuid) as done";
+
+/** An invite by its token's hash, its venue locked first and then the invite, with whether the caller is on that venue's staff. */
+const LOCK_INVITE = `
+  select id::text as id, venue_id::text as venue_id, role, accepted_at, expires_at, already_staff
+    from public.server_invite_lock($1::text, $2::uuid)`;
+
+/** Joins and uses the invite up. False: the caller is on the staff already (nothing written). */
+const USE_INVITE = "select public.server_invite_accept($1::uuid, $2::uuid, $3::timestamptz) as joined";
+
+type VenueReadRow = {
+  id: string;
+  name: string;
+  timezone: string;
+  currency: string;
+  tax_rate_bp: number;
+  day_cutoff_hour: number;
+  peak_days: number[] | string | null;
+  peak_start_hour: number | null;
+  peak_end_hour: number | null;
+};
+
+/** An int[] as either driver hands it back: an array, or Postgres's text form ("{1,5}") when the type is not parsed. */
+const intArray = (x: number[] | string | null): number[] =>
+  Array.isArray(x) ? x.map(Number) : typeof x === "string" ? x.replace(/[{}]/g, "").split(",").filter(Boolean).map(Number) : [];
+
+const venueOf = (r: VenueReadRow): VenueRow => ({
+  id: r.id,
+  name: r.name,
+  timezone: r.timezone,
+  currency: r.currency,
+  taxRateBp: Number(r.tax_rate_bp),
+  dayCutoffHour: Number(r.day_cutoff_hour),
+  peakDays: intArray(r.peak_days),
+  peakStartHour: r.peak_start_hour ?? null,
+  peakEndHour: r.peak_end_hour ?? null,
+});
+
+const dateOf = (x: Date | string | null): Date | null => (x === null || x === undefined ? null : new Date(x));
+
+async function readRole(sql: Sql, venueId: string, userId: string): Promise<string | null> {
+  const { rows } = await sql.query<{ role: string | null }>(READ_ROLE, [venueId, userId]);
+  return rows[0]?.role ?? null;
+}
+
+const done = (rows: { done: boolean | null }[]) => rows[0]?.done === true;
+
+/** The writes at one venue, each made as `userId` (the verified caller), whose role the function checks again. */
+function venueWriter(sql: Sql, venueId: string, userId: string): VenueWriter {
+  return {
+    async memberRole(memberId) {
+      const { rows } = await sql.query<{ role: string | null }>(MEMBER_ROLE, [venueId, userId, memberId]);
+      return rows[0]?.role ?? null;
+    },
+    async owners() {
+      const { rows } = await sql.query<{ owners: number }>(COUNT_OWNERS, [venueId, userId]);
+      return Number(rows[0]?.owners ?? 0);
+    },
+    async currencyUse() {
+      const { rows } = await sql.query<{ rates: boolean; open: boolean }>(CURRENCY_USE, [venueId, userId]);
+      return { rates: rows[0]?.rates === true, open: rows[0]?.open === true };
+    },
+    async putSettings(v) {
+      const { rows } = await sql.query<VenueReadRow>(PUT_VENUE, [
+        venueId,
+        userId,
+        v.name,
+        v.timezone,
+        v.currency,
+        v.taxRateBp,
+        v.dayCutoffHour,
+        { days: v.peakDays },
+        v.peakStartHour,
+        v.peakEndHour,
+      ]);
+      if (!rows[0]) throw new Error("the venue is missing under the lock");
+      return venueOf(rows[0]);
+    },
+    async setRole(memberId, role) {
+      return done((await sql.query<{ done: boolean | null }>(SET_ROLE, [venueId, userId, memberId, role])).rows);
+    },
+    async remove(memberId) {
+      return done((await sql.query<{ done: boolean | null }>(REMOVE_MEMBER, [venueId, userId, memberId])).rows);
+    },
+    async addInvite({ role, tokenHash, createdBy, expiresAt }) {
+      if (createdBy !== userId) throw new Error("an invite is made by the caller");
+      const { rows } = await sql.query<{ id: string }>(ADD_INVITE, [venueId, userId, role, tokenHash, expiresAt.toISOString()]);
+      return rows[0].id;
+    },
+    async cancelInvite(inviteId) {
+      return done((await sql.query<{ done: boolean | null }>(CANCEL_INVITE, [venueId, userId, inviteId])).rows);
+    },
+  };
+}
+
 function signupWriter(sql: Sql, id: string): SignupWriter {
   return {
     async add(person, status) {
@@ -768,6 +1002,58 @@ export function storeOver(connection: Connection): Store {
         if (rows.length === 0) return null;
         if (!mayChange(rows[0].key_hash ?? null)) return "refused";
         return fn({ kind: rows[0].kind ?? undefined }, signupAdminWriter(sql, id));
+      });
+    },
+    createVenue({ name, timezone, userId }) {
+      return guarded(connection, async (sql) => {
+        const { rows } = await sql.query<VenueReadRow>(ADD_VENUE, [userId, name, timezone]);
+        return venueOf(rows[0]);
+      });
+    },
+    withVenueLocked(venueId, userId, beforeLock, fn) {
+      return guarded(connection, async (sql) => {
+        // A plain read never waits on a row lock, so a caller who may not act is answered at once.
+        const early = beforeLock(await readRole(sql, venueId, userId));
+        if (early !== undefined) return early;
+        const { rows } = await sql.query<VenueReadRow & { role: string | null }>(LOCK_VENUE, [venueId, userId]);
+        const row = rows[0];
+        if (!row) return null;
+        // Only an owner or a manager gets the venue (and the lock). Anyone else (demoted or
+        // removed while this waited) is answered from their role as it is now; every locked
+        // action needs at least a manager, so beforeLock refuses them.
+        if (row.id === null) return beforeLock(row.role) ?? null;
+        return fn({ venue: venueOf(row), role: row.role }, venueWriter(sql, venueId, userId));
+      });
+    },
+    withInviteLocked(tokenHash, userId, fn) {
+      return guarded(connection, async (sql) => {
+        const none: InviteWriter = {
+          accept: () => Promise.reject(new Error("no invite to accept")),
+        };
+        const { rows } = await sql.query<{
+          id: string;
+          venue_id: string;
+          role: string;
+          accepted_at: Date | string | null;
+          expires_at: Date | string;
+          already_staff: boolean;
+        }>(LOCK_INVITE, [tokenHash, userId]);
+        const row = rows[0];
+        if (!row) return fn(null, none);
+        const invite: LockedInvite = {
+          id: row.id,
+          venueId: row.venue_id,
+          role: row.role,
+          acceptedAt: dateOf(row.accepted_at),
+          expiresAt: dateOf(row.expires_at) as Date,
+          alreadyStaff: row.already_staff === true,
+        };
+        return fn(invite, {
+          async accept(at) {
+            const used = await sql.query<{ joined: boolean | null }>(USE_INVITE, [invite.id, userId, at.toISOString()]);
+            return used.rows[0]?.joined === true;
+          },
+        });
       });
     },
     async withEventLocked(id, fn, beforeLock) {
