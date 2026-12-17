@@ -307,14 +307,20 @@ export function profileStats(matches: readonly RatedMatch[], playerId: string, o
 /** A reason as stored: control characters out, runs of space made one, trimmed. */
 export function cleanReason(text: unknown): string {
   if (typeof text !== "string") return "";
-  return text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_REASON);
+  return text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
 }
+
+/** A usable reason: 3 to MAX_REASON characters once cleaned. */
+export const reasonOk = (text: unknown) => {
+  const n = cleanReason(text).length;
+  return n >= 3 && n <= MAX_REASON;
+};
 
 /** Why a director's correction can't be made, or null when it can. */
 export function correctionRefusal(matches: readonly RatedMatch[], c: Correction): keyof typeof CORRECTION_REFUSALS | null {
   const m = matches.find((x) => x.id === c.matchId);
   if (!m) return "noMatch";
-  if (cleanReason(c.reason).length < 3) return "noReason";
+  if (!reasonOk(c.reason)) return "noReason";
   if (m.voided) return "alreadyVoided";
   if (c.kind === "void") return null;
   if (c.winner !== m.a && c.winner !== m.b) return "notInMatch";
@@ -341,7 +347,7 @@ export function appealRefusal(match: RatedMatch | null, appeals: readonly Appeal
   if (match.voided) return "voided";
   if (appeals.some((x) => x.matchId === match.id && x.playerId === playerId)) return "alreadyAppealed";
   if (now - match.playedAt > APPEAL_WINDOW_MS) return "windowClosed";
-  if (cleanReason(reason).length < 3) return "noReason";
+  if (!reasonOk(reason)) return "noReason";
   return null;
 }
 
