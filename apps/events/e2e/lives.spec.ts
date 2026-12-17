@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { addPlayer, createLivesTournament, seeded, skipDraw, tables, type LivesPlayer } from "./flows";
 
 // Ratings chosen to hit every row of the lives chart, plus one unrated player.
@@ -204,6 +204,7 @@ test("a change the phone cannot store is called out, not hidden", async ({ page 
   await expect(page).toHaveURL(/\/$/);
 });
 
+<<<<<<< HEAD
 test("run it again next week: same settings, a new event, and last time's players in one tap", async ({ page, context }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -310,3 +311,68 @@ test("run it again next week: same settings, a new event, and last time's player
 
   expect(errors).toEqual([]);
 });
+=======
+// #271: a name too long for its card was cut off at both ends on the draw. It now wraps to a
+// second line and, only if it is longer than that, ends in an ellipsis. Its start always shows
+// and every card keeps the same height. A first name that fits the card never breaks inside the
+// word (UI QA on #273 saw "Bartholome / w" in the live view at 1440 px).
+const LONG_NAME = "Zoë Charlie-Testname Longerthanusual";
+const FIRST_NAME_FITS = "Bartholomew Fitzgerald-Montgomery Abernathy";
+for (const width of [500, 1280]) {
+  test(`a long name on the draw's cards shows from its start, at ${width} px`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const id = await createLivesTournament(page);
+    const entrants = [{ name: LONG_NAME, rating: "", lives: 3, paid: true }, { name: FIRST_NAME_FITS, rating: "", lives: 3, paid: true }, PLAYERS[0]];
+    for (const p of entrants) await addPlayer(page, p);
+    await page.getByRole("button", { name: "Start with 3 players" }).click();
+
+    const check = async (draw: Locator) => {
+      // Measure once the cards have stopped moving: a card mid-deal or mid-turn has a skewed box.
+      await draw.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined))));
+      for (const text of [LONG_NAME, FIRST_NAME_FITS]) {
+        const name = draw.locator(".pcard-name", { hasText: text }).first();
+        await expect(name).toBeVisible();
+        const fit = await name.evaluate((el) => {
+          const face = el.parentElement!.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          const lineHeight = parseFloat(getComputedStyle(el).lineHeight);
+          return {
+            inside: box.left >= face.left - 0.5 && box.right <= face.right + 0.5 && box.top >= face.top && box.bottom <= face.bottom,
+            noSideways: el.scrollWidth <= el.clientWidth,
+            lines: Math.round(box.height / lineHeight),
+          };
+        });
+        expect(fit, text).toEqual({ inside: true, noSideways: true, lines: 2 });
+      }
+      // The first word of this name fits the card, so it sits on one line, unbroken.
+      const firstWordLines = await draw
+        .locator(".pcard-name", { hasText: FIRST_NAME_FITS })
+        .first()
+        .evaluate((el) => {
+          const range = document.createRange();
+          range.setStart(el.firstChild!, 0);
+          range.setEnd(el.firstChild!, (el.textContent ?? "").indexOf(" "));
+          return range.getClientRects().length;
+        });
+      expect(firstWordLines).toBe(1);
+      const heights = await draw.locator(".pcard:not(.empty)").evaluateAll((cards) => [...new Set(cards.map((c) => c.getBoundingClientRect().height))]);
+      expect(heights).toHaveLength(1);
+    };
+
+    // While everyone checks their name, then again once it is dealt into its slot.
+    const draw = page.getByRole("region", { name: "Round 1 draw" });
+    await expect(draw.getByText("3 players in the deck. Check your name is here.")).toBeVisible();
+    await check(draw);
+    await expect(draw.locator(".slot-row .pcard:not(.empty)")).toHaveCount(3, { timeout: 10_000 });
+    await check(draw);
+
+    // The public live view is wider on a laptop (its deck spans the page), and plays the fresh draw too.
+    const live = await context.newPage();
+    await live.setViewportSize({ width, height: 900 });
+    await live.goto(`/live/${id}`);
+    const liveDraw = live.getByRole("region", { name: "Round 1 draw" });
+    await expect(liveDraw.getByText("3 players in the deck. Check your name is here.")).toBeVisible({ timeout: 10_000 });
+    await check(liveDraw);
+  });
+}
+>>>>>>> 8594d1a71eb2195e9eb755fe44cf97423b1636e3
