@@ -18,10 +18,10 @@ let cluster: Cluster | null = null;
 before(() => {
   if (!BIN) return;
   cluster = startCluster(BIN);
-  for (const name of ["price", "del"]) {
-    cluster.createDatabase(name);
-    cluster.psqlFile(name, supabaseLike(`alter role runout_server login;\n${membershipsSeedSql(followupSeed())}`));
-  }
+  cluster.createDatabase("price");
+  cluster.psqlFile("price", supabaseLike(`alter role runout_server login;\n${membershipsSeedSql(followupSeed())}`));
+  // Roles are cluster-wide and supabaseLike makes them, so the second database is a copy of the first.
+  cluster.createDatabase("del", "price");
 });
 after(() => {
   cluster?.stop();
