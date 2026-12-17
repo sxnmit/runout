@@ -100,6 +100,10 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.seasons: DELETE, INSERT, SELECT",
       "league.teams: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
+      // Memberships (0180): plans, memberships, their history and the Stripe events seen. Plan edits and status changes are column-limited updates, listed below.
+      "public.membership_history: INSERT, SELECT",
+      "public.membership_plans: INSERT, SELECT",
+      "public.memberships: DELETE, INSERT, SELECT",
       "public.players: INSERT, SELECT",
       // Rankings (0140): matches, corrections, appeals and leaderboard choices. Ratings are worked out by the server.
       "public.rated_matches: DELETE, INSERT, SELECT",
@@ -108,6 +112,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.rating_privacy: INSERT, SELECT, UPDATE",
       "public.registrations: INSERT, SELECT",
       "public.signup_settings: SELECT",
+      "public.stripe_events: INSERT, SELECT",
       "public.tournament_keys: INSERT, SELECT",
       "public.tournaments: INSERT, SELECT",
       // Slice 5 (0017): nothing in the venue schema (box 8). Venue access is the functions below.
@@ -160,6 +165,19 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.teams.name",
       "league.teams.withdrawn_at",
       "public.api_limits.count",
+      // Memberships (0180): what a plan edit or a status change writes; never a venue, a player or a price paid.
+      "public.membership_plans.active",
+      "public.membership_plans.event_discount_pct",
+      "public.membership_plans.name",
+      "public.membership_plans.price_cents",
+      "public.membership_plans.updated_at",
+      "public.memberships.cancel_at",
+      "public.memberships.period_end",
+      "public.memberships.started_at",
+      "public.memberships.status",
+      "public.memberships.stripe_checkout_id",
+      "public.memberships.stripe_subscription_id",
+      "public.memberships.updated_at",
       "public.rated_matches.corrected",
       "public.rated_matches.game_type",
       "public.rated_matches.played_at",
