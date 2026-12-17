@@ -59,8 +59,9 @@ Test store: rankingsTestStore(seed: RankingsSeed): Promise<RankingsStore> export
 (PGlite over the real migrations preferred, so RLS and SQL are exercised).
 RankingsSeed = { players: { id; name; accountId?: string|null; public?: boolean }[];
   venues: { id; name; staff: { userId; role: "owner"|"manager"|"staff" }[] }[]; matches: RatedMatch[] }
-Auth: Supabase token as on the venue routes (verifyStaffToken). A caller's player = players.account_id = token sub
-(nullable hook until Accounts lands). Errors use the existing codes: invalid 400, not-signed-in 401, forbidden 403,
+Auth: Supabase token as on the venue routes (verifyStaffToken). A caller's players = the token sub's player records in
+the accounts area's account_players (0100), read through server_account_get; players.account_id is not read. A seed's
+accountId links that player through account_players. Errors use the existing codes: invalid 400, not-signed-in 401, forbidden 403,
 not-found 404, refused 422, use-legacy 503 when store/limits/auth are null. Ratings in replies are integers.
 
 Routes
@@ -72,6 +73,7 @@ Routes
         history: [{ matchId, at, opponent: { id|null, name }, won, before, after, corrected }] (newest first) }
   A hidden opponent shows as { id: null, name: HIDDEN_NAME }.
 - PATCH /api/v1/rankings/me  { public: boolean }  signed in. 401; 404 when no player is linked to the account; 200 { playerId, public }.
+  Sets every player record linked to the account (ASSUMED medium, Dec 17: one account is one person); playerId is the first-linked.
 - POST /api/v1/rankings/matches/:matchId/corrections { kind, winner?, reason }  owner or manager of the match's venue.
   Order: 401, 400 body, 404 match, 403 role (plain staff, other venue, players), 422 refusal. 200 { match, ratings: { [playerId]: integer } }.
 - POST /api/v1/rankings/matches/:matchId/appeals { reason }  a player in the match. 401, 400, 404, 403 not in match / no linked player,

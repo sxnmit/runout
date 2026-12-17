@@ -218,7 +218,7 @@ function Privacy({ isPublic, token, onChange }: { isPublic: boolean; token: stri
       <span className="small">
         {isPublic
           ? "You're on public leaderboards. Anyone can see your name, rating and results."
-          : "You're hidden. You don't appear on leaderboards, and opponents see you as Hidden player. Your rating still counts."}
+          : "You're not on public leaderboards. Runout keeps you off them until you turn this on, and opponents see you as Hidden player. Your rating still counts."}
       </span>
       <button
         type="button"

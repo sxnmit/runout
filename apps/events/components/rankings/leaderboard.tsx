@@ -85,8 +85,8 @@ export default function Leaderboard() {
           <h2 className="card-head">No ranked players yet</h2>
           <p className="muted">
             {provisional
-              ? "Nobody has a rated match here yet. Results show up once a venue sends a finished event to the rankings."
-              : "Nobody has played 25 rated games yet. Tick Show provisional players to see everyone who has played."}
+              ? "Nobody here has chosen to be listed yet. Players show up once they have a rated match and turn on Show me on public rankings."
+              : "Nobody listed has played 25 rated games yet. Tick Show provisional players to see everyone listed."}
           </p>
         </div>
       ) : (

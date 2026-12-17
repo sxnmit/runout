@@ -23,7 +23,7 @@ export type RatedMatchRow = {
   recordedAt: number;
 };
 
-export type RankingsPlayer = { id: string; name: string; accountId: string | null; public: boolean };
+export type RankingsPlayer = { id: string; name: string; public: boolean };
 
 export type AppealRow = {
   id: string;
@@ -50,16 +50,20 @@ export interface RankingsTx {
   match(id: string, lock?: boolean): Promise<RatedMatchRow | null>;
   /** Names, account links and leaderboard choice of these players. */
   players(ids: string[]): Promise<RankingsPlayer[]>;
-  /** Players who opted out of public leaderboards. */
-  hidden(): Promise<Set<string>>;
+  /** Players who chose to be on public leaderboards (opt-in: everyone else is hidden). */
+  shown(): Promise<Set<string>>;
   /** Each player's latest Fargo rating typed on a sign-up, as a starting point. */
   seeds(): Promise<Record<string, number>>;
   /** A venue's name, or null when there is no such venue. */
   venueName(venueId: string): Promise<string | null>;
   /** The user's role at the venue, or null. */
   venueRole(venueId: string, userId: string): Promise<string | null>;
-  /** The player linked to this account, or null. */
-  playerOfAccount(userId: string): Promise<string | null>;
+  /**
+   * The player records linked to this account in account_players (0100), the
+   * one account-to-player link, oldest link first; empty without an account
+   * or links. players.account_id (0140's old hook) is not read.
+   */
+  playersOfAccount(userId: string): Promise<string[]>;
   setPublic(playerId: string, isPublic: boolean, at: Date): Promise<void>;
   /** Changes a match and keeps the record of why. */
   correct(matchId: string, change: { winner: string; scoreA?: number; scoreB?: number; voided: boolean }, record: CorrectionRecord): Promise<void>;
@@ -167,16 +171,17 @@ function rankingsTx(sql: Sql): RankingsTx {
     },
     async players(ids) {
       if (ids.length === 0) return [];
-      const { rows } = await sql.query<{ id: string; name: string; account_id: string | null; public: boolean | null }>(
-        `select p.id::text as id, p.name, p.account_id::text as account_id, r.public
+      const { rows } = await sql.query<{ id: string; name: string; public: boolean | null }>(
+        `select p.id::text as id, p.name, r.public
            from public.players p left join public.rating_privacy r on r.player_id = p.id
           where p.id in (select jsonb_array_elements_text($1::jsonb)::uuid)`,
         [ids],
       );
-      return rows.map((r) => ({ id: r.id, name: r.name, accountId: r.account_id, public: r.public !== false }));
+      // Opt-in: only a row saying true lists a player; no row is hidden.
+      return rows.map((r) => ({ id: r.id, name: r.name, public: r.public === true }));
     },
-    async hidden() {
-      const { rows } = await sql.query<{ id: string }>("select player_id::text as id from public.rating_privacy where not public");
+    async shown() {
+      const { rows } = await sql.query<{ id: string }>("select player_id::text as id from public.rating_privacy where public");
       return new Set(rows.map((r) => r.id));
     },
     async seeds() {
@@ -202,9 +207,17 @@ function rankingsTx(sql: Sql): RankingsTx {
       const { rows } = await sql.query<{ role: string | null }>("select public.server_venue_role($1::uuid, $2::uuid) as role", [venueId, userId]);
       return rows[0]?.role ?? null;
     },
-    async playerOfAccount(userId) {
-      const { rows } = await sql.query<{ id: string }>("select id::text as id from public.players where account_id = $1::uuid", [userId]);
-      return rows[0]?.id ?? null;
+    async playersOfAccount(userId) {
+      // runout_server can't read account_players; accounts' own
+      // server_account_get (security definer, granted to runout_server) lists
+      // the links in linked_at order, so rankings adds no grant.
+      const { rows } = await sql.query<{ id: string }>(
+        `select x.p ->> 'playerId' as id
+           from jsonb_array_elements(coalesce(public.server_account_get($1::uuid) -> 'players', '[]'::jsonb)) with ordinality as x(p, i)
+          order by x.i`,
+        [userId],
+      );
+      return rows.map((r) => r.id);
     },
     async setPublic(playerId, isPublic, at) {
       await sql.query(
