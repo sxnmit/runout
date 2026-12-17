@@ -67,7 +67,7 @@ jobs:
         id: week
         if: steps.ready.outputs.ok == 'true'
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
-      - uses: anthropics/claude-code-action@v1
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         if: steps.ready.outputs.ok == 'true'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -92,32 +92,45 @@ jobs:
                mattered in a month. Each lesson is one or two sentences, dated, with its source.
                Keep each file under 150 lines. Change no other file.
             4. If any lessons file changed: `git checkout -b agent/retro-WEEK`, commit with the
-               message "Weekly retro WEEK: lessons", push, and open a pull request into dev with
-               `gh pr create --base dev`. Its description uses every section of
+               message "Weekly retro WEEK: lessons", push with exactly
+               `git push -u origin agent/retro-WEEK` (no other push is allowed), and open a pull
+               request into dev with `gh pr create --base dev`. Its description uses every section of
                .github/pull_request_template.md: Ticket "Process", Before, After (each lesson
                added, changed or retired, with its evidence), How, Decisions and assumptions,
                Test evidence ("Lessons files only; no code").
             5. Open one issue titled "Agent retro WEEK" with `gh issue create`: the numbers table,
                the grades, the defect attributions, a one-paragraph read of which role is
                struggling and why, the lessons pull request's number, and "Run: RUN".
+          # Sunny's rule (Dec 13): Sonnet for routine work, never Fable.
+          # Notes stay on YAML comment lines like these. A "#" inside the block below is part of
+          # the string, and claude-code-action drops every flag after it.
+          # The branch rules are exact commands with no ":*", so nothing can follow them: no
+          # refspec like "x:dev", no second branch, no delete. The retro reads comments with
+          # gh pr view and gh issue view, so it has no gh api rule (that would allow -X DELETE).
           claude_args: >-
-            --model sonnet # Sunny's rule (Dec 13): Sonnet for routine work, never Fable
+            --model sonnet
             --max-turns 60
-            --allowedTools "Read,Glob,Grep,Edit(.claude/agent-memory/**),Write(.claude/agent-memory/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh api repos/${{ github.repository }}/issues/:*),Bash(git checkout -b agent/retro-:*),Bash(git add .claude/agent-memory:*),Bash(git commit:*),Bash(git push origin agent/retro-:*),Bash(git push -u origin agent/retro-:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
+            --allowedTools "Read,Glob,Grep,Edit(.claude/agent-memory/**),Write(.claude/agent-memory/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr create:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(git checkout -b agent/retro-${{ steps.week.outputs.date }}),Bash(git add .claude/agent-memory:*),Bash(git commit:*),Bash(git push -u origin agent/retro-${{ steps.week.outputs.date }}),Bash(git status:*),Bash(git diff:*),Bash(git log:*)"
       - name: Only lessons files changed
-        if: steps.ready.outputs.ok == 'true'
+        # always(): the check runs even when the retro step failed after a push.
+        if: always() && steps.ready.outputs.ok == 'true'
         env:
           BASE: ${{ steps.ready.outputs.base }}
         run: |
-          # The retro may only touch lessons files. It can push only agent/retro-* branches, and
-          # every one it made here is checked against the dev commit it started from. A failed
-          # diff fails the step, so the check can't pass without running.
+          # The retro may only touch lessons files. Its only push is
+          # "git push -u origin agent/retro-<week>", which sends the local branch of that name,
+          # so every state it could have pushed is a tip in that branch's reflog. Each tip
+          # (amended or later reverted ones too) is checked against the dev commit it started
+          # from. A failed diff fails the step, so the check can't pass without running.
           set -euo pipefail
           for b in $(git for-each-ref --format='%(refname:short)' 'refs/heads/agent/retro-*'); do
-            files=$(git diff --name-only "$BASE" "$b")
-            bad=$(printf '%s\n' "$files" | grep -v -e '^\.claude/agent-memory/' -e '^$' || true)
-            if [ -n "$bad" ]; then
-              echo "::error::The retro changed files outside .claude/agent-memory/ on $b: $bad"
-              exit 1
-            fi
+            tips=$( { git reflog show --format=%H "refs/heads/$b" 2>/dev/null || true; git rev-parse "refs/heads/$b"; } | sort -u)
+            for t in $tips; do
+              files=$(git diff --name-only "$BASE" "$t")
+              bad=$(printf '%s\n' "$files" | grep -v -e '^\.claude/agent-memory/' -e '^$' || true)
+              if [ -n "$bad" ]; then
+                echo "::error::The retro changed files outside .claude/agent-memory/ on $b ($t): $bad"
+                exit 1
+              fi
+            done
           done

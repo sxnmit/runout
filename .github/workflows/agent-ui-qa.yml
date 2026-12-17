@@ -13,7 +13,11 @@ name: Agent UI QA
 #   secret, so no page or redirect can send it anywhere else. It never goes into the prompt.
 #
 # deployment_status runs this file from the deployed commit, so it applies once a branch has it.
-# Vercel is the actor here, hence allowed_bots.
+# Vercel is the actor here, hence allowed_bots. Claude's config (.claude/, AGENTS.md, CLAUDE.md,
+# .mcp.json and the like) comes from dev, not from the pull request, so a branch can't change
+# its own UI QA's rules. Known limit: this file itself still comes from the deployed commit, so
+# a pull request that edits it can change the job. That is one reason the gate counts no bot
+# sign-off (decision 0002).
 
 on:
   deployment_status:
@@ -68,6 +72,28 @@ jobs:
           fetch-depth: 50
           persist-credentials: false
 
+      # deployment_status is not a pull request event, so claude-code-action does not restore
+      # Claude's config from the base branch here (it does on pull_request). Without this, a
+      # branch could rewrite its own UI QA: its permission rules, hooks, MCP servers, role file
+      # and lessons. So the config comes from dev, and the pull request's own copy is removed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.pr.outputs.number != ''
+        with:
+          ref: dev
+          path: .ui-qa-base
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Use dev's Claude config
+        if: steps.pr.outputs.number != ''
+        run: |
+          set -euo pipefail
+          for p in .claude .mcp.json .claude.json CLAUDE.md CLAUDE.local.md AGENTS.md .ripgreprc .husky; do
+            rm -rf -- "$p"
+            if [ -e ".ui-qa-base/$p" ]; then cp -a -- ".ui-qa-base/$p" "$p"; fi
+          done
+          rm -rf .ui-qa-base
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.pr.outputs.number != ''
         with:
@@ -83,8 +109,9 @@ jobs:
           npm init -y >/dev/null
           npm install --no-audit --no-fund playwright@1.65.1 >/dev/null
           npx playwright install --with-deps chromium
-          # Open the preview once with the bypass header, sent to its host only, and keep the
-          # cookie Vercel sets. The agent's browser gets that cookie, never the secret.
+          # Ask for the preview once with the bypass header, sent to that exact URL only, with no
+          # redirects followed, and keep the cookie Vercel sets. The agent's browser gets that
+          # cookie, never the secret.
           node -e '
             const { chromium } = require("playwright");
             const [url, statePath] = process.argv.slice(1);
@@ -92,36 +119,37 @@ jobs:
             (async () => {
               const browser = await chromium.launch();
               const context = await browser.newContext();
-              await context.route("**/*", (route) => {
-                const req = route.request();
-                if (new URL(req.url()).host !== host) return route.continue();
-                route.continue({ headers: { ...req.headers(),
-                  "x-vercel-protection-bypass": process.env.BYPASS,
-                  "x-vercel-set-bypass-cookie": "true" } });
-              });
-              const page = await context.newPage();
-              const res = await page.goto(url, { waitUntil: "domcontentloaded" });
+              const res = await context.request.get(url, { maxRedirects: 0, headers: {
+                "x-vercel-protection-bypass": process.env.BYPASS,
+                "x-vercel-set-bypass-cookie": "true" } });
               const state = await context.storageState();
               const own = state.cookies.filter((c) => host.endsWith(c.domain.replace(/^\./, "")));
               await browser.close();
-              if (!res || res.status() >= 400 || own.length === 0) {
-                console.error(`::error::The preview did not let the bypass in (status ${res && res.status()}).`);
+              if (res.status() >= 400 || own.length === 0) {
+                console.error(`::error::The preview did not let the bypass in (status ${res.status()}).`);
                 process.exit(1);
               }
               require("fs").writeFileSync(statePath, JSON.stringify({ cookies: own, origins: [] }));
             })();
           ' "$PREVIEW_URL" "$RUNNER_TEMP/ui-qa/state.json"
+          # The browser may only request the preview and staging Supabase (runout_local), and
+          # Playwright MCP blocks file:// by default. It starts with an empty environment
+          # (env -i, only PATH and HOME), so neither it nor Chromium holds the action's tokens.
           node -e '
             const fs = require("fs");
-            const [dir] = process.argv.slice(1);
+            const [dir, url] = process.argv.slice(1);
+            const origins = [new URL(url).origin, "https://wqctskqgnrhqljthjxus.supabase.co"].join(";");
             fs.writeFileSync(dir + "/playwright.json", JSON.stringify({
               browser: { browserName: "chromium", launchOptions: { headless: true },
                 contextOptions: { storageState: dir + "/state.json" } },
               outputDir: "/tmp/ui-qa/shots"
             }));
             fs.writeFileSync(dir + "/mcp.json", JSON.stringify({ mcpServers: { playwright: {
-              command: "npx", args: ["-y", "@playwright/mcp@0.0.87", "--config", dir + "/playwright.json"] } } }));
-          ' "$RUNNER_TEMP/ui-qa"
+              command: "env",
+              args: ["-i", "PATH=" + process.env.PATH, "HOME=" + process.env.HOME,
+                "npx", "-y", "@playwright/mcp@0.0.87", "--config", dir + "/playwright.json",
+                "--allowed-origins", origins] } } }));
+          ' "$RUNNER_TEMP/ui-qa" "$PREVIEW_URL"
 
       - name: Pick the model
         id: model
@@ -133,11 +161,11 @@ jobs:
         run: |
           # Sunny's rule (Dec 13): Sonnet by default to keep usage down. Opus only for large or
           # risky pull requests: over 500 changed lines, or touching migrations or SQL, auth,
-          # RLS or policies, payments, or these agent workflows. Never Fable.
+          # RLS or policies, payments, or the process itself (.github/, .claude/, AGENTS.md). Never Fable.
           set -euo pipefail
           lines=$(gh api "repos/$REPO/pulls/$PR" --jq '.additions + .deletions')
           risky=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename' \
-            | grep -Ei '(^|/)migrations/|\.sql$|(^|[/_.-])(auth[nz]?|rls|sign-?in|log-?in)([/_.-]|$)|polic(y|ies)|payment|stripe|billing|checkout|deposit|^\.github/workflows/agent-' || true)
+            | grep -Ei '(^|/)migrations/|\.sql$|(^|[/_.-])(auth[nz]?|rls|sign-?in|log-?in)([/_.-]|$)|polic(y|ies)|payment|stripe|billing|checkout|deposit|^\.github/|^\.claude/|^AGENTS\.md$' || true)
           if [ "$lines" -gt 500 ] || [ -n "$risky" ]; then
             echo "model=opus" >> "$GITHUB_OUTPUT"
             echo "::notice::Opus: $lines changed lines; risky paths: $(echo ${risky:-none} | tr '\n' ' ')"
@@ -145,8 +173,11 @@ jobs:
             echo "model=sonnet" >> "$GITHUB_OUTPUT"
             echo "::notice::Sonnet: $lines changed lines, no risky paths"
           fi
-      - uses: anthropics/claude-code-action@v1
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         if: steps.pr.outputs.number != ''
+        env:
+          # Commands Claude runs don't get the action's tokens in their environment.
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           allowed_bots: "vercel[bot],vercel"
@@ -179,9 +210,9 @@ jobs:
             --max-turns 80
             --mcp-config ${{ runner.temp }}/ui-qa/mcp.json
             --allowedTools "Read,Glob,Grep,mcp__playwright,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(git log:*),Bash(git diff:*),Bash(git show:*)"
-            --disallowedTools "Read(/${{ runner.temp }}/**),Grep(/${{ runner.temp }}/**),Glob(/${{ runner.temp }}/**)"
+            --disallowedTools "Read(/${{ runner.temp }}/**),Grep(/${{ runner.temp }}/**),Glob(/${{ runner.temp }}/**),Read(//proc/**),Grep(//proc/**),Glob(//proc/**)"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.pr.outputs.number != ''
         with:
           name: ui-qa-screenshots

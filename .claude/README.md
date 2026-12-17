@@ -15,7 +15,8 @@ Each file in `agents/` defines one role on the Runout agent team: what it owns, 
 
 - **In a Claude Code session**, a role can run as a subagent (`/agents`, or "use the reviewer agent"). Its `memory: project` setting loads the first 200 lines of its lessons file into its prompt automatically.
 - **In any other session** (a fresh agent handed a ticket), the first step is to read the role file and its lessons file before touching the ticket.
-- **In GitHub Actions**, the Reviewer, Backend QA and UI QA run on every pull request into `dev` (`.github/workflows/agent-review.yml`, `agent-ui-qa.yml`) and post as `claude[bot]`, so their comments are told apart from the session agents, which all post through one account.
+- **In GitHub Actions**, the Reviewer, Backend QA and UI QA run on every pull request into `dev` (`.github/workflows/agent-review.yml`, `agent-ui-qa.yml`). The Reviewer and UI QA post as `claude[bot]` and Backend QA as `github-actions[bot]`, so their comments are told apart from the session agents, which all post through one account. The process gate counts no bot sign-off (decision 0002), so theirs are advisory: a session agent still signs off for each role.
+- A change to an `agent-*.yml` workflow only takes effect once it is on the branch the event runs from (the pull request's branch for the Reviewer and Backend QA, the deployed commit for UI QA, `main` for the weekly retro). A green `reviewer` check with no comment means the bot didn't run a review, not that it approved.
 
 ## Lessons
 
