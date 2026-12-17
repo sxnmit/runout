@@ -206,6 +206,23 @@ export function findIssueRefs(text, repo) {
 export const saysProcess = (text) => /^process\b/i.test(stripComments(text ?? "").trim());
 
 /**
+ * QA approvals carry the line QA's local run printed (.github/scripts/qa-local.mjs, decision 0013):
+ *   Local run: <head sha, 7 to 40 characters> <pass counts>
+ * It must name this head, give counts, and come from a run with no failed step on a clean tree.
+ * Returns what is wrong, or null.
+ */
+export function localRunProblem(lines, headSha) {
+  const found = lines.map((l) => l.match(/^local run\s*:\s*`?([0-9a-f]{7,40})`?(?:\s+(.*))?$/i)).find(Boolean);
+  if (!found) return 'needs a "Local run: <head sha> <pass counts>" line from QA\'s local run';
+  const [, sha, rest = ""] = found;
+  if (!headSha.startsWith(sha.toLowerCase())) return `has a Local run line for ${sha.slice(0, 7)}, not the head ${headSha.slice(0, 7)}; run it again on the head`;
+  if (!/\d+\/\d+/.test(rest)) return 'has a Local run line without pass counts (like "gate 63/63, races 14/14")';
+  if (/uncommitted changes/i.test(rest)) return "has a Local run line from a tree with uncommitted changes; run it on a clean checkout of the head";
+  if (/\bFAILED\b/.test(rest)) return "has a Local run line with a failed step";
+  return null;
+}
+
+/**
  * Reads one comment as a sign-off. Returns null when it is not trying to be one, and
  * { error } when it starts with `Sign-off:` but breaks the format, so the summary can say why.
  *
@@ -235,8 +252,13 @@ export function parseSignoff(text) {
   }
   const checked = rest.filter((l) => !/^role\s*:/i.test(l) && !/^lesson\s*\(/i.test(l));
   if (!checked.join("").trim()) return { error: "a sign-off needs at least one line after Head saying what was checked" };
+  const verdict = first[2].toLowerCase();
+  if (role !== "Reviewer" && verdict === "approved") {
+    const problem = localRunProblem(rest, head[1].toLowerCase());
+    if (problem) return { error: `a ${role} approval ${problem} (decision 0013, docs/process/qa-strategy.md)` };
+  }
   const body = rest.join("\n").trim();
-  return { role, verdict: first[2].toLowerCase(), head: head[1].toLowerCase(), body };
+  return { role, verdict, head: head[1].toLowerCase(), body };
 }
 
 /**

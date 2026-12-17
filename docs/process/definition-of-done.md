@@ -22,15 +22,15 @@ A ticket is done when every box applies or has a written reason why not. "It wor
 - [ ] Unit tests for every rule change; PGlite tests for every database change; contract tests for every API action or MCP tool.
 - [ ] A Playwright spec for every user-facing flow, happy and unhappy paths.
 - [ ] Changed screens added to `screens.spec.ts`, so the pull request shows them before and after.
-- [ ] `npx turbo run lint typecheck test` passes locally; CI's `check` is green, and after merge the `dev` run (browser and races tests) is green (a Markdown-only change gets no CI run; a skipped check on a draft never counts as green).
+- [ ] `npx turbo run lint typecheck test` passes locally; CI's `check` is green, each QA sign-off carries a passing `Local run:` line for the head (browser, walk-through and races tests, [decision 0013](../decisions/0013-local-qa-gate.md)), and after merge the `dev` run is green (a Markdown-only change gets no CI run; a skipped check on a draft never counts as green).
 
 ## The pull request
 
 - [ ] Every template section filled in; `## Ticket` links the issue.
-- [ ] Screenshots of changed screens in the description (the `Screenshots` job fills them; the QA walk-through's artifact has the rest).
+- [ ] Screenshots of changed screens in the description (UI QA's local run with `--publish --pr <N>` fills them; its walk-through folder on the `screenshots` branch has the rest).
 - [ ] `Sign-off: Reviewer: approved` for the head commit.
-- [ ] `Sign-off: UI QA: approved` for the head, if `needs-ui-qa`, from the QA walk-through's screenshots and report for that head plus UI QA's own review, answering every question in the [design checklist](design-checklist.md).
-- [ ] `Sign-off: Backend QA: approved` for the head, if `needs-backend-qa`, with concurrency and load numbers and a Sentry check.
+- [ ] `Sign-off: UI QA: approved` for the head, if `needs-ui-qa`, with its `Local run:` line and screenshots link, from the local run's walk-through screenshots and report for that head plus UI QA's own review, answering every question in the [design checklist](design-checklist.md).
+- [ ] `Sign-off: Backend QA: approved` for the head, if `needs-backend-qa`, with its `Local run:` line, concurrency and load numbers and a Sentry check.
 - [ ] Every finding resolved or moved to its own issue by agreement.
 - [ ] The Process gate is green.
 - [ ] `sunny-review` added if it touches money, a migration that changes existing data, or public text players read.

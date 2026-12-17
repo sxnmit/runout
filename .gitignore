@@ -57,3 +57,5 @@ playwright-report
 /apps/venue/screenshots
 # the QA walk-through's pictures and report (apps/events/e2e/qa.spec.ts)
 /apps/events/qa-report
+# QA's local run: summary, logs, pictures and walk-through (.github/scripts/qa-local.mjs)
+/qa-local

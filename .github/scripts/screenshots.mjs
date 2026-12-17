@@ -1,7 +1,8 @@
 // Puts the pictures from the screens specs (apps/events/e2e/screens.spec.ts and
 // apps/venue/e2e/screens.spec.ts) into a pull request. Each spec writes its titles
 // to its own screens*.json in the same folder.
-// Run by .github/workflows/screenshots.yml; no packages, only Node.
+// Run by .github/workflows/screenshots.yml and by QA's local run (.github/scripts/qa-local.mjs
+// --publish); no packages, only Node.
 //
 //   node screenshots.mjs prepare   copies this run's pictures into the screenshots
 //                                  branch checkout and writes the block for the PR body
@@ -9,11 +10,13 @@
 //   node screenshots.mjs body      puts the block into the PR body, between the markers
 //
 // Environment: SHOTS (this run's pictures), BRANCH (checkout of the screenshots branch),
-// BLOCK (the block's file), PR, SHA, REPO, SERVER, RUN_URL, GH_TOKEN.
+// BLOCK (the block's file), PR, SHA, REPO, SERVER, RUN_URL, GH_TOKEN; optional MADE_BY
+// (who made the pictures, "CI" unless set) and RUN_LABEL (the run link's words, "run" unless set).
 
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const START = "<!-- screenshots:start -->";
 const END = "<!-- screenshots:end -->";
@@ -91,7 +94,7 @@ function prepare() {
     START,
     "### Screenshots",
     "",
-    `Made by CI on test data at commit ${sha7} ([run](${env("RUN_URL")})), from \`apps/events/e2e/screens.spec.ts\` and \`apps/venue/e2e/screens.spec.ts\`. ${summary}`,
+    `Made by ${process.env.MADE_BY || "CI"} on test data at commit ${sha7} ([${process.env.RUN_LABEL || "run"}](${env("RUN_URL")})), from \`apps/events/e2e/screens.spec.ts\` and \`apps/venue/e2e/screens.spec.ts\`. ${summary}`,
     "",
   ];
   const shown = [...rows.changed, ...rows.added];
@@ -115,6 +118,16 @@ function failed() {
   writeFileSync(env("BLOCK"), lines.join("\n"));
 }
 
+/** The description with the block between the markers, or added above the footer when it has none. */
+export function withBlock(current, block) {
+  // Only markers on lines of their own count, so a description that mentions them in passing keeps its text.
+  const existing = current.match(/^<!-- screenshots:start -->\r?$[\s\S]*?^<!-- screenshots:end -->(?=\r?$)/m);
+  if (existing) return current.replace(existing[0], () => block);
+  // Above the "Generated with" footer (and its rule) if there is one, so the footer stays last.
+  const footer = current.search(/^(---\r?\n)?.*Generated (with|by) \[Claude Code\].*$/m);
+  return footer >= 0 ? `${current.slice(0, footer)}${block}\n\n${current.slice(footer)}` : `${current.trimEnd()}\n\n${block}\n`;
+}
+
 async function body() {
   const api = `https://api.github.com/repos/${env("REPO")}/pulls/${env("PR")}`;
   const headers = {
@@ -125,24 +138,17 @@ async function body() {
   const res = await fetch(api, { headers });
   if (!res.ok) throw new Error(`reading the pull request: ${res.status}`);
   const current = (await res.json()).body ?? "";
-  const block = readFileSync(env("BLOCK"), "utf8");
-  // Only markers on lines of their own count, so a description that mentions them in passing keeps its text.
-  const existing = current.match(/^<!-- screenshots:start -->\r?$[\s\S]*?^<!-- screenshots:end -->(?=\r?$)/m);
-  let next;
-  if (existing) {
-    next = current.replace(existing[0], () => block);
-  } else {
-    // Above the "Generated with" footer (and its rule) if there is one, so the footer stays last.
-    const footer = current.search(/^(---\r?\n)?.*Generated (with|by) \[Claude Code\].*$/m);
-    next = footer >= 0 ? `${current.slice(0, footer)}${block}\n\n${current.slice(footer)}` : `${current.trimEnd()}\n\n${block}\n`;
-  }
+  const next = withBlock(current, readFileSync(env("BLOCK"), "utf8"));
   if (next === current) return;
   const patch = await fetch(api, { method: "PATCH", headers, body: JSON.stringify({ body: next }) });
   if (!patch.ok) throw new Error(`updating the pull request: ${patch.status}`);
 }
 
-const command = process.argv[2];
-if (command === "prepare") prepare();
-else if (command === "failed") failed();
-else if (command === "body") await body();
-else throw new Error(`unknown command ${command}`);
+// Run as a script only; qa-local.mjs imports withBlock without running a command.
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const command = process.argv[2];
+  if (command === "prepare") prepare();
+  else if (command === "failed") failed();
+  else if (command === "body") await body();
+  else throw new Error(`unknown command ${command}`);
+}

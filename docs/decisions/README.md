@@ -59,6 +59,7 @@ Keep each record short enough to read in a minute.
 | [0009](0009-non-prod-autonomy.md) | decision | medium | accepted | Non-prod environments are ours; production stays Sunny's |
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
 | [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
+<<<<<<< HEAD
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
 | [0015](0015-results-export.md) | decision | medium | proposed | Results export (games list, standings, summary) made on the director's device; button says "games list (CSV)" until Fargo's format is checked |
 | [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
@@ -68,3 +69,7 @@ Keep each record short enough to read in a minute.
 | [0021](0021-match-clock.md) | decision | small | proposed | How the director's match times are kept and when a match counts as long |
 | [0022](0022-board-now-calling.md) | decision | small | proposed | "Now calling" on the TV board: what counts as a call, how long it shows, sound |
 | [0023](0023-same-name-players.md) | decision | medium | proposed | Two players with the same name need a note to tell them apart |
+=======
+| [0012](0012-ci-minutes.md) | process | medium | accepted; step 2 and the walk-through assumption superseded by 0013 | Fit CI into the free plan's Actions minutes |
+| [0013](0013-local-qa-gate.md) | process | medium | proposed | QA runs the full gate on our own machine; CI on pull requests and `dev` only lints and type-checks the affected packages |
+>>>>>>> f57779f5c9f7da13a6da4e1137625256f5b26c63
