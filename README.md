@@ -32,7 +32,7 @@ An npm workspaces monorepo run with Turborepo.
 |---|---|
 | `apps/events` | The live Runout web app (Next.js): director screens, sign-up, live view and board. Local-first storage with an optional push to Supabase (`lib/store.ts`), shared event hooks (`lib/use-event.ts`, `lib/use-public-event.ts`), a service worker for offline reloads, Sentry, and the server routes (`app/api/v1/[...path]/route.ts`: saving an event, and loading the director's copy and its revision). |
 | `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section in Runout's look, and the venue routes (`app/api/v1/[...path]/route.ts`: making a venue, its settings, invites and staff roles; slice 5, no screen calls them yet). Runs on port 3001. |
-| `apps/mobile` | Native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
+| `apps/mobile` | Phone app (Expo, React Native, Expo Router, NativeWind): tab shell with placeholder screens, live standings for one event, sign-in client. |
 | `packages/domain` | Pure rules with no UI, storage or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up checks, phone matching), `sync.ts` (following an event another device changes), `random.ts` (the cryptographic source for each event's seed and the director keys; the draws come from the seed), `venue.ts` (table time, peak hours, tax, checkout totals), `save.ts` and `access.ts` (when a save is accepted, and the director key), `venue-access.ts` (who may do what at a venue, invites, a venue's settings). |
 | `packages/db` | The one Supabase migrations folder (`supabase/migrations`, 0001 to 0006, 0012 to 0014, 0016 and 0017), `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and the database tests. `src/server.ts` is the server's connection (`@runout/db/server`, server only), `src/store.ts` the locked reads and writes behind a save, a sign-up, the director's sign-up changes and venue access, and `src/cluster.ts` a throwaway real Postgres for the race tests. |
 | `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read, create, load and save an event, sign-ups, start, report a result. Each takes a small `Db` client and answers in plain words. Used by the sign-up calls in `apps/events` and by the MCP server. `@runout/api/server` holds the server routes' use cases (server only), `@runout/api/contract` the request and reply shapes, and `@runout/api/client` the browser's caller. |
@@ -60,15 +60,17 @@ npm run dev          # apps/events on http://localhost:3000
 npm run dev:venue    # apps/venue on http://localhost:3001
 ```
 
-The mobile app:
+The mobile app (Expo Router, NativeWind and React Native Reusables components on the design kit in `packages/ui`):
 
 ```bash
 cd apps/mobile
-cp .env.example .env
-npx expo start       # scan the QR code with Expo Go
+cp .env.example .env               # optional: without it the app runs, with no live data or sign-in
+npx expo start                     # scan the QR code with a development build or Expo Go; w opens the web build
+npx expo export --platform web     # the web build, into apps/mobile/dist (also `npm run build`)
+npx expo serve                     # serves that build on localhost
 ```
 
-After scanning, type an event id or paste its live link.
+Tabs: Home, Events, News, Me. On Events, type an event id or paste its live link. Links to `/live/<id>`, `/join/<id>` (the sign-up QR code) and `/leagues/team/join` open the app's own screens (`lib/links.ts`, `app.json`). Screens use only kit classes (`bg-card`, `text-body`, `rounded-box`); `tests/kit.test.ts` fails on a colour class that isn't a kit colour. New library components go in `components/ui`, copied from React Native Reusables and fitted to the kit the same way as the ones there.
 
 The MCP server:
 

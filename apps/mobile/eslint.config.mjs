@@ -39,9 +39,25 @@ const clientArchitecture = {
   "no-empty": ["error", { allowEmptyCatch: false }],
 };
 
+// PERMANENT: the sign-in client, as apps/events/lib/auth.ts (decision D-A, Accounts area).
+// lib/auth.ts may import @supabase/supabase-js for Supabase Auth only, never to read or write a
+// table; @runout/api, server-only modules and package source files stay banned here.
+const authClientImports = {
+  "no-restricted-imports": [
+    "error",
+    {
+      paths: clientArchitecture["no-restricted-imports"][1].paths,
+      patterns: clientArchitecture["no-restricted-imports"][1].patterns.filter((p) => !p.group.includes("@supabase/*")),
+    },
+  ],
+};
+
 export default defineConfig([
   ...nextTs,
   reactHooks.configs.flat.recommended,
   { rules: clientArchitecture },
+  { files: ["lib/auth.ts"], rules: authClientImports },
+  // Babel and Metro load these two as CommonJS.
+  { files: ["*.cjs"], rules: { "@typescript-eslint/no-require-imports": "off" } },
   globalIgnores([".expo/**", "dist/**"]),
 ]);
