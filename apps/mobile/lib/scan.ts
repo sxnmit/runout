@@ -6,6 +6,19 @@ import { scanned } from "./links.ts";
 /** What the camera module reports about permission. */
 export type Permission = { granted: boolean; canAskAgain: boolean };
 
+/** What expo-camera's permission request answers (the fields we read). */
+export type PermissionAnswer = { granted: boolean; canAskAgain: boolean; status?: string };
+
+/**
+ * expo-camera's answer, as the screen reads it. Only an explicit grant scans. Anything else
+ * (denied, a dismissed prompt, "undetermined") is a denial; canAskAgain says whether the
+ * phone will show the prompt again or only Settings can turn the camera on.
+ */
+export function toPermission(answer: PermissionAnswer): Permission {
+  const granted = answer.granted === true && (answer.status === undefined || answer.status === "granted");
+  return { granted, canAskAgain: answer.canAskAgain === true };
+}
+
 /** The camera module the screen uses (components/scan/camera.tsx), or null when the build has none. */
 export interface CameraAccess {
   /** Asks the person. The system prompt shows the reason text from app.json. */

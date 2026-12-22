@@ -63,23 +63,34 @@ export default function Scan() {
             <CardTitle>{step.step === "denied" ? "Camera is off for Runout" : "The event's QR code"}</CardTitle>
             <CardDescription>
               {step.step === "denied"
-                ? "Turn on the camera for Runout in Settings to scan, or type the link below."
+                ? step.canAskAgain
+                  ? "Runout needs the camera to scan. Ask again, turn it on in Settings, or type the link below."
+                  : "Turn on the camera for Runout in Settings to scan, or type the link below."
                 : step.step === "no-camera"
-                  ? "Scanning isn't in this version of the app yet. Type the link below instead."
+                  ? "This phone's camera can't scan right now. Type the link below instead."
                   : "Directors put a QR code on the sign-up sheet or the TV. Runout asks for the camera only when you tap Scan."}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="gap-3">
             {step.step === "denied" ? (
               <Button size="lg" onPress={() => Linking.openSettings()}>
                 <Text>Open Settings</Text>
               </Button>
-            ) : step.step === "no-camera" ? null : (
-              <Button size="lg" disabled={step.step === "asking"} onPress={() => tapScan(camera, setStep)}>
-                <Icon as={step.step === "asking" ? Camera : ScanLine} className="text-primary-foreground" />
-                <Text>Scan</Text>
+            ) : null}
+            {step.step === "ready" || step.step === "asking" || (step.step === "denied" && step.canAskAgain) ? (
+              <Button
+                size="lg"
+                variant={step.step === "denied" ? "outline" : "default"}
+                disabled={step.step === "asking"}
+                onPress={() => tapScan(camera, setStep)}
+              >
+                <Icon
+                  as={step.step === "asking" ? Camera : ScanLine}
+                  className={step.step === "denied" ? "text-foreground" : "text-primary-foreground"}
+                />
+                <Text>{step.step === "denied" ? "Ask again" : "Scan"}</Text>
               </Button>
-            )}
+            ) : null}
           </CardContent>
         </Card>
       )}

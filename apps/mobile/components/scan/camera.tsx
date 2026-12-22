@@ -1,21 +1,28 @@
-// The camera the Scan screen reads QR codes with. Behind this one file so the screen and
-// lib/scan.ts never import a camera package directly.
+// The camera the Scan screen reads QR codes with (expo-camera). Behind this one file so the
+// screen and lib/scan.ts never import a camera package directly.
 //
-// TODO(lead/Sunny): this build has no camera package. The repo's lockfile has none, and agents
-// may install only what the lockfile lists. With approval, run `npx expo install expo-camera`
-// in apps/mobile, add the "expo-camera" plugin to app.json (its cameraPermission text is
-// already in ios.infoPlist), then set `camera` below to
-//   { request: async () => { const p = await Camera.requestCameraPermissionsAsync();
-//       return { granted: p.granted, canAskAgain: p.canAskAgain }; } }
-// and make CameraScanner render expo-camera's <CameraView barcodeScannerSettings={{
-// barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }) => onCode(data)} />.
-// Until then the Scan screen says the camera isn't in this build and offers the typed link.
-import type { CameraAccess } from "@/lib/scan";
+// The permission is asked for only inside camera.request(), which the screen calls on the Scan
+// tap. CameraScanner is drawn only once that answer is a yes, so nothing opens the camera
+// before the tap. The reason text comes from the expo-camera plugin in app.json.
+import { Camera, CameraView } from "expo-camera";
+import { StyleSheet } from "react-native";
+import { toPermission, type CameraAccess } from "@/lib/scan";
 
-export const camera: CameraAccess | null = null;
+export const camera: CameraAccess = {
+  request: async () => toPermission(await Camera.requestCameraPermissionsAsync()),
+};
 
-/** Draws the camera and calls onCode with each QR code it reads. Nothing until a camera package is added. */
+/** Draws the camera and calls onCode with each QR code it reads. QR codes only. */
 export function CameraScanner({ onCode }: { onCode: (text: string) => void }) {
-  void onCode;
-  return null;
+  return (
+    <CameraView
+      style={styles.view}
+      facing="back"
+      barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+      onBarcodeScanned={({ data }) => onCode(data)}
+      accessibilityLabel="Camera view for scanning the event's QR code"
+    />
+  );
 }
+
+const styles = StyleSheet.create({ view: { width: "100%", aspectRatio: 1 } });
