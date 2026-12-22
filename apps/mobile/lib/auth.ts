@@ -7,6 +7,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
+import { setTokenSource } from "./api.ts";
 import { configFromEnv } from "./public-event.ts";
 import { chunkedStorage } from "./session-store.ts";
 
@@ -41,3 +42,11 @@ export function authClient(): SupabaseClient | null {
   }
   return client;
 }
+
+// lib/api.ts sends this token with its calls. getSession refreshes an expired one first.
+setTokenSource(async () => {
+  const c = authClient();
+  if (!c) return null;
+  const { data } = await c.auth.getSession();
+  return data.session?.access_token ?? null;
+});

@@ -1,5 +1,7 @@
 // The app's root: the kit's styles (global.css), the one dark theme, and the safe areas.
 import "../global.css";
+// Loads the sign-in client, which gives lib/api.ts the signed-in person's token.
+import "@/lib/auth";
 import { DarkTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { View } from "react-native";
