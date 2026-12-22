@@ -266,6 +266,34 @@ test("L2: moved up from the waiting list shows You're in on the next check", asy
   assert.equal((await flow.load())[0].seen?.status, "confirmed");
 });
 
+test("a check that ends after a cancel never overwrites it (#269)", async () => {
+  const server = fakeServer();
+  const store = fakeStore();
+  const codes = createSignupCodes(store);
+  const seen = createSeenStore(store);
+  server.events.set(E1, { name: "Friday", date: "2026-12-27", status: "setup" });
+  server.regs.set(E1, [{ code: C1, name: "Ann", status: "confirmed", withdrawnBy: null }]);
+  // Reads answer only once let go; the cancel goes straight through.
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  const request = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await server.request(input, init);
+    if (!String(input).endsWith("/cancel_signup")) await gate;
+    return res;
+  }) as typeof fetch;
+  const flow = createMySignupsFlow({ codes, seen, config: CONFIG, request });
+  await codes.put({ eventId: E1, code: C1, name: "Ann" });
+  const [row] = await flow.load();
+  const checking = flow.check(row);
+  // Let the check's reads reach the server (they saw "confirmed") before the cancel.
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(server.calls.some((c) => c.fn === "my_signup"));
+  assert.equal((await flow.cancel(row)).ok, true);
+  release();
+  await checking;
+  assert.equal((await flow.load())[0].seen?.status, "cancelled");
+});
+
 test("a host's removal shows as taken off, and a code that matches nothing shows not found", async () => {
   const { server, codes, flow } = await setup();
   server.events.set(E1, { name: "Friday", date: "2026-12-27", status: "setup" });

@@ -44,6 +44,9 @@ export function createMySignupsFlow(deps: FlowDeps) {
     const reads = await checkRow(deps.config, { eventId: row.eventId, code: row.code }, { request: deps.request });
     const status = rowStatus(reads, row.seen?.status ?? null);
     if (status === null) return fail;
+    // The answer is about this code. If the sign-up was cancelled or replaced on this phone
+    // while the check ran, it is out of date: keep what the newer step saved (as #269 on the web).
+    if ((await deps.codes.get(row.eventId))?.code !== row.code) return { eventId: row.eventId, ok: true };
     const facts = reads.event.kind === "found" ? reads.event.facts : null;
     await remember(row, {
       status,
