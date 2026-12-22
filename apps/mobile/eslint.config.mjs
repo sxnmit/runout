@@ -57,6 +57,10 @@ export default defineConfig([
   reactHooks.configs.flat.recommended,
   { rules: clientArchitecture },
   { files: ["lib/auth.ts"], rules: authClientImports },
+  // PERMANENT: tests run in Node and never reach a phone. This one drives the real supabase-js
+  // client (with Supabase's HTTP faked) over lib/auth-options.ts, as lib/auth.ts does (PH7,
+  // acceptance 2 and 3). Its other bans stay.
+  { files: ["tests/ph7-session.test.ts"], rules: authClientImports },
   // Babel and Metro load these two as CommonJS.
   { files: ["*.cjs"], rules: { "@typescript-eslint/no-require-imports": "off" } },
   globalIgnores([".expo/**", "dist/**"]),
