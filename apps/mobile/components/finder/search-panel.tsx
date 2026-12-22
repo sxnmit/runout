@@ -1,0 +1,103 @@
+// Where to look, for the Events tab and the hall finder: a city, or near me within a distance.
+// The location is read only on a tap of "Near me" (location.ts) and used for that search only.
+import { LocateFixed, Search as SearchIcon } from "lucide-react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
+import { Text } from "@/components/ui/text";
+import { cn } from "@/lib/utils";
+import { RADIUS_CHOICES, type Search } from "./data.ts";
+import { locate } from "./location.ts";
+
+/** A row of choices, one picked (role radiogroup), each a 44 px target. */
+export function Choices<T extends string | number>({
+  label,
+  options,
+  value,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <View role="radiogroup" aria-label={label} className="flex-row flex-wrap gap-2">
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <Pressable
+            key={String(o.value)}
+            role="radio"
+            aria-checked={on}
+            aria-disabled={disabled}
+            disabled={disabled}
+            onPress={() => onChange(o.value)}
+            className={cn("min-h-11 justify-center rounded-full border px-4", on ? "border-primary bg-primary" : "border-border bg-card", disabled && "opacity-50")}
+          >
+            <Text className={cn("text-small font-semibold", on ? "text-primary-foreground" : "text-foreground")}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function SearchPanel({ busy, onSearch, onProblem, initialCity = "" }: { busy: boolean; onSearch: (s: Search) => void; onProblem: (message: string) => void; initialCity?: string }) {
+  const [city, setCity] = useState(initialCity);
+  const [radiusKm, setRadiusKm] = useState<number>(25);
+  const [finding, setFinding] = useState(false);
+
+  const byCity = () => {
+    if (!city.trim()) return onProblem("Type a city, or tap Near me.");
+    onSearch({ kind: "city", city });
+  };
+  const nearMe = async () => {
+    setFinding(true);
+    const found = await locate();
+    setFinding(false);
+    if (!found.ok) return onProblem(found.message);
+    onSearch({ kind: "near", ...found.position, radiusKm });
+  };
+
+  return (
+    <View className="gap-3" role="form" aria-label="Where to look">
+      <View className="flex-row items-center gap-2">
+        <Input
+          className="w-auto flex-1"
+          accessibilityLabel="City"
+          placeholder="City"
+          autoComplete="postal-address-locality"
+          textContentType="addressCity"
+          returnKeyType="search"
+          value={city}
+          onChangeText={setCity}
+          onSubmitEditing={byCity}
+        />
+        <Button onPress={byCity} disabled={busy} accessibilityLabel="Search by city">
+          <Icon as={SearchIcon} size={18} />
+          <Text>Search</Text>
+        </Button>
+      </View>
+      <View className="flex-row flex-wrap items-center gap-2">
+        <Button variant="outline" onPress={nearMe} disabled={busy || finding}>
+          <Icon as={LocateFixed} size={18} />
+          <Text>{finding ? "Finding you" : "Near me"}</Text>
+        </Button>
+        <Text variant="muted">within</Text>
+      </View>
+      <Choices
+        label="Distance for Near me"
+        options={RADIUS_CHOICES.map((km) => ({ value: km, label: `${km} km` }))}
+        value={radiusKm}
+        onChange={setRadiusKm}
+        disabled={busy || finding}
+      />
+      <Text variant="caption">Your location is only read when you tap Near me, rounded to about a kilometre, and not saved.</Text>
+    </View>
+  );
+}
