@@ -62,7 +62,7 @@ const ACCOUNT_FUNCTIONS = [
   "public.server_audit_read",
 ];
 
-/** 0190's venue finder functions (venue profiles, the finder, venue events). */
+/** 0190's venue finder functions (venue profiles, the finder, venue events) and 0191's link to a venue account (0192 replaces that function). */
 const VENUE_FINDER_FUNCTIONS = [
   "public.server_venue_event_add",
   "public.server_venue_event_delete",
@@ -71,6 +71,7 @@ const VENUE_FINDER_FUNCTIONS = [
   "public.server_venue_profile_create",
   "public.server_venue_profile_delete",
   "public.server_venue_profile_get",
+  "public.server_venue_profile_link",
   "public.server_venue_profile_set_hidden",
   "public.server_venue_profile_update",
   "public.server_venue_profiles_owned",

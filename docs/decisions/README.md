@@ -65,3 +65,4 @@ Keep each record short enough to read in a minute.
 | [0033](0033-accounts-area.md) | decision | medium | proposed | Player accounts: data model, roles, what stays in Supabase Auth, retention |
 | [0034](0034-venue-finder-area.md) | decision | medium | proposed | Venue finder: public venue profiles apart from venue.venues, owners and moderation, staff-posted events, public read limits |
 | [0035](0035-push-tokens.md) | decision | medium | proposed | Push tokens: saved with the sign-up's code, kept until withdrawn, event over or 30 days; each notification claimed once; not on staging until F-3 |
+| [0036](0036-hall-page-venue-account-link.md) | decision | medium | assumed | Link a hall page to the venue account behind its membership plans (#344) |
