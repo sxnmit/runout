@@ -17,11 +17,6 @@ export const floorClient: FloorClient = createFloorClient(api);
 /** The last floor read per venue, for this run of the app only. */
 export const floorMemory = createFloorMemory();
 
-// Tab names are customers' names: a sign-out (or a session that ends) forgets every floor.
-authClient()?.auth.onAuthStateChange((_event, session) => {
-  if (!session) floorMemory.clear();
-});
-
 /** Whether this phone writes times in 12 hours ("9:42 PM") or 24 ("21:42"). */
 export function phoneUses12Hours(): boolean {
   try {
@@ -32,9 +27,18 @@ export function phoneUses12Hours(): boolean {
   }
 }
 
-type Floor = { poller: FloorPoller; actions: FloorActions; subscribe: (listener: () => void) => () => void };
+type Floor = {
+  poller: FloorPoller;
+  actions: FloorActions;
+  subscribe: (listener: () => void) => () => void;
+  /** A screen showing this floor: the first one starts the poller. */
+  acquire: () => void;
+  /** That screen closed: the last one stops the poller. */
+  release: () => void;
+};
 
 function makeFloor(venueId: string): Floor {
+  let users = 0;
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((l) => l());
   const poller = createFloorPoller({
@@ -52,7 +56,36 @@ function makeFloor(venueId: string): Floor {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    acquire: () => {
+      users += 1;
+      if (users === 1) poller.start();
+    },
+    release: () => {
+      users = Math.max(0, users - 1);
+      if (users === 0) poller.stop();
+    },
   };
+}
+
+// One floor per venue for the whole app, so the floor screen and a tab screen pushed on top
+// of it share one poller (one read every 5 s) and one action at a time.
+const floors = new Map<string, Floor>();
+
+// Tab names are customers' names: a sign-out (or a session that ends) forgets every floor.
+// A floor still on screen reads again, gets not-signed-in and clears itself.
+authClient()?.auth.onAuthStateChange((_event, session) => {
+  if (session) return;
+  floorMemory.clear();
+  floors.clear();
+});
+
+function floorFor(venueId: string): Floor {
+  let floor = floors.get(venueId);
+  if (!floor) {
+    floor = makeFloor(venueId);
+    floors.set(venueId, floor);
+  }
+  return floor;
 }
 
 /** The phone's clock, moved on once a second so clocks on screen tick between reads. */
@@ -68,10 +101,10 @@ export function useNowMs(everyMs = 1000): number {
 export type UseFloor = { snapshot: FloorSnapshot; action: ActionState; actions: FloorActions; refresh: () => Promise<void> };
 
 export function useFloor(venueId: string): UseFloor {
-  const floor = useMemo(() => makeFloor(venueId), [venueId]);
+  const floor = useMemo(() => floorFor(venueId), [venueId]);
   useEffect(() => {
-    floor.poller.start();
-    return () => floor.poller.stop();
+    floor.acquire();
+    return () => floor.release();
   }, [floor]);
   const snapshot = useSyncExternalStore(floor.subscribe, floor.poller.snapshot);
   const action = useSyncExternalStore(floor.subscribe, floor.actions.state);
