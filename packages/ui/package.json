@@ -3,14 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Runout's look for the web apps: the paper theme, its fonts, and shared components.",
+  "description": "Runout's look for every app: the dark theme's tokens (theme.css), the design kit read from them (./kit, ./tailwind for NativeWind), its fonts, and shared web components.",
   "exports": {
     ".": "./src/index.ts",
-    "./theme": "./src/theme.ts"
+    "./theme": "./src/theme.ts",
+    "./theme.css": "./src/theme.css",
+    "./kit": "./src/kit.ts",
+    "./tailwind": "./src/tailwind.ts"
   },
   "scripts": {
     "lint": "eslint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
@@ -21,6 +25,7 @@
     "react": "19.3.0"
   },
   "devDependencies": {
+    "@types/node": "^20",
     "@types/react": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",

@@ -19,13 +19,20 @@
     "./access": "./src/access.ts",
     "./save": "./src/save.ts",
     "./load": "./src/load.ts",
+    "./names": "./src/names.ts",
     "./my-signups": "./src/my-signups.ts",
     "./accounts": "./src/accounts.ts",
     "./drills": "./src/drills.ts",
     "./league": "./src/league.ts",
     "./rating": "./src/rating.ts",
     "./membership": "./src/membership.ts",
-    "./venue-finder": "./src/venue-finder.ts"
+    "./venue-finder": "./src/venue-finder.ts",
+    "./director/adopt": "./src/director/adopt.ts",
+    "./director/refusal": "./src/director/refusal.ts",
+    "./director/save-state": "./src/director/save-state.ts",
+    "./director/signup-settings": "./src/director/signup-settings.ts",
+    "./director/pot": "./src/director/pot.ts",
+    "./director/results-export": "./src/director/results-export.ts"
   },
   "scripts": {
     "lint": "eslint",

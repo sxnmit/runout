@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./testing": "./src/testing.ts",
     "./contract": "./src/contract.ts",
+    "./push-contract": "./src/push-contract.ts",
     "./account-contract": "./src/account-contract.ts",
     "./account-client": "./src/account-client.ts",
     "./venue-finder-contract": "./src/venue-finder-contract.ts",

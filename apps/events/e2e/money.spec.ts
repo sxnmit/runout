@@ -112,6 +112,30 @@ test("a typo in a Payouts dollar field is refused and the saved amount stays", a
   await expect(split).toHaveValue("30");
 });
 
+test("a cut above the entry is refused, so the prizes never drop to $0 without a word", async ({ page }) => {
+  await createWithEntry(page, "30");
+  await addPlayer(page, "Ann Fakename", true);
+  await addPlayer(page, "Ben Fakename", true);
+  await tabs(page).getByRole("button", { name: "Payouts" }).click();
+  const entry = page.getByLabel("Entry ($)");
+  const cut = page.getByLabel("Your cut each ($)");
+
+  await cut.fill("50");
+  await cut.press("Enter");
+  await expect(fieldError(page)).toHaveText("Your cut can't be more than the entry fee ($30)");
+  await expect(money(page, "Your cut")).toHaveText("$10");
+  await expect(money(page, "1st place")).not.toHaveText("$0");
+  await cut.fill("5");
+  await cut.press("Enter");
+  await expect(fieldError(page)).toHaveCount(0);
+
+  // The same clash from the other side: an entry below the cut.
+  await entry.fill("3");
+  await entry.press("Enter");
+  await expect(fieldError(page)).toHaveText("The entry fee can't be less than your cut ($5)");
+  await expect(money(page, /players ×/)).toHaveText("$60");
+});
+
 test("changing the entry keeps what was collected, and a finished event's money is locked", async ({ page }) => {
   await createWithEntry(page, "20");
   await addPlayer(page, "Ann Fakename", true);
