@@ -334,6 +334,12 @@ export interface Store {
   /** The public summary of one event's sign-ups (signup_info's read), or null when it takes no sign-ups. Takes no lock. */
   readSignupSummary(id: string): Promise<SignupSummaryRow | null>;
   /**
+   * readSignupSummary for several events in one transaction and one round trip (the same read
+   * for each, so each answer matches /signup's), in the order given. Optional, so test doubles
+   * need not have it; a caller without it reads them one by one.
+   */
+  readSignupSummaries?(ids: string[]): Promise<(SignupSummaryRow | null)[]>;
+  /**
    * A sign-up in one transaction. `beforeLock` runs first and is handed the
    * limit check of `limit` inside this transaction, so a sign-up refused by
    * a limit (thrown from `beforeLock`) rolls its own counts back and never
@@ -1153,6 +1159,16 @@ export function storeOver(connection: Connection): Store {
     },
     readSignupSummary(id) {
       return guarded(connection, (sql) => readSummary(sql, id));
+    },
+    readSignupSummaries(ids) {
+      if (ids.length === 0) return Promise.resolve([]);
+      return guarded(connection, async (sql) => {
+        const results = await send(
+          sql,
+          ids.map((id) => ({ text: READ_SIGNUP_SUMMARY, params: [id] })),
+        );
+        return results.map((r) => summaryOf(r.rows[0] as SummaryReadRow | undefined));
+      });
     },
     withSignupLocked(id, phoneKey, fn, beforeLock) {
       return guarded(connection, async (sql) => {
