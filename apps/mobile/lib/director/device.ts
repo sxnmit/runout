@@ -63,11 +63,18 @@ export function newSaveId(): string {
 
 type Director = { store: DirectorStore; sync: DirectorSync; server: DirectorServer };
 let made: Director | null = null;
+let copies: CopyStore | null = null;
+
+/** The phone's copy store, for small notes kept beside an event (DMS5's Still playing time). Never a key. */
+export function copyStore(): CopyStore {
+  if (!copies) copies = Platform.OS === "web" ? webCopies : fileCopies();
+  return copies;
+}
 
 /** The same store, sync and server for every screen, so one save at a time holds across tabs. */
 export function director(): Director {
   if (!made) {
-    const store = createDirectorStore({ copies: Platform.OS === "web" ? webCopies : fileCopies(), keys: deviceStore() });
+    const store = createDirectorStore({ copies: copyStore(), keys: deviceStore() });
     const server = createDirectorServer({ origin: apiBaseFromEnv() });
     made = { store, server, sync: createDirectorSync({ store, server, newSaveId }) };
   }
