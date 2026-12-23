@@ -5,6 +5,7 @@
 // Contract: apps/mobile/tests/dms4-contract.md, "components/director/players/player-form.ts".
 
 import { addPlayer, adjustLives, livesForRating, removePlayer, type Tournament } from "@runout/domain/engine";
+import { findSameName, noteProblem, SameNameError, sameNameMessage, tidyName, withNote } from "@runout/domain/names";
 
 /** What the add-player form holds, as typed. */
 export type AddForm = {
@@ -17,6 +18,8 @@ export type AddForm = {
   lives: string;
   /** "Paid $<entry>" at the door, passed to the engine as the web does. */
   paid: boolean;
+  /** The note that tells this player apart from one with the same name ("Alex Smith (blue shirt)"). Used only while the name clashes. */
+  note?: string;
 };
 
 /** The web's words when a rated player has no rating typed. */
@@ -26,17 +29,51 @@ export const NEED_LIVES = "Lives must be at least 1";
 
 export type AddCheck = { ok: true; step: (t: Tournament) => Tournament } | { ok: false; message: string };
 
-/** Checks the form as the web does, then answers the engine call (addPlayer) to apply. The name is left to the engine. */
+/**
+ * The web's same-name check (#166, @runout/domain/names) for the name being typed, against the
+ * list on screen. `needsNote`: the name looks the same as a player already listed (case,
+ * spaces, hidden characters and look-alike letters aside), so the note field shows.
+ * `listedAs`: the name as the board will show it. `message`: the web's words for the line under
+ * the name, the warning while the name (with its note) still clashes, else "Listed as <name>.".
+ */
+export type SameNameView = { needsNote: boolean; clash: boolean; listedAs: string; message: string | null };
+
+export function sameNameView(t: Tournament, name: string, note = ""): SameNameView {
+  const needsNote = tidyName(name) !== "" && findSameName(t.players, name) !== undefined;
+  const listedAs = withNote(name, needsNote ? note : "");
+  const clash = needsNote ? findSameName(t.players, listedAs) : undefined;
+  const message = clash ? sameNameMessage(clash.name, tidyName(note) !== "") : needsNote ? `Listed as ${listedAs}.` : null;
+  return { needsNote, clash: clash !== undefined, listedAs, message };
+}
+
+/**
+ * The engine's addPlayer behind the web's same-name rule: on the copy the step runs on (the
+ * latest, so a name another device just added counts), a name that looks the same as a listed
+ * player is refused with SameNameError and the web's words, unless the note tells them apart.
+ * A blank name still goes to the engine, which answers "Player needs a name".
+ */
+function addNamed(t: Tournament, form: AddForm, rest: { rating: number | null; lives: number }): Tournament {
+  const needsNote = tidyName(form.name) !== "" && findSameName(t.players, form.name) !== undefined;
+  const note = needsNote ? (form.note ?? "") : "";
+  const badNote = noteProblem(note);
+  if (badNote) throw new Error(badNote);
+  const name = needsNote ? withNote(form.name, note) : form.name;
+  const same = needsNote ? findSameName(t.players, name) : undefined;
+  if (same) throw new SameNameError(same.name, tidyName(note) !== "");
+  return addPlayer(t, { name, ...rest, paid: form.paid });
+}
+
+/** Checks the form as the web does, then answers the engine call (addPlayer) to apply. The name is left to the engine and the same-name rule. */
 export function addPlayerStep(form: AddForm): AddCheck {
   if (form.unrated) {
     const lives = Number(cleanLives(form.lives));
     if (!(lives >= 1)) return { ok: false, message: NEED_LIVES };
-    return { ok: true, step: (t) => addPlayer(t, { name: form.name, rating: null, lives, paid: form.paid }) };
+    return { ok: true, step: (t) => addNamed(t, form, { rating: null, lives }) };
   }
   const typed = cleanRating(form.rating);
   if (typed === "") return { ok: false, message: NEED_RATING };
   const rating = Number(typed);
-  return { ok: true, step: (t) => addPlayer(t, { name: form.name, rating, lives: livesForRating(rating), paid: form.paid }) };
+  return { ok: true, step: (t) => addNamed(t, form, { rating, lives: livesForRating(rating) }) };
 }
 
 /** The rating field keeps digits only, at most 3 (the web input's rule). */
