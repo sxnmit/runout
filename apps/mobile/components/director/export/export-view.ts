@@ -12,7 +12,7 @@ import type { ServerSignupList } from "@runout/api/client";
 import { csvFile, exportFileName, fargoIdsFrom, gameRows, standingRows, summaryText } from "@runout/domain/director/results-export";
 import type { Tournament } from "@runout/domain/engine";
 
-/** The sign-up list read (signupsFromServer from @runout/api/client in the app). */
+/** The sign-up list read (lib/director/signup-server.ts's list in the app). */
 export type SignupsReader = (request: { id: string; key: string }) => Promise<ServerSignupList>;
 
 /** As the web's panel: "none" when no player came from a sign-up (nothing is read). */
