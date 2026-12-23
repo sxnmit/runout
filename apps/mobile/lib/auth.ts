@@ -2,7 +2,8 @@
 // data goes through @runout/api/client and the server routes, like the web app (lint enforces
 // it, eslint.config.mjs). Same project and names as apps/events/lib/auth.ts, with the session
 // in the device's secure store (lib/session-store.ts) on iOS and Android and in the browser's
-// storage on the web build.
+// storage on the web build. One exception, as the web's deleteCloud: DMS6's delete_event call
+// (lib/director/device.ts deleteRpc), until delete has an /api/v1 route.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as SecureStore from "expo-secure-store";
