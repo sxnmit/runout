@@ -44,6 +44,27 @@ export type TeamEvent = {
   updatedAt: number;
 };
 
+/** The words for a team event date typed in another shape, as the phone's lives create form says it. */
+export const DATE_SHAPE = "Enter the date like 2026-12-23.";
+/** The words for a date that reads as YYYY-MM-DD but isn't a real day (2026-02-30, 2026-13-01). */
+export const NO_SUCH_DATE = "That date isn't on the calendar.";
+
+/**
+ * Why a team event's date can't be kept, or null when it can: no date ("" or missing) or a real
+ * calendar day written YYYY-MM-DD, as the web's date picker writes it. The phone's fields and the
+ * server's save check both ask this, so 2026-02-30 never reaches the sign-up page.
+ */
+export function teamDateProblem(date: unknown): string | null {
+  if (date === undefined || date === "") return null;
+  if (typeof date !== "string") return DATE_SHAPE;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return DATE_SHAPE;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return NO_SUCH_DATE;
+  return null;
+}
+
 export type TeamInput = {
   name: string;
   captain?: string;

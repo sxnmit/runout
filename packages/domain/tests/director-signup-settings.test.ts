@@ -1,7 +1,10 @@
+// DMS3 test-first (apps/mobile/tests/dms3-contract.md, "Moves"): apps/events/tests/signup-settings.test.ts
+// as it stands on dev, pointed at the moved rule. The Builder deletes the web copy of this test
+// when apps/events/lib/signup-settings.ts stops holding the rule.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CAP_MESSAGE } from "@runout/domain/signup";
-import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "../lib/signup-settings.ts";
+import { CAP_MESSAGE } from "../src/signup.ts";
+import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "../src/director/signup-settings.ts";
 
 // #161: typing the spots and tapping open straight away must keep the spots.
 // A stand-in database that answers each save after a delay, so the director's
