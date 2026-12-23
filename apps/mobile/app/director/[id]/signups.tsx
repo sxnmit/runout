@@ -109,6 +109,7 @@ export default function SignupsTab() {
 
       <SignupActions
         row={sheetRow}
+        spotsLeft={view.spotsLeft}
         moving={state.moving}
         apply={(fn) => event.apply(fn)}
         move={signups.move}

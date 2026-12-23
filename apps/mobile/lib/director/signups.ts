@@ -65,6 +65,15 @@ export type SignupsView = {
 };
 
 /** The settings route answered "not here" (an older server): nothing was changed. */
+/**
+ * The question Move up asks first when no spot is left (QA F10): moving up then puts the event
+ * over its spots. Null when a spot is free or there is no limit, so Move up goes straight on.
+ */
+export function moveUpQuestion(name: string, spotsLeft: number | null): string | null {
+  if (spotsLeft == null || spotsLeft > 0) return null;
+  return `No spots left. Move ${name} up anyway? The event goes over its spots; nobody is taken off for it.`;
+}
+
 export const NOT_ON_THIS_SERVER = "This server can't take that change from the phone yet. Nothing was changed.";
 const STILL_LOADING = "Sign-ups are still loading. Try again in a moment.";
 
