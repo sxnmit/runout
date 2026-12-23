@@ -27,7 +27,8 @@
     "./membership": "./src/membership.ts",
     "./venue-finder": "./src/venue-finder.ts",
     "./venue-floor": "./src/venue-floor.ts",
-    "./venue-menu": "./src/venue-menu.ts"
+    "./venue-menu": "./src/venue-menu.ts",
+    "./venue-pos": "./src/venue-pos.ts"
   },
   "scripts": {
     "lint": "eslint",

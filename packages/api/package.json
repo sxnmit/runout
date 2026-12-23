@@ -14,6 +14,7 @@
     "./venue-finder-client": "./src/venue-finder-client.ts",
     "./venue-floor-contract": "./src/venue-floor-contract.ts",
     "./venue-menu-contract": "./src/venue-menu-contract.ts",
+    "./venue-pos-contract": "./src/venue-pos-contract.ts",
     "./membership-client": "./src/membership-client.ts",
     "./client": "./src/client.ts",
     "./server": "./src/server/index.ts",
