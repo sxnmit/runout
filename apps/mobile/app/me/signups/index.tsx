@@ -5,17 +5,20 @@ import { useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ConfirmSheet } from "@/components/signups/confirm-sheet";
+import { LinkOffer } from "@/components/signups/link-offer";
 import { SignupRow } from "@/components/signups/signup-row";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { cancelLabel, sections, type Row } from "@/lib/my-signups";
+import { useAccount } from "@/lib/use-account";
 import { useMySignups } from "@/lib/use-my-signups";
 
 export default function MySignUpsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const list = useMySignups();
+  const { state: account } = useAccount();
   const [asking, setAsking] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +51,8 @@ export default function MySignUpsScreen() {
       >
         <Text variant="h1">My sign-ups</Text>
         {!list.online && <Text variant="muted">This version of the app isn&apos;t set up to reach Runout, so statuses can&apos;t be checked.</Text>}
+
+        {list.rows.length > 0 && <LinkOffer account={account} manual />}
 
         {list.loaded && list.rows.length === 0 && (
           <Card>

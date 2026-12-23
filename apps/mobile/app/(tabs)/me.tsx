@@ -1,6 +1,7 @@
 import { ActivityIndicator, View } from "react-native";
 import { LinkRow } from "@/components/account/parts";
 import { Screen } from "@/components/screen";
+import { LinkOffer } from "@/components/signups/link-offer";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
@@ -35,6 +36,7 @@ export default function Me() {
           ))}
         </View>
       </Card>
+      <LinkOffer account={state} onLinked={reload} />
     </Screen>
   );
 }
