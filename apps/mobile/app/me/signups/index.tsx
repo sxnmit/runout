@@ -1,19 +1,101 @@
-import { Screen } from "@/components/screen";
-import { Card, CardHeader, CardTitle } from "@/components/ui/card";
+// /me/signups: the sign-ups made on this phone (lib/signup-codes.ts), Upcoming and Past.
+// Each row checks where it stands when the screen opens and on pull to refresh.
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { RefreshControl, ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ConfirmSheet } from "@/components/signups/confirm-sheet";
+import { SignupRow } from "@/components/signups/signup-row";
+import { Button } from "@/components/ui/button";
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
+import { cancelLabel, sections, type Row } from "@/lib/my-signups";
+import { useMySignups } from "@/lib/use-my-signups";
 
-// /me/signups: the sign-ups made on this phone (lib/signup-codes.ts).
-// Placeholder from the phone app foundation: the slice that builds this screen owns this folder
-// and replaces the file. Other screens link here by path only (router.push("/...")).
 export default function MySignUpsScreen() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const list = useMySignups();
+  const [asking, setAsking] = useState<Row | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { upcoming, past } = sections(list.rows);
+
+  const ask = (row: Row) => {
+    setError(null);
+    setAsking(row);
+  };
+  const confirm = async () => {
+    if (!asking) return;
+    setBusy(true);
+    setError(null);
+    const outcome = await list.cancel(asking);
+    setBusy(false);
+    if (outcome.ok || outcome.kind === "no-match" || outcome.kind === "started") setAsking(null);
+    else setError(outcome.message);
+  };
+
+  const waiting = asking?.seen?.status === "waiting";
+  const eventName = asking?.seen?.eventName ?? "this event";
+
   return (
-    <Screen>
-      <Text variant="h1">My sign-ups</Text>
-      <Card>
-        <CardHeader>
-          <CardTitle>Your sign-ups will show here</CardTitle>
-        </CardHeader>
-      </Card>
-    </Screen>
+    <View className="flex-1 bg-background">
+      <ScrollView
+        className="flex-1"
+        contentContainerClassName="gap-6 px-4 pb-8"
+        contentContainerStyle={{ paddingTop: insets.top + 16 }}
+        refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} />}
+      >
+        <Text variant="h1">My sign-ups</Text>
+        {!list.online && <Text variant="muted">This version of the app isn&apos;t set up to reach Runout, so statuses can&apos;t be checked.</Text>}
+
+        {list.loaded && list.rows.length === 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>No sign-ups on this phone yet</CardTitle>
+              <CardDescription>When you sign up for an event in this app, it shows here so you can check or cancel it.</CardDescription>
+            </CardHeader>
+            <CardFooter>
+              <Button onPress={() => router.push("/events")}>
+                <Text>Find an event</Text>
+              </Button>
+            </CardFooter>
+          </Card>
+        )}
+
+        {upcoming.length > 0 && (
+          <View className="gap-3">
+            <Text variant="h2">Upcoming</Text>
+            {upcoming.map((row) => (
+              <SignupRow key={row.eventId} row={row} checking={list.checking.has(row.eventId)} failed={list.failed.has(row.eventId)} onCancel={ask} onClear={list.clear} />
+            ))}
+          </View>
+        )}
+
+        {past.length > 0 && (
+          <View className="gap-3">
+            <Text variant="h2">Past</Text>
+            {past.map((row) => (
+              <SignupRow key={row.eventId} row={row} checking={list.checking.has(row.eventId)} failed={list.failed.has(row.eventId)} onCancel={ask} onClear={list.clear} />
+            ))}
+          </View>
+        )}
+      </ScrollView>
+
+      <ConfirmSheet
+        open={asking !== null}
+        title={waiting ? "Leave the waiting list?" : "Cancel your sign-up?"}
+        body={
+          waiting
+            ? `You'll come off the waiting list for ${eventName}. To get back on, you'd sign up again.`
+            : `Your spot in ${eventName} goes to the next person waiting. To play, you'd sign up again.`
+        }
+        confirm={cancelLabel(asking?.seen?.status ?? null)}
+        busy={busy}
+        error={error}
+        onConfirm={confirm}
+        onClose={() => setAsking(null)}
+      />
+    </View>
   );
 }
