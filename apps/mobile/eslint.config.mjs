@@ -57,6 +57,10 @@ export default defineConfig([
   reactHooks.configs.flat.recommended,
   { rules: clientArchitecture },
   { files: ["lib/auth.ts"], rules: authClientImports },
+  // PERMANENT: tests run in Node and never reach a phone. This one drives the real supabase-js
+  // client (with Supabase's HTTP faked) over lib/auth-options.ts, as lib/auth.ts does (PH7,
+  // acceptance 2 and 3). Its other bans stay.
+  { files: ["tests/ph7-session.test.ts"], rules: authClientImports },
   // PERMANENT: tests run in Node and never reach a phone. This one drives the real /api/v1
   // handler over PGlite to check a retried sign-up makes one entry (PH2, acceptance 5).
   { files: ["tests/signup-retry.test.ts"], rules: { "no-restricted-imports": "off" } },
