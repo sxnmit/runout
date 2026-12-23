@@ -120,3 +120,21 @@ export function safeWebsite(raw: string): string | null {
     return null;
   }
 }
+
+/**
+ * The Events tab list's content padding, as a style. NativeWind maps className props only on
+ * the components it wraps (ScrollView, FlatList, VirtualizedList), not on SectionList, so a
+ * contentContainerClassName there is dropped and the list touches the screen's edges (QA
+ * PH6-1). The same 16 px edge, 8 px gap and 32 px bottom as components/screen.tsx's px-4.
+ */
+export const LIST_EDGE = 16;
+export function listContentStyle(topInset: number) {
+  return { paddingTop: topInset + LIST_EDGE, paddingHorizontal: LIST_EDGE, paddingBottom: 32, gap: 8 };
+}
+
+/** The no-results hint: distance only applies to Near me, so a city search never suggests it. */
+export function noEventsHint(kind: "city" | "near" | null): string {
+  return kind === "near"
+    ? "Try a wider distance or a longer window, or look at the halls themselves."
+    : "Try a longer window or a nearby city, or look at the halls themselves.";
+}

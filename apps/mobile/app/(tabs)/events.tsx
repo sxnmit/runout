@@ -10,7 +10,7 @@ import { RefreshControl, SectionList, View, type ListViewToken } from "react-nat
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EventRow } from "@/components/finder/event-row";
 import { fetchSpots, fetchUpcoming, problemOf, spotsCache, WINDOWS, type Search } from "@/components/finder/data";
-import { byDay, type Spots } from "@/components/finder/format";
+import { byDay, listContentStyle, noEventsHint, type Spots } from "@/components/finder/format";
 import { lastCity, rememberCity } from "@/components/finder/last-city";
 import { Choices, SearchPanel } from "@/components/finder/search-panel";
 import { Empty, Loading, Problem } from "@/components/finder/states";
@@ -157,7 +157,7 @@ export default function Events() {
       {load.kind === "error" ? <Problem message={load.message} onRetry={search ? () => void run(search, days) : undefined} /> : null}
       {load.kind === "ready" && load.reply.events.length === 0 ? (
         <Empty title={`Nothing posted ${whereText(search, load.reply)} in the next ${days} days`}>
-          <Text variant="muted">Try a wider distance or a longer window, or look at the halls themselves.</Text>
+          <Text variant="muted">{noEventsHint(search?.kind ?? null)}</Text>
         </Empty>
       ) : null}
       <Button variant="outline" className="self-start" onPress={() => router.push("/venues" as never)}>
@@ -168,26 +168,29 @@ export default function Events() {
     </View>
   );
 
+  // NativeWind doesn't wrap SectionList, so its className props would be dropped: the frame's
+  // background is on a View and the content's padding is a style (QA PH6-1).
   return (
-    <SectionList
-      className="flex-1 bg-background"
-      contentContainerClassName="gap-2 px-4 pb-8"
-      contentContainerStyle={{ paddingTop: insets.top + 16 }}
-      keyboardShouldPersistTaps="handled"
-      sections={sections}
-      keyExtractor={(e) => e.id}
-      ListHeaderComponent={header}
-      ListFooterComponent={footer}
-      stickySectionHeadersEnabled={false}
-      renderSectionHeader={({ section }) => (
-        <Text variant="h2" className="pt-4">
-          {section.title}
-        </Text>
-      )}
-      renderItem={({ item }) => <EventRow event={item} spots={item.eventId ? spots[item.eventId] : null} />}
-      onViewableItemsChanged={onViewable}
-      viewabilityConfig={{ itemVisiblePercentThreshold: 50 }}
-      refreshControl={<RefreshControl refreshing={false} onRefresh={() => (search ? void run(search, days) : undefined)} />}
-    />
+    <View className="flex-1 bg-background">
+      <SectionList
+        style={{ flex: 1 }}
+        contentContainerStyle={listContentStyle(insets.top)}
+        keyboardShouldPersistTaps="handled"
+        sections={sections}
+        keyExtractor={(e) => e.id}
+        ListHeaderComponent={header}
+        ListFooterComponent={footer}
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => (
+          <Text variant="h2" className="pt-4">
+            {section.title}
+          </Text>
+        )}
+        renderItem={({ item }) => <EventRow event={item} spots={item.eventId ? spots[item.eventId] : null} />}
+        onViewableItemsChanged={onViewable}
+        viewabilityConfig={{ itemVisiblePercentThreshold: 50 }}
+        refreshControl={<RefreshControl refreshing={false} onRefresh={() => (search ? void run(search, days) : undefined)} />}
+      />
+    </View>
   );
 }

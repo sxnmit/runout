@@ -11,6 +11,8 @@ import * as web from "../../events/lib/venue-form.ts";
 import { fetchHall, fetchHalls, fetchSpots, fetchUpcoming, finderPath, problemOf, spotsCache, upcomingPath } from "../components/finder/data.ts";
 import {
   byDay,
+  listContentStyle,
+  noEventsHint,
   dayHeading,
   eventWhen,
   feeText,
@@ -200,4 +202,30 @@ test("the last city is remembered (a typed city only), and a broken store is har
   };
   assert.equal(await lastCity(broken), "");
   await rememberCity(broken, "Toronto");
+});
+
+// ---------------------------------------------------------------- QA PH6-1, PH6-2
+
+test("QA PH6-1: the Events tab's list keeps the 16 px side margin as a style, not a dropped className", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const style = listContentStyle(20);
+  assert.equal(style.paddingHorizontal, 16, "the kit's edge, as components/screen.tsx's px-4");
+  assert.equal(style.paddingTop, 36, "below the status bar");
+  // NativeWind wraps ScrollView, FlatList and VirtualizedList but not SectionList, so a class
+  // prop on a SectionList never reaches the screen; the padding must be in contentContainerStyle.
+  const { dirname, join } = await import("node:path");
+  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "app", "(tabs)", "events.tsx"), "utf8");
+  const start = source.indexOf("<SectionList");
+  assert.ok(start >= 0, "the Events tab draws a SectionList");
+  // The list's own props, up to its first prop that draws something.
+  const list = source.slice(start, source.indexOf("ListHeaderComponent", start));
+  assert.doesNotMatch(list, /ClassName=|className=/, "no className props on the SectionList itself");
+  assert.match(list, /contentContainerStyle=\{listContentStyle\(/);
+});
+
+test("QA PH6-2: a city search with no events never suggests a wider distance", () => {
+  assert.doesNotMatch(noEventsHint("city"), /distance/);
+  assert.doesNotMatch(noEventsHint(null), /distance/);
+  assert.match(noEventsHint("near"), /wider distance/);
 });
