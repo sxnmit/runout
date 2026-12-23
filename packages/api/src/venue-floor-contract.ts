@@ -27,8 +27,68 @@
 //   503 use-legacy without the server's database, limits secret or sign-in
 //   keys. Every answer carries no-store.
 //
-// TEST-FIRST (Team C Tester): reply types only. The request schemas (zod, as
-// venue-finder-contract.ts has them) are the Builder's.
+// The request schemas below are strict: a key not listed is refused, so no
+// caller can send its own price, clock, currency, venue, opener or source.
+// Names are cleaned and limited by @runout/domain/venue-floor after parsing.
+
+import { z } from "zod";
+import { Uuid } from "./contract.ts";
+
+/** The longest text any field takes before it is cleaned (the body itself is capped at 2 KB). */
+const TEXT = z.string().max(2_000);
+const SIZES = ["9ft", "8ft", "7ft", "bar_box"] as const;
+const STATUSES = ["available", "inactive", "maintenance"] as const;
+/** Postgres's integer. */
+const INT_MAX = 2_147_483_647;
+const cents = z.number().int().min(0).max(INT_MAX);
+const atLeastOne = (x: object) => Object.keys(x).length > 0;
+
+/** POST .../tables: a table's number (1 to 999), and optionally its name, size and status. */
+export const AddTableBody = z.strictObject({
+  number: z.number().int().min(1).max(999),
+  name: TEXT.nullable().optional(),
+  size: z.enum(SIZES).optional(),
+  status: z.enum(STATUSES).optional(),
+});
+export type AddTableBody = z.infer<typeof AddTableBody>;
+
+/** PATCH .../tables/:tableId: any of the four, at least one. Fields left out keep their values. */
+export const ChangeTableBody = AddTableBody.partial().refine(atLeastOne, { message: "Name at least one of number, name, size and status." });
+export type ChangeTableBody = z.infer<typeof ChangeTableBody>;
+
+/** POST .../rates: a label and an hourly price in whole cents; the currency is always the venue's. */
+export const AddRateBody = z.strictObject({
+  label: TEXT,
+  hourlyCents: cents,
+  peakHourlyCents: cents.nullable().optional(),
+  active: z.boolean().optional(),
+  sortOrder: z.number().int().min(-INT_MAX).max(INT_MAX).optional(),
+});
+export type AddRateBody = z.infer<typeof AddRateBody>;
+
+/** PATCH .../rates/:rateId: any of those, at least one. */
+export const ChangeRateBody = AddRateBody.partial().refine(atLeastOne, { message: "Name at least one of label, hourlyCents, peakHourlyCents, active and sortOrder." });
+export type ChangeRateBody = z.infer<typeof ChangeRateBody>;
+
+/** POST .../table-time: a table and a rate, an optional player name, an optional open tab (a new one when left out). */
+export const StartTableTimeBody = z.strictObject({
+  tableId: Uuid,
+  rateId: Uuid,
+  label: TEXT.nullable().optional(),
+  tabId: Uuid.nullable().optional(),
+});
+export type StartTableTimeBody = z.infer<typeof StartTableTimeBody>;
+
+/** POST .../table-time/:tableTimeId/move: the new table, and a rate (else the one it was on). */
+export const MoveTableTimeBody = z.strictObject({
+  tableId: Uuid,
+  rateId: Uuid.nullable().optional(),
+});
+export type MoveTableTimeBody = z.infer<typeof MoveTableTimeBody>;
+
+/** POST .../tabs and PATCH .../tabs/:tabId: the tab's name. */
+export const TabBody = z.strictObject({ label: TEXT.nullable() });
+export type TabBody = z.infer<typeof TabBody>;
 
 export type FloorTableSize = "9ft" | "8ft" | "7ft" | "bar_box";
 export type FloorTableStatus = "available" | "inactive" | "maintenance";
