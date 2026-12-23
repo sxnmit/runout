@@ -8,7 +8,7 @@
 // Pure: no React Native import, so Node tests run it.
 
 import { createTournament, updateSettings, type Rng, type Tournament } from "@runout/domain/engine";
-import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
+import { MAX_ENTRY, cutProblem, parseWhole } from "@runout/domain/money";
 import type { Saved } from "@runout/domain/director/save-state";
 import { directorPath, NO_ROOM } from "../../../lib/director/events-here.ts";
 import type { DirectorStore } from "../../../lib/director/store.ts";
@@ -85,6 +85,13 @@ export function readCreateForm(fields: CreateFields): FormRead {
   if (!firstPct.ok) errors.firstPct = firstPct.error;
   const tables = parseWhole(fields.tables, { min: 1, max: 100 });
   if (!tables.ok) errors.tables = tables.error;
+  // A cut above the entry would leave every prize at $0 (QA F1), so it is refused on the cut, in
+  // the Payouts tab's words (cutProblem). A free event (entry $0) takes no money, so its cut
+  // isn't checked, as the Payouts tab lets an entry go to $0 whatever the cut.
+  if (entryFee.ok && houseFee.ok && entryFee.value > 0) {
+    const clash = cutProblem("houseFee", entryFee.value, houseFee.value);
+    if (clash) errors.houseFee = clash;
+  }
 
   const first = FIELD_ORDER.find((f) => errors[f] !== undefined);
   if (first || !date.ok || !entryFee.ok || !houseFee.ok || !firstPct.ok || !tables.ok) return { ok: false, errors, first: first ?? "name" };
