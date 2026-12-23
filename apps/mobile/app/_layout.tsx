@@ -6,6 +6,7 @@ import { DarkTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { WelcomeSheet } from "@/components/links/welcome";
 import { StackHeader } from "@/components/stack-header";
 import { TABS_ROUTE } from "@/lib/back";
 
@@ -23,6 +24,7 @@ export default function RootLayout() {
           <Stack screenOptions={{ header: (props) => <StackHeader {...props} />, contentStyle: { backgroundColor: "transparent" } }}>
             <Stack.Screen name={TABS_ROUTE} options={{ headerShown: false }} />
           </Stack>
+          <WelcomeSheet />
         </View>
       </ThemeProvider>
     </SafeAreaProvider>

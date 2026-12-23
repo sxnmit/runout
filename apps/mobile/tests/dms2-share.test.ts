@@ -31,9 +31,10 @@ test("each link is the web's page for the event, on the site the app claims", ()
   assert.equal(links.live, `https://${LINK_HOST}/live/${ID}`);
   assert.equal(links.board, `https://${LINK_HOST}/live/${ID}/board`);
   assert.equal(links.director, `https://${LINK_HOST}/t/${ID}#k=${key}`);
-  // The app opens the sign-up and live links itself; a director link is never an app route.
-  assert.equal(appPath(links.signup), `/join/${ID}`);
-  assert.equal(appPath(links.live), `/live/${ID}`);
+  // The app opens the sign-up and live links itself, through the check screen (PH4's
+  // /open/<id>?from=...); a director link is never an app route.
+  assert.equal(appPath(links.signup), `/open/${ID}?from=join`);
+  assert.equal(appPath(links.live), `/open/${ID}?from=live`);
   assert.equal(appPath(links.director), null);
 });
 
