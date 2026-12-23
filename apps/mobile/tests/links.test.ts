@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { ANDROID_PACKAGE, APP_LINK_PATHS, appleAppSiteAssociation, IOS_BUNDLE_ID } from "../../events/lib/app-links.ts";
-import { appPath, destination, eventLink, LINK_HOST, LINK_PATHS, NOT_FOUND_PATH, scanned, systemPath, typedPath } from "../lib/links.ts";
+import { appPath, destination, eventLink, LINK_HOST, LINK_PATHS, linkHosts, NOT_FOUND_PATH, scanned, systemPath, typedPath, WEB_ORIGIN, webOrigin, webUrl } from "../lib/links.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const app = JSON.parse(readFileSync(join(root, "app.json"), "utf8")).expo;
@@ -130,4 +130,47 @@ test("a deleted or unknown event is Not found; a finished one opens on its resul
   assert.deepEqual(destination("abc", "live", { status: "found", state: { status: "playing" } }), { kind: "event", href: "/event/abc?tab=live" });
   assert.deepEqual(destination("abc", "join", { status: "found", state: { status: "setup" } }), { kind: "event", href: "/event/abc" });
   assert.deepEqual(destination("abc", "event", { status: "found", state: null }), { kind: "event", href: "/event/abc" });
+});
+
+// UI QA PH2-1 / PH7-1: Privacy and Terms opened https://runout-dev.vercel.app/privacy, which
+// 404s there. The web site now comes from EXPO_PUBLIC_RUNOUT_WEB_URL, else the web build's own
+// origin (apps/events serves it), else the link host.
+test("the web site comes from the setting, else the web build's own page, else the link host", () => {
+  const page = "https://runout-dev-git-preview-phone-qa-sxnmit.vercel.app";
+  assert.equal(webOrigin("https://runout.example", page), "https://runout.example");
+  assert.equal(webOrigin(" https://runout.example/ ", null), "https://runout.example");
+  assert.equal(webOrigin("http://192.168.1.20:3000", null), "http://192.168.1.20:3000");
+  assert.equal(webOrigin(undefined, page), page);
+  assert.equal(webOrigin("", page), page);
+  assert.equal(webOrigin(undefined, null), `https://${LINK_HOST}`);
+  assert.equal(webOrigin(undefined, "http://localhost:8081"), "http://localhost:8081");
+  // A setting that isn't a usable origin is ignored, never followed.
+  for (const bad of ["runout.example", "http://runout.example", "https://runout.example/app", "https://u:p@runout.example", "javascript:alert(1)", "https://runout.example?x=1"]) {
+    assert.equal(webOrigin(bad, null), `https://${LINK_HOST}`, bad);
+    assert.equal(webOrigin(bad, page), page, bad);
+  }
+  // A page that isn't on https (or a local network) never becomes the site.
+  assert.equal(webOrigin(undefined, "http://hall-wifi.example"), `https://${LINK_HOST}`);
+  assert.equal(webOrigin(undefined, "file://"), `https://${LINK_HOST}`);
+});
+
+test("web pages are built on this build's site; in Node (no setting, no page) that is the link host", () => {
+  assert.equal(WEB_ORIGIN, `https://${LINK_HOST}`);
+  assert.equal(webUrl("/privacy"), `https://${LINK_HOST}/privacy`);
+  assert.equal(webUrl("/terms", "https://runout.example"), "https://runout.example/terms");
+  assert.throws(() => webUrl("privacy"), TypeError);
+  assert.throws(() => webUrl("//evil.example/privacy"), TypeError);
+});
+
+test("the legal pages the app opens exist in the web app", () => {
+  for (const page of ["privacy", "terms"]) {
+    assert.ok(existsSync(join(root, "..", "events", "app", page, "page.tsx")), `apps/events/app/${page}/page.tsx is missing`);
+  }
+});
+
+test("links on the build's own https site open in the app; an http dev site adds no host", () => {
+  const preview = "https://runout-dev-git-preview-phone-qa-sxnmit.vercel.app";
+  assert.deepEqual([...linkHosts(preview)].sort(), [new URL(preview).host, LINK_HOST].sort());
+  assert.deepEqual([...linkHosts("http://localhost:8081")], [LINK_HOST]);
+  assert.deepEqual([...linkHosts()], [LINK_HOST]);
 });

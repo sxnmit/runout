@@ -94,6 +94,7 @@ Names only; never commit values. `apps/events` reads `apps/events/.env.local` (c
 | `SENTRY_DSN` | `apps/events` | Optional separate DSN for the server and edge. |
 | `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN` | `apps/events` build | Source map upload, only when all three are set. The token is a secret. |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `apps/mobile` | Same project URL and publishable key as the events app. |
+| `EXPO_PUBLIC_RUNOUT_WEB_URL` | `apps/mobile` | Optional, not secret. Runout's web site (an https origin) where the app opens the privacy notice, terms and web account page. Unset: the web build's own origin, else `https://runout-dev.vercel.app`. |
 | `RUNOUT_SUPABASE_URL`, `RUNOUT_SUPABASE_ANON_KEY` | `packages/mcp` | Project URL and publishable key for the MCP server. |
 | `RUNOUT_DATABASE_URL` | `apps/events` and `apps/venue` servers | Optional, secret, never `NEXT_PUBLIC_`. The server's own database login; with `RUNOUT_LIMITS_SECRET`, turns on saving and loading through the server (see below). |
 | `RUNOUT_LIMITS_SECRET` | `apps/events` and `apps/venue` servers | Optional, secret, never `NEXT_PUBLIC_`, at least 32 characters. The key the request limits hash callers' addresses with. Without it the server routes stay off, even with `RUNOUT_DATABASE_URL` (see "Request limits" below). |

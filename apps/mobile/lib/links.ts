@@ -6,6 +6,7 @@
 //
 // Every event link goes through /open/<id> first, which checks the event still exists and
 // then opens /event/<id> (or Not found). Nothing here ever opens an address outside Runout.
+import { apiBase } from "./api.ts";
 import type { Fetched } from "./public-event.ts";
 import { eventIdFrom } from "./standings.ts";
 
@@ -14,6 +15,46 @@ import { eventIdFrom } from "./standings.ts";
  * own domain; change it here, in app.json and in the web app's link files together.
  */
 export const LINK_HOST = "runout-dev.vercel.app";
+
+/**
+ * Runout's web site: where the app opens the pages it doesn't draw itself (the privacy
+ * notice, the terms, the web account page) and the origin of any web link it builds.
+ *   - EXPO_PUBLIC_RUNOUT_WEB_URL, when set to an origin the app may use (https, or http on a
+ *     local network for Expo's dev server; checked like the server address in lib/api.ts).
+ *   - Else, on the web build, the page's own origin: apps/events serves the web build, so its
+ *     /privacy and /terms are on the same site (a runout-dev preview, say).
+ *   - Else https://<LINK_HOST>, the site whose links the phone app claims.
+ * A setting that isn't a usable origin is ignored rather than sending people somewhere odd.
+ */
+export function webOrigin(setting: string | undefined | null, pageOrigin: string | undefined | null): string {
+  return apiBase(setting) ?? apiBase(pageOrigin) ?? `https://${LINK_HOST}`;
+}
+
+/** The page's own origin on the web build; a phone build has no page, so none. */
+const pageOrigin = (): string | null => (typeof location !== "undefined" && typeof location.origin === "string" ? location.origin : null);
+
+/**
+ * This build's web site. Expo inlines EXPO_PUBLIC_ variables when it bundles the app, so this
+ * must read the exact name.
+ */
+export const WEB_ORIGIN = webOrigin(process.env.EXPO_PUBLIC_RUNOUT_WEB_URL, pageOrigin());
+
+/** A page of Runout's web site: webUrl("/privacy"). `path` starts with "/". */
+export function webUrl(path: string, origin: string = WEB_ORIGIN): string {
+  if (!path.startsWith("/") || path.startsWith("//")) throw new TypeError(`Not a site path: ${path}`);
+  return `${origin}${path}`;
+}
+
+/**
+ * The hosts whose https links are Runout's: the claimed link host, and this build's web site
+ * when it is on https (a link the app built, shared and scanned back opens in the app too).
+ */
+export function linkHosts(origin: string = WEB_ORIGIN): ReadonlySet<string> {
+  const site = new URL(origin);
+  return new Set(site.protocol === "https:" ? [LINK_HOST, site.host] : [LINK_HOST]);
+}
+
+const LINK_HOSTS = linkHosts();
 
 export const LINK_PATHS = [
   /** An event's live standings: /live/<event id>. */
@@ -41,7 +82,7 @@ function parse(input: string): { scheme: boolean; path: string } | null {
   } catch {
     return null;
   }
-  if (url.protocol === "https:" && url.host === LINK_HOST) return { scheme: false, path: url.pathname };
+  if (url.protocol === "https:" && LINK_HOSTS.has(url.host)) return { scheme: false, path: url.pathname };
   // runout://live/abc: the URL parser reads "live" as the host.
   if (url.protocol === "runout:") return { scheme: true, path: `/${url.host}${url.pathname}` };
   return null;
@@ -73,8 +114,8 @@ export function openPath({ eventId, from }: EventLink): string {
 
 /**
  * The in-app path for a pasted or scanned Runout address, or null when it isn't one the app
- * opens. Only https links on LINK_HOST and runout:// links count, so a look-alike site's link
- * never opens a screen.
+ * opens. Only https links on Runout's own hosts (linkHosts) and runout:// links count, so a
+ * look-alike site's link never opens a screen.
  */
 export function appPath(input: string): string | null {
   const event = eventLink(input);
