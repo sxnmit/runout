@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { LinkPlayerBody } from "@runout/api/account-contract";
 import { createApi, type ApiCall } from "../lib/api.ts";
-import { createLinkSignups, linkSummary, type LinkDeps } from "../lib/link-signups.ts";
+import { createLinkSignups, linkSummary, STOPPED, type LinkDeps, type LiveSession } from "../lib/link-signups.ts";
 import type { KeyStore } from "../lib/session-store.ts";
 import { createSignupCodes } from "../lib/signup-codes.ts";
 
@@ -35,11 +35,13 @@ function fakeStore(): KeyStore {
   };
 }
 
-type Sent = { path: string; body: { eventId: string; code: string }; auth: string | undefined };
+type Sent = { path: string; body: { eventId: string; code: string }; auth: string | undefined; authorization: string | undefined };
 type Answer = (body: Sent["body"]) => ApiCall<unknown> | Promise<ApiCall<unknown>>;
 
 const linked = (eventId: string, already = false): ApiCall<unknown> => ({ ok: true, status: 200, data: { playerId: `p-${eventId}`, name: "Ann", already } });
 const failed = (code: string, field: string | null, message = "No."): ApiCall<unknown> => ({ ok: false, code, field, message, status: 400 }) as ApiCall<unknown>;
+
+const as = (userId: string): LiveSession => ({ userId, token: userId === BEN ? "ben-token" : "ann-token" });
 
 async function setup(answer: Answer = (b) => linked(b.eventId), events = ["evt001", "evt002", "evt003"]) {
   const store = fakeStore();
@@ -47,12 +49,15 @@ async function setup(answer: Answer = (b) => linked(b.eventId), events = ["evt00
   for (const [i, eventId] of events.entries()) await codes.put({ eventId, code: code(i + 1), name: "Ann Lee", at: `2026-12-2${i}T20:00:00.000Z` });
   const sent: Sent[] = [];
   const api: LinkDeps["api"] = {
-    post: (async (path: string, body: unknown, opts?: { auth?: string }) => {
-      sent.push({ path, body: body as Sent["body"], auth: opts?.auth });
+    post: (async (path: string, body: unknown, opts?: { auth?: string; headers?: Record<string, string> }) => {
+      sent.push({ path, body: body as Sent["body"], auth: opts?.auth, authorization: opts?.headers?.authorization });
       return answer(body as Sent["body"]);
     }) as LinkDeps["api"]["post"],
   };
-  return { store, codes, sent, flow: createLinkSignups({ codes, store, api }) };
+  // Who is signed in right now. Tests change it to sign out or switch accounts.
+  const live = { session: as(ANN) as LiveSession | null };
+  const flow = createLinkSignups({ codes, store, api, session: async () => live.session });
+  return { store, codes, sent, live, flow };
 }
 
 const idsOf = (xs: { eventId: string }[]) => xs.map((x) => x.eventId).sort();
@@ -93,7 +98,7 @@ test("Link sends each chosen code once, signed in, in the contract's shape, and 
   );
   for (const s of sent) {
     assert.equal(s.path, "/account/players");
-    assert.equal(s.auth, "required", "a code is never sent without a sign-in");
+    assert.equal(s.authorization, "Bearer ann-token", "each code goes with the pinned account's own token");
     assert.deepEqual(LinkPlayerBody.parse(s.body), s.body, "the body is exactly what the server's schema takes");
   }
   assert.equal(sent[0]!.body.code, code(1));
@@ -175,12 +180,115 @@ test("a double tap on Link sends each code once", async () => {
   assert.equal(sent.length, 2);
 });
 
-test("each account has its own offer on a shared phone", async () => {
-  const { flow } = await setup();
+test("shared phone: what one account linked or turned down is never offered to, or sent for, another", async () => {
+  const { flow, live, sent } = await setup();
   await flow.link(ANN, ["evt001"]);
   await flow.decline(ANN, ["evt002", "evt003"]);
   assert.deepEqual((await flow.offer(ANN)).ask, []);
-  assert.deepEqual(idsOf((await flow.offer(BEN)).ask), ["evt001", "evt002", "evt003"]);
+  live.session = as(BEN);
+  const ben = await flow.offer(BEN);
+  assert.deepEqual(ben.ask, [], "Ben is not offered Ann's sign-ups");
+  assert.deepEqual(ben.unlinked, [], "nor can Ben link them by hand");
+  assert.equal(ben.linked, 0);
+  const before = sent.length;
+  assert.equal((await flow.link(BEN, ["evt001", "evt002", "evt003"])).linked, 0);
+  assert.equal(sent.length, before, "no code of Ann's goes out on Ben's account");
+});
+
+test("shared phone: Ann declines everything, then Ben signs in and is offered nothing", async () => {
+  const { flow, live } = await setup();
+  await flow.offer(ANN);
+  await flow.decline(ANN, ["evt001", "evt002", "evt003"]);
+  live.session = as(BEN);
+  const ben = await flow.offer(BEN);
+  assert.deepEqual(ben.ask, []);
+  assert.deepEqual(ben.unlinked, []);
+});
+
+test("shared phone: ones left unticked at Link are not claimed, so another account is still offered them", async () => {
+  const { flow, live } = await setup();
+  await flow.decline(ANN, ["evt002"], { claim: false });
+  await flow.link(ANN, ["evt001"]);
+  assert.deepEqual(idsOf((await flow.offer(ANN)).ask), ["evt003"], "Ann is not asked again about the one she left unticked");
+  live.session = as(BEN);
+  assert.deepEqual(idsOf((await flow.offer(BEN)).ask), ["evt002", "evt003"]);
+});
+
+test("the card names each sign-up (player and event) and never carries the code", async () => {
+  const store = fakeStore();
+  const codes = createSignupCodes(store);
+  await codes.put({ eventId: "evt001", code: code(1), name: "Ann Lee" });
+  await codes.put({ eventId: "evt002", code: code(2), name: "Ben Ross" });
+  const flow = createLinkSignups({
+    codes,
+    store,
+    api: { post: (async () => linked("x")) as LinkDeps["api"]["post"] },
+    session: async () => as(ANN),
+    event: async (id) => (id === "evt001" ? { name: "Friday 9-Ball", date: "2026-12-26" } : null),
+  });
+  const offer = await flow.offer(ANN);
+  const byId = Object.fromEntries(offer.ask.map((i) => [i.eventId, i]));
+  assert.equal(byId.evt001!.name, "Ann Lee");
+  assert.equal(byId.evt001!.eventName, "Friday 9-Ball");
+  assert.equal(byId.evt001!.eventDate, "2026-12-26");
+  assert.equal(byId.evt002!.name, "Ben Ross");
+  assert.equal(byId.evt002!.eventName, null);
+  assert.ok(!JSON.stringify(offer).includes(code(1)), "the offer never holds a code");
+});
+
+test("two screens' flows on one phone share the double-tap guard", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { store, codes, sent, flow } = await setup(async (b) => {
+    await gate;
+    return linked(b.eventId);
+  });
+  const other = createLinkSignups({
+    codes,
+    store,
+    api: {
+      post: (async (path: string, body: unknown) => {
+        sent.push({ path, body: body as Sent["body"], auth: undefined, authorization: undefined });
+        return linked((body as Sent["body"]).eventId);
+      }) as LinkDeps["api"]["post"],
+    },
+    session: async () => as(ANN),
+  });
+  const one = flow.link(ANN, ["evt001", "evt002"]);
+  const two = other.link(ANN, ["evt001", "evt002"]);
+  release();
+  await Promise.all([one, two]);
+  assert.equal(sent.length, 2, "each code once");
+});
+
+test("signed out before the first send: nothing leaves the phone", async () => {
+  const { flow, live, sent } = await setup();
+  live.session = null;
+  const result = await flow.link(ANN, ["evt001", "evt002"]);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(result.stopped, STOPPED.signedOut);
+  assert.equal(result.left, 2);
+});
+
+test("account changed between the card and the tap: nothing is sent", async () => {
+  const { flow, live, sent } = await setup();
+  live.session = as(BEN);
+  const result = await flow.link(ANN, ["evt001"]);
+  assert.equal(sent.length, 0);
+  assert.deepEqual(result.stopped, STOPPED.switched);
+});
+
+test("signed out mid-run: the run stops and the rest stay to offer", async () => {
+  const { flow, live, sent } = await setup((b) => {
+    live.session = null;
+    return linked(b.eventId);
+  });
+  const result = await flow.link(ANN, ["evt001", "evt002", "evt003"]);
+  assert.equal(sent.length, 1);
+  assert.equal(result.linked, 1);
+  assert.equal(result.left, 2);
+  assert.deepEqual(result.stopped, STOPPED.signedOut);
+  assert.equal(linkSummary(result), "Linked 1 sign-up to your account. You signed out, so linking stopped. 2 are still to link. Try again later.");
 });
 
 test("a broken saved record only brings the offer back; it sends nothing", async () => {
@@ -209,7 +317,7 @@ test("through the real api client: POST /api/v1/account/players with the bearer 
   const store = fakeStore();
   const codes = createSignupCodes(store);
   await codes.put({ eventId: "evt001", code: code(1), name: "Ann Lee" });
-  const flow = createLinkSignups({ codes, store, api });
+  const flow = createLinkSignups({ codes, store, api, session: async () => (token ? { userId: ANN, token } : null) });
 
   assert.equal((await flow.link(ANN, ["evt001"])).linked, 1);
   assert.equal(calls.length, 1);
@@ -223,6 +331,35 @@ test("through the real api client: POST /api/v1/account/players with the bearer 
   const result = await flow.link(ANN, ["evt002"]);
   assert.equal(result.stopped?.code, "not-signed-in");
   assert.equal(calls.length, 1, "signed out, the code never leaves the phone");
+});
+
+test("Reviewer's repro: the account changes to Ben's after the first call; the rest never go, and only Ann's one is marked", async () => {
+  // Real api client. Three saved sign-ups, Ann taps Link, and after the first call the phone's
+  // session becomes Ben's (both the token source and the session read). Before the fix the
+  // headers were ann-token, ben-token, ben-token and Ann's record said all three were hers.
+  let session: LiveSession = { userId: ANN, token: "ann-token" };
+  const auths: string[] = [];
+  const fetch = (async (_url: string, init: RequestInit) => {
+    auths.push((init.headers as Record<string, string>).authorization ?? "");
+    session = { userId: BEN, token: "ben-token" };
+    return new Response(JSON.stringify({ data: { playerId: "p1", name: "Ann", already: false } }), { status: 200 });
+  }) as unknown as typeof globalThis.fetch;
+  const api = createApi({ baseUrl: "https://runout-dev.vercel.app", fetch, getToken: async () => session.token });
+  const store = fakeStore();
+  const codes = createSignupCodes(store);
+  for (const n of [1, 2, 3]) await codes.put({ eventId: `evt00${n}`, code: code(n), name: "Ann Lee" });
+  const flow = createLinkSignups({ codes, store, api, session: async () => session });
+
+  const result = await flow.link(ANN, ["evt001", "evt002", "evt003"]);
+  assert.deepEqual(auths, ["Bearer ann-token"], "no code goes out on Ben's token");
+  assert.equal(result.linked, 1);
+  assert.equal(result.left, 2);
+  assert.deepEqual(result.stopped, STOPPED.switched);
+  const ann = await flow.offer(ANN);
+  assert.equal(ann.linked, 1, "Ann's record holds only the one sent on her account");
+  assert.equal(ann.ask.length, 2);
+  // Ben is not offered the one Ann linked; the two never answered are named on his card.
+  assert.deepEqual(idsOf((await flow.offer(BEN)).ask), ["evt002", "evt003"]);
 });
 
 test("the words after a run", () => {
