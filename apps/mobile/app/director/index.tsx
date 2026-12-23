@@ -70,7 +70,10 @@ export default function DirectorEvents() {
         <Text variant="muted">Events you can run from this phone. Changes save here first and go online as soon as there is a connection.</Text>
       </View>
 
-      {/* DMS7: a team event is made here; DMS2's lives create (PR 351) sits beside it once merged. */}
+      {/* DMS2: create a new lives event. DMS7: a team event is made beside it. */}
+      <Button size="lg" onPress={() => router.push("/director/new")}>
+        <Text>New event</Text>
+      </Button>
       <Link href="/director/team/new" asChild>
         <Button variant="outline" className="self-start">
           <Text>New team event</Text>
@@ -112,7 +115,7 @@ export default function DirectorEvents() {
         {rows === null ? (
           <Text variant="muted">Reading this phone&apos;s events</Text>
         ) : rows.length === 0 ? (
-          <Text variant="muted">No events on this phone yet. Open a director link above to add one.</Text>
+          <Text variant="muted">No events on this phone yet. Tap New event to make one, or open a director link to run one made elsewhere.</Text>
         ) : (
           rows.map((row) => (
             <EventRow

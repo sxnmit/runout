@@ -3,7 +3,7 @@
 // through components/director/event-context.tsx.
 import type { Stored } from "@runout/domain/director/save-state";
 import { Link, Redirect, Slot, router, useLocalSearchParams, usePathname } from "expo-router";
-import { Undo2 } from "lucide-react-native";
+import { Share2, Undo2 } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { DirectorEventProvider } from "@/components/director/event-context";
@@ -69,6 +69,11 @@ export default function DirectorEventLayout() {
         <View className="flex-row items-start justify-between gap-3">
           <SaveStateChip state={event.save} />
           <View className="flex-row gap-2">
+            {/* DMS2: the event's links and QR codes. Team events redirect to their own screens above (DMS7). */}
+            <Button variant="outline" size="sm" onPress={() => router.push(`${base}/share`)} aria-label="Share this event's links">
+              <Icon as={Share2} size={18} />
+              <Text>Share</Text>
+            </Button>
             <Link href={`${base}/manage`} asChild>
               <Button variant="outline" size="sm" aria-label="This event: cancel, end early, remove, delete or share results">
                 <Text>This event</Text>

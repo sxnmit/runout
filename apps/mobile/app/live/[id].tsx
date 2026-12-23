@@ -1,9 +1,9 @@
-import { useLocalSearchParams } from "expo-router";
-import { LiveStandings } from "@/components/live-standings";
-import { Screen } from "@/components/screen";
+import { Redirect, useLocalSearchParams } from "expo-router";
+import { openPath } from "@/lib/links";
 
-// /live/<event id>: an event's live standings. Opens from the web live link too (lib/links.ts).
+// /live/<event id>: the web live link. In the app it opens the event screen's live view,
+// through /open/<id> (lib/links.ts), which checks the event first.
 export default function Live() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  return <Screen>{id ? <LiveStandings key={id} id={id} /> : null}</Screen>;
+  return <Redirect href={openPath({ eventId: id ?? "", from: "live" }) as never} />;
 }
