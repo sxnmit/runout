@@ -58,9 +58,11 @@ export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkRe
 export type { InvitePeekRow, InviteRow, MyVenueRow, StaffRow, VenueStaffStore } from "./venue-staff-store.ts";
 export type {
   FloorCalls,
+  FloorRateChange,
   FloorRateRow,
   FloorRateWrite,
   FloorRow,
+  FloorTableChange,
   FloorTableRow,
   FloorTableTimeRow,
   FloorTableWrite,

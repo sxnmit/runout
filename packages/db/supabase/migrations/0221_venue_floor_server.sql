@@ -34,9 +34,9 @@
 --   server_floor_read           any staff: the venue's clock, currency, time zone, tax and peak hours; its tables, rates, and every open tab and table time
 --   server_floor_tab            any staff: one tab and all its table time, open and ended; null when the venue has no such tab
 --   server_floor_table_add      owner or manager: a new table
---   server_floor_table_change   owner or manager: a table's number, name, size and status (all four, as the server decided them); null when the venue has no such table
+--   server_floor_table_change   owner or manager: a table's number, name, size or status (null keeps a field, '' clears the name); null when the venue has no such table
 --   server_floor_rate_add       owner or manager: a new rate, in the venue's currency
---   server_floor_rate_change    owner or manager: a rate's label, prices, on or off and order; null when the venue has no such rate
+--   server_floor_rate_change    owner or manager: a rate's label, prices, on or off or order (null keeps a field, a peak price below 0 clears it); null when the venue has no such rate
 --   server_floor_start          any staff: table time on a table, on an open tab or a new one (0006's open_session decides the rest)
 --   server_floor_end            any staff: end table time (the tab stays open); null when the venue has no such table time
 --   server_floor_move           any staff: end table time here and start it on another table, same tab, in one step (as move_session)
@@ -229,8 +229,15 @@ begin
     v_row venue.tables;
   begin
     perform venue.server_require_role(p_venue, p_user, array['owner', 'manager']);
+    -- Only the fields the server names change: null keeps a field as it is
+    -- now, and an empty name clears the name. Each value is taken from the
+    -- row as this update finds it, after any change made at the same moment
+    -- has let go of the row, so two changes to different fields both stay.
     update venue.tables t
-       set number = p_number, name = p_name, size = p_size, status = p_status
+       set number = coalesce(p_number, t.number),
+           name = case when p_name is null then t.name else nullif(p_name, '') end,
+           size = coalesce(p_size, t.size),
+           status = coalesce(p_status, t.status)
      where t.id = p_table and t.venue_id = p_venue
     returning t.* into v_row;
     if not found then
@@ -270,8 +277,15 @@ begin
     v_row venue.rates;
   begin
     perform venue.server_require_role(p_venue, p_user, array['owner', 'manager']);
+    -- As server_floor_table_change: null keeps a field as it is now, so two
+    -- changes to different fields at the same moment both stay. A peak price
+    -- below zero (which 0005 never stores) takes the peak price away.
     update venue.rates r
-       set label = p_label, hourly_cents = p_hourly_cents, peak_hourly_cents = p_peak_hourly_cents, active = p_active, sort_order = p_sort_order
+       set label = coalesce(p_label, r.label),
+           hourly_cents = coalesce(p_hourly_cents, r.hourly_cents),
+           peak_hourly_cents = case when p_peak_hourly_cents is null then r.peak_hourly_cents when p_peak_hourly_cents < 0 then null else p_peak_hourly_cents end,
+           active = coalesce(p_active, r.active),
+           sort_order = coalesce(p_sort_order, r.sort_order)
      where r.id = p_rate and r.venue_id = p_venue
     returning r.* into v_row;
     if not found then
