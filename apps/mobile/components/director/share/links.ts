@@ -4,6 +4,8 @@
 // the key after the hash mark, which lib/links.ts directorLink reads back. The director link is
 // the only address in director code that carries the key, and it is only ever handed to the
 // share sheet behind DIRECTOR_WARNING: never a route, a request, a log or a QR code.
+// The sign-up and live links are the web addresses the app claims (lib/links.ts LINK_PATHS);
+// on a phone with the app they open its check screen first, /open/<id>?from=join or ?from=live.
 // Pure: no React Native import, so Node tests run it.
 
 import { LINK_HOST } from "../../../lib/links.ts";
