@@ -99,6 +99,19 @@ export function startLabel(t: Tournament): string {
   return t.players.length < 2 ? "Add at least 2 players to start" : `Start with ${t.players.length} players`;
 }
 
+/**
+ * Where the Players tab's Start goes: the Round tab with its "Start with N players?" question
+ * already open, so starting takes two taps, not three (QA F14). The draw is still only made on
+ * the question's own Start.
+ */
+export const startPath = (id: string) => `/director/${encodeURIComponent(id)}/round?ask=start`;
+
+/** The question a row's Remove asks first, so a double tap never takes two players off the list (QA F3). */
+export const removeQuestion = (name: string) => `Remove ${name} from the list?`;
+
+/** The note after a remove, naming who went and how to bring them back (QA F3). */
+export const removedNote = (name: string) => `Removed ${name}. Undo brings them back.`;
+
 /** Whether the add form shows: not done and not cancelled (the engine still has the last word). */
 export function canAddPlayers(t: Tournament): boolean {
   return t.status !== "done" && t.cancelled == null;

@@ -105,6 +105,9 @@ export function startQuestion(t: Tournament): string {
   return `Start with ${t.players.length} players? The draw is made now and can't be re-rolled.`;
 }
 
+/** Whether the Round tab opens with the Start question showing: the Players tab's Start sends `ask=start` (QA F14). */
+export const asksOnOpen = (ask: string | string[] | undefined) => (Array.isArray(ask) ? ask.includes("start") : ask === "start");
+
 /** The engine call for "<winner> wins" on a match (engine `reportWinner`), for apply(). */
 export function winnerStep(matchId: string, winnerId: string): (t: Tournament) => Tournament {
   return (t) => reportWinner(t, matchId, winnerId);
@@ -123,10 +126,15 @@ export const GRID_GAP = 8;
 /** Narrowest table cell, in points: two names of about 12 characters at body size. */
 export const MIN_CELL_WIDTH = 150;
 
-/** How the tables grid is laid out on a screen `width` points wide: as many columns as fit MIN_CELL_WIDTH (at least 1). */
+/**
+ * How the tables grid is laid out on a screen `width` points wide: as many columns as fit
+ * MIN_CELL_WIDTH (at least 1), but never more columns than tables, so 2 tables on a wide phone
+ * fill the row instead of leaving an empty third column and cutting the names short (QA F12).
+ */
 export function tableGrid(width: number, tables: number): { columns: number; cellWidth: number; rows: number } {
   const inner = Math.max(0, width - 2 * GRID_PADDING);
-  const columns = Math.max(1, Math.floor((inner + GRID_GAP) / (MIN_CELL_WIDTH + GRID_GAP)));
+  const fit = Math.max(1, Math.floor((inner + GRID_GAP) / (MIN_CELL_WIDTH + GRID_GAP)));
+  const columns = tables >= 1 ? Math.min(fit, Math.floor(tables)) : fit;
   const cellWidth = Math.max(0, (inner - (columns - 1) * GRID_GAP) / columns);
   return { columns, cellWidth, rows: Math.ceil(Math.max(0, tables) / columns) };
 }

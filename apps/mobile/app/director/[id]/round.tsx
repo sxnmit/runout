@@ -4,11 +4,13 @@
 // calls); the copy changes only through the open event's apply, and Undo is the shell's.
 // Contract: apps/mobile/tests/dms4-contract.md.
 import type { Tournament } from "@runout/domain/engine";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { startLabel } from "@/components/director/players/player-form";
 import {
+  asksOnOpen,
   confirmWinnerLabel,
   GRID_GAP,
   MIN_TAP,
@@ -33,7 +35,9 @@ const livesWord = (n: number) => `${n} ${n === 1 ? "life" : "lives"}`;
 export default function RoundTab() {
   const event = useOpenDirectorEvent<Tournament>();
   const { width } = useWindowDimensions();
-  const [asking, setAsking] = useState(false);
+  const { ask } = useLocalSearchParams<{ ask?: string }>();
+  // The Players tab's Start opens this tab with the question already showing (QA F14).
+  const [asking, setAsking] = useState(() => asksOnOpen(ask));
   const [picked, setPicked] = useState<Pick | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -261,7 +265,9 @@ function TableCard({
           {pick ? (
             <View className="gap-2" aria-live="polite">
               <Button onPress={onConfirm} disabled={busy}>
-                <Text numberOfLines={1}>{confirmLabel}</Text>
+                <Text numberOfLines={2} className="text-center">
+                  {confirmLabel}
+                </Text>
               </Button>
               <Button variant="ghost" size="sm" onPress={onCancel} disabled={busy}>
                 <Text>Cancel</Text>
