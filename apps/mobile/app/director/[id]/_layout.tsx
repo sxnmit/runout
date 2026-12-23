@@ -2,16 +2,19 @@
 // above the tab that is open. useDirectorEvent opens the event once here and the tabs read it
 // through components/director/event-context.tsx.
 import type { Stored } from "@runout/domain/director/save-state";
-import { Link, Slot, router, useLocalSearchParams, usePathname } from "expo-router";
+import { Link, Redirect, Slot, router, useLocalSearchParams, usePathname } from "expo-router";
 import { Undo2 } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { DirectorEventProvider } from "@/components/director/event-context";
 import { SaveStateChip } from "@/components/director/save-state";
+import { LeftRunningBanner } from "@/components/director/finish/left-running-banner";
+import { CancelledBanner } from "@/components/director/manage/cancelled-banner";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
+import { directorPath } from "@/lib/director/events-here";
 import { DIRECTOR_TABS } from "@/lib/director/tabs";
 import { undoNote, undoNoteShown, type UndoNote } from "@/lib/director/undo-note";
 import { useDirectorEvent } from "@/lib/director/use-director-event";
@@ -47,6 +50,8 @@ export default function DirectorEventLayout() {
   }
 
   const t = event.saved.t;
+  // A team event has its own screens (DMS7), whichever link or list row opened it.
+  if (t.kind === "team") return <Redirect href={directorPath(id, "team")} />;
   const base = `/director/${encodeURIComponent(id)}`;
   const undo = async () => {
     const undid = await event.undo();
@@ -63,49 +68,50 @@ export default function DirectorEventLayout() {
         </Text>
         <View className="flex-row items-start justify-between gap-3">
           <SaveStateChip state={event.save} />
-          <Button variant="outline" size="sm" disabled={!event.canUndo} onPress={undo} aria-label="Undo the last change">
-            <Icon as={Undo2} size={18} />
-            <Text>Undo</Text>
-          </Button>
+          <View className="flex-row gap-2">
+            <Link href={`${base}/manage`} asChild>
+              <Button variant="outline" size="sm" aria-label="This event: cancel, end early, remove, delete or share results">
+                <Text>This event</Text>
+              </Button>
+            </Link>
+            <Button variant="outline" size="sm" disabled={!event.canUndo} onPress={undo} aria-label="Undo the last change">
+              <Icon as={Undo2} size={18} />
+              <Text>Undo</Text>
+            </Button>
+          </View>
         </View>
         {noteLine ? (
           <Text variant="caption" aria-live="polite">
             {noteLine}
           </Text>
         ) : null}
-        {t.kind === "team" ? null : (
-          <View role="tablist" className="flex-row rounded-control border border-border bg-card p-1">
-            {DIRECTOR_TABS.map((tab) => {
-              const open = pathname.endsWith(`/${tab.name}`);
-              return (
-                <Pressable
-                  key={tab.name}
-                  role="tab"
-                  aria-selected={open}
-                  onPress={() => {
-                    setNote(null);
-                    if (!open) router.replace(`${base}/${tab.name}`);
-                  }}
-                  className={cn("min-h-11 flex-1 items-center justify-center rounded-control px-1", open && "bg-primary")}
-                >
-                  <Text className={cn("text-small font-semibold", open ? "text-primary-foreground" : "text-muted-foreground")} numberOfLines={1}>
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
+        <View role="tablist" className="flex-row rounded-control border border-border bg-card p-1">
+          {DIRECTOR_TABS.map((tab) => {
+            const open = pathname.endsWith(`/${tab.name}`);
+            return (
+              <Pressable
+                key={tab.name}
+                role="tab"
+                aria-selected={open}
+                onPress={() => {
+                  setNote(null);
+                  if (!open) router.replace(`${base}/${tab.name}`);
+                }}
+                className={cn("min-h-11 flex-1 items-center justify-center rounded-control px-1", open && "bg-primary")}
+              >
+                <Text className={cn("text-small font-semibold", open ? "text-primary-foreground" : "text-muted-foreground")} numberOfLines={1}>
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
-      {t.kind === "team" ? (
-        <Screen>
-          <Text variant="muted">Team events open in a browser for now. Use this event&apos;s director link there.</Text>
-        </Screen>
-      ) : (
-        <DirectorEventProvider value={event}>
-          <Slot />
-        </DirectorEventProvider>
-      )}
+      <DirectorEventProvider value={event}>
+        <CancelledBanner reopen={!pathname.endsWith("/manage")} />
+        <LeftRunningBanner key={id} id={id} />
+        <Slot />
+      </DirectorEventProvider>
     </View>
   );
 }
