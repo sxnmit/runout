@@ -113,3 +113,20 @@ export function expoLocator(mod: ExpoLocationModule | null | undefined): Locator
     },
   };
 }
+
+// ---- Which one: phones use expo-location, only the web build uses the browser.
+
+/**
+ * The locator for a platform (react-native's Platform.OS). iOS and Android always read through
+ * expo-location, never the browser's geolocation, even where a navigator.geolocation exists
+ * (React Native ships one that skips the app's own permission flow). Only "web" uses the
+ * browser. lib/location.ts calls this with the real platform and modules.
+ */
+export function pickLocator(os: string, geo: BrowserGeolocation | undefined | null, expo: ExpoLocationModule | null | undefined): Locator {
+  return os === "web" ? browserLocator(geo) : expoLocator(expo);
+}
+
+/** Whether a platform can ask for a location at all: the web build only with a browser geolocation. */
+export function canLocateOn(os: string, geo: BrowserGeolocation | undefined | null): boolean {
+  return os !== "web" || Boolean(geo && typeof geo.getCurrentPosition === "function");
+}

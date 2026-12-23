@@ -4,16 +4,17 @@
 // lib/location-core.ts.
 import * as ExpoLocation from "expo-location";
 import { Platform } from "react-native";
-import { browserLocator, expoLocator, type BrowserGeolocation, type Located, type Locator } from "./location-core.ts";
+import { canLocateOn, pickLocator, type BrowserGeolocation, type Located, type Locator } from "./location-core.ts";
 
 export type { Coordinates, Located } from "./location-core.ts";
 
 const browserGeolocation = (): BrowserGeolocation | null => (globalThis as { navigator?: { geolocation?: BrowserGeolocation } }).navigator?.geolocation ?? null;
 
-const locator = (): Locator => (Platform.OS === "web" ? browserLocator(browserGeolocation()) : expoLocator(ExpoLocation));
+// Read Platform.OS on each call (tests/location.test.ts loads this file with a fake platform).
+const locator = (): Locator => pickLocator(Platform.OS, browserGeolocation(), ExpoLocation);
 
 /** Whether this build can ask for a location at all (hide the button when it can't). */
-export const canLocate = (): boolean => Platform.OS !== "web" || browserGeolocation() !== null;
+export const canLocate = (): boolean => canLocateOn(Platform.OS, browserGeolocation());
 
 /** Asks once, on the person's tap. The prompt is the phone's or the browser's own. */
 export const locate = (timeoutMs?: number): Promise<Located> => locator().locate({ timeoutMs });
