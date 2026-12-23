@@ -20,6 +20,7 @@ import {
   livesStep,
   playerRows,
   removeStep,
+  sameNameView,
   startLabel,
 } from "@/components/director/players/player-form";
 import { Screen } from "@/components/screen";
@@ -33,6 +34,8 @@ export default function PlayersTab() {
   const event = useOpenDirectorEvent<Tournament>();
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const [name, setName] = useState("");
+  // A note tells two players with the same name apart on the board (the web's #166 rule).
+  const [nameNote, setNameNote] = useState("");
   const [rating, setRating] = useState("");
   // The choice sticks between players, as on the web: a league night is mostly one or the other.
   const [unrated, setUnrated] = useState(false);
@@ -47,6 +50,7 @@ export default function PlayersTab() {
   const editable = canAddPlayers(t);
   const removable = canRemove(t);
   const note = lateNote(t);
+  const same = sameNameView(t, name, nameNote);
 
   const run = async (step: (x: Tournament) => Tournament) => {
     setBusy(true);
@@ -57,10 +61,13 @@ export default function PlayersTab() {
   };
 
   const add = async () => {
-    const check = addPlayerStep({ name, rating, unrated, lives, paid });
+    // The warning under the name already says what to do, as on the web.
+    if (same.clash) return setProblem(null);
+    const check = addPlayerStep({ name, rating, unrated, lives, paid, note: same.needsNote ? nameNote : "" });
     if (!check.ok) return setProblem(check.message);
     if (!(await run(check.step))) return;
     setName("");
+    setNameNote("");
     setRating("");
     setLives("3");
   };
@@ -97,8 +104,38 @@ export default function PlayersTab() {
                 autoCorrect={false}
                 returnKeyType="done"
                 aria-labelledby="player-name"
+                aria-invalid={same.clash ? true : undefined}
+                aria-describedby={same.message ? "player-name-same" : undefined}
               />
+              {same.message ? (
+                <Text
+                  nativeID="player-name-same"
+                  variant={same.clash ? undefined : "muted"}
+                  className={same.clash ? "font-semibold text-status-caution" : undefined}
+                  aria-live="polite"
+                >
+                  {same.message}
+                </Text>
+              ) : null}
             </View>
+
+            {same.needsNote ? (
+              <View className="gap-1.5">
+                <Text variant="label" nativeID="player-name-note">
+                  Note to tell them apart
+                </Text>
+                <Input
+                  value={nameNote}
+                  onChangeText={setNameNote}
+                  placeholder="Last initial or nickname"
+                  maxLength={30}
+                  autoComplete="off"
+                  autoCorrect={false}
+                  aria-labelledby="player-name-note"
+                  aria-describedby="player-name-same"
+                />
+              </View>
+            ) : null}
 
             {unrated ? (
               <View className="gap-1.5">
