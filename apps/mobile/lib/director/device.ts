@@ -4,10 +4,14 @@
 // in localStorage on web. This is the only director file that names a storage: the rest take
 // the store from here (tests/dms1-secrets.test.ts checks).
 
+import { signupsFromServer } from "@runout/api/client";
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
-import { apiBaseFromEnv } from "../api.ts";
+import type { SignupsReader } from "../../components/director/export/export-view.ts";
+import { DEFAULT_TIMEOUT_MS, apiBaseFromEnv } from "../api.ts";
+import { authClient } from "../auth.ts";
 import { deviceStore } from "../device-store.ts";
+import type { DeleteRpc } from "./delete.ts";
 import { createDirectorServer, type DirectorServer } from "./server.ts";
 import { createDirectorStore, type CopyStore, type DirectorStore } from "./store.ts";
 import { createDirectorSync, type DirectorSync } from "./sync.ts";
@@ -80,3 +84,24 @@ export function director(): Director {
   }
   return made;
 }
+
+/**
+ * delete_event for DMS6's Delete the event (lib/director/delete.ts), through the app's database
+ * client (lib/auth.ts). Null when this build has no database address. This is the only place the
+ * delete meets a client; the key goes only into p_key.
+ */
+export function deleteRpc(): DeleteRpc | null {
+  const client = authClient();
+  if (!client) return null;
+  return async (fn, args) => {
+    const { error } = await client.rpc(fn, args);
+    return { error: error ? { message: error.message, code: error.code } : null };
+  };
+}
+
+/** The director's sign-up list (GET /api/v1/events/:id/signups, key in the Authorization header), for DMS6's Fargo IDs. */
+export const readSignups: SignupsReader = (request) => {
+  const origin = apiBaseFromEnv();
+  if (origin === null) return Promise.resolve({ status: "error" });
+  return signupsFromServer(request, { origin, timeoutMs: DEFAULT_TIMEOUT_MS });
+};

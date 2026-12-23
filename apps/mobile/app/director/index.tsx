@@ -6,6 +6,7 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import { EventRow } from "@/components/director/event-row";
+import { forgetLine, waitingLine } from "@/components/director/manage/left-line";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,7 +22,9 @@ export default function DirectorEvents() {
   const [states, setStates] = useState<Record<string, SaveState>>({});
   const [link, setLink] = useState("");
   const [opening, setOpening] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  // DMS6: the line after a delete or remove on the manage screen, shown once.
+  const [message, setMessage] = useState<string | null>(waitingLine);
+  useEffect(() => forgetLine(), []);
 
   const reload = useCallback(async () => {
     const list = await store.list();

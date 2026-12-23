@@ -7,14 +7,10 @@
 // shares a file instead of saving it. Pure and plain .ts so Node tests load it: the share sheet
 // and the sign-up read come in as ports.
 // Contract: apps/mobile/tests/dms6-contract.md, "components/director/export/export-view.ts".
-// DMS6 test-first stub: the Builder fills these in.
 
 import type { ServerSignupList } from "@runout/api/client";
+import { csvFile, exportFileName, fargoIdsFrom, gameRows, standingRows, summaryText } from "@runout/domain/director/results-export";
 import type { Tournament } from "@runout/domain/engine";
-
-const notBuilt = (name: string): never => {
-  throw new Error(`DMS6: ${name} is not built yet`);
-};
 
 /** The sign-up list read (signupsFromServer from @runout/api/client in the app). */
 export type SignupsReader = (request: { id: string; key: string }) => Promise<ServerSignupList>;
@@ -24,26 +20,22 @@ export type FargoIds = { status: "none" | "loading" | "ready" | "failed"; ids: M
 
 /** Whether any player came from a sign-up, so the games list waits for their Fargo IDs. */
 export function needsFargoIds(t: Tournament): boolean {
-  void t;
-  return notBuilt("needsFargoIds");
+  return t.players.some((p) => p.registrationId);
 }
 
 /** Reads the sign-up list once and keeps only the Fargo IDs (fargoIdsFrom). Any answer but a list is "failed". */
 export async function loadFargoIds(read: SignupsReader, t: Tournament, key: string): Promise<FargoIds> {
-  void read;
-  void t;
-  void key;
-  return notBuilt("loadFargoIds");
+  if (!needsFargoIds(t)) return { status: "none", ids: new Map() };
+  const result = await read({ id: t.id, key });
+  return result.status === "list" ? { status: "ready", ids: fargoIdsFrom(result.list.registrations) } : { status: "failed", ids: new Map() };
 }
 
 export type ExportFile = { kind: "games" | "standings"; name: string; text: string; mime: "text/csv" };
 
 /** exportFileName and csvFile(gameRows or standingRows). */
 export function exportFile(t: Tournament, kind: "games" | "standings", ids: Map<string, string>): ExportFile {
-  void t;
-  void kind;
-  void ids;
-  return notBuilt("exportFile");
+  const rows = kind === "games" ? gameRows(t, ids) : standingRows(t);
+  return { kind, name: exportFileName(t, kind), text: csvFile(rows), mime: "text/csv" };
 }
 
 export type ExportView = {
@@ -63,9 +55,21 @@ export type ExportView = {
 
 /** Null in setup, as the web's panel. */
 export function exportView(t: Tournament, fargo: FargoIds): ExportView | null {
-  void t;
-  void fargo;
-  return notBuilt("exportView");
+  if (t.status === "setup") return null;
+  const played = gameRows(t, fargo.ids).length - 1;
+  const loading = fargo.status === "loading";
+  return {
+    title: "Results",
+    note: "Files are made on this device from your copy. No phone numbers, emails or payments are in them.",
+    gamesButton: loading ? "Getting Fargo IDs from sign-ups" : "Share games list (CSV)",
+    gamesReady: !loading,
+    playedLine: `${played === 1 ? "1 game" : `${played} games`} so far, in the order played.${
+      fargo.status === "failed" ? " Sign-ups did not load, so Fargo IDs are blank. Reopen this screen to try again." : ""
+    }`,
+    standingsButton: "Share standings (CSV)",
+    summaryButton: "Share summary",
+    summary: summaryText(t),
+  };
 }
 
 /** The share sheet (expo-file-system + expo-sharing in the app; see the contract's open question on expo-sharing). */
@@ -75,11 +79,15 @@ export type FileSharer = {
 };
 
 /** What the screen says when the share sheet couldn't open. */
-export const SHARE_FAILED = "";
+export const SHARE_FAILED = "Couldn't open the share sheet on this phone. Try again.";
 
 /** Hands a file (or the summary text) to the share sheet. Null when it opened, or was dismissed; SHARE_FAILED when it couldn't open. */
 export async function shareExport(sharer: FileSharer, what: ExportFile | { summary: string }): Promise<string | null> {
-  void sharer;
-  void what;
-  return notBuilt("shareExport");
+  let answer: "shared" | "dismissed" | "failed";
+  try {
+    answer = "summary" in what ? await sharer.shareText(what.summary) : await sharer.shareFile(what);
+  } catch {
+    answer = "failed";
+  }
+  return answer === "failed" ? SHARE_FAILED : null;
 }
