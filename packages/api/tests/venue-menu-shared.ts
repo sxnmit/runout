@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { orderSubtotalCents } from "@runout/domain/venue";
 import { NO_SUCH_VENUE } from "@runout/domain/venue-floor";
-import { ITEM_HIDDEN, LINE_ALREADY_REMOVED, MENU_MANAGERS_ONLY, notEnoughStock, TAB_CLOSED } from "@runout/domain/venue-menu";
+import { ITEM_HIDDEN, LINE_ALREADY_REMOVED, MENU_MANAGERS_ONLY, notEnoughStock, TAB_CLOSED, VOID_REASON_NEEDED } from "@runout/domain/venue-menu";
 import { handleVenueMenu } from "../src/server/index.ts";
 import type { FloorTab } from "../src/venue-floor-contract.ts";
 import type { MenuItemReply, MenuReply, TabLineReply } from "../src/venue-menu-contract.ts";
@@ -66,8 +66,12 @@ export const changeItem = (env: FloorEnv, user: string, id: string, body: Record
   menuCall<MenuItemReply>(env, user, "PATCH", `${menuPath(venue)}/${id}`, body);
 export const addLine = (env: FloorEnv, user: string, tabId: string, body: Record<string, unknown>, venue = HALL) =>
   menuCall<TabLineReply>(env, user, "POST", linesPath(tabId, venue), body);
-export const removeLine = (env: FloorEnv, user: string, tabId: string, lineId: string, venue = HALL) =>
-  menuCall<TabLineReply>(env, user, "DELETE", `${linesPath(tabId, venue)}/${lineId}`);
+/** Voids a line: DELETE with its reason (decisions.md, Dec 23 POS3: a reason is required). */
+export const removeLine = (env: FloorEnv, user: string, tabId: string, lineId: string, venue = HALL, reason: unknown = "Rang up by mistake") =>
+  menuCall<TabLineReply>(env, user, "DELETE", `${linesPath(tabId, venue)}/${lineId}`, { reason });
+/** Changes a line's quantity: PATCH with { quantity } (decisions.md, Dec 23 POS3). */
+export const changeLine = (env: FloorEnv, user: string, tabId: string, lineId: string, body: Record<string, unknown>, venue = HALL) =>
+  menuCall<TabLineReply>(env, user, "PATCH", `${linesPath(tabId, venue)}/${lineId}`, body);
 
 /** Opens a walk-up tab through the floor routes and returns its id. */
 export async function newTab(env: FloorEnv, label = "Walk-up", user = STAFF, venue = HALL): Promise<string> {
@@ -78,6 +82,25 @@ export async function newTab(env: FloorEnv, label = "Walk-up", user = STAFF, ven
 export async function stockOf(env: FloorEnv, item: string): Promise<number | null> {
   const rows = await env.admin("select stock_quantity as s from venue.menu_items where id = $1::uuid", [item]);
   return rows[0].s === null ? null : Number(rows[0].s);
+}
+
+/**
+ * Puts a table time's start at `startedMs`, as the database's owner (0006
+ * lets nobody else): table time starts on the database's clock, the test's
+ * clock is START (Dec 11), so without this the running total is 0.
+ */
+export async function pinStartedAt(env: FloorEnv, tableTimeId: string, startedMs: number) {
+  await env.admin("alter table venue.sessions disable trigger change_session");
+  await env.admin("alter table venue.sessions disable trigger keep_ended_session");
+  await env.admin("update venue.sessions set started_at = $2::timestamptz where id = $1::uuid", [tableTimeId, new Date(startedMs).toISOString()]);
+  await env.admin("alter table venue.sessions enable trigger keep_ended_session");
+  await env.admin("alter table venue.sessions enable trigger change_session");
+}
+
+/** The quantity log (venue.order_line_changes), oldest first. */
+export async function lineChanges(env: FloorEnv): Promise<[line: string, from: number, to: number, by: string | null][]> {
+  const rows = await env.admin("select line_id::text as line, from_quantity as f, to_quantity as t, changed_by::text as by from venue.order_line_changes order by changed_at, id");
+  return rows.map((r) => [String(r.line), Number(r.f), Number(r.t), r.by === null ? null : String(r.by)]);
 }
 
 export async function lineCount(env: FloorEnv): Promise<number> {
@@ -235,6 +258,8 @@ export const MENU_CASES: MenuCase[] = [
       const s = await ok(start(env, STAFF, { tableId: T1, rateId: R_STD, tabId: tab }), "table time on the tab");
       assert.equal(s.tab.itemsCents, 1299, "the start reply's tab carries its lines");
       assert.deepEqual(s.tab.lines.map((l) => l.menuItemId), [I_WINGS]);
+      // Table time starts on the database's clock (today); put it at the test's clock first.
+      await pinStartedAt(env, s.tableTime.tableTimeId, env.now());
       env.setNow(env.now() + 30 * 60_000);
       const f = await ok(floor(env, STAFF), "the floor half an hour on");
       const t = f.tabs.find((x) => x.tabId === tab);
@@ -323,6 +348,146 @@ export const MENU_CASES: MenuCase[] = [
       await ok(removeLine(env, STAFF, tab, wings.line.lineId), "wings off");
       assert.equal(await stockOf(env, I_WINGS), null, "unlimited stays unlimited");
       assert.equal(cola.name, "Cola");
+    },
+  ],
+  [
+    "voids: any staff voids a line with a reason; the line keeps its row with who, when and why (cleaned), and the reason is never in the reply",
+    async (env) => {
+      const tab = await newTab(env);
+      const beer = await ok(addLine(env, STAFF, tab, { menuItemId: I_BEER, quantity: 2 }), "beers");
+      const cola = await ok(addLine(env, STAFF, tab, { menuItemId: I_COLA }), "cola");
+      const wings = await ok(addLine(env, STAFF, tab, { menuItemId: I_WINGS }), "wings");
+      const off = await ok(removeLine(env, STAFF, tab, beer.line.lineId, HALL, "  Rang up twice  "), "staff void");
+      assert.equal(off.item.stockQuantity, 5, "both beers back");
+      assert.ok(off.line.removedAt && !Number.isNaN(Date.parse(off.line.removedAt)));
+      assert.ok(!JSON.stringify(off).includes("Rang up twice"), "the reason is for the venue's records, not the reply");
+      assert.ok(!JSON.stringify(off).includes(STAFF), "nor who voided it");
+      await ok(removeLine(env, MANAGER, tab, cola.line.lineId, HALL, "Spilled"), "manager void");
+      await ok(removeLine(env, OWNER, tab, wings.line.lineId, HALL, "Sent back"), "owner void");
+      const rows = await env.admin(
+        `select id::text as id, removed_by::text as by, removed_reason as reason, removed_at is not null as off from venue.order_lines where tab_id = $1::uuid order by added_at, id`,
+        [tab],
+      );
+      assert.deepEqual(
+        rows.map((r) => [r.id, r.by, r.reason, r.off]),
+        [
+          [beer.line.lineId, STAFF, "Rang up twice", true],
+          [cola.line.lineId, MANAGER, "Spilled", true],
+          [wings.line.lineId, OWNER, "Sent back", true],
+        ],
+      );
+      assert.deepEqual((await ok(readTab(env, STAFF, tab), "tab")).tab.lines, [], "all three off the tab");
+    },
+  ],
+  [
+    "a void needs a reason: none, blank or over 120 characters is 400 naming reason; a paid line (its tab closed) is 409; someone not on the staff is 404; nothing is written",
+    async (env) => {
+      const tab = await newTab(env);
+      const beer = await ok(addLine(env, STAFF, tab, { menuItemId: I_BEER }), "beer");
+      const before = await menuRows(env);
+      const path = `${linesPath(tab)}/${beer.line.lineId}`;
+      for (const [what, sent, field] of [
+        ["an empty body", menuCall(env, STAFF, "DELETE", path, {}), "reason"],
+        ["a null reason", removeLine(env, STAFF, tab, beer.line.lineId, HALL, null), "reason"],
+        ["a number", removeLine(env, STAFF, tab, beer.line.lineId, HALL, 5), "reason"],
+        ["the reason and a quantity", menuCall(env, STAFF, "DELETE", path, { reason: "Why", quantity: 1 }), undefined],
+      ] as const) {
+        await refused(sent, 400, "invalid", what, undefined, field);
+      }
+      for (const blank of ["", "   ", "\u3000\n"]) {
+        await refused(removeLine(env, MANAGER, tab, beer.line.lineId, HALL, blank), 400, "invalid", `blank ${JSON.stringify(blank)}`, VOID_REASON_NEEDED, "reason");
+      }
+      await refused(removeLine(env, STAFF, tab, beer.line.lineId, HALL, "x".repeat(121)), 400, "invalid", "too long", "A reason can be at most 120 characters.", "reason");
+      await refused(menuCall(env, STAFF, "DELETE", path), 415, "unsupported-media-type", "no body at all");
+      for (const user of [OUTSIDER, OTHER_OWNER]) {
+        const s = await refused(removeLine(env, user, tab, beer.line.lineId), 404, "not-found", `void as ${user}`, NO_SUCH_VENUE);
+        assert.deepEqual(s.error?.fields, []);
+      }
+      assert.equal(await menuRows(env), before, "nothing written, no stock moved");
+      await closeTabOldPath(env, STAFF, tab);
+      await refused(removeLine(env, OWNER, tab, beer.line.lineId), 409, "conflict", "a paid line", TAB_CLOSED);
+      assert.equal(await menuRows(env), before, "a paid line stays as it was");
+    },
+  ],
+  [
+    "quantity edits: any staff sets an open tab's line to a new quantity; stock follows, the price stays, the tab's total updates, and each change is logged with who",
+    async (env) => {
+      const tab = await newTab(env);
+      const beer = await ok(addLine(env, STAFF, tab, { menuItemId: I_BEER }), "a beer");
+      await ok(changeItem(env, MANAGER, I_BEER, { priceCents: 900 }), "beer costs more now");
+      const up = await ok(changeLine(env, STAFF, tab, beer.line.lineId, { quantity: 3 }), "three");
+      assert.deepEqual(
+        [up.line.lineId, up.line.quantity, up.line.unitPriceCents, up.line.lineCents, up.line.removedAt],
+        [beer.line.lineId, 3, 750, 2250, null],
+        "the price copied when it was added",
+      );
+      assert.equal(up.item.stockQuantity, 2, "two more taken");
+      assert.equal(await stockOf(env, I_BEER), 2);
+      assert.equal(up.tab.itemsCents, 2250);
+      assertTabAddsUp(up.tab, "edit reply");
+      const down = await ok(changeLine(env, MANAGER, tab, beer.line.lineId, { quantity: 1 }), "back to one");
+      assert.equal(down.item.stockQuantity, 4);
+      assert.equal(down.tab.itemsCents, 750);
+      await ok(changeLine(env, OWNER, tab, beer.line.lineId, { quantity: 5 }), "five: all that's left");
+      assert.equal(await stockOf(env, I_BEER), 0);
+      const same = await ok(changeLine(env, STAFF, tab, beer.line.lineId, { quantity: 5 }), "the same again");
+      assert.equal(same.line.quantity, 5);
+      assert.deepEqual(await lineChanges(env), [
+        [beer.line.lineId, 1, 3, STAFF],
+        [beer.line.lineId, 3, 1, MANAGER],
+        [beer.line.lineId, 1, 5, OWNER],
+      ], "one row per change; the same quantity again writes none");
+      const read = await ok(readTab(env, STAFF, tab), "GET the tab");
+      assert.deepEqual(read.tab.lines.map((l) => [l.lineId, l.quantity]), [[beer.line.lineId, 5]]);
+      const f = await ok(floor(env, STAFF), "the floor");
+      assert.equal(f.tabs.find((t) => t.tabId === tab)?.itemsCents, 3750);
+      // Unlimited: no count to move.
+      const cola = await ok(addLine(env, STAFF, tab, { menuItemId: I_COLA }), "cola");
+      await ok(changeLine(env, STAFF, tab, cola.line.lineId, { quantity: 99 }), "99 colas");
+      assert.equal(await stockOf(env, I_COLA), null);
+    },
+  ],
+  [
+    "quantity edits are refused and write nothing: more than is left (409), more of a hidden item (409), a paid line or a voided one (409), out of range (400), another tab's line (404), not on the staff (404)",
+    async (env) => {
+      const tab = await newTab(env);
+      const other = await newTab(env, "Other");
+      const wings = await ok(addLine(env, STAFF, tab, { menuItemId: I_WINGS }), "the last wings");
+      const beer = await ok(addLine(env, STAFF, tab, { menuItemId: I_BEER, quantity: 2 }), "two beers");
+      const before = await menuRows(env);
+      const log = (await lineChanges(env)).length;
+      await refused(changeLine(env, STAFF, tab, wings.line.lineId, { quantity: 2 }), 409, "conflict", "sold out", notEnoughStock(0));
+      await refused(changeLine(env, STAFF, tab, beer.line.lineId, { quantity: 6 }), 409, "conflict", "four more with three left", notEnoughStock(3));
+      for (const [what, body, field] of [
+        ["quantity 0 (void it instead)", { quantity: 0 }, "quantity"],
+        ["quantity 100", { quantity: 100 }, "quantity"],
+        ["quantity 1.5", { quantity: 1.5 }, "quantity"],
+        ["quantity as text", { quantity: "2" }, "quantity"],
+        ["no quantity", {}, "quantity"],
+        ["a price", { quantity: 2, unitPriceCents: 1 }, undefined],
+        ["another item", { quantity: 2, menuItemId: I_COLA }, undefined],
+      ] as const) {
+        await refused(changeLine(env, STAFF, tab, beer.line.lineId, body), 400, "invalid", what, undefined, field);
+      }
+      await refused(changeLine(env, STAFF, other, beer.line.lineId, { quantity: 1 }), 404, "not-found", "a line of another tab", undefined, "lineId");
+      await refused(changeLine(env, STAFF, tab, MISSING, { quantity: 1 }), 404, "not-found", "no such line", undefined, "lineId");
+      for (const user of [OUTSIDER, OTHER_OWNER]) {
+        const s = await refused(changeLine(env, user, tab, beer.line.lineId, { quantity: 1 }), 404, "not-found", `edit as ${user}`, NO_SUCH_VENUE);
+        assert.deepEqual(s.error?.fields, []);
+      }
+      assert.equal(await menuRows(env), before, "nothing written, no stock moved");
+      // Hidden: no more of it, but fewer is fine.
+      await ok(changeItem(env, MANAGER, I_BEER, { available: false }), "hide beer");
+      await refused(changeLine(env, STAFF, tab, beer.line.lineId, { quantity: 3 }), 409, "conflict", "more of a hidden item", ITEM_HIDDEN);
+      await ok(changeLine(env, STAFF, tab, beer.line.lineId, { quantity: 1 }), "fewer of a hidden item");
+      // A voided line, then a paid one.
+      await ok(removeLine(env, STAFF, tab, wings.line.lineId), "void the wings");
+      await refused(changeLine(env, STAFF, tab, wings.line.lineId, { quantity: 1 }), 409, "conflict", "a voided line", LINE_ALREADY_REMOVED);
+      await closeTabOldPath(env, STAFF, tab);
+      const paid = await menuRows(env);
+      await refused(changeLine(env, MANAGER, tab, beer.line.lineId, { quantity: 2 }), 409, "conflict", "a paid line", TAB_CLOSED);
+      assert.equal(await menuRows(env), paid, "a paid line stays as it was");
+      assert.equal((await lineChanges(env)).length, log + 1, "only the one edit that went through is logged");
     },
   ],
   [

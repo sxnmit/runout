@@ -94,3 +94,39 @@ export function addLineRefusal(item: StockedItem, quantity: number): string | nu
 export function lineCents(line: OrderLine): number {
   return orderSubtotalCents([line]);
 }
+
+// ---------------------------------------------------------------------------
+// Voids and quantity edits (decisions.md, Dec 23 POS3). Written test-first by
+// the Team C Tester: the constants are decided; the two functions are stubs
+// for the Builder (tests/venue-menu.test.ts says what they do).
+// ---------------------------------------------------------------------------
+
+/** A void sent with no reason, or one that is only spaces. */
+export const VOID_REASON_NEEDED = "Say why this line is coming off the tab.";
+
+/** The longest void reason, in characters (code points). */
+export const MAX_VOID_REASON = 120;
+
+/**
+ * Why a line is voided, as staff typed it, cleaned the way checkMenuText
+ * cleans a name (tidyLabel), at most MAX_VOID_REASON code points. Nothing
+ * left is refused with VOID_REASON_NEEDED; too long with "A reason can be at
+ * most 120 characters."
+ */
+export function checkVoidReason(raw: string | null | undefined): LabelCheck {
+  void raw;
+  throw new Error("checkVoidReason: not built yet (POS3 Builder)");
+}
+
+/**
+ * Why a line of `item` can't go from `from` to `to`, or null when it can.
+ * Raising is an add of the difference (addLineRefusal(item, to - from)):
+ * hidden first, then not enough left. Lowering, or the same quantity, is
+ * never refused for stock or for being hidden.
+ */
+export function changeLineRefusal(item: StockedItem, from: number, to: number): string | null {
+  void item;
+  void from;
+  void to;
+  throw new Error("changeLineRefusal: not built yet (POS3 Builder)");
+}

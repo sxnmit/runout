@@ -11,17 +11,21 @@ import { checkoutTotals, orderSubtotalCents, type OrderLine } from "../src/venue
 import { checkFloorLabel, NO_SUCH_VENUE } from "../src/venue-floor.ts";
 import {
   addLineRefusal,
+  changeLineRefusal,
   checkMenuText,
+  checkVoidReason,
   ITEM_HIDDEN,
   lineCents,
   MAX_CATEGORY,
   MAX_ITEM_CENTS,
   MAX_ITEM_NAME,
   MAX_LINE_QUANTITY,
+  MAX_VOID_REASON,
   MENU_ACTIONS,
   MENU_MANAGERS_ONLY,
   menuRefusal,
   notEnoughStock,
+  VOID_REASON_NEEDED,
   type MenuAction,
 } from "../src/venue-menu.ts";
 
@@ -178,4 +182,52 @@ test("addLineRefusal: unlimited stock always goes on; a count goes on up to what
 test("the limits are the ones decided: $10,000 an item, 99 of one item a line", () => {
   assert.equal(MAX_ITEM_CENTS, 1_000_000);
   assert.equal(MAX_LINE_QUANTITY, 99);
+});
+
+// ---------------------------------------------------------------------------
+// Voids and quantity edits (decisions.md, Dec 23 POS3)
+// ---------------------------------------------------------------------------
+
+test("checkVoidReason: a reason is needed, trimmed as a name is; nothing left is VOID_REASON_NEEDED", () => {
+  assert.equal(VOID_REASON_NEEDED, "Say why this line is coming off the tab.");
+  assert.deepEqual(checkVoidReason("  Rang up twice \n"), { ok: true, label: "Rang up twice" });
+  for (const empty of [null, undefined, "", "   ", "\t\n", "\u3000"]) {
+    const r = checkVoidReason(empty);
+    assert.equal(r.ok, false, JSON.stringify(empty));
+    if (!r.ok) assert.equal(r.message, VOID_REASON_NEEDED, JSON.stringify(empty));
+  }
+  for (const raw of ["\u3000Spilled\u2028", "\u00a0Sent back\u00a0"]) {
+    const name = checkMenuText(raw, "name");
+    const reason = checkVoidReason(raw);
+    assert.ok(name.ok && reason.ok, JSON.stringify(raw));
+    if (name.ok && reason.ok) assert.equal(reason.label, name.label, `trims what checkMenuText trims: ${JSON.stringify(raw)}`);
+  }
+});
+
+test("checkVoidReason: at most 120 characters, counted as code points", () => {
+  assert.equal(MAX_VOID_REASON, 120);
+  assert.equal(checkVoidReason("x".repeat(120)).ok, true);
+  assert.equal(checkVoidReason("\u{1F37A}".repeat(120)).ok, true, "120 emoji are 120 code points");
+  const long = checkVoidReason("x".repeat(121));
+  assert.equal(long.ok, false);
+  if (!long.ok) assert.equal(long.message, "A reason can be at most 120 characters.");
+});
+
+test("changeLineRefusal: raising is an add of the difference; lowering or the same is never refused", () => {
+  // Raising: 2 to 5 needs 3 more.
+  assert.equal(changeLineRefusal({ available: true, stockQuantity: 3 }, 2, 5), null, "exactly enough");
+  assert.equal(changeLineRefusal({ available: true, stockQuantity: 2 }, 2, 5), "Only 2 left.");
+  assert.equal(changeLineRefusal({ available: true, stockQuantity: 0 }, 1, 2), "That item is sold out.");
+  assert.equal(changeLineRefusal({ available: true, stockQuantity: null }, 1, MAX_LINE_QUANTITY), null, "unlimited");
+  assert.equal(changeLineRefusal({ available: false, stockQuantity: 10 }, 1, 2), ITEM_HIDDEN, "hidden: no more of it");
+  assert.equal(changeLineRefusal({ available: false, stockQuantity: 0 }, 1, 2), ITEM_HIDDEN, "hidden wins over sold out");
+  // Lowering puts stock back: never refused, hidden or sold out.
+  for (const item of [
+    { available: true, stockQuantity: 0 },
+    { available: false, stockQuantity: 0 },
+    { available: false, stockQuantity: null },
+  ]) {
+    assert.equal(changeLineRefusal(item, 5, 1), null, `lower ${JSON.stringify(item)}`);
+    assert.equal(changeLineRefusal(item, 3, 3), null, `same ${JSON.stringify(item)}`);
+  }
 });

@@ -9,6 +9,9 @@
 //   what is on tabs is always what there was.
 //   Add, take off, a menu change, the old path's close and reads at once, 50
 //   rounds: no deadlock (the contract's lock order), no server error.
+//   Quantity edits (decisions.md, Dec 23 POS3): two raises at once never take
+//   stock below zero; raises, lowers, adds, voids and a close at once never
+//   lose or make stock, and never deadlock.
 //
 // As in venue-floor-races.test.ts, a holder connection can lock a row first,
 // so every caller is seen waiting on a lock before it lets go and the race is
@@ -74,7 +77,11 @@ function arena(count: number) {
   };
   const addLine = (caller: number, user: string, tabId: string, menuItemId: string, quantity = 1) =>
     menu<TabLineReply>(caller, user, "POST", `${V}/tabs/${tabId}/lines`, { menuItemId, quantity });
-  const removeLine = (caller: number, user: string, tabId: string, lineId: string) => menu<TabLineReply>(caller, user, "DELETE", `${V}/tabs/${tabId}/lines/${lineId}`);
+  // A void needs a reason (decisions.md, Dec 23 POS3).
+  const removeLine = (caller: number, user: string, tabId: string, lineId: string) =>
+    menu<TabLineReply>(caller, user, "DELETE", `${V}/tabs/${tabId}/lines/${lineId}`, { reason: "Rang up by mistake" });
+  const changeLine = (caller: number, user: string, tabId: string, lineId: string, quantity: number) =>
+    menu<TabLineReply>(caller, user, "PATCH", `${V}/tabs/${tabId}/lines/${lineId}`, { quantity });
   /** The old path's close of a tab, as a signed-in user through authenticated, on its own connection. */
   const closeOld = (user: string, tabId: string) =>
     admin.begin(async (tx) => {
@@ -115,7 +122,7 @@ function arena(count: number) {
     const [{ n }] = await admin<{ n: number }[]>`select count(*)::int as n from venue.menu_items where stock_quantity < 0`;
     assert.equal(n, 0, `${what}: no stock below zero`);
   };
-  return { admin, menu, floor, newTab, addLine, removeLine, closeOld, blocked, hold, stock, onTabs, noneBelowZero, reports, close: () => admin.end() };
+  return { admin, menu, floor, newTab, addLine, removeLine, changeLine, closeOld, blocked, hold, stock, onTabs, noneBelowZero, reports, close: () => admin.end() };
 }
 
 type Arena = ReturnType<typeof arena>;
@@ -271,6 +278,85 @@ test("add, take off, a menu change, the old path's close and reads at once, 50 r
       assert.equal(open, 0, `round ${round}: the tab closed`);
     }
     const allowed = new RegExp(`^(add|remove) (200|409 ${TAB_CLOSED.replace(/\./g, "\\.")})$|^(change|floor|menu) 200$|^close ok$`);
+    for (const k of statuses.keys()) assert.match(k, allowed, `an answer outside the rules: ${k} (${JSON.stringify([...statuses])})`);
+    assert.deepEqual(a.reports, [], "no server error (a deadlock answers 503 and is reported): none may happen");
+  } finally {
+    await a.close();
+  }
+});
+
+test("two raises of a line's quantity at once for the last one in stock, with the item's row held: exactly one gets it, the other is told it is sold out", { skip, timeout: 120_000 }, async () => {
+  const a: Arena = arena(2);
+  try {
+    for (let round = 0; round < 10; round++) {
+      await a.admin`update venue.menu_items set stock_quantity = 3 where id = ${I_WINGS}::uuid`;
+      const [t1, t2] = [await a.newTab(`Sam ${round}`), await a.newTab(`Pat ${round}`)];
+      const l1 = await a.addLine(0, STAFF, t1, I_WINGS);
+      const l2 = await a.addLine(1, STAFF, t2, I_WINGS);
+      assert.deepEqual([l1.status, l2.status], [200, 200]);
+      assert.equal(await a.stock(I_WINGS), 1);
+      const release = await a.hold((tx) => tx`select 1 from venue.menu_items where id = ${I_WINGS}::uuid for update`);
+      const both = [a.changeLine(0, STAFF, t1, l1.data.line.lineId, 2), a.changeLine(1, MANAGER, t2, l2.data.line.lineId, 2)];
+      await a.blocked(2);
+      await release();
+      const answers = await Promise.all(both);
+      const won = answers.filter((x) => x.status === 200);
+      const lost = answers.filter((x) => x.status !== 200);
+      assert.equal(won.length, 1, `round ${round}: ${JSON.stringify(answers.map((x) => [x.status, x.error?.message]))}`);
+      assert.equal(lost[0].status, 409);
+      assert.equal(lost[0].error?.message, notEnoughStock(0));
+      assert.equal(await a.stock(I_WINGS), 0, `round ${round}: none left, not -1`);
+      const [{ logged }] = await a.admin<{ logged: number }[]>`
+        select count(*)::int as logged from venue.order_line_changes where line_id in (${l1.data.line.lineId}::uuid, ${l2.data.line.lineId}::uuid)`;
+      assert.equal(logged, 1, `round ${round}: one change logged, the winner's`);
+    }
+    assert.deepEqual(a.reports, [], "no server error reported");
+  } finally {
+    await a.close();
+  }
+});
+
+test("raises, lowers, adds, voids and the old path's close at once, 30 rounds: stock adds up, never below zero, no deadlock, no server error", { skip, timeout: 240_000 }, async () => {
+  const a: Arena = arena(5);
+  const statuses = new Map<string, number>();
+  const count = (k: string) => statuses.set(k, (statuses.get(k) ?? 0) + 1);
+  try {
+    await a.admin`update venue.menu_items set stock_quantity = 1000 where id = ${I_BEER}::uuid`;
+    const total = 1000 + (await a.onTabs(I_BEER));
+    for (let round = 0; round < 30; round++) {
+      const tab = await a.newTab(`Edits ${round}`);
+      const first = await Promise.all([a.addLine(0, STAFF, tab, I_BEER, 2), a.addLine(1, STAFF, tab, I_BEER, 3), a.addLine(2, STAFF, tab, I_BEER, 1)]);
+      for (const x of first) assert.equal(x.status, 200, JSON.stringify(x.error));
+      const [l0, l1, l2] = first.map((x) => x.data.line.lineId);
+      const said = (what: string) => (x: Sent<unknown>) => count(`${what} ${x.status} ${x.status === 200 ? "" : x.error?.message}`.trim());
+      await Promise.all([
+        a.changeLine(0, STAFF, tab, l0, 9).then(said("edit")),
+        a.changeLine(1, MANAGER, tab, l1, 1).then(said("edit")),
+        // The same line raised and voided at once: either order is fine, stock must still add up.
+        a.changeLine(2, OWNER, tab, l2, 4).then(said("edit")),
+        a.removeLine(3, STAFF, tab, l2).then(said("void")),
+        a.addLine(4, STAFF, tab, I_BEER, 2).then(said("add")),
+        round % 3 === 0
+          ? a.closeOld(STAFF, tab).then(
+              () => count("close ok"),
+              (e: { code?: string }) => {
+                assert.notEqual(e.code, "40P01", `round ${round}: the old path's close deadlocked`);
+                count(`close refused ${e.code}`);
+              },
+            )
+          : Promise.resolve(),
+      ]);
+      assert.equal((await a.stock(I_BEER))! + (await a.onTabs(I_BEER)), total, `round ${round}: no stock lost or made (${JSON.stringify([...statuses])})`);
+      await a.noneBelowZero(`round ${round}`);
+      // Every logged change matches its line: the last change's to is the line's quantity.
+      const mismatched = await a.admin<{ n: number }[]>`
+        select count(*)::int as n from venue.order_lines l
+          join lateral (select c.to_quantity from venue.order_line_changes c where c.line_id = l.id order by c.changed_at desc, c.id desc limit 1) last on true
+         where l.tab_id = ${tab}::uuid and last.to_quantity <> l.quantity`;
+      assert.equal(mismatched[0].n, 0, `round ${round}: the log agrees with the lines`);
+    }
+    const sold = TAB_CLOSED.replace(/\./g, "\\.");
+    const allowed = new RegExp(`^(edit|add) (200|409 ${sold}|409 That item is sold out\\.|409 Only \\d+ left\\.)$|^void (200|409 ${sold})$|^edit 409 That line was already taken off the tab\\.$|^close ok$`);
     for (const k of statuses.keys()) assert.match(k, allowed, `an answer outside the rules: ${k} (${JSON.stringify([...statuses])})`);
     assert.deepEqual(a.reports, [], "no server error (a deadlock answers 503 and is reported): none may happen");
   } finally {

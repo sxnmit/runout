@@ -13,6 +13,10 @@
 //     quantities in range, money in the venue's currency, a line only on its
 //     own venue's tab and item, nothing deleted out from under a line;
 //   - the database's refusals are worded as @runout/domain/venue-menu words them;
+//   - voids and quantity edits (decisions.md, Dec 23 POS3): a void needs a
+//     reason and keeps who, when and why on the line; an edit moves stock and
+//     writes one venue.order_line_changes row; both refused on a closed
+//     (paid) tab or a voided line;
 //   - migration numbering: 0222 follows 0221 in the point-of-sale block.
 // The routes on top are in packages/api/tests/venue-menu-*.test.ts.
 
@@ -20,7 +24,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
-import { ITEM_HIDDEN, LINE_ALREADY_REMOVED, notEnoughStock, TAB_CLOSED } from "@runout/domain/venue-menu";
+import { ITEM_HIDDEN, LINE_ALREADY_REMOVED, notEnoughStock, TAB_CLOSED, VOID_REASON_NEEDED } from "@runout/domain/venue-menu";
 import { freshDatabase, MIGRATION, migrationOrder } from "../src/local.ts";
 
 const MENU_SCRIPT = readFileSync(new URL("../supabase/migrations/0222_venue_menu.sql", import.meta.url), "utf8");
@@ -33,7 +37,8 @@ const MENU_FUNCTIONS: Record<string, string> = {
     "p_venue uuid, p_user uuid, p_item uuid, p_name text, p_category text, p_price_cents integer, p_available boolean, p_stock_quantity integer, p_sort_order integer",
   "public.server_menu_read": "p_venue uuid, p_user uuid",
   "public.server_tab_line_add": "p_venue uuid, p_user uuid, p_tab uuid, p_item uuid, p_quantity integer",
-  "public.server_tab_line_remove": "p_venue uuid, p_user uuid, p_tab uuid, p_line uuid",
+  "public.server_tab_line_change": "p_venue uuid, p_user uuid, p_tab uuid, p_line uuid, p_quantity integer",
+  "public.server_tab_line_remove": "p_venue uuid, p_user uuid, p_tab uuid, p_line uuid, p_reason text",
   "public.server_tab_lines": "p_venue uuid, p_user uuid, p_tabs uuid[]",
 };
 const NAMES = Object.keys(MENU_FUNCTIONS).sort();
@@ -42,7 +47,9 @@ const IS_MENU = (f: string) => NAMES.includes(f);
 /** The contract's columns (more may be added, none taken away or renamed). */
 const COLUMNS: Record<string, string[]> = {
   menu_items: ["available", "category", "created_at", "currency", "id", "name", "price_cents", "sort_order", "stock_quantity", "venue_id"],
-  order_lines: ["added_at", "added_by", "currency", "id", "menu_item_id", "name", "quantity", "removed_at", "removed_by", "tab_id", "unit_price_cents", "venue_id"],
+  order_lines: ["added_at", "added_by", "currency", "id", "menu_item_id", "name", "quantity", "removed_at", "removed_by", "removed_reason", "tab_id", "unit_price_cents", "venue_id"],
+  // Every quantity edit (decisions.md, Dec 23 POS3): append only.
+  order_line_changes: ["changed_at", "changed_by", "from_quantity", "id", "line_id", "to_quantity", "venue_id"],
 };
 /** The venue tables that were there before 0222. */
 const OLD_TABLES = ["venues", "staff", "invites", "tables", "rates", "sessions"];
@@ -106,6 +113,8 @@ const rejectsWith = (run: () => Promise<unknown>, code: string, what: string) =>
     assert.equal(e.code, code, `${what}: ${e.message}`);
     return true;
   });
+
+const refusedAny = (run: () => Promise<unknown>, what: string) => assert.rejects(run, /./, what);
 
 const rejectsSaying = (run: () => Promise<unknown>, message: string, what: string) =>
   assert.rejects(run, (e: { code?: string; message?: string }) => {
@@ -283,7 +292,8 @@ const calls = (user: string | null): [string, string, unknown[]][] => [
   ["public.server_menu_item_add", "select public.server_menu_item_add($1, $2, 'Chips', 'Food', 400, true, null, 3) as r", [HALL, user]],
   ["public.server_menu_item_change", "select public.server_menu_item_change($1, $2, $3, null, null, 350, null, null, null) as r", [HALL, user, COLA]],
   ["public.server_tab_line_add", "select public.server_tab_line_add($1, $2, $3, $4, 1) as r", [HALL, user, MISSING, COLA]],
-  ["public.server_tab_line_remove", "select public.server_tab_line_remove($1, $2, $3, $4) as r", [HALL, user, MISSING, MISSING]],
+  ["public.server_tab_line_change", "select public.server_tab_line_change($1, $2, $3, $4, 2) as r", [HALL, user, MISSING, MISSING]],
+  ["public.server_tab_line_remove", "select public.server_tab_line_remove($1, $2, $3, $4, 'Rang up twice') as r", [HALL, user, MISSING, MISSING]],
   ["public.server_tab_lines", "select public.server_tab_lines($1, $2, $3::uuid[]) as r", [HALL, user, `{${MISSING}}`]],
 ];
 
@@ -387,11 +397,11 @@ test("the database refuses in the domain's words: sold out, not enough, hidden, 
   await rejectsSaying(() => add(WINGS, 1), notEnoughStock(0), "sold out");
   await rejectsSaying(() => add(HIDDEN, 1), ITEM_HIDDEN, "hidden");
   const line = (await db.query<{ id: string }>("select id::text from venue.order_lines")).rows[0].id;
-  await server(db, "select public.server_tab_line_remove($1, $2, $3, $4)", [HALL, CAL, tab, line]);
+  await server(db, "select public.server_tab_line_remove($1, $2, $3, $4, 'Sent back')", [HALL, CAL, tab, line]);
   assert.equal(await stockOf(db, WINGS), 2, "taking the line off put both back");
   const removed = (await db.query<{ by: string; off: boolean }>("select removed_by::text as by, removed_at is not null as off from venue.order_lines where id = $1", [line])).rows[0];
   assert.deepEqual(removed, { by: CAL, off: true }, "the line keeps its row, with who took it off and when");
-  await rejectsSaying(() => server(db, "select public.server_tab_line_remove($1, $2, $3, $4)", [HALL, CAL, tab, line]), LINE_ALREADY_REMOVED, "twice");
+  await rejectsSaying(() => server(db, "select public.server_tab_line_remove($1, $2, $3, $4, 'Sent back')", [HALL, CAL, tab, line]), LINE_ALREADY_REMOVED, "twice");
   assert.equal(await stockOf(db, WINGS), 2, "a second take-off puts nothing back");
   // Closed the old path's way (there is no close route before POS4's checkout).
   await legacy(db, CAL, "update venue.sessions set ended_at = now() where id = $1", [tab]);
@@ -420,6 +430,179 @@ test("lines go on tabs of the same venue only: another venue's item or tab, a ta
     assert.ok(done === null || done instanceof Error, `${what}: ${JSON.stringify(done)}`);
   }
   assert.deepEqual((await db.query("select count(*)::int as n from venue.order_lines")).rows, [{ n: 0 }]);
+  await db.close();
+});
+
+// ---------------------------------------------------------------------------
+// Voids and quantity edits (decisions.md, Dec 23 POS3)
+// ---------------------------------------------------------------------------
+
+const addLine = async (db: PGlite, tab: string, item: string, qty: number, user = CAL) =>
+  ((await server(db, "select (public.server_tab_line_add($1, $2, $3, $4, $5) -> 'line' ->> 'lineId') as r", [HALL, user, tab, item, qty]))[0].r as string);
+const voidLine = (db: PGlite, tab: string, line: string, reason: string | null, user = CAL) =>
+  server(db, "select public.server_tab_line_remove($1, $2, $3, $4, $5) as r", [HALL, user, tab, line, reason]);
+const changeLine = (db: PGlite, tab: string, line: string, qty: number, user = CAL) =>
+  server(db, "select public.server_tab_line_change($1, $2, $3, $4, $5) as r", [HALL, user, tab, line, qty]);
+
+test("a void needs a reason: none or only spaces is refused in the domain's words and writes nothing; a reason is kept, cleaned, with who and when", async () => {
+  const db = await menuDatabase();
+  const tab = await openTab(db);
+  const line = await addLine(db, tab, WINGS, 2);
+  const before = await menuRows(db);
+  for (const reason of [null, "", "   ", "\u3000\n"]) {
+    await rejectsSaying(() => voidLine(db, tab, line, reason), VOID_REASON_NEEDED, `reason ${JSON.stringify(reason)}`);
+  }
+  await refusedAny(() => voidLine(db, tab, line, "x".repeat(121)), "a reason over 120 characters");
+  assert.deepEqual(await menuRows(db), before, "a refused void writes nothing and puts no stock back");
+  // Any staff of the venue: staff, manager and owner each void one.
+  const more = [await addLine(db, tab, COLA, 1), await addLine(db, tab, COLA, 1)];
+  await voidLine(db, tab, line, "  Rang up twice  ", CAL);
+  await voidLine(db, tab, more[0], "Spilled", DEE);
+  await voidLine(db, tab, more[1], "Sent back", ANN);
+  assert.equal(await stockOf(db, WINGS), 2, "both wings back");
+  const { rows } = await db.query<{ id: string; by: string; reason: string; clocked: boolean }>(
+    "select id::text, removed_by::text as by, removed_reason as reason, (removed_at <= now() and removed_at >= added_at) as clocked from venue.order_lines order by added_at, id",
+  );
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  assert.deepEqual(byId.get(line), { id: line, by: CAL, reason: "Rang up twice", clocked: true }, "who, why (trimmed) and when, on the database's clock");
+  assert.deepEqual([byId.get(more[0])?.by, byId.get(more[0])?.reason], [DEE, "Spilled"]);
+  assert.deepEqual([byId.get(more[1])?.by, byId.get(more[1])?.reason], [ANN, "Sent back"]);
+  // Someone not on the staff: refused before anything is read.
+  const other = await addLine(db, tab, COLA, 1);
+  await rejectsWith(() => voidLine(db, tab, other, "Mine", EVE), "42501", "not on the staff");
+  await db.close();
+});
+
+test("a void of a paid line (its tab closed) is refused and writes nothing; so is a void of a line already voided", async () => {
+  const db = await menuDatabase();
+  const tab = await openTab(db);
+  const line = await addLine(db, tab, WINGS, 1);
+  await legacy(db, CAL, "update venue.sessions set ended_at = now() where id = $1", [tab]);
+  const before = await menuRows(db);
+  await rejectsSaying(() => voidLine(db, tab, line, "After paying"), TAB_CLOSED, "paid");
+  assert.deepEqual(await menuRows(db), before);
+  const open = await openTab(db, "Second");
+  const again = await addLine(db, open, COLA, 1);
+  await voidLine(db, open, again, "Wrong tab");
+  await rejectsSaying(() => voidLine(db, open, again, "Again"), LINE_ALREADY_REMOVED, "twice");
+  const kept = await db.query<{ reason: string }>("select removed_reason as reason from venue.order_lines where id = $1", [again]);
+  assert.deepEqual(kept.rows, [{ reason: "Wrong tab" }], "the first reason stays");
+  await db.close();
+});
+
+/** The quantity log, oldest first. */
+const changesOf = async (db: PGlite) =>
+  (
+    await db.query<{ line: string; from: number; to: number; by: string; clocked: boolean }>(
+      `select line_id::text as line, from_quantity as from, to_quantity as to, changed_by::text as by, changed_at <= now() as clocked
+         from venue.order_line_changes order by changed_at, id`,
+    )
+  ).rows;
+
+test("a quantity edit through 0222: stock follows (raise takes, lower gives back), the price stays, and every change is logged with who and when", async () => {
+  const db = await menuDatabase();
+  await db.query("update venue.menu_items set stock_quantity = 5 where id = $1", [WINGS]);
+  const tab = await openTab(db);
+  const line = await addLine(db, tab, WINGS, 1);
+  assert.equal(await stockOf(db, WINGS), 4);
+  await server(db, "select public.server_menu_item_change($1, $2, $3, null, null, 1499, null, null, null)", [HALL, DEE, WINGS]);
+  const [up] = await changeLine(db, tab, line, 4, CAL);
+  assert.equal(typeof up.r, "object", "the step's reply");
+  assert.equal(await stockOf(db, WINGS), 1, "three more taken");
+  await changeLine(db, tab, line, 2, DEE);
+  assert.equal(await stockOf(db, WINGS), 3, "two given back");
+  const row = await db.query<{ quantity: number; unit_price_cents: number; removed_at: unknown }>("select quantity, unit_price_cents, removed_at from venue.order_lines where id = $1", [line]);
+  assert.deepEqual(row.rows, [{ quantity: 2, unit_price_cents: 1299, removed_at: null }], "the price copied when it was added");
+  assert.deepEqual(await changesOf(db), [
+    { line, from: 1, to: 4, by: CAL, clocked: true },
+    { line, from: 4, to: 2, by: DEE, clocked: true },
+  ]);
+  // The same quantity again: nothing moves, nothing logged.
+  await changeLine(db, tab, line, 2, ANN);
+  assert.equal(await stockOf(db, WINGS), 3);
+  assert.equal((await changesOf(db)).length, 2);
+  // Unlimited: no count to move.
+  const cola = await addLine(db, tab, COLA, 1);
+  await changeLine(db, tab, cola, 99);
+  await changeLine(db, tab, cola, 1);
+  assert.equal(await stockOf(db, COLA), null);
+  await db.close();
+});
+
+test("a quantity edit is refused in the domain's words and writes nothing: not enough left, hidden on a raise, a closed (paid) tab, a voided line; out of range or not on the staff", async () => {
+  const db = await menuDatabase();
+  const tab = await openTab(db);
+  const line = await addLine(db, tab, WINGS, 1); // one wing left
+  const before = await menuRows(db);
+  const log = await changesOf(db);
+  await rejectsSaying(() => changeLine(db, tab, line, 3), notEnoughStock(1), "two more with one left");
+  await refusedAny(() => changeLine(db, tab, line, 0), "quantity 0 (void it instead)");
+  await refusedAny(() => changeLine(db, tab, line, 100), "quantity 100");
+  await rejectsWith(() => changeLine(db, tab, line, 2, EVE), "42501", "not on the staff");
+  assert.deepEqual(await menuRows(db), before);
+  // Hidden: no more of it, but fewer is fine.
+  await changeLine(db, tab, line, 2);
+  await db.query("update venue.menu_items set available = false where id = $1", [WINGS]);
+  await rejectsSaying(() => changeLine(db, tab, line, 3), ITEM_HIDDEN, "raise a hidden item");
+  await changeLine(db, tab, line, 1);
+  assert.equal(await stockOf(db, WINGS), 1, "the lowered one back");
+  // A voided line, then a closed tab.
+  const other = await addLine(db, tab, COLA, 2);
+  await voidLine(db, tab, other, "Wrong drink");
+  await rejectsSaying(() => changeLine(db, tab, other, 1), LINE_ALREADY_REMOVED, "a voided line");
+  await legacy(db, CAL, "update venue.sessions set ended_at = now() where id = $1", [tab]);
+  const closed = await menuRows(db);
+  await rejectsSaying(() => changeLine(db, tab, line, 2), TAB_CLOSED, "a paid line");
+  assert.deepEqual(await menuRows(db), closed, "nothing written on the closed tab");
+  assert.equal((await changesOf(db)).length, log.length + 2, "only the two edits that went through are logged");
+  await db.close();
+});
+
+test("a quantity edit or a void of another tab's line, another venue's line or no such line is no such row (null or refused), never a change", async () => {
+  const db = await menuDatabase();
+  const tab = await openTab(db);
+  const other = await openTab(db, "Other");
+  const line = await addLine(db, tab, COLA, 1);
+  const theirTab = (await server(db, "select (public.server_floor_tab_open($1, $2, 'Theirs') ->> 'tabId') as r", [OTHER, EVE]))[0].r as string;
+  const theirs = (await server(db, "select (public.server_tab_line_add($1, $2, $3, $4, 1) -> 'line' ->> 'lineId') as r", [OTHER, EVE, theirTab, THEIRS]))[0].r as string;
+  const before = await menuRows(db);
+  for (const [what, onTab, l] of [
+    ["another tab's line", other, line],
+    ["their line by our tab", tab, theirs],
+    ["their tab", theirTab, theirs],
+    ["no such line", tab, MISSING],
+    ["no such tab", MISSING, line],
+  ] as const) {
+    for (const [verb, run] of [
+      ["change", () => changeLine(db, onTab, l, 2)],
+      ["void", () => voidLine(db, onTab, l, "Why")],
+    ] as const) {
+      const done = await run().then(
+        (rows) => rows[0].r,
+        (e: Error) => e,
+      );
+      assert.ok(done === null || done instanceof Error, `${verb} ${what}: ${JSON.stringify(done)}`);
+    }
+  }
+  assert.deepEqual(await menuRows(db), before, "nothing written");
+  await db.close();
+});
+
+test("the void and change tables refuse what the rules forbid even from the database's owner", async () => {
+  const db = await menuDatabase();
+  const tab = await openTab(db);
+  const line = await addLine(db, tab, COLA, 1);
+  const bad = (sql: string, params: unknown[], what: string) => assert.rejects(() => db.query(sql, params), /./, what);
+  await bad("update venue.order_lines set removed_at = now() where id = $1", [line], "off with no reason");
+  await bad("update venue.order_lines set removed_reason = 'Why' where id = $1", [line], "a reason on a line still on the tab");
+  await bad("update venue.order_lines set removed_at = now(), removed_reason = $2 where id = $1", [line, "x".repeat(121)], "a reason over 120 characters");
+  const change = "insert into venue.order_line_changes (venue_id, line_id, from_quantity, to_quantity) values ($1, $2, $3, $4)";
+  await bad(change, [HALL, line, 2, 2], "from and to the same");
+  await bad(change, [HALL, line, 1, 0], "to 0");
+  await bad(change, [HALL, line, 1, 100], "to 100");
+  await bad(change, [OTHER, line, 1, 2], "another venue's line");
+  await bad(change, [HALL, MISSING, 1, 2], "no such line");
+  await db.query(change, [HALL, line, 1, 2]);
   await db.close();
 });
 

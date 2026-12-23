@@ -10,7 +10,8 @@
 //   POST   /api/v1/venues/:venueId/menu                          { name, priceCents, category?, available?, stockQuantity?, sortOrder? } (owner, manager)
 //   PATCH  /api/v1/venues/:venueId/menu/:itemId                  any of those, at least one (owner, manager); stockQuantity null is unlimited
 //   POST   /api/v1/venues/:venueId/tabs/:tabId/lines             { menuItemId, quantity? } put an item on an open tab (quantity 1 when left out)
-//   DELETE /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId     no body: take a line off an open tab; its stock goes back
+//   PATCH  /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId     { quantity } change an unpaid line's quantity on an open tab; stock follows; logged
+//   DELETE /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId     { reason } void an unpaid line on an open tab; its stock goes back; logged
 //
 // The floor routes (POS1, venue-floor-contract.ts) gain the lines: every
 // FloorTab (GET /floor's open tabs, GET /tabs/:tabId, and the tab in every
@@ -25,7 +26,9 @@
 //   NO_SUCH_VENUE); 403 forbidden for staff changing the menu
 //   (MENU_MANAGERS_ONLY); 400 invalid (strict bodies: an unknown key, a
 //   currency, a unit price, a venue or a who-added is refused; a price or
-//   quantity out of range); 404 not-found with `fields[0].path` naming itemId,
+//   quantity out of range; a void with no reason, a blank one or one over
+//   MAX_VOID_REASON characters, naming `reason`; a void sent with no body at
+//   all is 415, as any route that takes JSON); 404 not-found with `fields[0].path` naming itemId,
 //   tabId, menuItemId or lineId when the venue has no such row (a table time's
 //   id is not a tab); 409 conflict when the rules say no as things stand:
 //   TAB_CLOSED, ITEM_HIDDEN, notEnoughStock(left), LINE_ALREADY_REMOVED; 503
@@ -45,6 +48,24 @@
 //     two adds at once never take it below zero (the column's check is the
 //     backstop). Taking a line off puts its quantity back, unless the item is
 //     unlimited by then. A manager's PATCH sets the count outright.
+//   - Voids (decisions.md, Dec 23 POS3; assumed, on the Waiting page for
+//     Sunny): any staff of the venue (owner, manager or staff) can void a line
+//     that is still on an open tab. A reason is required (cleaned as a tab's
+//     name is, 1 to MAX_VOID_REASON characters; nothing left is
+//     VOID_REASON_NEEDED). The line keeps its row with removed_at,
+//     removed_by and removed_reason: who, when and why, for the venue's own
+//     records. The reason and who are never in a reply or the request log.
+//   - Quantity edits (decisions.md, Dec 23 POS3): any staff can set a line's
+//     quantity (a whole number, 1 to MAX_LINE_QUANTITY; to take it to 0, void
+//     it) while the tab is open and the line still on it. The unit price stays
+//     the one copied when it was added. Raising takes the difference from
+//     stock under the item's row lock, by addLine's rules (hidden first, then
+//     notEnoughStock(left)); lowering puts the difference back unless the item
+//     is unlimited by then, and is never refused for stock or hidden. Every
+//     change writes one venue.order_line_changes row (from, to, who, when);
+//     the same quantity again answers 200 and writes nothing.
+//   - "Paid": until POS4, a line is paid when its tab is closed (POS4 closes a
+//     tab at checkout), so a void or an edit of a paid line is TAB_CLOSED.
 //   - No line goes on, or comes off, a closed tab (a tab closes at checkout,
 //     POS4; until then only the old path's close). Lines are on tabs only, never
 //     on a table time's own row (its tab is the bill).
@@ -55,11 +76,14 @@
 //   - Lock order, added to 0006's: venue > table > rate > tab > order line >
 //     menu item > table time. Adding: the tab (for share, so a close waits),
 //     then the item (for update). Taking off: the tab (for share), the line
-//     (for update), then its item (for update). A menu change: the item only.
+//     (for update), then its item (for update). A quantity edit: the same as
+//     taking off. A menu change: the item only.
 //
 // Data (0222_venue_menu.sql, server path only: nothing for anon,
 // authenticated or runout_server in the venue schema; everything through
-// public.server_menu_*, public.server_tab_line_* and public.server_tab_lines,
+// public.server_menu_*, public.server_tab_line_* and public.server_tab_lines
+// (server_tab_line_remove takes p_reason text; server_tab_line_change takes
+// p_line and p_quantity),
 // security definer, search_path '', runout_server only, each checking the
 // caller's role with venue.server_require_role; 0222 replaces no 0221
 // function):
@@ -75,28 +99,39 @@
 //                     name and unit_price_cents copied, currency, quantity (1
 //                     to MAX_LINE_QUANTITY), added_by and removed_by (null,
 //                     on delete set null), added_at (default now()),
-//                     removed_at (null while on the tab).
-//   Both tables: row level security on, no policy.
+//                     removed_at (null while on the tab), removed_reason
+//                     (null while on the tab, 1 to MAX_VOID_REASON
+//                     characters once off: set together with removed_at).
+//   venue.order_line_changes
+//                     id, venue_id, line_id (a line of that venue),
+//                     from_quantity and to_quantity (1 to MAX_LINE_QUANTITY,
+//                     never equal), changed_by (null, on delete set null),
+//                     changed_at (default now()). Append only.
+//   All three tables: row level security on, no policy.
 // CI: add packages/api/tests/venue-menu-postgres.test.ts and
 // venue-menu-races.test.ts to ci.yml's races job, as POS1 did.
 //
 // Not in this slice (POS3's screens, for a later slice of their own):
 //   web  apps/venue/app/menu: list, add, edit, hide, sort, optional stock count (owner, manager)
-//   phone app/venue/[venueId]/tab/[tabId]/add.tsx: categories, tap to add, quantity; take a line off on the tab screen
+//   phone app/venue/[venueId]/tab/[tabId]/add.tsx: categories, tap to add, quantity; void a line (with a reason) and change its quantity on the tab screen
 //   e2e  a manager adds an item on the web, staff add two to a tab on the phone, the tab total shows
 //
-// Open questions for the lead (not tested, because the domain has no rule yet):
-//   Q1 A retried add after a lost reply puts the item on twice (no idempotency
-//      key; POS1's decision 0037 D-P08 left creates without one). Should adds
-//      take a key, as POS4's checkout will?
-//   Q2 Any staff can take a line off (the plan's words). Should a void after
-//      the drink was served need a manager, or a reason?
-//   Q3 Discounts, comps and happy-hour prices on items: no domain rule.
-//   Q4 Splitting one tab's lines across bills or payers: no domain rule.
-//   Q5 Different tax rates for food and drink: checkoutTotals has one rate for
-//      the whole tab; menu prices are before tax.
-//   Q6 Changing a line's quantity in place: not offered; take it off and add
-//      again.
+// Questions for the lead (decisions.md, Dec 23 POS3, answers what is answered):
+//   Q1 Answered: adds take no idempotency key (no route here uses one); the
+//      phone and web disable the add button while saving. Revisit if QA finds
+//      duplicates.
+//   Q2 Answered (decisions.md, Dec 23 POS3): any staff voids an unpaid line,
+//      with a required reason, logged with who and when. Assumed (medium), on
+//      the Waiting page for Sunny.
+//   Q3 Discounts, comps and happy-hour prices on items: money rules, not
+//      built; on the Waiting page.
+//   Q4 Splitting one tab's lines across bills or payers: not built; on the
+//      Waiting page.
+//   Q5 Different tax rates for food and drink: not built (checkoutTotals has
+//      one rate for the whole tab; menu prices are before tax); on the Waiting
+//      page.
+//   Q6 Answered (decisions.md, Dec 23 POS3): a line's quantity can be changed
+//      in place while the tab is open and the line unpaid, logged.
 
 import { z } from "zod";
 import { Uuid } from "./contract.ts";
@@ -135,6 +170,18 @@ export const AddLineBody = z.strictObject({
   quantity: z.number().int().min(1).max(99).optional(),
 });
 export type AddLineBody = z.infer<typeof AddLineBody>;
+
+/** PATCH .../tabs/:tabId/lines/:lineId: the line's new quantity (1 to MAX_LINE_QUANTITY). Nothing else: not the price, not the item. */
+export const ChangeLineBody = z.strictObject({
+  quantity: z.number().int().min(1).max(99),
+});
+export type ChangeLineBody = z.infer<typeof ChangeLineBody>;
+
+/** DELETE .../tabs/:tabId/lines/:lineId: why the line is voided (cleaned and checked by checkVoidReason: 1 to MAX_VOID_REASON characters). */
+export const VoidLineBody = z.strictObject({
+  reason: TEXT,
+});
+export type VoidLineBody = z.infer<typeof VoidLineBody>;
 
 export type MenuItem = {
   menuItemId: string;
@@ -181,5 +228,5 @@ export type MenuReply = {
 /** POST /menu, PATCH /menu/:itemId. */
 export type MenuItemReply = { item: MenuItem };
 
-/** POST /tabs/:tabId/lines and DELETE .../lines/:lineId: the line, the item with its stock after the step, and the whole tab. */
+/** POST /tabs/:tabId/lines, PATCH and DELETE .../lines/:lineId: the line, the item with its stock after the step, and the whole tab. */
 export type TabLineReply = { line: TabLine; item: MenuItem; tab: TabWithLines; asOf: string };

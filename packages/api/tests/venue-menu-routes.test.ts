@@ -10,7 +10,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleVenue, handleVenueFloor, handleVenueMenu, isVenueFloorPath, isVenueMenuPath, isVenuePath } from "../src/server/index.ts";
 import { HALL, MANAGER, MISSING, ok, pgliteEnv, R_STD, refused, send, STAFF, START, T1, token } from "./venue-floor-shared.ts";
-import { addItem, addLine, I_BEER, I_COLA, MENU_CASES, MENU_SEED_SQL, menuCall, newTab, readMenu, removeLine, V } from "./venue-menu-shared.ts";
+import { addItem, addLine, changeLine, I_BEER, I_COLA, MENU_CASES, MENU_SEED_SQL, menuCall, newTab, readMenu, removeLine, V } from "./venue-menu-shared.ts";
 
 const menuEnv = () => pgliteEnv(MENU_SEED_SQL);
 
@@ -81,7 +81,8 @@ test("unknown menu addresses and methods are 404, and no item is ever deleted th
     ["GET", `${V}/menu/${I_COLA}`],
     ["GET", `${V}/tabs/${tab}/lines`],
     ["DELETE", `${V}/tabs/${tab}/lines`],
-    ["PATCH", `${V}/tabs/${tab}/lines/${line.line.lineId}`],
+    ["PATCH", `${V}/tabs/${tab}/lines`],
+    ["PUT", `${V}/tabs/${tab}/lines/${line.line.lineId}`],
     ["GET", `${V}/tabs/${tab}/lines/${line.line.lineId}`],
     ["POST", `${V}/tabs/${tab}/lines/${line.line.lineId}`],
   ]) {
@@ -129,7 +130,8 @@ test("without the database, the limits' secret or the sign-in keys, every menu r
       ["POST", `${V}/menu`, { name: "X", priceCents: 1 }],
       ["PATCH", `${V}/menu/${I_COLA}`, { priceCents: 1 }],
       ["POST", `${V}/tabs/${tab}/lines`, { menuItemId: I_COLA }],
-      ["DELETE", `${V}/tabs/${tab}/lines/${MISSING}`, undefined],
+      ["PATCH", `${V}/tabs/${tab}/lines/${MISSING}`, { quantity: 2 }],
+      ["DELETE", `${V}/tabs/${tab}/lines/${MISSING}`, { reason: "Why" }],
     ] as const) {
       const s = await send(handleVenueMenu, deps, env.now(), STAFF, method, path, body);
       assert.equal(s.status, 503, `${missing} ${method} ${path}`);
@@ -169,13 +171,48 @@ test("bodies: JSON only (415), parsed (400), small (413), strict (400 with the f
   await env.close();
 });
 
-test("a removal takes no body; one sent anyway is ignored, not read", async () => {
+test("a void and a quantity edit read their JSON body as every change does: no type 415, broken 400, too big 413; then exactly that line's stock moves", async () => {
+  const env = await menuEnv();
+  const tab = await newTab(env);
+  const line = await ok(addLine(env, STAFF, tab, { menuItemId: I_BEER, quantity: 2 }), "beers");
+  const path = `${V}/tabs/${tab}/lines/${line.line.lineId}`;
+  for (const method of ["DELETE", "PATCH"]) {
+    await refused(menuCall(env, STAFF, method, path, undefined, { text: "reason=Spilled", contentType: "text/plain" }), 415, "unsupported-media-type", `${method} text`);
+    await refused(menuCall(env, STAFF, method, path, undefined, { text: "{", contentType: "application/json" }), 400, "invalid", `${method} broken JSON`);
+    await refused(
+      menuCall(env, STAFF, method, path, undefined, { text: JSON.stringify({ reason: "x".repeat(10_000), quantity: 1 }), contentType: "application/json" }),
+      413,
+      "too-large",
+      `${method} big`,
+    );
+  }
+  assert.deepEqual(await env.admin("select stock_quantity::int as s from venue.menu_items where id = $1::uuid", [I_BEER]), [{ s: 3 }], "nothing moved yet");
+  await ok(changeLine(env, STAFF, tab, line.line.lineId, { quantity: 3 }), "one more");
+  assert.deepEqual(await env.admin("select stock_quantity::int as s from venue.menu_items where id = $1::uuid", [I_BEER]), [{ s: 2 }], "exactly one more taken");
+  await ok(removeLine(env, STAFF, tab, line.line.lineId, HALL, "Spilled"), "void");
+  assert.deepEqual(await env.admin("select stock_quantity::int as s from venue.menu_items where id = $1::uuid", [I_BEER]), [{ s: 5 }], "exactly the line's three back");
+  await env.close();
+});
+
+test("the request log for a quantity edit and a void: route patterns and statuses; never the reason, a user id or a line id", async () => {
   const env = await menuEnv();
   const tab = await newTab(env);
   const line = await ok(addLine(env, STAFF, tab, { menuItemId: I_BEER }), "beer");
-  const off = await menuCall(env, STAFF, "DELETE", `${V}/tabs/${tab}/lines/${line.line.lineId}`, { quantity: 99 });
-  assert.equal(off.status, 200, JSON.stringify(off.error));
-  assert.deepEqual(await env.admin("select stock_quantity::int as s from venue.menu_items where id = $1::uuid", [I_BEER]), [{ s: 5 }], "exactly one beer back");
+  const before = env.logs.length;
+  await ok(changeLine(env, STAFF, tab, line.line.lineId, { quantity: 2 }), "two");
+  await refused(changeLine(env, STAFF, tab, line.line.lineId, { quantity: 0 }), 400, "invalid", "zero");
+  await ok(removeLine(env, MANAGER, tab, line.line.lineId, HALL, "Sam asked to take it off"), "void");
+  const mine = env.logs.slice(before);
+  assert.deepEqual(
+    mine.map((l) => [l.method, l.route, l.status, l.venueId]),
+    [
+      ["PATCH", "PATCH /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId", 200, HALL],
+      ["PATCH", "PATCH /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId", 400, HALL],
+      ["DELETE", "DELETE /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId", 200, HALL],
+    ],
+  );
+  const text = JSON.stringify(mine);
+  for (const secret of ["Sam asked", STAFF, MANAGER, line.line.lineId, tab, "Bearer"]) assert.ok(!text.includes(secret), `the log holds no ${secret}`);
   await env.close();
 });
 

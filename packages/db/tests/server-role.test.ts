@@ -97,6 +97,7 @@ const MENU_FUNCTIONS = [
   "public.server_menu_item_change",
   "public.server_menu_read",
   "public.server_tab_line_add",
+  "public.server_tab_line_change",
   "public.server_tab_line_remove",
   "public.server_tab_lines",
 ];
