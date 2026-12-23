@@ -1,14 +1,11 @@
-import { Link } from "expo-router";
-import { Screen } from "@/components/screen";
-import { Text } from "@/components/ui/text";
+// Any path the app has no screen for: an old or mistyped link.
+import { NotFoundView } from "@/components/links/not-found";
 
 export default function NotFound() {
   return (
-    <Screen>
-      <Text variant="h1">Page not found</Text>
-      <Link href="/" className="text-primary text-body">
-        Go to Home
-      </Link>
-    </Screen>
+    <NotFoundView
+      title="We can't find this event"
+      body="The link may be old or mistyped. Ask the director for a new one, or scan the QR code at the hall."
+    />
   );
 }
