@@ -1,22 +1,16 @@
 import { useLocalSearchParams } from "expo-router";
+import { EventView } from "@/components/live/event-view";
 import { Screen } from "@/components/screen";
-import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 
-// /event/<event id>: an event's info, sign-up state and live tabs.
-// Placeholder from the phone app foundation: the slice that builds this screen owns this folder
-// and replaces the file. Other screens link here by path only (router.push("/...")).
+// /event/<event id>: an event's info and sign-up state, then its live tabs (Draw, Standings,
+// Tables, Payouts), kept up to date while the app is on screen. Built in components/live.
 export default function EventScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   return (
     <Screen>
-      <Text variant="h1">Event</Text>
-      <Card>
-        <CardHeader>
-          <CardTitle>The event screen is coming</CardTitle>
-          {id ? <Text variant="muted">Event {id}</Text> : null}
-        </CardHeader>
-      </Card>
+      {/* key: another event's screen starts fresh, never with this one's copy. */}
+      {id ? <EventView key={id} id={id} /> : <Text variant="muted">No event was given.</Text>}
     </Screen>
   );
 }
