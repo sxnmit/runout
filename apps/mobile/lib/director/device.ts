@@ -4,15 +4,15 @@
 // in localStorage on web. This is the only director file that names a storage: the rest take
 // the store from here (tests/dms1-secrets.test.ts checks).
 
-import { signupsFromServer } from "@runout/api/client";
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import type { SignupsReader } from "../../components/director/export/export-view.ts";
-import { DEFAULT_TIMEOUT_MS, apiBaseFromEnv } from "../api.ts";
+import { apiBaseFromEnv } from "../api.ts";
 import { authClient } from "../auth.ts";
 import { deviceStore } from "../device-store.ts";
 import type { DeleteRpc } from "./delete.ts";
 import { createDirectorServer, type DirectorServer } from "./server.ts";
+import { createSignupServer } from "./signup-server.ts";
 import { createDirectorStore, type CopyStore, type DirectorStore } from "./store.ts";
 import { createDirectorSync, type DirectorSync } from "./sync.ts";
 
@@ -100,9 +100,9 @@ export function deleteRpc(): DeleteRpc | null {
   };
 }
 
-/** The director's sign-up list (GET /api/v1/events/:id/signups, key in the Authorization header), for DMS6's Fargo IDs. */
-export const readSignups: SignupsReader = (request) => {
-  const origin = apiBaseFromEnv();
-  if (origin === null) return Promise.resolve({ status: "error" });
-  return signupsFromServer(request, { origin, timeoutMs: DEFAULT_TIMEOUT_MS });
-};
+/**
+ * The director's sign-up list (GET /api/v1/events/:id/signups, key in the Authorization header),
+ * for DMS6's Fargo IDs. It goes through DMS3's lib/director/signup-server.ts, the one file that
+ * reads that list from the server (tests/dms3-privacy.test.ts checks).
+ */
+export const readSignups: SignupsReader = (request) => createSignupServer({ origin: apiBaseFromEnv() }).list(request);
