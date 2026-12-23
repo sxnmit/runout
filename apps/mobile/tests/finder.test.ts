@@ -24,7 +24,7 @@ import {
   venueErrorView,
 } from "../components/finder/format.ts";
 import { LAST_CITY_KEY, lastCity, rememberCity } from "../components/finder/last-city.ts";
-import { LOCATION_REFUSED, locate, NO_LOCATION } from "../components/finder/location.ts";
+import { LOCATION_BLOCKED, LOCATION_REFUSED, LOCATION_SLOW, nearMeProblem, NO_LOCATION } from "../components/finder/location.ts";
 
 const BASE = "https://runout-dev.vercel.app";
 // Friday 2026-12-18 20:00 in Toronto.
@@ -170,19 +170,11 @@ test("the hall page says what the web venue page says for the same hall", () => 
   assert.equal(safeWebsite("not a url"), null);
 });
 
-test("near me: the location is read once, and a phone build without location says so", async () => {
-  assert.deepEqual(await locate(undefined), { ok: false, message: NO_LOCATION });
-  let asked: unknown;
-  const geo = {
-    getCurrentPosition(ok: (p: { coords: { latitude: number; longitude: number } }) => void, _fail: unknown, options: unknown) {
-      asked = options;
-      ok({ coords: { latitude: 43.6487, longitude: -79.3774 } });
-    },
-  };
-  assert.deepEqual(await locate(geo), { ok: true, position: { latitude: 43.6487, longitude: -79.3774 } });
-  assert.deepEqual(asked, { enableHighAccuracy: false, timeout: 15_000, maximumAge: 300_000 });
-  const refused = { getCurrentPosition: (_ok: unknown, fail: (e: { code: number }) => void) => fail({ code: 1 }) };
-  assert.deepEqual(await locate(refused), { ok: false, message: LOCATION_REFUSED });
+test("near me: each failed read has its own words (the read itself is tests/location.test.ts)", () => {
+  assert.equal(nearMeProblem({ ok: false, reason: "unavailable" }), NO_LOCATION);
+  assert.equal(nearMeProblem({ ok: false, reason: "denied", canAskAgain: true }), LOCATION_REFUSED);
+  assert.equal(nearMeProblem({ ok: false, reason: "denied", canAskAgain: false }), LOCATION_BLOCKED);
+  assert.equal(nearMeProblem({ ok: false, reason: "timeout" }), LOCATION_SLOW);
 });
 
 test("the last city is remembered (a typed city only), and a broken store is harmless", async () => {

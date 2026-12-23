@@ -1,5 +1,5 @@
 // Where to look, for the Events tab and the hall finder: a city, or near me within a distance.
-// The location is read only on a tap of "Near me" (location.ts) and used for that search only.
+// The location is read only on a tap of "Near me" (lib/location.ts) and used for that search only.
 import { LocateFixed, Search as SearchIcon } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { RADIUS_CHOICES, type Search } from "./data.ts";
-import { locate } from "./location.ts";
+import { locate } from "@/lib/location";
+import { nearMeProblem } from "./location.ts";
 
 /** A row of choices, one picked (role radiogroup), each a 44 px target. */
 export function Choices<T extends string | number>({
@@ -60,8 +61,8 @@ export function SearchPanel({ busy, onSearch, onProblem, initialCity = "" }: { b
     setFinding(true);
     const found = await locate();
     setFinding(false);
-    if (!found.ok) return onProblem(found.message);
-    onSearch({ kind: "near", ...found.position, radiusKm });
+    if (!found.ok) return onProblem(nearMeProblem(found));
+    onSearch({ kind: "near", latitude: found.latitude, longitude: found.longitude, radiusKm });
   };
 
   return (
