@@ -297,3 +297,87 @@ test("Add to event goes through DMS1's save queue: offline it shows Saved offlin
   assert.ok(ann);
   assert.deepEqual(await event.apply((x) => removePlayer(x, ann.id)), { ok: true });
 });
+
+/** The fake's routes, with one call of a kind held: "before" waits to reach the server, "answer" reaches it and waits to answer. */
+function holding(server: ReturnType<typeof fakeSignupServer>["server"]) {
+  const holds: { kind: "list" | "settings" | "status"; when: "before" | "answer"; gate: Promise<void> }[] = [];
+  const hold = (kind: "list" | "settings" | "status", when: "before" | "answer") => {
+    let release!: () => void;
+    holds.push({ kind, when, gate: new Promise<void>((done) => (release = done)) });
+    return release;
+  };
+  const take = (kind: string) => {
+    const i = holds.findIndex((h) => h.kind === kind);
+    return i < 0 ? null : holds.splice(i, 1)[0];
+  };
+  const wrap =
+    <A, R>(kind: "list" | "settings" | "status", call: (a: A) => Promise<R>) =>
+    async (a: A): Promise<R> => {
+      const h = take(kind);
+      if (h?.when === "before") await h.gate;
+      const answer = call(a);
+      if (h?.when === "answer") await h.gate;
+      return answer;
+    };
+  return {
+    hold,
+    server: { list: wrap("list", server.list), settings: wrap("settings", server.settings), status: wrap("status", server.status) },
+  };
+}
+
+function waitingSetup() {
+  // Five spots full and Bo waiting, sign-ups closed: the director is about to lower the spots and open.
+  const s = setup(["Ann", "Al", "Amy", "Ari", "Ava", "Bo"], { open: true, cap: 5 });
+  Object.assign(s.fake.settingsOf(s.t.id)!, { open: false });
+  const held = holding(s.fake.server);
+  const signups = createSignupsController({ id: s.t.id, key: s.key, server: held.server });
+  return { ...s, signups, held };
+}
+
+test("#161 on the phone: a Move up while the spots save's reload is on its way doesn't make the next open tap put back the old spots", async () => {
+  const s = waitingSetup();
+  await s.signups.refresh();
+  assert.equal(s.reg("Bo").status, "waitlisted");
+  const release = s.fake.holdLists();
+  const spots = s.signups.setSpots(2);
+  await settle(); // the save is in and its reload is asked, held
+  const releaseStatus = s.held.hold("status", "answer");
+  const moved = s.signups.move(s.reg("Bo").id, "confirmed");
+  await settle();
+  release(); // the reload answers after the Move up started, so its list is not shown
+  assert.deepEqual(await spots, { ok: true });
+  assert.deepEqual(s.fake.settingsOf(s.t.id), { open: false, cap: 2 });
+  // The spots field shows the saved 2 with nothing typed, so the tap sends no typed spots.
+  const opened = s.signups.toggle(false, null);
+  await settle();
+  releaseStatus();
+  assert.deepEqual(await opened, { ok: true });
+  assert.deepEqual(await moved, { ok: true });
+  const saves = s.fake.changes().filter((c) => c.kind === "settings");
+  assert.deepEqual(saves.map((c) => [c.open, c.cap]), [[false, 2], [true, 2]]);
+  assert.deepEqual(s.fake.settingsOf(s.t.id), { open: true, cap: 2 });
+});
+
+test("#161 on the phone: a slow read asked before the spots save landed never puts the old spots back, even when it's dropped", async () => {
+  const s = waitingSetup();
+  await s.signups.refresh();
+  const releaseSave = s.held.hold("settings", "before");
+  const spots = s.signups.setSpots(2);
+  await settle();
+  const releasePoll = s.held.hold("list", "answer");
+  const poll = s.signups.refresh(); // reads cap 5: the save hasn't reached the server
+  await settle();
+  releaseSave(); // the save lands and its reload reads cap 2
+  assert.deepEqual(await spots, { ok: true });
+  const releaseStatus = s.held.hold("status", "answer");
+  const moved = s.signups.move(s.reg("Bo").id, "confirmed");
+  await settle();
+  releasePoll(); // the old read answers now, after the Move up started
+  assert.equal(await poll, "dropped");
+  const opened = s.signups.toggle(false, null);
+  await settle();
+  releaseStatus();
+  assert.deepEqual(await opened, { ok: true });
+  assert.deepEqual(await moved, { ok: true });
+  assert.deepEqual(s.fake.settingsOf(s.t.id), { open: true, cap: 2 });
+});

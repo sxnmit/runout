@@ -210,11 +210,19 @@ export function createSignupsController(deps: { id: string; key: string; server:
   // Counts the director's changes, so a read asked before one started is not shown.
   let changes = 0;
   let reading = 0;
+  // Settings saves started and answered. A read asked when every started save had its answer,
+  // and with none started since, holds the newest settings, so the sender is told of them even
+  // when the list itself is dropped: else a status change during a spots save's reload leaves
+  // the sender on the old spots and the next open tap sends them (#161).
+  let settingsStarted = 0;
+  let settingsAnswered = 0;
 
   const refuseKey = (message: string) => set({ list: null, problem: message, notDirector: true });
 
   const read = async (): Promise<RefreshResult> => {
     const asked = changes;
+    const settingsAsked = settingsStarted;
+    const settingsSettled = settingsAnswered === settingsStarted;
     reading++;
     let answer;
     try {
@@ -227,9 +235,9 @@ export function createSignupsController(deps: { id: string; key: string; server:
       return "refused";
     }
     if (state.notDirector) return "skipped";
+    if (answer.status === "list" && settingsSettled && settingsAsked === settingsStarted) sender.loaded({ open: answer.list.open, cap: answer.list.cap });
     if (asked !== changes) return "dropped";
     if (answer.status === "list") {
-      sender.loaded({ open: answer.list.open, cap: answer.list.cap });
       set({ list: answer.list, problem: null });
       return "shown";
     }
@@ -257,9 +265,15 @@ export function createSignupsController(deps: { id: string; key: string; server:
 
   const settings = async (fn: (s: SignupSettings) => SignupSettings): Promise<ChangeResult> => {
     changes++;
+    settingsStarted++;
     let noAnswer = false;
     const save = async (s: SignupSettings): Promise<SettingsSaved> => {
-      const a = await server.settings({ id, key, open: s.open, cap: s.cap });
+      let a;
+      try {
+        a = await server.settings({ id, key, open: s.open, cap: s.cap });
+      } finally {
+        settingsAnswered++;
+      }
       if (a.status === "changed") return { ok: true };
       if (a.status === "refused") return { ok: false, error: a.message, notDirector: KEY_CODES.has(a.code) };
       if (a.status === "use-legacy") return { ok: false, error: NOT_ON_THIS_SERVER };
