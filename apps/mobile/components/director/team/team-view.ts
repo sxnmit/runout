@@ -312,7 +312,7 @@ export function teamMoneyView(e: TeamEvent): TeamMoneyView {
     ],
     standLabel: "Where you stand",
     lines: [
-      { label: `${m.secured} teams \u00d7 $${e.teamFee}`, amount: `$${m.committed}`, tone: "plain" },
+      { label: `${m.secured} ${m.secured === 1 ? "team" : "teams"} \u00d7 $${e.teamFee}`, amount: `$${m.committed}`, tone: "plain" },
       { label: "Prizes", amount: `${MINUS}$${m.prizeTotal}`, tone: "plain" },
       { label: "Other costs", amount: `${MINUS}$${e.otherCosts}`, tone: "plain" },
       { label: "Left over today", amount: `${m.margin < 0 ? MINUS : ""}$${Math.abs(m.margin)}`, tone: m.margin < 0 ? "warn" : "ok" },
@@ -362,7 +362,20 @@ export const TEAM_NUMBER_FIELDS: Record<TeamNumberField, { label: string; rule: 
   otherCosts: { label: "Other costs: table time, door prizes, raffles ($)", rule: MONEY_RULE },
 };
 
+/**
+ * Why a typed deposit can't be saved, or null. updateEvent keeps a deposit at most the team fee,
+ * so a bigger one was quietly saved as the fee (QA F16); the field now says so instead.
+ */
+export function depositProblem(e: Pick<TeamEvent, "teamFee">, deposit: number): string | null {
+  return deposit > e.teamFee ? `A deposit can't be more than the team fee ($${e.teamFee})` : null;
+}
+
 export function numberChange(e: TeamEvent, field: TeamNumberField, text: string): FieldChange {
+  if (field === "deposit") {
+    const typed = text.trim() === "" ? null : parseWhole(text, TEAM_NUMBER_FIELDS.deposit.rule);
+    const problem = typed?.ok ? depositProblem(e, typed.value) : null;
+    if (problem) return { kind: "error", error: problem };
+  }
   return wholeChange(text, TEAM_NUMBER_FIELDS[field].rule, e[field], (n) => (x) => updateEvent(x, { [field]: n }));
 }
 
