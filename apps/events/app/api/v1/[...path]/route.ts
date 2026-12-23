@@ -8,16 +8,25 @@
 // The practice routes (/api/v1/practice, issue #293) are handed to
 // handlePractice, which also needs RUNOUT_SUPABASE_URL to check the player's
 // sign-in token; without it they answer use-legacy.
+//
+// Push notifications (PH8) are off unless RUNOUT_PUSH is "on": then a save
+// that puts a match on a table, and a sign-up change that lets people off the
+// waiting list, notify the players' phones after the answer is sent (after()),
+// and the phone's push-token route is open. Off, that route answers
+// use-legacy and nothing is sent.
 
 import * as Sentry from "@sentry/nextjs";
+import { after } from "next/server";
 import {
   billingFromEnv,
+  createNotifier,
   endMembershipsOf,
   handle,
   handleAccount,
   handleLeague,
   handleMemberships,
   handlePractice,
+  handlePushToken,
   handleVenue,
   handleUpcoming,
   handleVenueFinder,
@@ -26,9 +35,12 @@ import {
   isMembershipsPath,
   isPracticePath,
   isUpcomingPath,
+  isPushTokenPath,
   isVenueFinderPath,
   isVenuePath,
   limitsFromEnv,
+  pushOn,
+  senderFromEnv,
   staffAuthFromEnv,
   STRIPE_WEBHOOK_SECRET_VARIABLE,
   type AccountDeps,
@@ -37,10 +49,12 @@ import {
   type MembershipsDeps,
   type PracticeDeps,
   type UpcomingDeps,
+  type PushTokenDeps,
   type VenueDeps,
 } from "@runout/api/server";
 import { connectionFromEnv, membershipsStoreFromEnv, storeFromEnv } from "@runout/db/server";
 import { leagueStoreOver } from "@runout/db/league";
+import { pushStoreOver } from "@runout/db/push";
 
 const deps: Deps = {
   store: storeFromEnv(),
@@ -111,6 +125,30 @@ accountDeps.beforeDelete = (userId) => endMembershipsOf(membershipDeps, userId);
 // manage a venue's staff with the same sign-in. Same keys as the accounts routes.
 const venueDeps: VenueDeps = accountDeps;
 
+// Push notifications (PH8): only with RUNOUT_PUSH=on and a database. The
+// notifier's errors are reported by code only: never a token, code or id.
+const sender = senderFromEnv();
+const pushStore = pushOn() && connection ? pushStoreOver(connection) : null;
+if (pushStore && sender) {
+  deps.notify = createNotifier({
+    push: pushStore,
+    sender,
+    report: (e) => {
+      const raw = (e as { code?: unknown } | null)?.code;
+      const code = typeof raw === "string" ? raw : "";
+      Sentry.captureMessage(`api push: internal${code ? ` ${code}` : ""}`, { level: "error", tags: { route: "push", kind: "internal", code: code || "none" } });
+    },
+  });
+  deps.defer = (work) => after(work);
+}
+const pushDeps: PushTokenDeps = {
+  store: deps.store,
+  push: pushStore,
+  limits: deps.limits,
+  log: deps.log,
+  report: deps.report,
+};
+
 // The venue finder routes (/api/v1/finder, /api/v1/venue-profiles): public
 // reads work without the sign-in keys; changes need them.
 // Upcoming events across halls (/api/v1/events/upcoming) is asked first: the
@@ -125,6 +163,8 @@ const route = (request: Request) => {
   if (isVenuePath(path)) return handleVenue(request, venueDeps);
   if (isVenueFinderPath(path)) return handleVenueFinder(request, accountDeps);
   if (isPracticePath(path)) return handlePractice(request, practice);
+  // Before handle(): its event routes would read /signups/push-token as a registration id.
+  if (isPushTokenPath(path)) return handlePushToken(request, pushDeps);
   return handle(request, deps);
 };
 
