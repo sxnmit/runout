@@ -70,7 +70,7 @@ npx expo export --platform web     # the web build, into apps/mobile/dist (also 
 npx expo serve                     # serves that build on localhost
 ```
 
-Tabs: Home, Events, News, Me. On Events, type an event id or paste its live link. Links to `/live/<id>`, `/join/<id>` (the sign-up QR code) and `/leagues/team/join` open the app's own screens (`lib/links.ts`, `app.json`). Screens use only kit classes (`bg-card`, `text-body`, `rounded-box`); `tests/kit.test.ts` fails on a colour class that isn't a kit colour. New library components go in `components/ui`, copied from React Native Reusables and fitted to the kit the same way as the ones there.
+Tabs: Home, Events, News, Me. On Events, type an event id or paste its live link. Links to `/live/<id>`, `/join/<id>` (the sign-up QR code) and `/leagues/team/join` open the app's own screens (`lib/links.ts`, `app.json`). Me > My sign-ups (`/me/signups`) lists the sign-ups saved on this phone and checks each one when the screen opens or on pull to refresh (`lib/my-signups*.ts`; it calls `my_signup` and `cancel_signup` over REST like `lib/public-event.ts`, until a server route exists). Screens use only kit classes (`bg-card`, `text-body`, `rounded-box`); `tests/kit.test.ts` fails on a colour class that isn't a kit colour. New library components go in `components/ui`, copied from React Native Reusables and fitted to the kit the same way as the ones there.
 
 The MCP server:
 
