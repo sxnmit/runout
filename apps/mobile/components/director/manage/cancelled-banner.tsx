@@ -11,7 +11,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Text } from "@/components/ui/text";
 import { cancelledBanner, reopenStep } from "./manage-view";
 
-export function CancelledBanner() {
+/** `reopen`: false on the manage screen, whose menu has its own Reopen the event, so it shows once (QA F15). */
+export function CancelledBanner({ reopen: offerReopen = true }: { reopen?: boolean } = {}) {
   const event = useOpenDirectorEvent<Tournament>();
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,9 +36,11 @@ export function CancelledBanner() {
           <CardDescription>{banner.text}</CardDescription>
         </CardHeader>
         <CardContent className="gap-2">
-          <Button variant="outline" className="self-start" disabled={busy} onPress={() => void reopen()}>
-            <Text>{banner.reopen}</Text>
-          </Button>
+          {offerReopen ? (
+            <Button variant="outline" className="self-start" disabled={busy} onPress={() => void reopen()}>
+              <Text>{banner.reopen}</Text>
+            </Button>
+          ) : null}
           {problem ? (
             <Text role="alert" className="text-small font-semibold text-status-caution">
               {problem}

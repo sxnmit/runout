@@ -102,7 +102,7 @@ export default function DirectorEventLayout() {
         </View>
       </View>
       <DirectorEventProvider value={event}>
-        <CancelledBanner />
+        <CancelledBanner reopen={!pathname.endsWith("/manage")} />
         <LeftRunningBanner key={id} id={id} />
         <Slot />
       </DirectorEventProvider>

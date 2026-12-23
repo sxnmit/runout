@@ -26,7 +26,7 @@ import {
   type TeamStatus,
 } from "@runout/domain/teams";
 import { LINK_HOST } from "../../../lib/links.ts";
-import { SHARE_FAILED, type FileSharer } from "../export/export-view.ts";
+import { SHARE_FAILED, type FileSharer, type ShareAnswer } from "../export/export-view.ts";
 
 /** A step the screen hands to the open event's apply. */
 export type TeamStep = (e: TeamEvent) => TeamEvent;
@@ -440,13 +440,22 @@ export function teamLinks(id: string, key: string): { signup: string; director: 
   return { signup: `https://${LINK_HOST}/live/${encodeURIComponent(id)}`, director: director.toString() };
 }
 
-/** Hands a link to the share sheet as text. Null when it opened or was dismissed; export-view's SHARE_FAILED when it couldn't open. */
+/** What the screen says when there was no share sheet, so the link went to the clipboard instead. */
+export const LINK_COPIED = "Link copied.";
+
+/**
+ * Hands a link to the share sheet as text. Null when it opened or was dismissed; export-view's
+ * SHARE_FAILED when it couldn't open; LINK_COPIED when there was no share sheet (a browser without
+ * one) and the link went to the clipboard, so the tap never ends with nothing on screen.
+ */
 export async function shareTeamLink(sharer: Pick<FileSharer, "shareText">, link: string): Promise<string | null> {
-  let answer: "shared" | "dismissed" | "failed";
+  let answer: ShareAnswer;
   try {
     answer = await sharer.shareText(link);
   } catch {
     answer = "failed";
   }
-  return answer === "failed" ? SHARE_FAILED : null;
+  if (answer === "failed") return SHARE_FAILED;
+  if (answer === "copied") return LINK_COPIED;
+  return null;
 }
