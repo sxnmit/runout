@@ -394,6 +394,18 @@ export function textChange(e: TeamEvent, field: TeamTextField, text: string): Fi
   return { kind: "save", step: (x) => updateEvent(x, { [field]: text }) };
 }
 
+/**
+ * What is wrong with a field's saved text, or null. Only the date has a rule: a team event saved
+ * before the date check (QA F11) can hold "2026-02-30" or "Jan 8". It still opens and shows as
+ * stored, with this note under the field, so the director can fix it; the server refuses its
+ * saves (event.date) until then.
+ */
+export function savedTextProblem(e: TeamEvent, field: TeamTextField): string | null {
+  if (field !== "date") return null;
+  const problem = teamDateProblem(e.date);
+  return problem ? `${problem} Fix the date to save changes to this event.` : null;
+}
+
 /** The Links section's words. */
 export const LINKS: { label: string; shareSignup: string; shareDirector: string; privacyNote: string; directorNote: string } = {
   label: "Links",

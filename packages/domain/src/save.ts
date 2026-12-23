@@ -116,8 +116,13 @@ const refuse = (field: string, message: string): CheckedSnapshot => ({ ok: false
  * Only the checks the app already relies on: it is an object, its id is the
  * event's, it is a full director's copy (a lives tournament on format 3 with
  * its seed, or a team event that is not a public copy), its lists are lists,
- * a team event's date is a real day or none, and the public copy can be built
- * from it. The director is trusted with the rest of their own event.
+ * and the public copy can be built from it. The director is trusted with the
+ * rest of their own event.
+ *
+ * Loading asks this too (directorCopy in load.ts), so it holds only what every
+ * stored event must pass to be opened. A check on what may newly be written,
+ * like a team event's date, goes in checkSave instead: an event stored before
+ * such a check existed must still open, so its director can fix it.
  */
 export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
   if (!isObject(event)) return refuse("event", "The event is missing. Nothing was saved.");
@@ -132,10 +137,6 @@ export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
   const lists = team ? ["teams"] : ["players", "matches", "draws"];
   const notList = lists.find((name) => !Array.isArray(event[name]));
   if (notList) return refuse(`event.${notList}`, "That event is missing parts a saved event needs. Nothing was saved.");
-  // A team event's date goes to its public sign-up page as is, so a day that isn't on the
-  // calendar (2026-02-30) is refused here, not only on the phone.
-  const badDate = team ? teamDateProblem(event.date) : null;
-  if (badDate) return refuse("event.date", `${badDate} Nothing was saved.`);
   try {
     const full = event as unknown as DirectorEvent;
     const publicCopy = team ? toPublicTeamEvent(full as TeamEvent) : toPublicTournament(full as Tournament);
@@ -143,4 +144,19 @@ export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
   } catch {
     return refuse("event", "That event is missing parts a saved event needs. Nothing was saved.");
   }
+}
+
+/**
+ * What the save route asks before it writes: checkSnapshot, then the checks on what may newly be
+ * stored. A team event's date goes to its public sign-up page as is, so a day that isn't on the
+ * calendar (2026-02-30) or another shape is refused here, not only on the phone (QA F11). Loading
+ * never asks this, so a team event saved with such a date before this check still opens, and its
+ * director can fix the date; until then its saves are refused naming event.date.
+ */
+export function checkSave(id: string, event: unknown): CheckedSnapshot {
+  const checked = checkSnapshot(id, event);
+  const e = checked.ok ? checked.event : null;
+  if (e === null || !("kind" in e) || e.kind !== "team") return checked;
+  const badDate = teamDateProblem(e.date);
+  return badDate ? refuse("event.date", `${badDate} Nothing was saved.`) : checked;
 }

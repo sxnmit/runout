@@ -24,9 +24,11 @@ type Props = {
   keyboard?: "money" | "count" | "text";
   placeholder?: string;
   multiline?: boolean;
+  /** What is wrong with the saved value (an old team event's impossible date), shown under the field while nothing typed has a reason of its own. */
+  savedProblem?: string | null;
 };
 
-export function ChangeField({ id, label, value, change, apply, keyboard = "text", placeholder, multiline }: Props) {
+export function ChangeField({ id, label, value, change, apply, keyboard = "text", placeholder, multiline, savedProblem }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // What was typed and not yet committed. Taken before a save, so Return and the blur that
@@ -85,6 +87,8 @@ export function ChangeField({ id, label, value, change, apply, keyboard = "text"
         <Text role="alert" className="text-small font-semibold text-destructive">
           {error}
         </Text>
+      ) : savedProblem && draft === null ? (
+        <Text className="text-small font-semibold text-destructive">{savedProblem}</Text>
       ) : null}
     </View>
   );
