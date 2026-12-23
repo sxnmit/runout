@@ -6,7 +6,7 @@
 // Contract: apps/mobile/tests/dms5-contract.md, "components/director/payouts/payouts-view.ts".
 
 import { payouts, setPaid, updateSettings, type Payouts, type Tournament } from "@runout/domain/engine";
-import { MAX_ENTRY, parseWhole, type WholeRule } from "@runout/domain/money";
+import { MAX_ENTRY, cutProblem, parseWhole, type WholeRule } from "@runout/domain/money";
 import { directorPot } from "@runout/domain/director/pot";
 
 /** A label and a whole-dollar amount, one line of the tab. */
@@ -105,7 +105,8 @@ export function fieldLocked(t: Tournament, field: SettingField): boolean {
 
 /**
  * What leaving a field with `text` in it does. "none": empty (the saved value comes back) or the
- * same value. "error": parseWhole's own words, nothing is applied. "save": the updateSettings step.
+ * same value. "error": parseWhole's own words, or cutProblem's when the cut would pass the entry;
+ * nothing is applied. "save": the updateSettings step.
  */
 export type SettingChange = { kind: "none" } | { kind: "error"; error: string } | { kind: "save"; value: number; step: (t: Tournament) => Tournament };
 
@@ -116,6 +117,10 @@ export function settingChange(t: Tournament, field: SettingField, text: string):
   if (!typed.ok) return { kind: "error", error: typed.error };
   if (typed.value === t[field]) return { kind: "none" };
   const value = typed.value;
+  // A cut above the entry would leave every prize at $0, so it isn't saved (F1).
+  const clash =
+    field === "houseFee" ? cutProblem("houseFee", t.entryFee, value) : field === "entryFee" ? cutProblem("entryFee", value, t.houseFee) : null;
+  if (clash) return { kind: "error", error: clash };
   return { kind: "save", value, step: (x) => updateSettings(x, { [field]: value }) };
 }
 

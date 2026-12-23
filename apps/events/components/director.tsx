@@ -31,7 +31,7 @@ import {
   type Tournament,
 } from "@runout/domain/engine";
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
-import { MAX_ENTRY } from "@runout/domain/money";
+import { MAX_ENTRY, cutProblem } from "@runout/domain/money";
 import { cancelledInList, type Registration } from "@runout/domain/signup";
 import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
@@ -552,6 +552,7 @@ function PayoutsTab({
           max={MAX_ENTRY}
           disabled={finished}
           describedBy={finished ? "money-locked-note" : undefined}
+          check={(n) => cutProblem("entryFee", n, t.houseFee)}
           onCommit={(n) => apply((x) => updateSettings(x, { entryFee: n }))}
         />
         <NumberField
@@ -561,6 +562,7 @@ function PayoutsTab({
           max={MAX_ENTRY}
           disabled={finished}
           describedBy={finished ? "money-locked-note" : undefined}
+          check={(n) => cutProblem("houseFee", t.entryFee, n)}
           onCommit={(n) => apply((x) => updateSettings(x, { houseFee: n }))}
         />
         <NumberField
