@@ -57,6 +57,9 @@ export default defineConfig([
   reactHooks.configs.flat.recommended,
   { rules: clientArchitecture },
   { files: ["lib/auth.ts"], rules: authClientImports },
+  // PERMANENT: tests run in Node and never reach a phone. This one drives the real /api/v1
+  // handler over PGlite to check a retried sign-up makes one entry (PH2, acceptance 5).
+  { files: ["tests/signup-retry.test.ts"], rules: { "no-restricted-imports": "off" } },
   // Babel and Metro load these two as CommonJS.
   { files: ["*.cjs"], rules: { "@typescript-eslint/no-require-imports": "off" } },
   globalIgnores([".expo/**", "dist/**"]),
