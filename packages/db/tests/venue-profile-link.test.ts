@@ -219,6 +219,41 @@ test("0193: the hall page's owner (venue staff role or not) and an admin clear a
   assert.equal((await audit()).length, 3);
 });
 
+test("0193: owning a different hall page doesn't let you clear this one, and only a real admin counts as one", async () => {
+  const db = await database();
+  const v = pgliteStore(db).venues!;
+  const audit = async () =>
+    (await db.query<{ n: number }>("select count(*)::int as n from public.audit_log where action = 'venue.profile_unlinked'")).rows[0].n;
+  // STAFF owns hall page A and links HALL to it. OTHER owns hall page B (and account SECOND).
+  const a = await v.create(STAFF, doc(), 10);
+  const b = await v.create(OTHER, doc({ name: "Oli's" }), 10);
+  assert.equal(await v.link(STAFF, a, HALL), "linked");
+  assert.equal(await v.link(OTHER, b, SECOND), "linked");
+  // As HALL's manager, then with no role on HALL at all: OTHER can't clear A.
+  assert.equal(await v.link(OTHER, a, null), "held");
+  await db.exec(`delete from venue.staff where venue_id = '${HALL}' and user_id = '${OTHER}'`);
+  assert.equal(await v.link(OTHER, a, null), "held");
+  // A hidden A changes nothing.
+  await db.exec(`update public.venue_profiles set hidden = true where id = '${a}'`);
+  assert.equal(await v.link(OTHER, a, null), "held");
+  assert.equal((await v.get(a, NOW))?.venueId, HALL);
+  assert.equal((await v.get(b, NOW))?.venueId, SECOND);
+  assert.equal(await audit(), 0);
+  // A co-owner of B (venue_profile_owners on B only) is no owner of A either.
+  await db.exec(`insert into public.venue_profile_owners (venue_id, user_id) values ('${b}', '${CLERK}')`);
+  assert.equal(await v.link(CLERK, a, null), "held");
+  assert.equal((await v.get(a, NOW))?.venueId, HALL);
+  assert.equal(await audit(), 0);
+  // Made an admin, OTHER clears it, logged as the admin's.
+  await db.exec(`insert into public.account_roles (user_id, role) values ('${OTHER}', 'admin')`);
+  assert.equal(await v.link(OTHER, a, null), "unlinked");
+  assert.equal((await v.get(a, NOW))?.venueId, null);
+  const { rows } = await db.query<{ actor: string; detail: Record<string, string> }>(
+    "select actor, detail from public.audit_log where action = 'venue.profile_unlinked'",
+  );
+  assert.deepEqual(rows, [{ actor: OTHER, detail: { profileId: a, venueId: HALL, by: "admin" } }]);
+});
+
 test("owner on both accounts changes the link from one to the other", async () => {
   const db = await database();
   const v = pgliteStore(db).venues!;
