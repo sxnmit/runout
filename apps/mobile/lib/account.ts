@@ -1,0 +1,386 @@
+// The logic behind the Me tab and the account screens: sign-up with consent, the account's
+// state, what the Account screen shows, Download my data, Delete my account and Settings.
+// Same rules and words as the web app's account pages through @runout/domain/accounts, and
+// the same /api/v1/account routes through lib/api.ts. Pure: Supabase Auth, the server and
+// the secure store are passed in (AccountDeps), so Node tests run every step.
+import type { AccountReply, GetAccountReply } from "@runout/api/account-contract";
+import {
+  authErrorMessage,
+  checkDisplayName,
+  checkEmail,
+  checkPassword,
+  consentAtSignup,
+  DELETE_CONFIRMATION,
+  isDeleteConfirmation,
+  REQUIRED_CONSENTS,
+  SIGNUP_SENT,
+} from "@runout/domain/accounts";
+import { CONFIRM_LINK, LINK_ORIGIN, type AccountAuthApi } from "./account-auth.ts";
+import type { Api } from "./api.ts";
+import type { KeyStore } from "./session-store.ts";
+
+export const ME_ROUTES = {
+  signIn: "/account/sign-in",
+  signUp: "/account/sign-up",
+  forgot: "/account/forgot",
+  account: "/account",
+  settings: "/account/settings",
+  signups: "/me/signups",
+} as const;
+
+export type SignUpForm = { displayName: string; email: string; password: string; terms: boolean; privacy: boolean; marketing: boolean };
+export type FormProblem = { field: "displayName" | "email" | "password" | "terms" | "privacy" | "confirm" | null; message: string };
+export type PendingProfile = { email: string; displayName: string; consents: { terms: true; privacy: true; marketing: boolean }; at: string };
+export type PendingProfiles = { get(email: string): Promise<PendingProfile | null>; put(p: PendingProfile): Promise<void>; remove(): Promise<void> };
+export type AccountDeps = { auth: AccountAuthApi | null; api: Api; pending: PendingProfiles; now?: () => number };
+
+export type CreateResult =
+  | { ok: true; kind: "signed-in"; account: AccountReply }
+  | { ok: true; kind: "check-email"; message: string }
+  | { ok: false; message: string; field: FormProblem["field"] };
+
+export type AccountState =
+  | { kind: "off" }
+  | { kind: "loading" }
+  | { kind: "signed-out" }
+  | { kind: "new"; email: string }
+  | { kind: "ready"; email: string; account: AccountReply }
+  | { kind: "error"; message: string };
+
+export type MeView = { heading: string; detail: string | null; signedIn: boolean; links: { label: string; href: string }[] };
+export type AccountFact = { label: string; value: string };
+export type AccountSection = "facts" | "download" | "sign-out" | "sign-out-everywhere" | "delete";
+/** The Account screen's sections, top to bottom. Delete is on it, so it is two taps from Me (Apple 5.1.1(v)). */
+export const ACCOUNT_SECTIONS: readonly AccountSection[] = ["facts", "download", "sign-out", "sign-out-everywhere", "delete"];
+
+export const EXPORT_FILE_NAME = "runout-my-data.json";
+export type SaveOutcome = "saved" | "shared" | "cancelled";
+export type Saver = (fileName: string, json: string) => Promise<SaveOutcome>;
+
+export type SettingsRow = { key: "support" | "privacy" | "terms" | "version"; label: string; url: string | null; value: string | null };
+
+export const OFF_MESSAGE = "Sign-in isn't set up in this version of the app.";
+export const LEGACY_MESSAGE = "Accounts aren't switched on here yet.";
+export const DELETED_MESSAGE = "Your account is deleted. Thanks for playing.";
+
+const FIELDS = new Set<FormProblem["field"]>(["displayName", "email", "password", "terms", "privacy", "confirm"]);
+const fieldOf = (field: string | null): FormProblem["field"] => (FIELDS.has(field as FormProblem["field"]) ? (field as FormProblem["field"]) : null);
+
+// ---------------------------------------------------------------------------
+// Sign-up form
+// ---------------------------------------------------------------------------
+
+/** A blank form. Every box starts unticked: consent is the person's own tick (Law 25: privacy by default). */
+export function emptySignUp(): SignUpForm {
+  return { displayName: "", email: "", password: "", terms: false, privacy: false, marketing: false };
+}
+
+type Consents = { terms: boolean; privacy: boolean; marketing: boolean };
+
+/** Each required box that isn't ticked, with consentAtSignup's words for it. */
+function consentProblems(c: Consents): FormProblem[] {
+  const problems: FormProblem[] = [];
+  for (const kind of REQUIRED_CONSENTS) {
+    if (c[kind as "terms" | "privacy"] === true) continue;
+    const check = consentAtSignup({ terms: true, privacy: true, [kind]: false });
+    if (!check.ok) problems.push({ field: check.field as FormProblem["field"], message: check.message });
+  }
+  return problems;
+}
+
+/** Every problem with the form, in screen order. Empty means Create account can be pressed. */
+export function signUpProblems(form: SignUpForm): FormProblem[] {
+  const problems: FormProblem[] = [];
+  const name = checkDisplayName(form.displayName);
+  if (!name.ok) problems.push({ field: "displayName", message: name.message });
+  const email = checkEmail(form.email);
+  if (!email.ok) problems.push({ field: "email", message: email.message });
+  const password = checkPassword(form.password);
+  if (!password.ok) problems.push({ field: "password", message: password.message });
+  return [...problems, ...consentProblems(form)];
+}
+
+export function canSubmitSignUp(form: SignUpForm): boolean {
+  return signUpProblems(form).length === 0;
+}
+
+// ---------------------------------------------------------------------------
+// The profile waiting for an email to be confirmed
+// ---------------------------------------------------------------------------
+
+/** Secure store keys allow only letters, digits, ".", "-" and "_". */
+const PENDING_KEY = "runout.pending-profile";
+
+function readPending(raw: string | null): PendingProfile | null {
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw) as Partial<PendingProfile>;
+    const c = p.consents as Partial<PendingProfile["consents"]> | undefined;
+    if (typeof p.email !== "string" || typeof p.displayName !== "string" || typeof p.at !== "string" || !c) return null;
+    if (c.terms !== true || c.privacy !== true) return null;
+    return { email: p.email, displayName: p.displayName, consents: { terms: true, privacy: true, marketing: c.marketing === true }, at: p.at };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The name and ticks from a sign-up whose email is still to be confirmed, kept in the secure
+ * store until the first sign-in makes the account with them. One at a time: a new sign-up
+ * replaces it. get() only answers for the same email (any letter case).
+ */
+export function createPendingProfiles(store: KeyStore): PendingProfiles {
+  return {
+    async get(email) {
+      const p = readPending(await store.getItemAsync(PENDING_KEY));
+      return p && p.email.trim().toLowerCase() === email.trim().toLowerCase() ? p : null;
+    },
+    async put(p) {
+      await store.setItemAsync(PENDING_KEY, JSON.stringify(p));
+    },
+    async remove() {
+      await store.deleteItemAsync(PENDING_KEY);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Making the account
+// ---------------------------------------------------------------------------
+
+const ALREADY = new Set(["user_already_exists", "email_exists"]);
+
+async function postAccount(api: Api, displayName: string, consents: Consents) {
+  return api.post<GetAccountReply>("/account", { displayName, consents }, { auth: "required" });
+}
+
+/**
+ * Create account. Checks the form first and sends nothing on a problem. Supabase makes the
+ * sign-in; with a session back the Runout account is made at once with the ticks exactly as
+ * given, otherwise they wait on the phone until the email is confirmed and the person signs in.
+ */
+export async function createAccount(deps: AccountDeps, form: SignUpForm): Promise<CreateResult> {
+  const problems = signUpProblems(form);
+  if (problems.length > 0) return { ok: false, message: problems[0].message, field: problems[0].field };
+  if (!deps.auth) return { ok: false, message: OFF_MESSAGE, field: null };
+  const name = checkDisplayName(form.displayName);
+  const email = checkEmail(form.email);
+  if (!name.ok || !email.ok) return { ok: false, message: authErrorMessage(null), field: null };
+  const consents = { terms: form.terms, privacy: form.privacy, marketing: form.marketing };
+  const pending: PendingProfile = {
+    email: email.email,
+    displayName: name.name,
+    consents: { terms: true, privacy: true, marketing: form.marketing },
+    at: new Date((deps.now ?? Date.now)()).toISOString(),
+  };
+
+  let session: { access_token: string } | null;
+  try {
+    const { data, error } = await deps.auth.signUp({ email: email.email, password: form.password, options: { emailRedirectTo: CONFIRM_LINK } });
+    if (error && !ALREADY.has(error.code ?? "")) {
+      return { ok: false, message: authErrorMessage(error), field: error.code === "weak_password" ? "password" : null };
+    }
+    session = error ? null : data.session;
+  } catch {
+    return { ok: false, message: authErrorMessage(null), field: null };
+  }
+
+  // Kept until the account exists, so a lost reply or a confirm email still finishes it later.
+  await deps.pending.put(pending);
+  if (!session) return { ok: true, kind: "check-email", message: SIGNUP_SENT };
+
+  const made = await postAccount(deps.api, name.name, consents);
+  if (!made.ok || !made.data.account) {
+    return { ok: false, message: made.ok ? authErrorMessage(null) : made.message, field: made.ok ? null : fieldOf(made.field) };
+  }
+  await deps.pending.remove();
+  return { ok: true, kind: "signed-in", account: made.data.account };
+}
+
+/** The account as the Me tab sees it. Finishes a waiting sign-up for the signed-in email. */
+export async function loadAccount(deps: AccountDeps): Promise<AccountState> {
+  const { auth } = deps;
+  if (!auth) return { kind: "off" };
+  let email: string;
+  try {
+    const { data } = await auth.getSession();
+    if (!data.session) return { kind: "signed-out" };
+    email = data.session.user.email ?? "";
+  } catch {
+    return { kind: "signed-out" };
+  }
+
+  const got = await deps.api.get<GetAccountReply>("/account", { auth: "required" });
+  if (!got.ok) {
+    if (got.code === "not-signed-in") {
+      // The server refused the saved token: clear it on this phone only.
+      try {
+        await auth.signOut({ scope: "local" });
+      } catch {
+        // Signed out here either way.
+      }
+      return { kind: "signed-out" };
+    }
+    if (got.code === "use-legacy") return { kind: "error", message: LEGACY_MESSAGE };
+    return { kind: "error", message: got.message };
+  }
+
+  if (got.data.account) {
+    await deps.pending.remove();
+    return { kind: "ready", email, account: got.data.account };
+  }
+
+  const pending = email ? await deps.pending.get(email) : null;
+  if (!pending) return { kind: "new", email };
+  const made = await postAccount(deps.api, pending.displayName, pending.consents);
+  if (!made.ok || !made.data.account) return { kind: "error", message: made.ok ? authErrorMessage(null) : made.message };
+  await deps.pending.remove();
+  return { kind: "ready", email, account: made.data.account };
+}
+
+/** For a signed-in person with no account yet: their name and their own ticks. */
+export async function finishProfile(
+  deps: AccountDeps,
+  input: { displayName: string; terms: boolean; privacy: boolean; marketing: boolean },
+): Promise<{ ok: true; account: AccountReply } | { ok: false; message: string; field: FormProblem["field"] }> {
+  const name = checkDisplayName(input.displayName);
+  if (!name.ok) return { ok: false, message: name.message, field: "displayName" };
+  const consent = consentProblems(input);
+  if (consent.length > 0) return { ok: false, message: consent[0].message, field: consent[0].field };
+  const made = await postAccount(deps.api, name.name, { terms: input.terms, privacy: input.privacy, marketing: input.marketing });
+  if (!made.ok || !made.data.account) {
+    return { ok: false, message: made.ok ? authErrorMessage(null) : made.message, field: made.ok ? null : fieldOf(made.field) };
+  }
+  await deps.pending.remove();
+  return { ok: true, account: made.data.account };
+}
+
+// ---------------------------------------------------------------------------
+// What the screens show
+// ---------------------------------------------------------------------------
+
+const SETTINGS_LINK = { label: "Settings", href: ME_ROUTES.settings };
+const SIGNUPS_LINK = { label: "My sign-ups", href: ME_ROUTES.signups };
+
+export function meView(state: AccountState): MeView {
+  switch (state.kind) {
+    case "off":
+      return { heading: "Me", detail: OFF_MESSAGE, signedIn: false, links: [SIGNUPS_LINK, SETTINGS_LINK] };
+    case "loading":
+      return { heading: "Me", detail: "Checking your sign-in", signedIn: false, links: [SETTINGS_LINK] };
+    case "error":
+      return { heading: "Me", detail: state.message, signedIn: false, links: [SIGNUPS_LINK, SETTINGS_LINK] };
+    case "signed-out":
+      return {
+        heading: "Me",
+        detail: "Sign in to keep your sign-ups and results in one place, on any phone.",
+        signedIn: false,
+        links: [{ label: "Sign in", href: ME_ROUTES.signIn }, { label: "Create account", href: ME_ROUTES.signUp }, SIGNUPS_LINK, SETTINGS_LINK],
+      };
+    case "new":
+      return {
+        heading: "Finish your account",
+        detail: `Signed in as ${state.email}. Add your name and agree to the terms to finish.`,
+        signedIn: true,
+        links: [{ label: "Finish your account", href: ME_ROUTES.account }, SIGNUPS_LINK, SETTINGS_LINK],
+      };
+    case "ready":
+      return {
+        heading: state.account.displayName,
+        detail: `Signed in as ${state.email}`,
+        signedIn: true,
+        links: [SIGNUPS_LINK, { label: "Account", href: ME_ROUTES.account }, SETTINGS_LINK],
+      };
+  }
+}
+
+const ROLE_LABEL: Record<string, string> = { player: "Player", director: "Director", venue_staff: "Venue staff", admin: "Admin" };
+
+const day = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : iso);
+
+/** What Runout holds about the person, as the web account page shows it. Never the internal user id. */
+export function accountFacts(email: string, account: AccountReply): AccountFact[] {
+  const consent = (kind: "terms" | "privacy" | "marketing") => account.consents.find((c) => c.kind === kind);
+  const agreed = (kind: "terms" | "privacy") => {
+    const c = consent(kind);
+    if (!c || !c.granted) return "Not agreed";
+    return c.current ? `Agreed on ${day(c.at)}` : `Agreed to an older version on ${day(c.at)}`;
+  };
+  const marketing = consent("marketing");
+  return [
+    { label: "Name", value: account.displayName },
+    { label: "Email", value: email },
+    { label: "Roles", value: account.roles.map((r) => ROLE_LABEL[r] ?? r).join(", ") },
+    { label: "Player records", value: account.players.length > 0 ? account.players.map((p) => p.name).join(", ") : "None linked yet" },
+    { label: "Terms", value: agreed("terms") },
+    { label: "Privacy notice", value: agreed("privacy") },
+    { label: "Email me about new events and features", value: marketing?.granted ? "Yes" : "No" },
+    { label: "Account made", value: day(account.createdAt) },
+  ];
+}
+
+/** Download my data: the server's export, handed as JSON to the save or share sheet. */
+export async function downloadMyData(api: Api, save: Saver): Promise<{ ok: boolean; message: string }> {
+  const got = await api.get<unknown>("/account/export", { auth: "required" });
+  if (!got.ok) return { ok: false, message: got.message };
+  let outcome: SaveOutcome;
+  try {
+    outcome = await save(EXPORT_FILE_NAME, JSON.stringify(got.data, null, 2));
+  } catch {
+    return { ok: false, message: "Your data couldn't be saved. Try again." };
+  }
+  if (outcome === "saved") return { ok: true, message: `Your data is saved as ${EXPORT_FILE_NAME}.` };
+  if (outcome === "shared") return { ok: true, message: "Your data is ready to save or send." };
+  return { ok: false, message: "Nothing was saved." };
+}
+
+/** The Delete button's enabled state: the confirm words typed, any letter case and spacing. */
+export function canDelete(typed: string): boolean {
+  return isDeleteConfirmation(typed);
+}
+
+const NOT_DELETED: Record<string, string> = {
+  unavailable: "Your account wasn't deleted. Runout couldn't finish it just now. Try again in a moment.",
+  offline: "Your account wasn't deleted, or Runout's answer didn't reach the phone. Check your connection and try again.",
+  timeout: "Your account wasn't deleted, or Runout's answer didn't reach the phone in time. Try again in a moment.",
+};
+
+/** Delete my account. Signs out on this phone and forgets the waiting profile once the server says it's gone. */
+export async function deleteMyAccount(
+  deps: AccountDeps,
+  typed: string,
+): Promise<{ ok: true; message: string } | { ok: false; message: string; field: "confirm" | null }> {
+  if (!canDelete(typed)) return { ok: false, message: `Type "${DELETE_CONFIRMATION}" to confirm.`, field: "confirm" };
+  const r = await deps.api.delete<{ deleted: true }>("/account", { confirm: typed }, { auth: "required" });
+  if (!r.ok) return { ok: false, message: NOT_DELETED[r.code] ?? r.message, field: null };
+  try {
+    await deps.auth?.signOut({ scope: "local" });
+  } catch {
+    // The account is gone either way; the saved session no longer works.
+  }
+  try {
+    await deps.pending.remove();
+  } catch {
+    // Nothing of the account is left on the server.
+  }
+  return { ok: true, message: DELETED_MESSAGE };
+}
+
+/** The app's version from Constants.expoConfig (app.json's expo.version). */
+export function appVersion(config: { version?: string } | null | undefined): string {
+  const v = config?.version;
+  return typeof v === "string" && v.trim() ? v.trim() : "unknown";
+}
+
+/**
+ * Settings: Support, Privacy, Terms and the app version. Runout has no support page or
+ * address yet (Sunny's step), so Support shows words, not a link, until there is one.
+ */
+export function settingsRows(version: string): SettingsRow[] {
+  return [
+    { key: "support", label: "Help and support", url: null, value: "Ask the director running your event. A Runout support contact is on the way." },
+    { key: "privacy", label: "Privacy policy", url: `${LINK_ORIGIN}/privacy`, value: null },
+    { key: "terms", label: "Terms of use", url: `${LINK_ORIGIN}/terms`, value: null },
+    { key: "version", label: "App version", url: null, value: version },
+  ];
+}

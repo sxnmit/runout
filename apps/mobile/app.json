@@ -36,6 +36,11 @@
               "scheme": "https",
               "host": "runout-dev.vercel.app",
               "pathPrefix": "/leagues/team/join"
+            },
+            {
+              "scheme": "https",
+              "host": "runout-dev.vercel.app",
+              "pathPrefix": "/account/reset"
             }
           ],
           "category": [
