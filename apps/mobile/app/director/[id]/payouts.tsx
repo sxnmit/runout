@@ -11,6 +11,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { finishPreview, resultView, type ResultView } from "@/components/director/finish/finish-view";
+import { createDraftCommit } from "@/components/director/payouts/draft-commit";
 import {
   PAID_OPTS,
   SETTING_FIELDS,
@@ -210,18 +211,25 @@ function PaidList({ t, apply }: { t: Tournament; apply: Apply }) {
 /** One number field, checked as the web's NumberField: on leaving it, a typo shows why and nothing saves. */
 function SettingInput({ t, field, apply, lockedNote }: { t: Tournament; field: SettingField; apply: Apply; lockedNote: string | null }) {
   const [draft, setDraft] = useState<string | null>(null);
+  // Return and blur both commit; the pending draft is taken before the save so one edit saves once.
+  const [pending] = useState(createDraftCommit);
   const [error, setError] = useState<string | null>(null);
   const { label, rule } = SETTING_FIELDS[field];
   const locked = fieldLocked(t, field);
   const labelId = `setting-${field}`;
 
   const commit = async () => {
-    if (draft == null) return;
-    const change = settingChange(t, field, draft);
-    if (change.kind === "error") return setError(change.error);
-    setError(null);
-    if (change.kind === "save" && !(await apply(change.step))) return;
-    setDraft(null);
+    const outcome = await pending.commit(async (text) => {
+      const change = settingChange(t, field, text);
+      if (change.kind === "error") {
+        setError(change.error);
+        return false;
+      }
+      setError(null);
+      return change.kind === "none" || (await apply(change.step));
+    });
+    // Saved: show the event's value again, or whatever was typed while the save ran.
+    if (outcome === "saved") setDraft(pending.text());
   };
 
   return (
@@ -233,6 +241,7 @@ function SettingInput({ t, field, apply, lockedNote }: { t: Tournament; field: S
         value={draft ?? String(t[field])}
         onChangeText={(text) => {
           setDraft(text);
+          pending.typed(text);
           // Once a reason shows, it follows the typing, so it goes as soon as the value is fixed.
           if (error) {
             const change = settingChange(t, field, text);
