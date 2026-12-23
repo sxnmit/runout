@@ -39,6 +39,14 @@ export const SIGNUPS_PER_HOUR = 30;
 export const STAFF_ACTIONS_PER_MINUTE = 120;
 
 /**
+ * Floor requests per signed-in user a minute (POS1): their own counter, apart
+ * from the staff count above, because a counter phone reads the floor every
+ * 5 seconds while staff start, end and move table time between reads. 300 is
+ * 5 a second, well past a busy night and well short of a flood.
+ */
+export const FLOOR_ACTIONS_PER_MINUTE = 300;
+
+/**
  * Venue routes: requests without a valid sign-in (no token, or one that fails
  * the check) one caller address may send in a minute; past that they are
  * answered 429 instead of 401. A whole venue's wifi is one address, so this is

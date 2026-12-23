@@ -18,6 +18,7 @@ import {
   SIGNUP_WINDOW_MS,
   SIGNUPS_PER_EVENT,
   SIGNUPS_PER_HOUR,
+  FLOOR_ACTIONS_PER_MINUTE,
   STAFF_ACTIONS_PER_MINUTE,
   SWEEP_AFTER_MS,
   UNSIGNED_STAFF_PER_MINUTE,
@@ -181,6 +182,13 @@ const STAFF_MESSAGE = (wait: string) => `Too many changes from this account in a
 /** The one counter every venue route adds to: this user's actions this minute, across every venue. */
 export function staffLimits(user: string, now: number): Limit[] {
   return [{ bucket: `staff:${user}`, ...windowAt(now, MINUTE_MS), max: STAFF_ACTIONS_PER_MINUTE, message: STAFF_MESSAGE }];
+}
+
+const FLOOR_MESSAGE = (wait: string) => `Too many floor requests from this account in a minute. Nothing was changed. Try again ${wait}.`;
+
+/** The counter a signed-in floor request adds to (POS1): this user's floor requests this minute, apart from staffLimits. */
+export function floorLimits(user: string, now: number): Limit[] {
+  return [{ bucket: `floor:${user}`, ...windowAt(now, MINUTE_MS), max: FLOOR_ACTIONS_PER_MINUTE, message: FLOOR_MESSAGE }];
 }
 
 const UNSIGNED_MESSAGE = (wait: string) => `Too many requests without a valid sign-in came from this connection. Nothing was changed. Sign in again, then try ${wait}.`;

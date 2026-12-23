@@ -63,7 +63,7 @@ jobs:
   # Real parallel connections on Postgres 16, which PGlite (one connection) cannot give:
   # the save route's races (two saves at one revision, replays, two first saves, old and new path at once),
   # the sign-up races (slice 3B, and the director's side in slice 4), a sign-up burst with the database 10 to 40 ms away (#222),
-  # a sign-up coming back during a save (#131) and the venue session races.
+  # a sign-up coming back during a save (#131), the venue session races and the floor routes (POS1, with two changes to one table or rate at once) on Postgres 16.
   # Their files skip themselves in the check job, where RUNOUT_PG_BIN is unset.
   # Runs after merge (push to dev or main) or by hand, not on pull requests: builders run it locally first.
   races:
@@ -81,4 +81,4 @@ jobs:
       - run: npm ci
       - name: Postgres 16
         run: test -x "$RUNOUT_PG_BIN/initdb" || (sudo apt-get update && sudo apt-get install -y postgresql-16)
-      - run: node --conditions=react-server --test packages/db/tests/races.test.ts packages/db/tests/signup-codes-postgres.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts packages/api/tests/signup-admin-races.test.ts packages/api/tests/signup-burst-races.test.ts packages/api/tests/lifecycle-races.test.ts packages/api/tests/venue-races.test.ts packages/api/tests/rankings-postgres.test.ts packages/api/tests/accounts-postgres.test.ts packages/api/tests/venue-staff-postgres.test.ts packages/api/tests/league-postgres.test.ts packages/api/tests/league-races.test.ts packages/api/tests/practice-postgres.test.ts packages/db/tests/memberships.test.ts packages/api/tests/memberships-postgres.test.ts packages/api/tests/memberships-followups-postgres.test.ts packages/api/tests/venue-finder-postgres.test.ts
+      - run: node --conditions=react-server --test packages/db/tests/races.test.ts packages/db/tests/signup-codes-postgres.test.ts packages/api/tests/races.test.ts packages/api/tests/signup-races.test.ts packages/api/tests/signup-admin-races.test.ts packages/api/tests/signup-burst-races.test.ts packages/api/tests/lifecycle-races.test.ts packages/api/tests/venue-races.test.ts packages/api/tests/rankings-postgres.test.ts packages/api/tests/accounts-postgres.test.ts packages/api/tests/venue-staff-postgres.test.ts packages/api/tests/league-postgres.test.ts packages/api/tests/league-races.test.ts packages/api/tests/practice-postgres.test.ts packages/db/tests/memberships.test.ts packages/api/tests/memberships-postgres.test.ts packages/api/tests/memberships-followups-postgres.test.ts packages/api/tests/venue-finder-postgres.test.ts packages/api/tests/venue-floor-postgres.test.ts packages/api/tests/venue-floor-races.test.ts packages/api/tests/venue-floor-change-races.test.ts
