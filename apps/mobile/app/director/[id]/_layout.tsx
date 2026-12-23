@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { DIRECTOR_TABS } from "@/lib/director/tabs";
+import { undoNote, undoNoteShown, type UndoNote } from "@/lib/director/undo-note";
 import { useDirectorEvent } from "@/lib/director/use-director-event";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +21,7 @@ export default function DirectorEventLayout() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const event = useDirectorEvent<Stored>(id);
   const pathname = usePathname();
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<UndoNote | null>(null);
 
   if (event.status === "loading") {
     return (
@@ -47,7 +48,12 @@ export default function DirectorEventLayout() {
 
   const t = event.saved.t;
   const base = `/director/${encodeURIComponent(id)}`;
-  const undo = async () => setNote((await event.undo()) ? "Undone" : null);
+  const undo = async () => {
+    const undid = await event.undo();
+    setNote(undoNote(undid, Date.now()));
+  };
+  // Says what Undo did, and goes once anything changes after it (QA F3).
+  const noteLine = undoNoteShown(note, t);
 
   return (
     <View className="flex-1 bg-background">
@@ -62,9 +68,9 @@ export default function DirectorEventLayout() {
             <Text>Undo</Text>
           </Button>
         </View>
-        {note ? (
+        {noteLine ? (
           <Text variant="caption" aria-live="polite">
-            {note}
+            {noteLine}
           </Text>
         ) : null}
         {t.kind === "team" ? null : (
