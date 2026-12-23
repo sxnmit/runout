@@ -64,16 +64,17 @@ async function openShareSheet(content: { title: string; message: string; url: st
 const label = (name: LinkName) => SHARE_ITEMS.find((i) => i.name === name)?.label ?? "Link";
 
 export function ShareLinks({ links, eventName }: { links: EventLinks; eventName: string }) {
-  const [note, setNote] = useState<string | null>(null);
+  // The note shows in the card of the link it is about, next to the button that was tapped (QA F8).
+  const [note, setNote] = useState<{ name: LinkName; text: string } | null>(null);
   const [askDirector, setAskDirector] = useState(false);
   const [qr, setQr] = useState<QrLinkName | null>(null);
   const canCopy = Boolean(webNavigator()?.clipboard);
 
   const tell = (name: LinkName, outcome: Outcome) => {
     if (outcome === "dismissed" || outcome === "shared") return setNote(null);
-    if (outcome === "copied") return setNote(name === "director" ? "Director link copied. Keep it private." : `${label(name)} link copied.`);
+    if (outcome === "copied") return setNote({ name, text: name === "director" ? "Director link copied. Keep it private." : `${label(name)} link copied.` });
     // Only a public link is shown as text to copy by hand; the director link stays off the screen.
-    setNote(name === "director" ? "Couldn't open the share sheet on this phone." : `Couldn't open the share sheet. The link is ${links[name]}`);
+    setNote({ name, text: name === "director" ? "Couldn't open the share sheet on this phone." : `Couldn't open the share sheet. The link is ${links[name]}` });
   };
   const share = async (name: LinkName) => tell(name, await openShareSheet(shareContent(name, links, eventName)));
   const copy = async (name: LinkName) => tell(name, await copyLink(links[name]));
@@ -84,7 +85,8 @@ export function ShareLinks({ links, eventName }: { links: EventLinks; eventName:
         <Card key={item.name}>
           <CardHeader>
             <CardTitle>{item.label}</CardTitle>
-            <CardDescription>{item.hint}</CardDescription>
+            {/* While the director link asks first, its warning shows once, in the question (QA F8). */}
+            {item.name === "director" && askDirector ? null : <CardDescription>{item.hint}</CardDescription>}
           </CardHeader>
           <CardContent className="gap-3">
             {item.name === "director" && askDirector ? (
@@ -130,6 +132,11 @@ export function ShareLinks({ links, eventName }: { links: EventLinks; eventName:
                 ) : null}
               </View>
             )}
+            {note?.name === item.name ? (
+              <Text role="status" aria-live="polite" className="text-small" selectable>
+                {note.text}
+              </Text>
+            ) : null}
           </CardContent>
         </Card>
       ))}
@@ -148,12 +155,6 @@ export function ShareLinks({ links, eventName }: { links: EventLinks; eventName:
           ))}
         </CardContent>
       </Card>
-
-      {note ? (
-        <Text role="status" aria-live="polite" className="text-small" selectable>
-          {note}
-        </Text>
-      ) : null}
 
       <QrSheet which={qr} links={links} eventName={eventName} onClose={() => setQr(null)} />
     </View>

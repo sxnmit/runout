@@ -107,7 +107,7 @@ export default function DirectorEvents() {
         {rows === null ? (
           <Text variant="muted">Reading this phone&apos;s events</Text>
         ) : rows.length === 0 ? (
-          <Text variant="muted">No events on this phone yet. Open a director link above to add one.</Text>
+          <Text variant="muted">No events on this phone yet. Tap New event to make one, or open a director link to run one made elsewhere.</Text>
         ) : (
           rows.map((row) => (
             <EventRow

@@ -39,6 +39,12 @@ export const DATE_SHAPE = "Enter the date like 2026-12-23.";
 export const NO_SUCH_DATE = "That date isn't on the calendar.";
 export const NO_NEW_ID = "Couldn't pick a new event id. Try again.";
 
+/**
+ * A field's reason as the form shows it: a full sentence. The shared rules (parseWhole, cutProblem)
+ * word theirs without a full stop, as the web shows them; the form's own words have one (QA F5).
+ */
+export const asSentence = (reason: string) => (/[.!?]$/.test(reason) ? reason : `${reason}.`);
+
 /** Today on this phone's clock, as the date field writes it (YYYY-MM-DD, local time). */
 export function todayDate(now: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");

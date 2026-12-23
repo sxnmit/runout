@@ -6,7 +6,7 @@ import { secureRandom, newKey } from "@runout/domain/random";
 import { router } from "expo-router";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import { createDefaults, createEvent, readCreateForm, type CreateFields, type FieldName } from "@/components/director/create/create-event";
+import { asSentence, createDefaults, createEvent, readCreateForm, type CreateFields, type FieldName } from "@/components/director/create/create-event";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -85,7 +85,7 @@ export function CreateEventForm() {
               />
               {error ? (
                 <Text role="alert" className="text-small font-semibold text-destructive">
-                  {error}
+                  {asSentence(error)}
                 </Text>
               ) : f.hint ? (
                 <Text variant="muted">{f.hint}</Text>
