@@ -317,7 +317,7 @@ function PlacePrompt(props: { typed: string; onType: (s: string) => void; findin
           returnKeyType="search"
           className="flex-1"
         />
-        <Button onPress={onSearch} disabled={!typed.trim()}>
+        <Button variant="outline" onPress={onSearch} disabled={!typed.trim()}>
           <Text>Search</Text>
         </Button>
       </View>

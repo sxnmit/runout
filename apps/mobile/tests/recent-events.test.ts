@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRecentEvents, MAX_NAME, MAX_RECENT } from "../lib/recent-events.ts";
+import { createRecentEvents, MAX_NAME, MAX_RECENT, noteAndDescribe } from "../lib/recent-events.ts";
 import type { KeyStore } from "../lib/session-store.ts";
 
 /** A secure store stand-in that refuses what the real one refuses, and can be slowed down. */
@@ -127,4 +127,51 @@ test("the recent list never writes outside its own keys (sign-up codes untouched
   await recent.note({ eventId: "aaaaaa" });
   await recent.clear();
   assert.equal(map.get("runout_signup.aaaaaa"), "kept");
+});
+
+// ---------------------------------------------------------------- QA PH5-1, PH5-2
+
+test("QA PH5-1: an event without sign-up settings gets its name and day from the public copy", async () => {
+  const { store } = fakeStore();
+  const recent = createRecentEvents(store, ticking());
+  await noteAndDescribe(recent, "3ht5e58m", {
+    summary: async () => ({ ok: true, data: null }),
+    copy: async () => ({ status: "found", state: { name: "Thursday Lives", date: "2026-12-17", players: [] } }),
+  });
+  const [row] = await recent.list();
+  assert.equal(row.name, "Thursday Lives", "never 'Event 3ht5e58m' when the public copy has a name");
+  assert.equal(row.date, "2026-12-17");
+});
+
+test("QA PH5-1: the sign-up summary's name wins; the copy only fills what it lacks", async () => {
+  const { store } = fakeStore();
+  const recent = createRecentEvents(store, ticking());
+  let copied = 0;
+  await noteAndDescribe(recent, "aaaaaa", {
+    summary: async () => ({ ok: true, data: { name: "Friday Lives", date: "2026-12-26" } }),
+    copy: async () => (copied++, { status: "found", state: { name: "Other", date: "2026-01-01" } }),
+  });
+  assert.equal(copied, 0, "a whole summary needs no second read");
+  await noteAndDescribe(recent, "bbbbbb", {
+    summary: async () => ({ ok: true, data: { name: "Sat 8-ball", date: "" } }),
+    copy: async () => ({ status: "found", state: { name: "Other", date: "2026-12-27" } }),
+  });
+  const rows = await recent.list();
+  assert.deepEqual(
+    rows.map((r) => [r.eventId, r.name, r.date]),
+    [
+      ["bbbbbb", "Sat 8-ball", "2026-12-27"],
+      ["aaaaaa", "Friday Lives", "2026-12-26"],
+    ],
+  );
+});
+
+test("QA PH5-2: an id with no summary and no public copy is taken off Recent; a failed read keeps it", async () => {
+  const { store } = fakeStore();
+  const recent = createRecentEvents(store, ticking());
+  await noteAndDescribe(recent, "zzzz9999", { summary: async () => ({ ok: true, data: null }), copy: async () => ({ status: "missing" }) });
+  assert.deepEqual(await recent.list(), [], "a never-made id is no recent event");
+  await noteAndDescribe(recent, "yyyy9999", { summary: async () => ({ ok: false }), copy: async () => ({ status: "missing" }) });
+  await noteAndDescribe(recent, "xxxx9999", { summary: async () => ({ ok: true, data: null }), copy: async () => ({ status: "error" }) });
+  assert.deepEqual((await recent.list()).map((r) => r.eventId), ["xxxx9999", "yyyy9999"], "offline or no answer: kept, maybe it exists");
 });

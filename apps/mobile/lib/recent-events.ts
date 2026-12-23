@@ -6,6 +6,7 @@
 // `createRecentEvents(deviceStore())` (lib/device-store.ts).
 
 import { EventId } from "@runout/api/contract";
+import type { Fetched } from "./public-event.ts";
 import { chunkedStorage, type KeyStore } from "./session-store.ts";
 
 /** One event opened on this phone. */
@@ -111,6 +112,15 @@ export function createRecentEvents(store: KeyStore, now: () => Date = () => new 
       });
     },
 
+    /** Forgets one event (an id Runout has no event for). */
+    forget(eventId: string): Promise<void> {
+      return serial(store, async () => {
+        const list = await read();
+        if (!list.some((e) => e.eventId === eventId)) return;
+        await storage.setItem(KEY, JSON.stringify(list.filter((e) => e.eventId !== eventId)));
+      });
+    },
+
     /** Forgets every recent event on this phone. */
     clear(): Promise<void> {
       return serial(store, () => storage.removeItem(KEY));
@@ -119,3 +129,38 @@ export function createRecentEvents(store: KeyStore, now: () => Date = () => new 
 }
 
 export type RecentEvents = ReturnType<typeof createRecentEvents>;
+
+/** The two public reads that can name an event: its sign-up summary and its public copy. */
+export type EventAsk = {
+  /** GET /events/:id/signup. ok with null data: the event takes no sign-ups (or doesn't exist). */
+  summary: () => Promise<{ ok: boolean; data?: { name?: string; date?: string } | null }>;
+  /** The public copy, the same read the event screen makes (lib/public-event.ts). */
+  copy: () => Promise<Fetched>;
+};
+
+const text = (x: unknown): string | null => (typeof x === "string" && x.trim() ? x : null);
+
+/**
+ * Notes an opened event, then fills in its name and day: from the sign-up summary when it has
+ * them, else from the public copy (events without sign-up settings have no summary). An id
+ * with neither a summary nor a public copy is no event, so it is taken off the list again.
+ * Any read that fails leaves the entry as it is: the list is a convenience.
+ */
+export async function noteAndDescribe(recent: RecentEvents, eventId: string, ask: EventAsk): Promise<void> {
+  if (!(await recent.note({ eventId }))) return;
+  const s = await ask.summary().catch(() => ({ ok: false, data: null }));
+  let name = s.ok ? text(s.data?.name) : null;
+  let date = s.ok ? text(s.data?.date) : null;
+  if (!name || !date) {
+    const c = await ask.copy().catch((): Fetched => ({ status: "error" }));
+    if (c.status === "found" && c.state && typeof c.state === "object") {
+      const st = c.state as { name?: unknown; date?: unknown };
+      name ??= text(st.name);
+      date ??= text(st.date);
+    } else if (c.status === "missing" && s.ok && !s.data) {
+      await recent.forget(eventId);
+      return;
+    }
+  }
+  if (name || date) await recent.describe(eventId, { name, date });
+}
