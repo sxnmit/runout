@@ -46,6 +46,16 @@ export function joinProblems(form: JoinForm): Partial<Record<"name" | "phone" | 
   return out;
 }
 
+/**
+ * The join form's code field. It always shows and can be edited, also when the invite link
+ * filled it, so a person can check the code or paste a newer invite over it.
+ */
+export function joinCodeField(code: string | null): { value: string; hint: string } {
+  return code
+    ? { value: code, hint: "Filled from your invite link. Paste a newer link or code over it if your captain sent one." }
+    : { value: "", hint: "Paste the invite link or the code your captain sent." };
+}
+
 const sideOf = (f: Pick<Fixture, "home" | "away">, teamId: string): "home" | "away" | null => (f.home.id === teamId ? "home" : f.away?.id === teamId ? "away" : null);
 
 /** A team's own matches, in play order (regular season before playoffs on the same day). */

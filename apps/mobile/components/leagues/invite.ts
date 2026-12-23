@@ -43,3 +43,14 @@ export function inviteCodeFrom(input: string): string | null {
   if (path !== INVITE_PATH || url.username || url.password) return null;
   return codeFromHash(url.hash);
 }
+
+/**
+ * Hands back the join code read from the address that opened the join screen, and has that
+ * address forgotten when it held one. On a phone the address is the app's cached deep link,
+ * which stays until cleared, so without this a later "Join with a code" visit refills an old
+ * invite. Pass inviteCodeFrom's answer and expo-linking's clearInitialURL.
+ */
+export function takeOpenedInvite(code: string | null, forget: () => void): string | null {
+  if (code) forget();
+  return code;
+}
