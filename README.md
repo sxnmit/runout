@@ -70,7 +70,7 @@ npx expo export --platform web     # the web build, into apps/mobile/dist (also 
 npx expo serve                     # serves that build on localhost
 ```
 
-Tabs: Home, Events, News, Me. On Events, type an event id or paste its live link. Links to `/live/<id>`, `/join/<id>` (the sign-up QR code) and `/leagues/team/join` open the app's own screens (`lib/links.ts`, `app.json`). Screens use only kit classes (`bg-card`, `text-body`, `rounded-box`); `tests/kit.test.ts` fails on a colour class that isn't a kit colour. New library components go in `components/ui`, copied from React Native Reusables and fitted to the kit the same way as the ones there.
+Tabs: Home, Events, News, Me. On Events, type an event id or paste its live link. Links to `/live/<id>`, `/join/<id>` (the sign-up QR code) and `/leagues/team/join` open the app's own screens (`lib/links.ts`, `app.json`). Me > My sign-ups (`/me/signups`) lists the sign-ups saved on this phone and checks each one when the screen opens or on pull to refresh (`lib/my-signups*.ts`; it calls `my_signup` and `cancel_signup` over REST like `lib/public-event.ts`, until a server route exists). Screens use only kit classes (`bg-card`, `text-body`, `rounded-box`); `tests/kit.test.ts` fails on a colour class that isn't a kit colour. New library components go in `components/ui`, copied from React Native Reusables and fitted to the kit the same way as the ones there.
 
 The MCP server:
 
@@ -94,6 +94,7 @@ Names only; never commit values. `apps/events` reads `apps/events/.env.local` (c
 | `SENTRY_DSN` | `apps/events` | Optional separate DSN for the server and edge. |
 | `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN` | `apps/events` build | Source map upload, only when all three are set. The token is a secret. |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `apps/mobile` | Same project URL and publishable key as the events app. |
+| `EXPO_PUBLIC_RUNOUT_WEB_URL` | `apps/mobile` | Optional, not secret. Runout's web site (an https origin) where the app opens the privacy notice, terms and web account page. Unset: the web build's own origin, else `https://runout-dev.vercel.app`. |
 | `RUNOUT_SUPABASE_URL`, `RUNOUT_SUPABASE_ANON_KEY` | `packages/mcp` | Project URL and publishable key for the MCP server. |
 | `RUNOUT_DATABASE_URL` | `apps/events` and `apps/venue` servers | Optional, secret, never `NEXT_PUBLIC_`. The server's own database login; with `RUNOUT_LIMITS_SECRET`, turns on saving and loading through the server (see below). |
 | `RUNOUT_LIMITS_SECRET` | `apps/events` and `apps/venue` servers | Optional, secret, never `NEXT_PUBLIC_`, at least 32 characters. The key the request limits hash callers' addresses with. Without it the server routes stay off, even with `RUNOUT_DATABASE_URL` (see "Request limits" below). |
