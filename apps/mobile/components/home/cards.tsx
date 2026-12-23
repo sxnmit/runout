@@ -14,7 +14,7 @@ import { api } from "@/lib/api";
 import type { RecentEvent } from "@/lib/recent-events";
 import type { SignupCode } from "@/lib/signup-codes";
 import { loadLeagues, loadNearYou, loadNextUp, type Place } from "./load.ts";
-import { canLocate, locate } from "./location.ts";
+import { canLocate, locate } from "../../lib/location.ts";
 import { dayLabel, daysUntil, distanceLabel, localDay, recentShown, recentTitle, STATE_WORDS, whenLabel, type NearYouItem } from "./model.ts";
 import { useCardLoad, type CardLoad } from "./use-home.ts";
 
