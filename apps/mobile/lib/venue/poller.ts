@@ -3,7 +3,6 @@
 // background, a catch-up read on coming back. The last floor read for a venue is kept in
 // memory only (tab names are customers' names: never on disk), so reopening the floor
 // shows it at once. Pure: reads, clock, timers and AppState are passed in.
-// Test-first stub: the Builder fills it in.
 
 import type { FloorReply } from "@runout/api/venue-floor-contract";
 import type { ApiCall } from "../api.ts";
@@ -48,7 +47,13 @@ export type FloorMemory = {
 };
 
 export function createFloorMemory(): FloorMemory {
-  throw new Error("POS2: createFloorMemory is not built yet");
+  const kept = new Map<string, Received>();
+  return {
+    get: (venueId) => kept.get(venueId) ?? null,
+    set: (venueId, received) => void kept.set(venueId, received),
+    forget: (venueId) => void kept.delete(venueId),
+    clear: () => kept.clear(),
+  };
 }
 
 export type FloorPollerDeps = {
@@ -73,7 +78,146 @@ export type FloorPoller = {
   stop(): void;
 };
 
+/** Out of sight: in the background, or on the way there (iOS's inactive). */
+const outOfSight = (state: string | null | undefined) => state === "background" || state === "inactive";
+
 export function createFloorPoller(deps: FloorPollerDeps): FloorPoller {
-  void deps;
-  throw new Error("POS2: createFloorPoller is not built yet");
+  const { venueId, memory } = deps;
+  const now = deps.now ?? (() => Date.now());
+  const every = deps.setInterval ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
+  const unevery = deps.clearInterval ?? ((handle: unknown) => clearInterval(handle as ReturnType<typeof setInterval>));
+  const pollMs = deps.pollMs ?? FLOOR_POLL_MS;
+
+  const kept = memory.get(venueId);
+  // A new object on every change and the same one in between, so a screen can subscribe to it.
+  let snap: FloorSnapshot = kept
+    ? { venueId, received: kept, load: "ready", online: true, lastGoodMs: kept.receivedAtMs, message: null }
+    : { venueId, received: null, load: "loading", online: true, lastGoodMs: null, message: null };
+
+  let started = false;
+  let timer: unknown = null;
+  let listener: { remove(): void } | null = null;
+  let inFlight: { abort: AbortController; done: Promise<void> } | null = null;
+
+  const change = (next: Partial<FloorSnapshot>) => {
+    snap = { ...snap, ...next };
+    deps.onChange(snap);
+  };
+
+  const inSight = () => !outOfSight(deps.appState.currentState);
+
+  function apply(result: ApiCall<FloorReply>) {
+    if (result.ok) {
+      const shown = snap.received;
+      // An older answer (a slow read overtaken by a newer one) never replaces a newer floor.
+      if (shown && Date.parse(result.data.asOf) < Date.parse(shown.reply.asOf)) {
+        if (!snap.online) change({ online: true });
+        return;
+      }
+      const received: Received = { reply: result.data, receivedAtMs: now() };
+      memory.set(venueId, received);
+      change({ received, load: "ready", online: true, lastGoodMs: received.receivedAtMs, message: null });
+      return;
+    }
+    switch (result.code) {
+      case "cancelled":
+        return;
+      case "offline":
+      case "timeout":
+        // No answer: keep whatever is shown, and say it may be out of date.
+        change({ online: false });
+        return;
+      case "not-found":
+        // Not on this venue's staff any more: customers' tab names leave the screen and memory.
+        memory.forget(venueId);
+        change({ received: null, load: "gone", online: true, lastGoodMs: null, message: result.message });
+        return;
+      case "not-signed-in":
+        memory.forget(venueId);
+        change({ received: null, load: "signed-out", online: true, lastGoodMs: null, message: result.message });
+        return;
+      case "use-legacy":
+      case "no-server":
+        change({ load: "unavailable", online: true, message: result.message });
+        return;
+      default:
+        change({ load: "error", online: true, message: result.message });
+    }
+  }
+
+  /** Starts a read when none runs and the app is in front. Calls `read` before its first await. */
+  function readNow(): Promise<void> {
+    if (!started || inFlight || !inSight()) return inFlight?.done ?? Promise.resolve();
+    const abort = new AbortController();
+    const mine = {
+      abort,
+      done: deps.read(abort.signal).then(
+        (result) => {
+          // A read stopped by stop() or by going to the background changes nothing.
+          if (!abort.signal.aborted) apply(result);
+        },
+        () => {
+          if (!abort.signal.aborted) change({ online: false });
+        },
+      ).finally(() => {
+        if (inFlight === mine) inFlight = null;
+      }),
+    };
+    inFlight = mine;
+    return mine.done;
+  }
+
+  function cancelRead() {
+    if (!inFlight) return;
+    inFlight.abort.abort();
+    inFlight = null;
+  }
+
+  function runTimer() {
+    if (timer === null) timer = every(() => void readNow(), pollMs);
+  }
+
+  function stopTimer() {
+    if (timer !== null) unevery(timer);
+    timer = null;
+  }
+
+  function onAppState(state: string) {
+    if (!started) return;
+    if (outOfSight(state)) {
+      stopTimer();
+      cancelRead();
+    } else {
+      runTimer();
+      void readNow();
+    }
+  }
+
+  return {
+    tick: async () => {
+      if (inFlight) return;
+      await readNow();
+    },
+    refresh: async () => {
+      while (inFlight) await inFlight.done;
+      await readNow();
+    },
+    snapshot: () => snap,
+    start() {
+      if (started) return;
+      started = true;
+      listener = deps.appState.addEventListener("change", onAppState);
+      if (inSight()) {
+        runTimer();
+        void readNow();
+      }
+    },
+    stop() {
+      started = false;
+      listener?.remove();
+      listener = null;
+      stopTimer();
+      cancelRead();
+    },
+  };
 }

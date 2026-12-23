@@ -1,10 +1,9 @@
 // POS2 (tests/pos2-contract.md): who sees venue staff mode, the venue picker's rows and the
 // venue screens' paths. Pure.
-// Test-first stub: the Builder fills it in.
 
 import type { MyVenuesReply } from "@runout/api/contract";
 import type { VenueRole } from "@runout/domain/venue-access";
-import type { ApiCall } from "../api.ts";
+import { route, type ApiCall } from "../api.ts";
 
 export const VENUE_ENTRY_LABEL = "Venue staff";
 export const VENUE_HOME = "/venue";
@@ -18,27 +17,28 @@ export type VenueEntry = { show: false } | { show: true; label: typeof VENUE_ENT
  * no read yet, a failed read, no venues) hides it.
  */
 export function venueEntry(input: { flagOn: boolean; signedIn: boolean; venues: ApiCall<MyVenuesReply> | null }): VenueEntry {
-  void input;
-  throw new Error("POS2: venueEntry is not built yet");
+  const { flagOn, signedIn, venues } = input;
+  if (!flagOn || !signedIn || !venues || !venues.ok || venues.data.venues.length === 0) return { show: false };
+  return { show: true, label: VENUE_ENTRY_LABEL, path: VENUE_HOME };
 }
 
 export type VenueRow = { venueId: string; name: string; role: VenueRole; roleLabel: "Owner" | "Manager" | "Staff"; path: string };
 
+const ROLE_LABEL: Record<VenueRole, VenueRow["roleLabel"]> = { owner: "Owner", manager: "Manager", staff: "Staff" };
+
 /** The picker's rows: every venue in the reply and nothing else, by name. */
 export function venueListView(reply: MyVenuesReply): VenueRow[] {
-  void reply;
-  throw new Error("POS2: venueListView is not built yet");
+  return [...reply.venues]
+    .sort((a, b) => a.name.localeCompare(b.name) || (a.venueId < b.venueId ? -1 : a.venueId > b.venueId ? 1 : 0))
+    .map((v) => ({ venueId: v.venueId, name: v.name, role: v.role, roleLabel: ROLE_LABEL[v.role], path: floorPath(v.venueId) }));
 }
 
 /** /venue/<id>/floor, the id encoded. */
 export function floorPath(venueId: string): string {
-  void venueId;
-  throw new Error("POS2: floorPath is not built yet");
+  return route`/venue/${venueId}/floor`;
 }
 
 /** /venue/<venueId>/tab/<tabId>, both encoded. */
 export function tabPath(venueId: string, tabId: string): string {
-  void venueId;
-  void tabId;
-  throw new Error("POS2: tabPath is not built yet");
+  return route`/venue/${venueId}/tab/${tabId}`;
 }
