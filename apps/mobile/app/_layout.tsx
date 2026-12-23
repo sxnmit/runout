@@ -6,9 +6,10 @@ import { DarkTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { WelcomeSheet } from "@/components/links/welcome";
 import { StackHeader } from "@/components/stack-header";
+import { WelcomeSheet } from "@/components/links/welcome";
 import { TABS_ROUTE } from "@/lib/back";
+import { PushTaps } from "@/components/push-taps";
 
 // Navigation draws nothing of its own: every screen sits on the kit's ground colour, set by
 // class on the root view, so no colour is written here.
@@ -25,6 +26,7 @@ export default function RootLayout() {
             <Stack.Screen name={TABS_ROUTE} options={{ headerShown: false }} />
           </Stack>
           <WelcomeSheet />
+          <PushTaps />
         </View>
       </ThemeProvider>
     </SafeAreaProvider>

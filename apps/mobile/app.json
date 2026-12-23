@@ -44,6 +44,11 @@
               "scheme": "https",
               "host": "runout-dev.vercel.app",
               "pathPrefix": "/leagues/team/join"
+            },
+            {
+              "scheme": "https",
+              "host": "runout-dev.vercel.app",
+              "pathPrefix": "/account/reset"
             }
           ],
           "category": [
@@ -68,7 +73,8 @@
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }
-      ]
+      ],
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": false
