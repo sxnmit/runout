@@ -26,9 +26,8 @@ function useNow() {
 export default function PlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const playerId = typeof id === "string" ? id : "";
-  // A privacy change bumps the key, so the page reloads to the server's new state.
-  const [version, setVersion] = useState(0);
-  const { call, retry, busy } = useCall(`${playerId}|${version}`, (signal) => loadProfile(api, playerId, signal));
+  // After a privacy change the page reads itself again (retry), keeping the old copy up meanwhile.
+  const { call, retry, busy } = useCall(playerId, (signal) => loadProfile(api, playerId, signal));
   const view = profileView(call);
   const now = useNow();
   const [privacy, setPrivacy] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
@@ -75,13 +74,13 @@ export default function PlayerScreen() {
       {p.mine && (
         <PrivacyCard
           isPublic={p.public}
-          busy={privacy.busy}
+          busy={privacy.busy || busy}
           error={privacy.error}
           onToggle={async () => {
             setPrivacy({ busy: true, error: null });
             const r = await setPublic(api, !p.public);
             setPrivacy({ busy: false, error: r.ok ? null : r.message });
-            if (r.ok) setVersion((v) => v + 1);
+            if (r.ok) retry();
           }}
         />
       )}
