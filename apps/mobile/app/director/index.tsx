@@ -67,6 +67,11 @@ export default function DirectorEvents() {
         <Text variant="muted">Events you can run from this phone. Changes save here first and go online as soon as there is a connection.</Text>
       </View>
 
+      {/* DMS2: create a new event. */}
+      <Button size="lg" onPress={() => router.push("/director/new")}>
+        <Text>New event</Text>
+      </Button>
+
       <Card>
         <CardHeader>
           <CardTitle>Open a director link</CardTitle>
