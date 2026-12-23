@@ -160,7 +160,7 @@ test("forget, and deleting the account, remove every practice row of that player
 
 test("migration order: an area's block may follow any earlier number; inside a block there are no gaps", () => {
   const dev = ["0001_a.sql", "0002_a.sql", "0003_a.sql", "0004_a.sql", "0005_a.sql", "0006_a.sql", "0011_a.sql", "0012_a.sql", "0013_a.sql", "0014_a.sql", "0016_a.sql", "0017_a.sql", "0018_a.sql"];
-  assert.deepEqual(BLOCK_STARTS, [100, 120, 140, 160, 180, 190]);
+  assert.deepEqual(BLOCK_STARTS, [100, 120, 140, 160, 180, 190, 221]);
   assert.deepEqual(migrationOrder([...dev, "0160_practice.sql"]).at(-1), "0160_practice.sql");
   assert.deepEqual(migrationOrder([...dev, "0160_a.sql", "0161_b.sql", "0100_c.sql"]).slice(-3), ["0100_c.sql", "0160_a.sql", "0161_b.sql"]);
   assert.throws(() => migrationOrder([...dev, "0160_a.sql", "0162_b.sql"]), /0161 is missing/);

@@ -56,6 +56,19 @@ export type {
 } from "./venue-finder-store.ts";
 export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";
 export type { InvitePeekRow, InviteRow, MyVenueRow, StaffRow, VenueStaffStore } from "./venue-staff-store.ts";
+export type {
+  FloorCalls,
+  FloorRateChange,
+  FloorRateRow,
+  FloorRateWrite,
+  FloorRow,
+  FloorTableChange,
+  FloorTableRow,
+  FloorTableTimeRow,
+  FloorTableWrite,
+  FloorTabRow,
+  VenueFloorStore,
+} from "./venue-floor-store.ts";
 export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
 
 export {

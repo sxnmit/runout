@@ -25,7 +25,8 @@
     "./league": "./src/league.ts",
     "./rating": "./src/rating.ts",
     "./membership": "./src/membership.ts",
-    "./venue-finder": "./src/venue-finder.ts"
+    "./venue-finder": "./src/venue-finder.ts",
+    "./venue-floor": "./src/venue-floor.ts"
   },
   "scripts": {
     "lint": "eslint",
