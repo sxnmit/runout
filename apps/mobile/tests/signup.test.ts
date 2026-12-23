@@ -11,6 +11,7 @@ import type { SignupSummary } from "@runout/api/contract";
 import { createApi } from "../lib/api.ts";
 import type { KeyStore } from "../lib/session-store.ts";
 import { createSignupCodes } from "../lib/signup-codes.ts";
+import { webUrl } from "../lib/links.ts";
 import {
   buttonState,
   confirmation,
@@ -440,6 +441,9 @@ test("Privacy and Terms point at the web pages", () => {
   );
   assert.equal(legalUrl("privacy"), "https://runout-dev.vercel.app/privacy");
   assert.equal(legalUrl("terms"), "https://runout-dev.vercel.app/terms");
+  // Built on the web site (UI QA PH2-1), so a web build or EXPO_PUBLIC_RUNOUT_WEB_URL moves them with it.
+  assert.equal(legalUrl("privacy"), webUrl("/privacy"));
+  assert.equal(legalUrl("terms"), webUrl("/terms"));
 });
 
 test("a legal page opens through the in-app browser opener", async () => {
