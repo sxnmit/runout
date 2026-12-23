@@ -1,5 +1,4 @@
-// DMS3 stub (apps/mobile/tests/dms3-contract.md, "lib/director/signups.ts"). The Sign-ups tab
-// without React: how the list is shown (sections, line order, row actions, moved-up marks,
+// The Sign-ups tab without React (contract: apps/mobile/tests/dms3-contract.md): how the list is shown (sections, line order, row actions, moved-up marks,
 // rows that keep their place between polls), the spots field, the poll and the director's
 // changes. Plain .ts with no React Native import, so Node runs it.
 //
@@ -7,10 +6,12 @@
 // to the director, and kept only in memory: never written to the phone's storage, never in
 // a log, a message, an address or Sentry.
 
+import type { ServerSignupChange } from "@runout/api/client";
 import type { SignupAdminReply } from "@runout/api/contract";
+import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SettingsSaved, type SignupSettings } from "@runout/domain/director/signup-settings";
 import type { Tournament } from "@runout/domain/engine";
-import type { Typed } from "@runout/domain/money";
-import type { Registration, RegistrationStatus } from "@runout/domain/signup";
+import { parseWhole, type Typed } from "@runout/domain/money";
+import { cancelledByPlayers, MAX_CAP, spotsLeft as spotsLeftFor, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import type { SignupServer } from "./signup-server.ts";
 
 /** How often an open Sign-ups tab reads the list: the web's POLL_MS (apps/events/lib/use-registrations.ts). No faster without a server check. */
@@ -63,15 +64,16 @@ export type SignupsView = {
   overCap: number;
 };
 
-const notBuilt = (name: string, ...given: unknown[]): never => {
-  throw new Error(`DMS3: ${name} is not built yet (${given.length} given)`);
-};
+/** The settings route answered "not here" (an older server): nothing was changed. */
+export const NOT_ON_THIS_SERVER = "This server can't take that change from the phone yet. Nothing was changed.";
+const STILL_LOADING = "Sign-ups are still loading. Try again in a moment.";
 
 /** The director's contact line for one sign-up, as the web shows it: phone · email · Fargo 600 · Skill 5 · ID 1234. Only this tab shows it. */
-export const contactLine = (r: Registration): string => notBuilt("contactLine", r);
+export const contactLine = (r: Registration): string =>
+  [r.phone, r.email, r.fargoRating != null && `Fargo ${r.fargoRating}`, r.skill != null && `Skill ${r.skill}`, r.fargoId && `ID ${r.fargoId}`].filter(Boolean).join(" · ");
 
 /** What the spots field holds: a whole number from 0 (no limit) to MAX_CAP, in parseWhole's words when it isn't. */
-export const parseSpots = (text: string): Typed => notBuilt("parseSpots", text);
+export const parseSpots = (text: string): Typed => parseWhole(text, { min: 0, max: MAX_CAP });
 
 /**
  * The tab's view of `list` for event `t`. With `previous` (the view on screen), rows whose
@@ -79,8 +81,83 @@ export const parseSpots = (text: string): Typed => notBuilt("parseSpots", text);
  * itself, and movedUp marks carry over.
  */
 export function signupsView(t: Tournament, list: SignupAdminReply, previous?: SignupsView | null): SignupsView {
-  return notBuilt("signupsView", t, list, previous);
+  const locked = t.cancelled ? LOCKED_CANCELLED : t.status !== "setup" ? LOCKED_STARTED : null;
+  const playerOf = new Map<string, string>();
+  for (const p of t.players) if (p.registrationId) playerOf.set(p.registrationId, p.id);
+  // Rows on screen by sign-up id, and who was waiting or already marked moved up.
+  const before = new Map<string, SignupRow>();
+  const wasWaiting = new Set<string>();
+  const wasMoved = new Set<string>();
+  if (previous) {
+    for (const r of [...previous.confirmed, ...previous.waiting, ...previous.cancelled, ...previous.removed]) before.set(r.registration.id, r);
+    for (const r of previous.waiting) wasWaiting.add(r.registration.id);
+    for (const r of previous.confirmed) if (r.movedUp) wasMoved.add(r.registration.id);
+  }
+  const row = (registration: Registration, place: number | null, movedUp: boolean, actions: SignupAction[]): SignupRow => {
+    const playerId = playerOf.get(registration.id) ?? null;
+    const next: SignupRow = { registration, inPlayers: playerId !== null, playerId, place, movedUp, actions };
+    const old = before.get(registration.id);
+    return old && sameRow(old, next) ? old : next;
+  };
+  const inPlayers = (r: Registration) => playerOf.has(r.id);
+
+  const regs = list.registrations;
+  const confirmed = regs
+    .filter((r) => r.status === "confirmed")
+    .map((r) => {
+      const actions: SignupAction[] = inPlayers(r) ? [] : locked ? ["remove"] : ["add", "remove"];
+      return row(r, null, wasWaiting.has(r.id) || wasMoved.has(r.id), actions);
+    });
+  const waiting = regs
+    .filter((r) => r.status === "waitlisted")
+    .map((r, i) => row(r, i + 1, false, inPlayers(r) ? ["confirm"] : ["confirm", "remove"]));
+  const cancelled = cancelledByPlayers(regs).map((r) => row(r, null, false, inPlayers(r) && !locked ? ["remove-from-players"] : []));
+  const removed = regs.filter((r) => r.status === "withdrawn" && r.cancelledAt == null).map((r) => row(r, null, false, ["restore"]));
+  const toAdd = locked ? [] : confirmed.filter((r) => !r.inPlayers).map((r) => r.registration);
+  const view: SignupsView = {
+    open: list.open,
+    cap: list.cap,
+    locked,
+    confirmed,
+    waiting,
+    cancelled,
+    removed,
+    toAdd,
+    spotsLeft: spotsLeftFor(list.cap, confirmed.length),
+    overCap: list.cap == null ? 0 : Math.max(0, confirmed.length - list.cap),
+  };
+  return previous && sameView(previous, view) ? previous : view;
 }
+
+const sameItems = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+function sameRegistration(a: Registration, b: Registration): boolean {
+  if (a === b) return true;
+  const ka = Object.keys(a) as (keyof Registration)[];
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => a[k] === b[k]);
+}
+
+const sameRow = (a: SignupRow, b: SignupRow) =>
+  a.inPlayers === b.inPlayers &&
+  a.playerId === b.playerId &&
+  a.place === b.place &&
+  a.movedUp === b.movedUp &&
+  a.actions.length === b.actions.length &&
+  a.actions.every((x, i) => x === b.actions[i]) &&
+  sameRegistration(a.registration, b.registration);
+
+const sameView = (a: SignupsView, b: SignupsView) =>
+  a.open === b.open &&
+  a.cap === b.cap &&
+  a.locked === b.locked &&
+  a.spotsLeft === b.spotsLeft &&
+  a.overCap === b.overCap &&
+  sameItems(a.confirmed, b.confirmed) &&
+  sameItems(a.waiting, b.waiting) &&
+  sameItems(a.cancelled, b.cancelled) &&
+  sameItems(a.removed, b.removed) &&
+  sameItems(a.toAdd, b.toAdd);
 
 export type ChangeResult =
   | { ok: true }
@@ -117,11 +194,164 @@ export type SignupsController = {
   move(registrationId: string, status: RegistrationStatus): Promise<ChangeResult>;
 };
 
+/** Refusal codes that mean this phone's key is not the event's (see @runout/domain/director/refusal). */
+const KEY_CODES = new Set(["no-key", "wrong-key", "rate-limited"]);
+
 export function createSignupsController(deps: { id: string; key: string; server: SignupServer }): SignupsController {
-  return notBuilt("createSignupsController", deps.id);
+  const { id, key, server } = deps;
+  let state: SignupsState = { list: null, problem: null, notDirector: false, moving: false };
+  const listeners = new Set<(s: SignupsState) => void>();
+  const set = (patch: Partial<SignupsState>) => {
+    state = { ...state, ...patch };
+    for (const l of [...listeners]) l(state);
+  };
+  // Builds each settings change on the newest settings asked for and sends them in order (#161).
+  const sender = settingsSender();
+  // Counts the director's changes, so a read asked before one started is not shown.
+  let changes = 0;
+  let reading = 0;
+
+  const refuseKey = (message: string) => set({ list: null, problem: message, notDirector: true });
+
+  const read = async (): Promise<RefreshResult> => {
+    const asked = changes;
+    reading++;
+    let answer;
+    try {
+      answer = await server.list({ id, key });
+    } finally {
+      reading--;
+    }
+    if (answer.status === "refused" && KEY_CODES.has(answer.code)) {
+      refuseKey(answer.message);
+      return "refused";
+    }
+    if (state.notDirector) return "skipped";
+    if (asked !== changes) return "dropped";
+    if (answer.status === "list") {
+      sender.loaded({ open: answer.list.open, cap: answer.list.cap });
+      set({ list: answer.list, problem: null });
+      return "shown";
+    }
+    if (answer.status === "refused") {
+      set({ problem: answer.message });
+      return "refused";
+    }
+    set({ problem: LIST_OFFLINE });
+    return "offline";
+  };
+
+  const refresh = (): Promise<RefreshResult> => (state.notDirector || reading > 0 ? Promise.resolve("skipped") : read());
+
+  /** The read after a change: always sent, even while a poll is on its way. */
+  const reread = async () => {
+    if (!state.notDirector) await read();
+  };
+
+  const notDirector = (): ChangeResult => ({ ok: false, reason: "not-director", message: state.problem ?? "" });
+  const before = (): ChangeResult | null => {
+    if (state.notDirector) return notDirector();
+    if (!state.list) return { ok: false, reason: "loading", message: STILL_LOADING };
+    return null;
+  };
+
+  const settings = async (fn: (s: SignupSettings) => SignupSettings): Promise<ChangeResult> => {
+    changes++;
+    let noAnswer = false;
+    const save = async (s: SignupSettings): Promise<SettingsSaved> => {
+      const a = await server.settings({ id, key, open: s.open, cap: s.cap });
+      if (a.status === "changed") return { ok: true };
+      if (a.status === "refused") return { ok: false, error: a.message, notDirector: KEY_CODES.has(a.code) };
+      if (a.status === "use-legacy") return { ok: false, error: NOT_ON_THIS_SERVER };
+      noAnswer = true;
+      return { ok: false, error: CHANGE_NO_ANSWER };
+    };
+    const result = await sender.change(fn, {
+      save,
+      reload: reread,
+    });
+    if (result.ok) return { ok: true };
+    if (result.notDirector) {
+      refuseKey(result.error);
+      return notDirector();
+    }
+    if (noAnswer) return { ok: false, reason: "no-answer", message: CHANGE_NO_ANSWER };
+    if (spotsRefused(result.error)) return { ok: false, reason: "spots", message: result.error };
+    return { ok: false, reason: "refused", message: result.error };
+  };
+
+  const answerOf = (a: ServerSignupChange<null>): ChangeResult => {
+    if (a.status === "changed") return { ok: true };
+    if (a.status === "refused") {
+      if (KEY_CODES.has(a.code)) {
+        refuseKey(a.message);
+        return notDirector();
+      }
+      return { ok: false, reason: "refused", message: a.message };
+    }
+    if (a.status === "use-legacy") return { ok: false, reason: "refused", message: NOT_ON_THIS_SERVER };
+    return { ok: false, reason: "no-answer", message: CHANGE_NO_ANSWER };
+  };
+
+  return {
+    state: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    refresh,
+    async toggle(shownOpen, typed) {
+      const stop = before();
+      if (stop) return stop;
+      if (typed && !typed.ok) return { ok: false, reason: "spots", message: `Spots: ${typed.error}` };
+      return settings(toggleOpen(shownOpen, typed ? typed.value : null));
+    },
+    async setSpots(spots) {
+      const stop = before();
+      if (stop) return stop;
+      return settings((s) => ({ ...s, cap: capFromSpots(spots) }));
+    },
+    async move(registrationId, status) {
+      const stop = before();
+      if (stop) return stop;
+      if (state.moving) return { ok: false, reason: "busy", message: BUSY };
+      changes++;
+      set({ moving: true });
+      try {
+        // Never sent again on no answer: it may have gone through.
+        const result = answerOf(await server.status({ id, key, registrationId, status }));
+        await reread();
+        return result;
+      } finally {
+        set({ moving: false });
+      }
+    },
+  };
 }
 
 /** Runs `run` now and every `every` ms until stopped. A tick while the last run is still going is skipped. start() twice runs one loop. */
 export function createPoller(opts: { every: number; run: () => Promise<unknown> }): { start(): void; stop(): void } {
-  return notBuilt("createPoller", opts.every);
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let busy = false;
+  const tick = () => {
+    if (busy) return;
+    busy = true;
+    Promise.resolve()
+      .then(opts.run)
+      .catch(() => undefined)
+      .finally(() => {
+        busy = false;
+      });
+  };
+  return {
+    start() {
+      if (timer !== null) return;
+      timer = setInterval(tick, opts.every);
+      tick();
+    },
+    stop() {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+    },
+  };
 }

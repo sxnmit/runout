@@ -1,12 +1,12 @@
-// DMS3 stub (apps/mobile/tests/dms3-contract.md, "lib/director/signup-server.ts"). The three
-// director sign-up routes the phone uses, through @runout/api/client (signupsFromServer,
+// The three director sign-up routes the phone uses, through @runout/api/client (signupsFromServer,
 // signupSettingsOnServer, registrationStatusOnServer) with the app's server origin. The key
 // goes only in the Authorization header. The list holds players' phones and emails: it is
 // answered to the caller and kept nowhere here.
 
-import type { ServerSignupChange, ServerSignupList } from "@runout/api/client";
+import { registrationStatusOnServer, signupSettingsOnServer, signupsFromServer, type ServerSignupChange, type ServerSignupList } from "@runout/api/client";
 import type { SignupSummary } from "@runout/api/contract";
 import type { RegistrationStatus } from "@runout/domain/signup";
+import { DEFAULT_TIMEOUT_MS } from "../api.ts";
 
 export type SignupServer = {
   /** GET /api/v1/events/:id/signups with the key. */
@@ -19,5 +19,18 @@ export type SignupServer = {
 
 /** `origin` null (no server set in this build): every call answers { status: "error" } and sends nothing. */
 export function createSignupServer(opts: { origin: string | null; fetch?: typeof fetch; timeoutMs?: number }): SignupServer {
-  throw new Error(`DMS3: createSignupServer is not built yet (${opts.origin === null ? "no server" : "server"})`);
+  const { origin } = opts;
+  if (origin === null) {
+    return {
+      list: async () => ({ status: "error" }),
+      settings: async () => ({ status: "error" }),
+      status: async () => ({ status: "error" }),
+    };
+  }
+  const options = { origin, timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, ...(opts.fetch ? { fetch: opts.fetch } : {}) };
+  return {
+    list: ({ id, key }) => signupsFromServer({ id, key }, options),
+    settings: ({ id, key, open, cap }) => signupSettingsOnServer({ id, key, open, cap }, options),
+    status: ({ id, key, registrationId, status }) => registrationStatusOnServer({ id, key, registrationId, status }, options),
+  };
 }
