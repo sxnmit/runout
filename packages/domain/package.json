@@ -25,7 +25,10 @@
     "./league": "./src/league.ts",
     "./rating": "./src/rating.ts",
     "./membership": "./src/membership.ts",
-    "./venue-finder": "./src/venue-finder.ts"
+    "./venue-finder": "./src/venue-finder.ts",
+    "./director/adopt": "./src/director/adopt.ts",
+    "./director/refusal": "./src/director/refusal.ts",
+    "./director/save-state": "./src/director/save-state.ts"
   },
   "scripts": {
     "lint": "eslint",

@@ -38,3 +38,13 @@ export function appPath(input: string): string | null {
   const opens = (prefix: string) => (prefix.endsWith("/") ? path.startsWith(prefix) && path.length > prefix.length : path === prefix);
   return LINK_PATHS.some((l) => opens(l.prefix)) ? path : null;
 }
+
+/**
+ * DMS1 STUB (test-first, tests/dms1-contract.md). The event and key in a pasted director link:
+ * https://LINK_HOST/t/<event id>#k=<key> (lives) or /team/<event id>#k=<key> (team), or the
+ * same under runout://. Null for anything else, a key in the query string included. appPath
+ * stays null for these links, so a key never becomes an in-app route.
+ */
+export function directorLink(input: string): { eventId: string; key: string; kind: "lives" | "team" } | null {
+  throw new Error(`DMS1: directorLink is not built yet (${input.length})`);
+}
