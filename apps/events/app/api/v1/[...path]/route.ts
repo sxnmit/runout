@@ -20,11 +20,13 @@ import {
   handlePractice,
   handleVenue,
   handleVenueFinder,
+  handleVenueFloor,
   isAccountPath,
   isLeaguePath,
   isMembershipsPath,
   isPracticePath,
   isVenueFinderPath,
+  isVenueFloorPath,
   isVenuePath,
   limitsFromEnv,
   staffAuthFromEnv,
@@ -106,6 +108,10 @@ accountDeps.beforeDelete = (userId) => endMembershipsOf(membershipDeps, userId);
 
 // The venue staff routes (/api/v1/venues, /api/v1/invites): the account pages
 // manage a venue's staff with the same sign-in. Same keys as the accounts routes.
+// The floor (POS1: /api/v1/venues/:venueId/floor, tables, rates, table-time,
+// tabs) goes to handleVenueFloor with the same dependencies, as in the venue
+// app, so the phone (which calls /api/v1 here) reaches it; isVenueFloorPath is
+// asked first, since every floor address also starts with /api/v1/venues.
 const venueDeps: VenueDeps = accountDeps;
 
 // The venue finder routes (/api/v1/finder, /api/v1/venue-profiles): public
@@ -115,6 +121,7 @@ const route = (request: Request) => {
   if (isMembershipsPath(path)) return handleMemberships(request, membershipDeps);
   if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
   if (isAccountPath(path)) return handleAccount(request, accountDeps);
+  if (isVenueFloorPath(path)) return handleVenueFloor(request, venueDeps);
   if (isVenuePath(path)) return handleVenue(request, venueDeps);
   if (isVenueFinderPath(path)) return handleVenueFinder(request, accountDeps);
   if (isPracticePath(path)) return handlePractice(request, practice);

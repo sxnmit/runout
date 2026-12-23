@@ -39,15 +39,22 @@ export type FloorRow = { venueId: string; currency: string; timezone: string; ta
 
 export type FloorTableWrite = { number: number; name: string | null; size: string; status: string };
 export type FloorRateWrite = { label: string; hourlyCents: number; peakHourlyCents: number | null; active: boolean; sortOrder: number };
+/**
+ * A change to a table or a rate: only the fields given change, so two changes
+ * to different fields at the same moment both stay (0221 takes the others
+ * from the row as its update finds it). A name or peak price of null takes it away.
+ */
+export type FloorTableChange = Partial<FloorTableWrite>;
+export type FloorRateChange = Partial<FloorRateWrite>;
 
 /** The calls one request may make once its role check passed. Null: the venue has no such row. */
 export interface FloorCalls {
   read(): Promise<FloorRow | null>;
   tab(tabId: string): Promise<FloorTabRow | null>;
   addTable(t: FloorTableWrite): Promise<FloorTableRow>;
-  changeTable(tableId: string, t: FloorTableWrite): Promise<FloorTableRow | null>;
+  changeTable(tableId: string, t: FloorTableChange): Promise<FloorTableRow | null>;
   addRate(r: FloorRateWrite): Promise<FloorRateRow>;
-  changeRate(rateId: string, r: FloorRateWrite): Promise<FloorRateRow | null>;
+  changeRate(rateId: string, r: FloorRateChange): Promise<FloorRateRow | null>;
   start(tableId: string, rateId: string, label: string | null, tabId: string | null): Promise<{ tableTime: FloorTableTimeRow; tab: FloorTabRow }>;
   end(tableTimeId: string): Promise<FloorTableTimeRow | null>;
   move(tableTimeId: string, tableId: string, rateId: string | null): Promise<{ ended: FloorTableTimeRow; started: FloorTableTimeRow } | null>;
@@ -154,10 +161,11 @@ function callsOver(sql: Sql, venueId: string, userId: string): FloorCalls {
         await one(sql, "select public.server_floor_table_change($1::uuid, $2::uuid, $3::uuid, $4::integer, $5::text, $6::text, $7::text) as r", [
           ...v,
           tableId,
-          t.number,
-          t.name,
-          t.size,
-          t.status,
+          t.number ?? null,
+          // 0221: null keeps the name, '' clears it.
+          t.name === undefined ? null : (t.name ?? ""),
+          t.size ?? null,
+          t.status ?? null,
         ]),
         tableOf,
       ),
@@ -177,11 +185,12 @@ function callsOver(sql: Sql, venueId: string, userId: string): FloorCalls {
         await one(sql, "select public.server_floor_rate_change($1::uuid, $2::uuid, $3::uuid, $4::text, $5::integer, $6::integer, $7::boolean, $8::integer) as r", [
           ...v,
           rateId,
-          r.label,
-          r.hourlyCents,
-          r.peakHourlyCents,
-          r.active,
-          r.sortOrder,
+          r.label ?? null,
+          r.hourlyCents ?? null,
+          // 0221: null keeps the peak price, below 0 clears it.
+          r.peakHourlyCents === undefined ? null : (r.peakHourlyCents ?? -1),
+          r.active ?? null,
+          r.sortOrder ?? null,
         ]),
         rateOf,
       ),

@@ -238,19 +238,23 @@ export async function addTable(input: FloorInput & { body: AddTableBody }): Prom
   });
 }
 
-/** PATCH .../tables/:tableId (owner, manager): fields left out keep their values. */
+/**
+ * PATCH .../tables/:tableId (owner, manager): fields left out keep their
+ * values. Only the named fields are sent, and 0221 fills the rest from the row
+ * as its update finds it, so a change made at the same moment to another field
+ * stays (no read first, so nothing read can be out of date).
+ */
 export async function changeTable(input: FloorInput & { tableId: string | null; body: ChangeTableBody }): Promise<FloorOutcome<FloorTableReply> | null> {
   const { body } = input;
   const name = "name" in body ? shortName(body.name, "name", false) : undefined;
   if (isRefused(name)) return name;
   return atFloor(input, "change-tables", async (calls) => {
-    const current = input.tableId === null ? undefined : (await calls.read())?.tables.find((t) => t.tableId === input.tableId);
-    if (!current || input.tableId === null) return missing("tableId", "table");
+    if (input.tableId === null) return missing("tableId", "table");
     const t = await calls.changeTable(input.tableId, {
-      number: body.number ?? current.number,
-      name: name === undefined ? current.name : name,
-      size: body.size ?? current.size,
-      status: body.status ?? current.status,
+      ...(body.number === undefined ? {} : { number: body.number }),
+      ...(name === undefined ? {} : { name }),
+      ...(body.size === undefined ? {} : { size: body.size }),
+      ...(body.status === undefined ? {} : { status: body.status }),
     });
     if (t === null) return missing("tableId", "table");
     return { ok: true, reply: { table: tableOf(t) } };
@@ -273,20 +277,23 @@ export async function addRate(input: FloorInput & { body: AddRateBody }): Promis
   });
 }
 
-/** PATCH .../rates/:rateId (owner, manager): fields left out keep their values. Table time already started keeps its price. */
+/**
+ * PATCH .../rates/:rateId (owner, manager): fields left out keep their values,
+ * as changeTable, so a price change and a turn-off at the same moment both
+ * stay. Table time already started keeps its price.
+ */
 export async function changeRate(input: FloorInput & { rateId: string | null; body: ChangeRateBody }): Promise<FloorOutcome<FloorRateReply> | null> {
   const { body } = input;
   const label = "label" in body ? shortName(body.label, "label", true) : undefined;
   if (isRefused(label)) return label;
   return atFloor(input, "change-rates", async (calls) => {
-    const current = input.rateId === null ? undefined : (await calls.read())?.rates.find((r) => r.rateId === input.rateId);
-    if (!current || input.rateId === null) return missing("rateId", "rate");
+    if (input.rateId === null) return missing("rateId", "rate");
     const r = await calls.changeRate(input.rateId, {
-      label: (label as string | undefined) ?? current.label,
-      hourlyCents: body.hourlyCents ?? current.hourlyCents,
-      peakHourlyCents: "peakHourlyCents" in body ? (body.peakHourlyCents ?? null) : current.peakHourlyCents,
-      active: body.active ?? current.active,
-      sortOrder: body.sortOrder ?? current.sortOrder,
+      ...(label === undefined ? {} : { label: label as string }),
+      ...(body.hourlyCents === undefined ? {} : { hourlyCents: body.hourlyCents }),
+      ...("peakHourlyCents" in body ? { peakHourlyCents: body.peakHourlyCents ?? null } : {}),
+      ...(body.active === undefined ? {} : { active: body.active }),
+      ...(body.sortOrder === undefined ? {} : { sortOrder: body.sortOrder }),
     });
     if (r === null) return missing("rateId", "rate");
     return { ok: true, reply: { rate: rateOf(r) } };
