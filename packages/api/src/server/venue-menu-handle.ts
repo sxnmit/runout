@@ -12,12 +12,12 @@
 import { randomUUID } from "node:crypto";
 import { StoreUnavailable } from "@runout/db/server";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
-import { AddLineBody, AddMenuItemBody, ChangeMenuItemBody } from "../venue-menu-contract.ts";
+import { AddLineBody, AddMenuItemBody, ChangeLineBody, ChangeMenuItemBody, VoidLineBody } from "../venue-menu-contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import { callerOf, check, floorLimits, overLimit, unsignedStaffLimits, userOf } from "./limits.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken } from "./staff-token.ts";
 import type { VenueDeps, VenueErrorReport, VenueRequestLog } from "./venue-handle.ts";
-import { addMenuItem, addTabLine, changeMenuItem, readMenu, removeTabLine, type MenuOutcome } from "./venue-menu.ts";
+import { addMenuItem, addTabLine, changeMenuItem, changeTabLine, readMenu, removeTabLine, type MenuOutcome } from "./venue-menu.ts";
 
 /** The same dependencies as the venue and floor routes: store, limits, sign-in keys, clock, log, report. */
 export type VenueMenuDeps = VenueDeps;
@@ -30,6 +30,7 @@ type MenuRouteName =
   | "POST /api/v1/venues/:venueId/menu"
   | "PATCH /api/v1/venues/:venueId/menu/:itemId"
   | "POST /api/v1/venues/:venueId/tabs/:tabId/lines"
+  | "PATCH /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId"
   | "DELETE /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId";
 
 const MENU_PATH = /^\/api\/v1\/venues\/([^/]+)\/(?:(menu)(?:\/([^/]+))?|tabs\/([^/]+)\/(lines)(?:\/([^/]+))?)$/;
@@ -59,6 +60,7 @@ function route(method: string, path: string): { venueId: string | undefined; fou
     return method === "PATCH" ? at({ name: "PATCH /api/v1/venues/:venueId/menu/:itemId", itemId }) : none;
   }
   if (lineId === undefined) return method === "POST" ? at({ name: "POST /api/v1/venues/:venueId/tabs/:tabId/lines", tabId }) : none;
+  if (method === "PATCH") return at({ name: "PATCH /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId", tabId, lineId });
   return method === "DELETE" ? at({ name: "DELETE /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId", tabId, lineId }) : none;
 }
 
@@ -164,10 +166,17 @@ export async function handleVenueMenu(request: Request, deps: VenueMenuDeps): Pr
         data = settle(await addTabLine({ ...at, tabId: idOf(found.tabId), body: b }));
         break;
       }
-      case "DELETE /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId":
-        // No body: one sent anyway is never read.
-        data = settle(await removeTabLine({ ...at, tabId: idOf(found.tabId), lineId: idOf(found.lineId) }));
+      case "PATCH /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId": {
+        const b = await body(request, ChangeLineBody, "A line change names its new quantity, from 1 to 99, nothing else. To take a line off, void it.");
+        data = settle(await changeTabLine({ ...at, tabId: idOf(found.tabId), lineId: idOf(found.lineId), body: b }));
         break;
+      }
+      case "DELETE /api/v1/venues/:venueId/tabs/:tabId/lines/:lineId": {
+        // A void needs a reason (decisions.md, Dec 23 POS3), sent as JSON like every change.
+        const b = await body(request, VoidLineBody, "A void needs a reason, nothing else.");
+        data = settle(await removeTabLine({ ...at, tabId: idOf(found.tabId), lineId: idOf(found.lineId), body: b }));
+        break;
+      }
     }
     status = 200;
   } catch (e) {

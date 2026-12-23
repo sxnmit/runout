@@ -5,7 +5,7 @@
 -- themselves are TypeScript (packages/domain/src/venue-menu.ts), and the
 -- functions and checks here are the database's backstop, worded the same way.
 --
--- Two new tables, both server path only (as 0017, Sunny's box 8: runout_server
+-- Three new tables, all server path only (as 0017, Sunny's box 8: runout_server
 -- still has nothing in the venue schema, not even usage; anon and
 -- authenticated get nothing either). Row level security on, no policy.
 --   venue.menu_items   what a venue sells: name, category, price in whole
@@ -18,8 +18,13 @@
 --                      a line names it.
 --   venue.order_lines  an item on a tab: the item's name and unit price
 --                      copied when it was added, how many (1 to 99), who added
---                      it and when (the database's clock). Taking it off sets
---                      removed_at and removed_by; the row stays.
+--                      it and when (the database's clock). A void sets
+--                      removed_at, removed_by and removed_reason (why, 1 to
+--                      120 characters, always with removed_at); the row stays.
+--   venue.order_line_changes
+--                      every change to a line's quantity: from, to, who and
+--                      when. Append only (no grant to anyone, no function
+--                      updates or deletes a row).
 --
 -- Everything goes through the functions below, in public: security definer,
 -- search_path '', every name written out in full; each takes the user the
@@ -31,18 +36,20 @@
 -- in progress makes it wait, then refuses it) and then the item (for update,
 -- so two adds of the last one at once never take the count below zero; the
 -- column's check is the backstop). Taking a line off locks the tab (for
--- share), the line (for update) and then its item (for update). A menu change
--- locks only the item, by its update.
+-- share), the line (for update) and then its item (for update); a quantity
+-- edit locks the same, in the same order. A menu change locks only the item,
+-- by its update.
 --
 -- What each function is for:
 --   server_menu_read          any staff: the venue's currency and every menu item, shown and hidden
 --   server_menu_item_add      owner or manager: a new item in the venue's currency
 --   server_menu_item_change   owner or manager: an item's name, category, price, shown or hidden, stock or order (null keeps a field, '' clears the category, a stock below 0 makes it unlimited); null when the venue has no such item
 --   server_tab_line_add       any staff: an item on an open tab, its stock taken in the same step; the line, the item after and the tab
---   server_tab_line_remove    any staff: a line off an open tab, its stock put back; null when the tab has no such line
+--   server_tab_line_remove    any staff: void a line on an open tab with a reason (who, when and why kept on the line), its stock put back; null when the tab has no such line
+--   server_tab_line_change    any staff: set a line's quantity on an open tab, stock following, one venue.order_line_changes row per change; null when the tab has no such line
 --   server_tab_lines          any staff: the lines on the given tabs of this venue (not those taken off), oldest first; other ids are left out
 -- Refusals use @runout/domain/venue-menu's words (TAB_CLOSED, ITEM_HIDDEN,
--- notEnoughStock, LINE_ALREADY_REMOVED); a tab or item the venue doesn't have
+-- notEnoughStock, LINE_ALREADY_REMOVED, VOID_REASON_NEEDED); a tab or item the venue doesn't have
 -- raises 'No such tab at this venue.' or 'No such menu item at this venue.'
 -- (P0002), which the server answers as not-found naming the field.
 --
@@ -50,10 +57,17 @@
 -- server_tab_lines, called by the store in the same transaction as the floor
 -- function (0221 run again on its own would undo a replacement).
 --
--- Depends on 0005, 0006, 0017 and 0221. Adds only: no existing table, column
--- or row is changed, and nothing changes for anon or authenticated. One DO
+-- Voids and quantity edits (decisions.md, Dec 23 POS3): any staff may void a
+-- line still on an open tab, with a required reason; any staff may change its
+-- quantity while the tab is open. A closed tab's lines are paid (POS4 closes
+-- tabs at checkout), so neither is allowed there.
+--
+-- Depends on 0005, 0006, 0017 and 0221. Adds only: no table, column or row
+-- from before 0222 is changed, and nothing changes for anon or authenticated. One DO
 -- block, so it applies all at once or not at all; no begin/commit of its own
--- (the staging apply job wraps each file). Safe to run more than once.
+-- (the staging apply job wraps each file). Safe to run more than once, also
+-- over an earlier draft of 0222 (its void without a reason is dropped, its
+-- order_lines gains the reason column and checks).
 
 do $migration$
 begin
@@ -101,6 +115,10 @@ begin
     removed_by uuid references auth.users (id) on delete set null,
     -- Null while the line is on the tab.
     removed_at timestamptz,
+    -- Why it was voided (cleaned as a tab's name is), set together with removed_at.
+    removed_reason text,
+    -- So a quantity change can point at its line and venue together.
+    constraint order_lines_id_venue_id_key unique (id, venue_id),
     constraint order_lines_tab_at_venue foreign key (tab_id, venue_id) references venue.sessions (id, venue_id),
     -- No action, not cascade: an item with a line on record can't be deleted.
     constraint order_lines_item_at_venue foreign key (menu_item_id, venue_id) references venue.menu_items (id, venue_id),
@@ -108,15 +126,47 @@ begin
     constraint order_lines_quantity_range check (quantity between 1 and 99),
     constraint order_lines_price_range check (unit_price_cents between 0 and 1000000),
     constraint order_lines_removed_after_added check (removed_at is null or removed_at >= added_at),
-    constraint order_lines_removed_by_when_removed check (removed_by is null or removed_at is not null)
+    constraint order_lines_removed_by_when_removed check (removed_by is null or removed_at is not null),
+    constraint order_lines_reason_when_removed check ((removed_at is null) = (removed_reason is null)),
+    constraint order_lines_reason_length check (removed_reason is null or char_length(removed_reason) between 1 and 120)
   );
+  -- Over an earlier draft of 0222 (no reason column yet): add it and its checks.
+  alter table venue.order_lines add column if not exists removed_reason text;
+  if not exists (select 1 from pg_catalog.pg_constraint where conrelid = 'venue.order_lines'::regclass and conname = 'order_lines_id_venue_id_key') then
+    alter table venue.order_lines add constraint order_lines_id_venue_id_key unique (id, venue_id);
+  end if;
+  if not exists (select 1 from pg_catalog.pg_constraint where conrelid = 'venue.order_lines'::regclass and conname = 'order_lines_reason_when_removed') then
+    -- Not valid: a draft's earlier voids had no reason; every new write is held to it.
+    alter table venue.order_lines add constraint order_lines_reason_when_removed check ((removed_at is null) = (removed_reason is null)) not valid;
+  end if;
+  if not exists (select 1 from pg_catalog.pg_constraint where conrelid = 'venue.order_lines'::regclass and conname = 'order_lines_reason_length') then
+    alter table venue.order_lines add constraint order_lines_reason_length check (removed_reason is null or char_length(removed_reason) between 1 and 120);
+  end if;
   create index if not exists order_lines_on_tab on venue.order_lines (tab_id, added_at) where removed_at is null;
   create index if not exists order_lines_by_item on venue.order_lines (menu_item_id, venue_id);
 
+  create table if not exists venue.order_line_changes (
+    id uuid primary key default gen_random_uuid(),
+    venue_id uuid not null,
+    line_id uuid not null,
+    from_quantity integer not null,
+    to_quantity integer not null,
+    changed_by uuid references auth.users (id) on delete set null,
+    changed_at timestamptz not null default now(),
+    -- A line of the same venue; lines are never deleted, so neither is this.
+    constraint order_line_changes_line_at_venue foreign key (line_id, venue_id) references venue.order_lines (id, venue_id),
+    constraint order_line_changes_from_range check (from_quantity between 1 and 99),
+    constraint order_line_changes_to_range check (to_quantity between 1 and 99),
+    constraint order_line_changes_a_change check (from_quantity <> to_quantity)
+  );
+  create index if not exists order_line_changes_by_line on venue.order_line_changes (line_id, changed_at);
+
   alter table venue.menu_items enable row level security;
   alter table venue.order_lines enable row level security;
+  alter table venue.order_line_changes enable row level security;
   revoke all on table venue.menu_items from public, anon, authenticated, runout_server;
   revoke all on table venue.order_lines from public, anon, authenticated, runout_server;
+  revoke all on table venue.order_line_changes from public, anon, authenticated, runout_server;
 
   -- ---------------------------------------------------------------------------
   -- The tables' own guards, for any write (owner only)
@@ -368,7 +418,13 @@ begin
   end;
   $fn$;
 
-  create or replace function public.server_tab_line_remove(p_venue uuid, p_user uuid, p_tab uuid, p_line uuid)
+  -- An earlier draft's void took no reason; only the one below stays.
+  drop function if exists public.server_tab_line_remove(uuid, uuid, uuid, uuid);
+
+  -- Any staff: void a line still on an open tab. The reason is cleaned as
+  -- @runout/domain/venue-menu's checkVoidReason cleans it (tidyLabel's spaces
+  -- off both ends, 1 to 120 characters).
+  create or replace function public.server_tab_line_remove(p_venue uuid, p_user uuid, p_tab uuid, p_line uuid, p_reason text)
   returns jsonb
   language plpgsql
   volatile
@@ -379,8 +435,19 @@ begin
     v_tab venue.sessions;
     v_line venue.order_lines;
     v_item venue.menu_items;
+    v_reason text;
   begin
     perform venue.server_require_role(p_venue, p_user, array['owner', 'manager', 'staff']);
+    v_reason := pg_catalog.regexp_replace(
+      coalesce(p_reason, ''),
+      '^\ufeff?[\t\n\u000b\f\r \u0085\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*|[\t\n\u000b\f\r \u0085\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]+$',
+      '', 'g');
+    if v_reason = '' then
+      raise exception 'Say why this line is coming off the tab.';
+    end if;
+    if pg_catalog.char_length(v_reason) > 120 then
+      raise exception 'A reason can be at most 120 characters.';
+    end if;
     select * into v_tab from venue.sessions s where s.id = p_tab and s.venue_id = p_venue and s.table_id is null for share;
     if not found then
       raise exception 'No such tab at this venue.' using errcode = 'no_data_found';
@@ -388,7 +455,7 @@ begin
     if v_tab.ended_at is not null then
       raise exception 'That tab is closed. Nothing can be added to it or taken off it.';
     end if;
-    -- The line (for update): two take-offs of one line wait for each other here, and the second sees it off.
+    -- The line (for update): two voids of one line wait for each other here, and the second sees it off.
     select * into v_line from venue.order_lines l where l.id = p_line and l.tab_id = p_tab and l.venue_id = p_venue for update;
     if not found then
       return null;
@@ -401,7 +468,81 @@ begin
        set stock_quantity = case when m.stock_quantity is null then null else m.stock_quantity + v_line.quantity end
      where m.id = v_line.menu_item_id and m.venue_id = p_venue
     returning m.* into v_item;
-    update venue.order_lines l set removed_at = now(), removed_by = p_user where l.id = v_line.id returning l.* into v_line;
+    update venue.order_lines l set removed_at = now(), removed_by = p_user, removed_reason = v_reason where l.id = v_line.id returning l.* into v_line;
+    return pg_catalog.jsonb_build_object(
+      'line', venue.server_menu_line_json(v_line),
+      'item', venue.server_menu_item_json(v_item),
+      'tab', venue.server_menu_tab_json(p_venue, p_tab)
+    );
+  end;
+  $fn$;
+
+  -- Any staff: a line's new quantity while its tab is open (decisions.md, Dec
+  -- 23 POS3). The unit price stays the one copied when it was added. Raising
+  -- takes the difference from stock as an add does (hidden first, then not
+  -- enough left); lowering gives it back unless the item is unlimited by now,
+  -- and is never refused for stock or for being hidden. One
+  -- venue.order_line_changes row per change; the same quantity again writes
+  -- nothing. Locks as a void: the tab (for share), the line, then the item.
+  create or replace function public.server_tab_line_change(p_venue uuid, p_user uuid, p_tab uuid, p_line uuid, p_quantity integer)
+  returns jsonb
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $fn$
+  declare
+    v_tab venue.sessions;
+    v_line venue.order_lines;
+    v_item venue.menu_items;
+    v_more integer;
+  begin
+    perform venue.server_require_role(p_venue, p_user, array['owner', 'manager', 'staff']);
+    if p_quantity is null or p_quantity < 1 or p_quantity > 99 then
+      raise exception 'A line holds 1 to 99 of an item.';
+    end if;
+    select * into v_tab from venue.sessions s where s.id = p_tab and s.venue_id = p_venue and s.table_id is null for share;
+    if not found then
+      raise exception 'No such tab at this venue.' using errcode = 'no_data_found';
+    end if;
+    if v_tab.ended_at is not null then
+      raise exception 'That tab is closed. Nothing can be added to it or taken off it.';
+    end if;
+    select * into v_line from venue.order_lines l where l.id = p_line and l.tab_id = p_tab and l.venue_id = p_venue for update;
+    if not found then
+      return null;
+    end if;
+    if v_line.removed_at is not null then
+      raise exception 'That line was already taken off the tab.';
+    end if;
+    v_more := p_quantity - v_line.quantity;
+    if v_more = 0 then
+      select * into v_item from venue.menu_items m where m.id = v_line.menu_item_id and m.venue_id = p_venue;
+    elsif v_more > 0 then
+      select * into v_item from venue.menu_items m where m.id = v_line.menu_item_id and m.venue_id = p_venue for update;
+      if not v_item.available then
+        raise exception 'That item is hidden on the menu right now.';
+      end if;
+      if v_item.stock_quantity is not null and v_item.stock_quantity < v_more then
+        if v_item.stock_quantity <= 0 then
+          raise exception 'That item is sold out.';
+        end if;
+        raise exception 'Only % left.', v_item.stock_quantity;
+      end if;
+      if v_item.stock_quantity is not null then
+        update venue.menu_items m set stock_quantity = m.stock_quantity - v_more where m.id = v_item.id returning m.* into v_item;
+      end if;
+    else
+      update venue.menu_items m
+         set stock_quantity = case when m.stock_quantity is null then null else m.stock_quantity - v_more end
+       where m.id = v_line.menu_item_id and m.venue_id = p_venue
+      returning m.* into v_item;
+    end if;
+    if v_more <> 0 then
+      insert into venue.order_line_changes (venue_id, line_id, from_quantity, to_quantity, changed_by, changed_at)
+      values (p_venue, v_line.id, v_line.quantity, p_quantity, p_user, pg_catalog.clock_timestamp());
+      update venue.order_lines l set quantity = p_quantity where l.id = v_line.id returning l.* into v_line;
+    end if;
     return pg_catalog.jsonb_build_object(
       'line', venue.server_menu_line_json(v_line),
       'item', venue.server_menu_item_json(v_item),
@@ -442,17 +583,20 @@ begin
   revoke all on function public.server_menu_item_add(uuid, uuid, text, text, integer, boolean, integer, integer) from public, anon, authenticated, runout_server;
   revoke all on function public.server_menu_item_change(uuid, uuid, uuid, text, text, integer, boolean, integer, integer) from public, anon, authenticated, runout_server;
   revoke all on function public.server_tab_line_add(uuid, uuid, uuid, uuid, integer) from public, anon, authenticated, runout_server;
-  revoke all on function public.server_tab_line_remove(uuid, uuid, uuid, uuid) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_tab_line_remove(uuid, uuid, uuid, uuid, text) from public, anon, authenticated, runout_server;
+  revoke all on function public.server_tab_line_change(uuid, uuid, uuid, uuid, integer) from public, anon, authenticated, runout_server;
   revoke all on function public.server_tab_lines(uuid, uuid, uuid[]) from public, anon, authenticated, runout_server;
   grant execute on function public.server_menu_read(uuid, uuid) to runout_server;
   grant execute on function public.server_menu_item_add(uuid, uuid, text, text, integer, boolean, integer, integer) to runout_server;
   grant execute on function public.server_menu_item_change(uuid, uuid, uuid, text, text, integer, boolean, integer, integer) to runout_server;
   grant execute on function public.server_tab_line_add(uuid, uuid, uuid, uuid, integer) to runout_server;
-  grant execute on function public.server_tab_line_remove(uuid, uuid, uuid, uuid) to runout_server;
+  grant execute on function public.server_tab_line_remove(uuid, uuid, uuid, uuid, text) to runout_server;
+  grant execute on function public.server_tab_line_change(uuid, uuid, uuid, uuid, integer) to runout_server;
   grant execute on function public.server_tab_lines(uuid, uuid, uuid[]) to runout_server;
   if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
     execute 'revoke all on table venue.menu_items from service_role';
     execute 'revoke all on table venue.order_lines from service_role';
+    execute 'revoke all on table venue.order_line_changes from service_role';
     execute 'revoke all on function venue.fill_menu_item_currency() from service_role';
     execute 'revoke all on function venue.check_order_line_tab() from service_role';
     execute 'revoke all on function venue.server_menu_item_json(venue.menu_items) from service_role';
@@ -463,7 +607,8 @@ begin
     execute 'revoke all on function public.server_menu_item_add(uuid, uuid, text, text, integer, boolean, integer, integer) from service_role';
     execute 'revoke all on function public.server_menu_item_change(uuid, uuid, uuid, text, text, integer, boolean, integer, integer) from service_role';
     execute 'revoke all on function public.server_tab_line_add(uuid, uuid, uuid, uuid, integer) from service_role';
-    execute 'revoke all on function public.server_tab_line_remove(uuid, uuid, uuid, uuid) from service_role';
+    execute 'revoke all on function public.server_tab_line_remove(uuid, uuid, uuid, uuid, text) from service_role';
+    execute 'revoke all on function public.server_tab_line_change(uuid, uuid, uuid, uuid, integer) from service_role';
     execute 'revoke all on function public.server_tab_lines(uuid, uuid, uuid[]) from service_role';
   end if;
 end;

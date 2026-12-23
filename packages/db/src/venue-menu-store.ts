@@ -42,7 +42,7 @@ export type MenuItemWrite = { name: string; category: string | null; priceCents:
 /** A change to an item: only the fields given change (0222 takes the others from the row as its update finds it). A category or stock of null takes it away. */
 export type MenuItemChange = Partial<MenuItemWrite>;
 
-/** A line added or taken off: the line, the item with its stock after the step, and the whole tab with its lines. */
+/** A line added, changed or taken off: the line, the item with its stock after the step, and the whole tab with its lines. */
 export type TabLineStep = { line: TabLineRow; item: MenuItemRow; tab: FloorTabRow };
 
 /** The calls one request may make once its role check passed. */
@@ -53,8 +53,10 @@ export interface MenuCalls {
   changeItem(itemId: string, item: MenuItemChange): Promise<MenuItemRow | null>;
   /** Throws 0222's refusal (a tab or item the venue doesn't have, a closed tab, a hidden item, not enough stock). */
   addLine(tabId: string, itemId: string, quantity: number): Promise<TabLineStep>;
-  /** Null: the tab has no such line. Throws 0222's refusal otherwise. */
-  removeLine(tabId: string, lineId: string): Promise<TabLineStep | null>;
+  /** Voids a line with `reason` (already cleaned). Null: the tab has no such line. Throws 0222's refusal otherwise. */
+  removeLine(tabId: string, lineId: string, reason: string): Promise<TabLineStep | null>;
+  /** Sets a line's quantity. Null: the tab has no such line. Throws 0222's refusal otherwise (a closed tab, a voided line, a hidden item or not enough stock on a raise). */
+  changeLine(tabId: string, lineId: string, quantity: number): Promise<TabLineStep | null>;
 }
 
 export interface VenueMenuStore {
@@ -161,8 +163,12 @@ function callsOver(sql: Sql, venueId: string, userId: string): MenuCalls {
     },
     addLine: async (tabId, itemId, quantity) =>
       stepOf(await one(sql, "select public.server_tab_line_add($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::integer) as r", [...v, tabId, itemId, quantity])),
-    removeLine: async (tabId, lineId) => {
-      const raw = await one(sql, "select public.server_tab_line_remove($1::uuid, $2::uuid, $3::uuid, $4::uuid) as r", [...v, tabId, lineId]);
+    removeLine: async (tabId, lineId, reason) => {
+      const raw = await one(sql, "select public.server_tab_line_remove($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text) as r", [...v, tabId, lineId, reason]);
+      return raw === null ? null : stepOf(raw);
+    },
+    changeLine: async (tabId, lineId, quantity) => {
+      const raw = await one(sql, "select public.server_tab_line_change($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::integer) as r", [...v, tabId, lineId, quantity]);
       return raw === null ? null : stepOf(raw);
     },
   };

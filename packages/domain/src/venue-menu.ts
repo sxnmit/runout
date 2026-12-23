@@ -97,8 +97,8 @@ export function lineCents(line: OrderLine): number {
 
 // ---------------------------------------------------------------------------
 // Voids and quantity edits (decisions.md, Dec 23 POS3). Written test-first by
-// the Team C Tester: the constants are decided; the two functions are stubs
-// for the Builder (tests/venue-menu.test.ts says what they do).
+// the Team C Tester (tests/venue-menu.test.ts says what they do); 0222's
+// server_tab_line_remove and server_tab_line_change keep the same rules.
 // ---------------------------------------------------------------------------
 
 /** A void sent with no reason, or one that is only spaces. */
@@ -114,8 +114,10 @@ export const MAX_VOID_REASON = 120;
  * most 120 characters."
  */
 export function checkVoidReason(raw: string | null | undefined): LabelCheck {
-  void raw;
-  throw new Error("checkVoidReason: not built yet (POS3 Builder)");
+  const label = typeof raw === "string" ? tidyLabel(raw) : "";
+  if (label === "") return { ok: false, message: VOID_REASON_NEEDED };
+  if ([...label].length > MAX_VOID_REASON) return { ok: false, message: `A reason can be at most ${MAX_VOID_REASON} characters.` };
+  return { ok: true, label };
 }
 
 /**
@@ -125,8 +127,5 @@ export function checkVoidReason(raw: string | null | undefined): LabelCheck {
  * never refused for stock or for being hidden.
  */
 export function changeLineRefusal(item: StockedItem, from: number, to: number): string | null {
-  void item;
-  void from;
-  void to;
-  throw new Error("changeLineRefusal: not built yet (POS3 Builder)");
+  return to > from ? addLineRefusal(item, to - from) : null;
 }

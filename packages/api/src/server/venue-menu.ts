@@ -12,9 +12,20 @@
 
 import { NO_SUCH_VENUE } from "@runout/domain/venue-floor";
 import { isVenueRole } from "@runout/domain/venue-access";
-import { checkMenuText, ITEM_HIDDEN, LINE_ALREADY_REMOVED, MENU_MANAGERS_ONLY, menuRefusal, TAB_CLOSED, type MenuAction } from "@runout/domain/venue-menu";
+import {
+  checkMenuText,
+  checkVoidReason,
+  ITEM_HIDDEN,
+  LINE_ALREADY_REMOVED,
+  MAX_VOID_REASON,
+  MENU_MANAGERS_ONLY,
+  menuRefusal,
+  TAB_CLOSED,
+  VOID_REASON_NEEDED,
+  type MenuAction,
+} from "@runout/domain/venue-menu";
 import type { MenuCalls, MenuItemRow, Store, TabLineStep } from "@runout/db/server";
-import type { AddLineBody, AddMenuItemBody, ChangeMenuItemBody, MenuItem, MenuItemReply, MenuReply, TabLineReply } from "../venue-menu-contract.ts";
+import type { AddLineBody, AddMenuItemBody, ChangeLineBody, ChangeMenuItemBody, MenuItem, MenuItemReply, MenuReply, TabLineReply, VoidLineBody } from "../venue-menu-contract.ts";
 import { codeOf } from "./http.ts";
 import { tabLineOf, tabOf } from "./venue-floor.ts";
 
@@ -36,6 +47,8 @@ const NOT_FOUND: Record<string, [field: string, what: string]> = {
 /** 0222's refusals as things stand: the domain's words, answered as they are. */
 const CONFLICTS = new Set([TAB_CLOSED, ITEM_HIDDEN, LINE_ALREADY_REMOVED]);
 const STOCK = /^(That item is sold out\.|Only \d+ left\.)$/;
+/** 0222's words for a void reason it won't keep (the server checks first, so only a race with a changed rule gets here). */
+const REASONS = new Set([VOID_REASON_NEEDED, `A reason can be at most ${MAX_VOID_REASON} characters.`]);
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String(e.message) : "");
 const refused = (code: MenuRefused["code"], message: string, field?: string): MenuRefused => ({ ok: false, code, message, ...(field ? { field } : {}) });
@@ -52,6 +65,7 @@ function answerOf(e: unknown, action: MenuAction): MenuRefused | null {
   }
   if (code !== RAISED) return null;
   if (CONFLICTS.has(message) || STOCK.test(message)) return refused("conflict", message);
+  if (REASONS.has(message)) return refused("invalid", message, "reason");
   return null;
 }
 
@@ -182,12 +196,34 @@ export function addTabLine(input: MenuInput & { tabId: string | null; body: AddL
   });
 }
 
-/** DELETE .../tabs/:tabId/lines/:lineId (any staff): a line off an open tab, its stock put back; the row stays. */
-export function removeTabLine(input: MenuInput & { tabId: string | null; lineId: string | null }): Promise<MenuOutcome<TabLineReply> | null> {
+/**
+ * DELETE .../tabs/:tabId/lines/:lineId (any staff): void a line on an open
+ * tab, with a reason (decisions.md, Dec 23 POS3). Its stock is put back; the
+ * row stays with who, when and why. The reason is never in the reply.
+ */
+export async function removeTabLine(input: MenuInput & { tabId: string | null; lineId: string | null; body: VoidLineBody }): Promise<MenuOutcome<TabLineReply> | null> {
+  const reason = checkVoidReason(input.body.reason);
+  if (!reason.ok) return refused("invalid", reason.message, "reason");
   return atMenu(input, "remove-line", async (calls) => {
     if (input.tabId === null) return missing("tabId", "tab");
     if (input.lineId === null) return missing("lineId", "line");
-    const step = await calls.removeLine(input.tabId, input.lineId);
+    const step = await calls.removeLine(input.tabId, input.lineId, reason.label as string);
+    if (step === null) return missing("lineId", "line");
+    return { ok: true, reply: stepReply(step, input.now) };
+  });
+}
+
+/**
+ * PATCH .../tabs/:tabId/lines/:lineId (any staff): a line's new quantity while
+ * its tab is open (decisions.md, Dec 23 POS3). The price stays; stock follows
+ * (0222 decides hidden and not enough left under the item's lock); every
+ * change is logged with who and when; the same quantity again writes nothing.
+ */
+export function changeTabLine(input: MenuInput & { tabId: string | null; lineId: string | null; body: ChangeLineBody }): Promise<MenuOutcome<TabLineReply> | null> {
+  return atMenu(input, "remove-line", async (calls) => {
+    if (input.tabId === null) return missing("tabId", "tab");
+    if (input.lineId === null) return missing("lineId", "line");
+    const step = await calls.changeLine(input.tabId, input.lineId, input.body.quantity);
     if (step === null) return missing("lineId", "line");
     return { ok: true, reply: stepReply(step, input.now) };
   });
