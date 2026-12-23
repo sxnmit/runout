@@ -238,7 +238,7 @@ test("the floor's running total equals tableTimeCents at a fixed clock across th
   env.setNow(FRI_2115 + 45 * 60_000);
   const later = await ok(floor(env, STAFF), "45 minutes on");
   const tt2 = later.tabs.flatMap((t) => t.tableTimes).find((t) => t.tableTimeId === s.tableTime.tableTimeId)!;
-  assert.equal(tt2.soFarCents, 1200 + 1800, "two full hours: one off peak, one in peak");
+  assert.equal(tt2.soFarCents, 1200 + 1800 + 900, "19:30 to 22:00: $12.00 off peak, $18.00 in peak, then half of $18.00 for 21:30-22:00");
   await env.close();
 });
 

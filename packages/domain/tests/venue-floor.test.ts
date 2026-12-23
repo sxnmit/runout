@@ -109,10 +109,11 @@ test("tableTimeSoFarCents: a clock reading before the start bills nothing rather
 });
 
 test("tableTimeSoFarCents: the copied time zone decides peak, not the server's", () => {
-  // 19:30 to 21:15 in Vancouver is 22:30 to 00:15 in Toronto. Read in Vancouver it is $12.00 + $13.50; read in Toronto it
+  // America/Regina is UTC-6 all year with no daylight saving, so tzdata updates can't move it.
+  // Friday 19:30 to 21:15 in Regina is 20:30 to 22:15 in Toronto. Read in Regina it is $12.00 + $13.50; read in Toronto it
   // would be all peak ($18.00 + $13.50).
-  const vancouver = snapshot({ timezone: "America/Vancouver", startedAtMs: at("2026-12-12T03:30:00Z") });
-  assert.equal(tableTimeSoFarCents(vancouver, at("2026-12-12T05:15:00Z")), 1200 + 1350);
+  const regina = snapshot({ timezone: "America/Regina", startedAtMs: at("2026-12-12T01:30:00Z") });
+  assert.equal(tableTimeSoFarCents(regina, at("2026-12-12T03:15:00Z")), 1200 + 1350);
 });
 
 test("tabTableCents: a tab's table time is the sum of its stretches, ended and running", () => {
