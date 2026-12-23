@@ -2,7 +2,8 @@
 // saved against a live sign-up only with that sign-up's private code, each
 // notification is claimed once, and a token goes when the sign-up is
 // withdrawn, the event ends or is deleted, Expo drops the phone, or 30 days
-// pass. Nobody but runout_server can reach any of it, and only through the
+// pass (the daily purge, also run by every put and claim); no token is saved
+// once the event is done or cancelled. Nobody but runout_server can reach any of it, and only through the
 // functions.
 
 import test from "node:test";
@@ -205,7 +206,7 @@ test("deleteToken: true once, then false, so a retry is safe", async () => {
   await db.close();
 });
 
-test("the 30 day backstop: a claim deletes tokens and sent keys older than 30 days", async () => {
+test("a claim also runs the purge: it deletes tokens and sent keys older than 30 days", async () => {
   const { db, push } = await setup();
   await event(db, "push0010");
   const ann = await signUp(db, "push0010", "Ann", "416-555-0101");
@@ -262,5 +263,89 @@ test("nobody reaches 0200's tables directly, and only runout_server runs its fun
   await refuses(() => db.query("select * from public.push_sent"), /permission denied/);
   await refuses(() => db.query("insert into public.push_tokens (registration_id, event_id, token) values (gen_random_uuid(), 'push0011', 'x')"), /permission denied/);
   await db.exec("reset role");
+  await db.close();
+});
+
+/** The event's copy as a save leaves it: status done, or a cancel noted. */
+const over = (db: PGlite, id: string, change: "done" | "cancelled") =>
+  db.query("update public.tournaments set state = state || $2::jsonb where id = $1", [
+    id,
+    JSON.stringify(change === "done" ? { status: "done" } : { cancelled: { at: "2026-12-17T22:00:00.000Z", reason: "" } }),
+  ]);
+
+test("a put refuses once the event is done or cancelled, so no token lands after the event's forget", async () => {
+  const { db, push } = await setup();
+  await event(db, "push0020");
+  await event(db, "push0021");
+  const ann = await signUp(db, "push0020", "Ann", "416-555-0101");
+  const ben = await signUp(db, "push0021", "Ben", "416-555-0102");
+  assert.equal(await push.putToken("push0020", ann.code, TOKEN_A), true, "a running event takes the token");
+  await over(db, "push0020", "done");
+  await push.forgetEvent("push0020");
+  assert.equal(await push.putToken("push0020", ann.code, TOKEN_B), false, "done: refused");
+  assert.deepEqual(await tokensOf(db, "push0020"), []);
+  await over(db, "push0021", "cancelled");
+  assert.equal(await push.putToken("push0021", ben.code, TOKEN_B), false, "cancelled: refused");
+  assert.deepEqual(await tokensOf(db, "push0021"), []);
+  // A cancel taken back (the copy says cancelled: null) takes tokens again.
+  await db.query("update public.tournaments set state = state || '{\"cancelled\": null}'::jsonb where id = 'push0021'");
+  assert.equal(await push.putToken("push0021", ben.code, TOKEN_B), true);
+  await db.close();
+});
+
+test("the daily purge deletes a 31 day old token with no claim, an over event's tokens, and old sent keys; puts run it too", async () => {
+  const { db, push } = await setup();
+  for (const id of ["push0022", "push0023", "push0024"]) await event(db, id);
+  const ann = await signUp(db, "push0022", "Ann", "416-555-0101");
+  const ben = await signUp(db, "push0022", "Ben", "416-555-0102");
+  const cal = await signUp(db, "push0023", "Cal", "416-555-0103");
+  const dan = await signUp(db, "push0024", "Dan", "416-555-0104");
+  await push.putToken("push0022", ann.code, TOKEN_A);
+  await push.putToken("push0022", ben.code, TOKEN_B);
+  await push.putToken("push0023", cal.code, TOKEN_C);
+  await push.claim("push0022", [{ key: "table:old:1", registrationIds: [] }, { key: "table:new:2", registrationIds: [] }]);
+  await db.query("update public.push_tokens set created_at = now() - interval '31 days' where token = $1", [TOKEN_A]);
+  await db.query("update public.push_tokens set created_at = now() - interval '29 days' where token = $1", [TOKEN_B]);
+  await db.query("update public.push_sent set created_at = now() - interval '31 days' where dedupe_key = 'table:old:1'");
+  // push0023 ended through a save that never reached the server's forget (the old path, or push off then).
+  await over(db, "push0023", "done");
+
+  // What the cron job runs, with no claim and no put in between.
+  const purged = await db.query<{ n: number }>("select public.push_purge() as n");
+  assert.equal(purged.rows[0].n, 3, "Ann's old token, push0023's token and the old sent key");
+  assert.deepEqual(await tokensOf(db, "push0022"), [TOKEN_B], "29 days stays");
+  assert.deepEqual(await tokensOf(db, "push0023"), []);
+  const sent = await db.query<{ k: string }>("select dedupe_key as k from public.push_sent order by 1");
+  assert.deepEqual(sent.rows.map((r) => r.k), ["table:new:2"]);
+  assert.equal((await db.query<{ n: number }>("select public.push_purge() as n")).rows[0].n, 0, "nothing left to purge");
+
+  // A put on any event runs the purge too (up to 100 rows).
+  await db.query("update public.push_tokens set created_at = now() - interval '31 days' where token = $1", [TOKEN_B]);
+  assert.equal(await push.putToken("push0024", dan.code, "ExponentPushToken[dddddddddddddddddddddd]"), true);
+  assert.deepEqual(await tokensOf(db, "push0022"), [], "Ben's token went with Dan's put");
+  await db.close();
+});
+
+test("0200 schedules the daily purge with pg_cron where it exists, and runs without it", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../supabase/migrations/0200_push_tokens.sql", import.meta.url), "utf8");
+  // Without pg_cron (PGlite): the migrations ran, nothing was scheduled.
+  const { db } = await setup();
+  assert.equal((await db.query("select 1 from pg_extension where extname = 'pg_cron'")).rows.length, 0);
+  // A stand-in for pg_cron's cron.schedule(name, schedule, command), which replaces a job by name.
+  await db.exec(`
+    create schema cron;
+    create table cron.job (jobname text primary key, schedule text, command text);
+    create function cron.schedule(p_name text, p_schedule text, p_command text) returns bigint language sql as $$
+      insert into cron.job values (p_name, p_schedule, p_command)
+      on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command;
+      select 1::bigint;
+    $$;`);
+  await db.exec(sql);
+  await db.exec(sql);
+  const jobs = await db.query<{ jobname: string; schedule: string; command: string }>("select * from cron.job");
+  assert.deepEqual(jobs.rows, [{ jobname: "runout-push-purge", schedule: "23 4 * * *", command: "select public.push_purge()" }], "one daily job, replaced on a re-run");
+  // The job's command runs as written (pg_cron runs it as the owner).
+  await db.exec(jobs.rows[0].command);
   await db.close();
 });

@@ -85,8 +85,8 @@ const PUSH_FUNCTIONS = [
   "public.server_push_token_put",
 ];
 
-/** 0200's trigger: deletes a withdrawn sign-up's token. Run by nobody directly, runout_server included. */
-const PUSH_HELPERS = ["public.push_token_drop"];
+/** 0200's purge (pg_cron runs it as the owner) and its trigger (deletes a withdrawn sign-up's token). Run by nobody directly, runout_server included. */
+const PUSH_HELPERS = ["public.push_purge", "public.push_token_drop"];
 
 async function refuses(run: () => Promise<unknown>, message: RegExp) {
   await assert.rejects(run, (e: Error) => message.test(e.message));
@@ -630,7 +630,7 @@ test("0017's functions are for runout_server alone: anon and authenticated can't
     // 0200's push functions and its trigger are no more theirs than 0017's.
     assert.deepEqual((await executable(db, role)).filter((f) => PUSH_FUNCTIONS.includes(f) || PUSH_HELPERS.includes(f)), [], `${role}: 0200`);
   }
-  assert.deepEqual((await executable(db, "runout_server")).filter((f) => PUSH_HELPERS.includes(f)), [], "0200's trigger runs only as a trigger");
+  assert.deepEqual((await executable(db, "runout_server")).filter((f) => PUSH_HELPERS.includes(f)), [], "0200's purge and trigger run only as the cron job and a trigger");
   assert.ok(!(await executable(db, "runout_server")).includes("venue.server_require_role"), "the role check is only called from inside the functions");
   await db.exec("set role authenticated");
   await refuses(() => db.query("select * from public.server_venue_create('00000000-0000-4000-8000-00000000000a', 'Hall', 'UTC')"), /permission denied/);

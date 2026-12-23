@@ -23,19 +23,36 @@
 --
 -- How long a token is kept, whichever comes first:
 --   - the sign-up is withdrawn (the player cancels by code, or the director
---     removes them): the push_token_drop trigger below deletes it;
+--     removes them): the push_token_drop trigger below deletes it at once;
+--   - the event or the sign-up is deleted: on delete cascade, at once;
 --   - the event ends or is cancelled: the server calls
---     server_push_forget_event after such a save;
---   - the event or the sign-up is deleted: on delete cascade;
+--     server_push_forget_event after such a save through the server path
+--     with push on; any other way (the old save path, push off at the time),
+--     the daily purge deletes it within a day;
 --   - Expo says the phone no longer has the app (DeviceNotRegistered):
 --     server_push_forget_tokens;
---   - 30 days after it was saved: every claim also deletes up to 100 tokens
---     and 100 push_sent rows older than that (the backstop).
+--   - 30 days after it was saved: the daily purge (push_purge) deletes it,
+--     with every push_sent row older than that.
+-- No token is saved for an event that is over: server_push_token_put answers
+-- false once the event's copy is done or cancelled, or the sign-up is
+-- withdrawn, so nothing lands after server_push_forget_event ran.
+--
+-- What is guaranteed, and what needs pg_cron: the daily purge is a pg_cron
+-- job (runout-push-purge, 04:23 UTC), scheduled here when the project has
+-- pg_cron (Supabase: Database > Extensions), as 0101 schedules the audit
+-- purge. Without pg_cron (a plain Postgres, PGlite in tests) nothing is
+-- scheduled, and the 30 day and event-end deletes then happen only a little
+-- at a time: every token put and every claim also runs push_purge for up to
+-- 100 rows. So on staging and prod, pg_cron must be on before push is turned
+-- on (RUNOUT_PUSH), or tokens can outlive 30 days in a quiet stretch. A
+-- re-run of this file after pg_cron is turned on schedules the job.
 --
 -- Who may do what: nobody reads or writes these tables directly. Row level
 -- security is on with no policy, and anon, authenticated, service_role and
 -- runout_server hold nothing on them. runout_server runs the five
--- server_push_* functions and nothing else here; each is security definer,
+-- server_push_* functions and nothing else here (push_purge and the trigger's
+-- function are run by nobody directly; pg_cron runs the purge as the owner);
+-- each is security definer,
 -- owned by whoever runs this file, with search_path set to '' and every name
 -- written out in full, as 0017 and 0018 do. Supabase's default grants hand new
 -- tables and functions in public to anon, authenticated and service_role, so
@@ -53,7 +70,8 @@
 -- a top-level begin/commit: the staging apply job runs each file in its own
 -- transaction with its history row. Adding the trigger takes a brief lock on
 -- registrations that blocks writes to it (not reads) for the moment it takes.
--- Depends on 0001, 0002, 0011 and 0012. Safe to run more than once.
+-- Depends on 0001, 0002, 0011 and 0012. Safe to run more than once (the
+-- cron job is replaced by name).
 
 do $migration$
 begin
@@ -89,13 +107,58 @@ begin
   end if;
 
   -- -------------------------------------------------------------------------
+  -- The purge: what may not be kept any longer
+  -- -------------------------------------------------------------------------
+
+  -- Deletes tokens saved more than 30 days ago, tokens of an event whose copy
+  -- is done or cancelled (as eventOver in push-triggers.ts reads it), and
+  -- push_sent rows older than 30 days. p_limit caps each of the two deletes
+  -- (null: everything, as the daily job runs it). A row someone else holds
+  -- is skipped, not waited for (the next run takes it), so the purge inside
+  -- a put or a claim never waits on a save or a cancel. How many rows went.
+  create or replace function public.push_purge(p_limit integer default null)
+  returns integer
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $fn$
+  declare
+    v_tokens integer;
+    v_sent integer;
+  begin
+    delete from public.push_tokens t
+     where t.registration_id in (
+       select o.registration_id
+         from public.push_tokens o
+         join public.tournaments tr on tr.id = o.event_id
+        where o.created_at < pg_catalog.now() - interval '30 days'
+           or (tr.state ->> 'status') = 'done'
+           or coalesce(tr.state -> 'cancelled', 'null'::jsonb) not in ('null'::jsonb, 'false'::jsonb)
+        limit p_limit
+          for update of o skip locked);
+    get diagnostics v_tokens = row_count;
+    delete from public.push_sent s
+     where (s.event_id, s.dedupe_key) in (
+       select o.event_id, o.dedupe_key from public.push_sent o
+        where o.created_at < pg_catalog.now() - interval '30 days'
+        limit p_limit
+          for update skip locked);
+    get diagnostics v_sent = row_count;
+    return v_tokens + v_sent;
+  end;
+  $fn$;
+
+  -- -------------------------------------------------------------------------
   -- Saving and forgetting a sign-up's token
   -- -------------------------------------------------------------------------
 
   -- Saves p_token for the live sign-up (confirmed or waitlisted, a sign-up
   -- rather than a player the director typed in) of p_event_id whose private
   -- code is p_code, in place of any token it had. False when the code matches
-  -- no live sign-up of this event. A token that isn't an Expo push token is
+  -- no live sign-up of this event, or the event's copy is done or cancelled
+  -- (its tokens are already forgotten, so none may land after). Also runs the
+  -- purge for up to 100 rows. A token that isn't an Expo push token is
   -- refused (22023): the route checks it first, so that is a bug guard.
   create or replace function public.server_push_token_put(p_event_id text, p_code text, p_token text)
   returns boolean
@@ -107,6 +170,7 @@ begin
   declare
     v_hash text;
     v_registration uuid;
+    v_state jsonb;
   begin
     if p_token is null or p_token !~ '^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,100}\]$' then
       raise exception 'not a push token' using errcode = 'invalid_parameter_value';
@@ -115,9 +179,16 @@ begin
       return false;
     end if;
     v_hash := pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_code, 'UTF8')), 'hex');
-    -- The event row first (see the lock order in the header).
-    perform 1 from public.tournaments t where t.id = p_event_id for key share;
+    perform public.push_purge(100);
+    -- The event row first (see the lock order in the header). Read after the
+    -- lock: a save marking it done that went first is seen here, and one that
+    -- comes after waits for this put, then its forget deletes the token.
+    select t.state into v_state from public.tournaments t where t.id = p_event_id for key share;
     if not found then
+      return false;
+    end if;
+    if (v_state ->> 'status') = 'done'
+       or coalesce(v_state -> 'cancelled', 'null'::jsonb) not in ('null'::jsonb, 'false'::jsonb) then
       return false;
     end if;
     select r.id into v_registration
@@ -181,7 +252,8 @@ begin
   -- for the event once; the answer holds the phones to send to for the keys
   -- this call recorded only, so two saves at once, or the same save again,
   -- send each notification once. A sign-up with no token is simply not in the
-  -- answer. Ids that aren't uuids are skipped. Also the 30 day backstop.
+  -- answer. Ids that aren't uuids are skipped. Also runs the purge for up to
+  -- 100 rows.
   create or replace function public.server_push_claim(p_event_id text, p_claims jsonb)
   returns table (dedupe_key text, registration_id uuid, token text, event_name text)
   language plpgsql
@@ -200,15 +272,7 @@ begin
       raise exception 'claims must be a list of at most 200' using errcode = 'invalid_parameter_value';
     end if;
 
-    -- The backstop: nothing older than 30 days stays, a little at a time.
-    delete from public.push_tokens t
-     where t.registration_id in (
-       select o.registration_id from public.push_tokens o
-        where o.created_at < pg_catalog.now() - interval '30 days' limit 100);
-    delete from public.push_sent s
-     where (s.event_id, s.dedupe_key) in (
-       select o.event_id, o.dedupe_key from public.push_sent o
-        where o.created_at < pg_catalog.now() - interval '30 days' limit 100);
+    perform public.push_purge(100);
 
     select coalesce(tr.state ->> 'name', '') into v_name from public.tournaments tr where tr.id = p_event_id;
     if not found then
@@ -330,7 +394,7 @@ begin
 
   -- -------------------------------------------------------------------------
   -- Who may run what: runout_server the five server_push_* functions, nobody
-  -- the trigger's function.
+  -- the purge or the trigger's function.
   -- -------------------------------------------------------------------------
 
   revoke all on function public.server_push_token_put(text, text, text) from public, anon, authenticated, runout_server;
@@ -339,15 +403,26 @@ begin
   revoke all on function public.server_push_forget_event(text) from public, anon, authenticated, runout_server;
   revoke all on function public.server_push_forget_tokens(text[]) from public, anon, authenticated, runout_server;
   revoke all on function public.push_token_drop() from public, anon, authenticated, runout_server;
+  revoke all on function public.push_purge(integer) from public, anon, authenticated, runout_server;
   if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
     execute 'revoke all on function public.server_push_token_put(text, text, text), public.server_push_token_delete(text, text),'
          || ' public.server_push_claim(text, jsonb), public.server_push_forget_event(text),'
-         || ' public.server_push_forget_tokens(text[]), public.push_token_drop() from service_role';
+         || ' public.server_push_forget_tokens(text[]), public.push_token_drop(), public.push_purge(integer) from service_role';
   end if;
   grant execute on function public.server_push_token_put(text, text, text) to runout_server;
   grant execute on function public.server_push_token_delete(text, text) to runout_server;
   grant execute on function public.server_push_claim(text, jsonb) to runout_server;
   grant execute on function public.server_push_forget_event(text) to runout_server;
   grant execute on function public.server_push_forget_tokens(text[]) to runout_server;
+
+  -- -------------------------------------------------------------------------
+  -- The daily purge (see "What is guaranteed" in the header)
+  -- -------------------------------------------------------------------------
+
+  if pg_catalog.to_regprocedure('cron.schedule(text,text,text)') is not null then
+    execute $sql$select cron.schedule('runout-push-purge', '23 4 * * *', $job$select public.push_purge()$job$)$sql$;
+  else
+    raise notice 'pg_cron is not installed: the daily push token purge is not scheduled (tokens then go only a little at a time, on puts and claims).';
+  end if;
 end
 $migration$;
