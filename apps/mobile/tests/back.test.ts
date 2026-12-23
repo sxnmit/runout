@@ -52,3 +52,15 @@ test("the Back control is the kit's ghost Button at 44 px, and screens read whet
   assert.match(screen, /use\(HeaderShownContext\)/);
   assert.match(screen, /screenTopPadding\(headerShown, insets\.top\)/);
 });
+
+test("a screen on the stack never pads for the status bar itself: the shared header does (PL5 x PH7)", () => {
+  // A stack screen that clears insets.top on its own sits a status bar lower than the rest under
+  // the header. Screens that can't use components/screen.tsx (a pull-to-refresh list) use
+  // screenTopPadding with the header context, like it does.
+  const stackScreens = files(join(here, "app")).filter((f) => !f.includes(join("app", TABS_ROUTE)) && !f.endsWith("_layout.tsx"));
+  const ownPadding = stackScreens
+    .filter((f) => /insets\.top/.test(readFileSync(f, "utf8")))
+    .filter((f) => !/screenTopPadding\(headerShown, insets\.top\)/.test(readFileSync(f, "utf8")) || !/use\(HeaderShownContext\)/.test(readFileSync(f, "utf8")))
+    .map((f) => f.slice(here.length + 1));
+  assert.deepEqual(ownPadding, []);
+});
