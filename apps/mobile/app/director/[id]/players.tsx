@@ -1,4 +1,207 @@
-// DMS1 tab stub. A later slice owns this file (players and round: DMS4, signups: DMS3, payouts: DMS5).
-export default function DirectorTab() {
-  return null;
+// DMS4 Players tab: add a player (lives from the rating chart, or typed when unrated), a late
+// player while running, one life more or less, remove before the start. The form checks and
+// the engine calls are in components/director/players/player-form.ts; the copy changes only
+// through the open event's apply. Paid toggles on rows are the Payouts tab's (DMS5).
+// Contract: apps/mobile/tests/dms4-contract.md.
+import type { Tournament } from "@runout/domain/engine";
+import { router, useLocalSearchParams } from "expo-router";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+import { useOpenDirectorEvent } from "@/components/director/event-context";
+import {
+  addPlayerStep,
+  addTitle,
+  canAddPlayers,
+  canRemove,
+  cleanLives,
+  cleanRating,
+  lateNote,
+  livesHint,
+  livesStep,
+  playerRows,
+  removeStep,
+  startLabel,
+} from "@/components/director/players/player-form";
+import { Screen } from "@/components/screen";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Text } from "@/components/ui/text";
+import { cn } from "@/lib/utils";
+
+export default function PlayersTab() {
+  const event = useOpenDirectorEvent<Tournament>();
+  const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const [name, setName] = useState("");
+  const [rating, setRating] = useState("");
+  // The choice sticks between players, as on the web: a league night is mostly one or the other.
+  const [unrated, setUnrated] = useState(false);
+  const [lives, setLives] = useState("3");
+  const [paid, markPaidAtDoor] = useState(true);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const t = event.saved?.t;
+  if (!t) return null;
+  const rows = playerRows(t);
+  const editable = canAddPlayers(t);
+  const removable = canRemove(t);
+  const note = lateNote(t);
+
+  const run = async (step: (x: Tournament) => Tournament) => {
+    setBusy(true);
+    const result = await event.apply(step);
+    setBusy(false);
+    setProblem(result.ok ? null : result.message);
+    return result.ok;
+  };
+
+  const add = async () => {
+    const check = addPlayerStep({ name, rating, unrated, lives, paid });
+    if (!check.ok) return setProblem(check.message);
+    if (!(await run(check.step))) return;
+    setName("");
+    setRating("");
+    setLives("3");
+  };
+
+  const livesNum = Number(lives);
+
+  return (
+    <Screen className="pt-4">
+      {t.status === "setup" && t.cancelled == null ? (
+        <View className="gap-2">
+          <Button className="self-start" disabled={t.players.length < 2} onPress={() => router.replace(`/director/${encodeURIComponent(id)}/round`)}>
+            <Text>{startLabel(t)}</Text>
+          </Button>
+          <Text variant="caption">Start opens the Round tab and asks before the draw is made.</Text>
+        </View>
+      ) : null}
+
+      {editable ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>{addTitle(t)}</CardTitle>
+            {note ? <Text variant="muted">{note}</Text> : null}
+          </CardHeader>
+          <CardContent className="gap-4">
+            <View className="gap-1.5">
+              <Text variant="label" nativeID="player-name">
+                Name
+              </Text>
+              <Input
+                value={name}
+                onChangeText={setName}
+                autoCapitalize="words"
+                autoComplete="off"
+                autoCorrect={false}
+                returnKeyType="done"
+                aria-labelledby="player-name"
+              />
+            </View>
+
+            {unrated ? (
+              <View className="gap-1.5">
+                <Text variant="label" nativeID="player-lives">
+                  Lives
+                </Text>
+                <View className="flex-row items-center gap-2">
+                  <Button variant="outline" size="icon" aria-label="One less life" onPress={() => setLives(String(Math.max(1, (livesNum || 1) - 1)))}>
+                    <Text>−</Text>
+                  </Button>
+                  <Input
+                    className="w-20 text-center"
+                    value={lives}
+                    onChangeText={(x) => setLives(cleanLives(x))}
+                    keyboardType="number-pad"
+                    selectTextOnFocus
+                    aria-labelledby="player-lives"
+                  />
+                  <Button variant="outline" size="icon" aria-label="One more life" onPress={() => setLives(cleanLives(String((livesNum || 0) + 1)))}>
+                    <Text>+</Text>
+                  </Button>
+                </View>
+                <Button variant="link" size="sm" className="self-start px-0" onPress={() => setUnrated(false)}>
+                  <Text>Have a Fargo rating?</Text>
+                </Button>
+              </View>
+            ) : (
+              <View className="gap-1.5">
+                <Text variant="label" nativeID="player-rating">
+                  Fargo rating
+                </Text>
+                <Input value={rating} onChangeText={(x) => setRating(cleanRating(x))} keyboardType="number-pad" aria-labelledby="player-rating" />
+                <Text variant="muted">{livesHint(rating)}</Text>
+                <Button variant="link" size="sm" className="self-start px-0" onPress={() => setUnrated(true)}>
+                  <Text>Don&apos;t have a Fargo rating?</Text>
+                </Button>
+              </View>
+            )}
+
+            <Pressable
+              role="checkbox"
+              aria-checked={paid}
+              onPress={() => markPaidAtDoor((x) => !x)}
+              className="min-h-11 flex-row items-center gap-3 self-start"
+            >
+              <View className={cn("size-6 items-center justify-center rounded-control border", paid ? "border-primary bg-primary" : "border-input bg-card")}>
+                {paid ? <Text className="text-small font-bold text-primary-foreground">✓</Text> : null}
+              </View>
+              <Text>Paid ${t.entryFee}</Text>
+            </Pressable>
+
+            {problem ? (
+              <Text className="text-destructive" role="alert" aria-live="assertive">
+                {problem}
+              </Text>
+            ) : null}
+
+            <Button onPress={add} disabled={busy}>
+              <Text>Add player</Text>
+            </Button>
+          </CardContent>
+        </Card>
+      ) : problem ? (
+        <Text className="text-destructive" role="alert" aria-live="assertive">
+          {problem}
+        </Text>
+      ) : null}
+
+      {rows.length === 0 ? (
+        <Text variant="muted">No players yet.</Text>
+      ) : (
+        <View className="gap-2">
+          <Text variant="h3">
+            {rows.length} {rows.length === 1 ? "player" : "players"}
+          </Text>
+          {rows.map((p) => (
+            <View key={p.id} className={cn("gap-2 rounded-box border border-border bg-card p-3", p.out && "opacity-60")}>
+              <View className="flex-row items-center justify-between gap-3">
+                <Text className="flex-1 font-semibold" numberOfLines={1}>
+                  {p.name}
+                  {p.rating != null ? <Text variant="muted"> · {p.rating}</Text> : null}
+                </Text>
+                <Text variant="muted">{p.out ? "Out" : `${p.lives} ${p.lives === 1 ? "life" : "lives"}`}</Text>
+              </View>
+              {editable ? (
+                <View className="flex-row flex-wrap gap-2">
+                  <Button variant="outline" size="sm" disabled={busy} onPress={() => run(livesStep(p.id, -1))} aria-label={`Remove a life from ${p.name}`}>
+                    <Text>− life</Text>
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={busy} onPress={() => run(livesStep(p.id, 1))} aria-label={`Add a life to ${p.name}`}>
+                    <Text>+ life</Text>
+                  </Button>
+                  {removable ? (
+                    <Button variant="destructive" size="sm" disabled={busy} onPress={() => run(removeStep(p.id))} aria-label={`Remove ${p.name}`}>
+                      <Text>Remove</Text>
+                    </Button>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      )}
+    </Screen>
+  );
 }
