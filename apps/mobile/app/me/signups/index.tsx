@@ -1,7 +1,8 @@
 // /me/signups: the sign-ups made on this phone (lib/signup-codes.ts), Upcoming and Past.
 // Each row checks where it stands when the screen opens and on pull to refresh.
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { HeaderShownContext } from "expo-router/react-navigation";
+import { use, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ConfirmSheet } from "@/components/signups/confirm-sheet";
@@ -10,12 +11,16 @@ import { SignupRow } from "@/components/signups/signup-row";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
+import { screenTopPadding } from "@/lib/back";
 import { cancelLabel, sections, type Row } from "@/lib/my-signups";
 import { useAccount } from "@/lib/use-account";
 import { useMySignups } from "@/lib/use-my-signups";
 
 export default function MySignUpsScreen() {
   const insets = useSafeAreaInsets();
+  // Under the root stack's shared header (components/stack-header.tsx), which already clears
+  // the status bar and draws Back; the same top edge as components/screen.tsx.
+  const headerShown = use(HeaderShownContext);
   const router = useRouter();
   const list = useMySignups();
   const { state: account } = useAccount();
@@ -46,7 +51,7 @@ export default function MySignUpsScreen() {
       <ScrollView
         className="flex-1"
         contentContainerClassName="gap-6 px-4 pb-8"
-        contentContainerStyle={{ paddingTop: insets.top + 16 }}
+        contentContainerStyle={{ paddingTop: screenTopPadding(headerShown, insets.top) }}
         refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} />}
       >
         <Text variant="h1">My sign-ups</Text>
