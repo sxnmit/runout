@@ -6,7 +6,7 @@
 
 import { sameKey } from "./access.ts";
 import { toPublic as toPublicTournament, type PublicTournament, type Tournament } from "./engine.ts";
-import { toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "./teams.ts";
+import { teamDateProblem, toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "./teams.ts";
 
 /** A director's full copy of an event. */
 export type DirectorEvent = Tournament | TeamEvent;
@@ -116,8 +116,8 @@ const refuse = (field: string, message: string): CheckedSnapshot => ({ ok: false
  * Only the checks the app already relies on: it is an object, its id is the
  * event's, it is a full director's copy (a lives tournament on format 3 with
  * its seed, or a team event that is not a public copy), its lists are lists,
- * and the public copy can be built from it. The director is trusted with the
- * rest of their own event.
+ * a team event's date is a real day or none, and the public copy can be built
+ * from it. The director is trusted with the rest of their own event.
  */
 export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
   if (!isObject(event)) return refuse("event", "The event is missing. Nothing was saved.");
@@ -132,6 +132,10 @@ export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
   const lists = team ? ["teams"] : ["players", "matches", "draws"];
   const notList = lists.find((name) => !Array.isArray(event[name]));
   if (notList) return refuse(`event.${notList}`, "That event is missing parts a saved event needs. Nothing was saved.");
+  // A team event's date goes to its public sign-up page as is, so a day that isn't on the
+  // calendar (2026-02-30) is refused here, not only on the phone.
+  const badDate = team ? teamDateProblem(event.date) : null;
+  if (badDate) return refuse("event.date", `${badDate} Nothing was saved.`);
   try {
     const full = event as unknown as DirectorEvent;
     const publicCopy = team ? toPublicTeamEvent(full as TeamEvent) : toPublicTournament(full as Tournament);

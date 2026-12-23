@@ -14,6 +14,7 @@ import {
   recordPayment,
   removeTeam,
   setWithdrawn,
+  teamDateProblem,
   teamSl,
   teamStatus,
   updateEvent,
@@ -377,8 +378,18 @@ export const TEAM_TEXT_FIELDS: Record<TeamTextField, string> = {
   registerInfo: "How to register, shown on the sign-up page",
 };
 
-/** The web's TextField: the same text is no change; anything else is updateEvent with it. */
+/**
+ * The web's TextField: the same text is no change; anything else is updateEvent with it. The date
+ * is checked first, as the lives create form checks it: YYYY-MM-DD and a real day, or empty.
+ */
 export function textChange(e: TeamEvent, field: TeamTextField, text: string): FieldChange {
+  if (field === "date") {
+    const date = text.trim();
+    if (date === e.date) return { kind: "none" };
+    const problem = teamDateProblem(date);
+    if (problem) return { kind: "error", error: problem };
+    return { kind: "save", step: (x) => updateEvent(x, { date }) };
+  }
   if (text === e[field]) return { kind: "none" };
   return { kind: "save", step: (x) => updateEvent(x, { [field]: text }) };
 }

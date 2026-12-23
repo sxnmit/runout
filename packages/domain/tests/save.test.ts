@@ -173,6 +173,17 @@ test("an event whose id is missing or differs from the path's is refused (is dis
   assert.equal(checkSnapshot(t.id, { ...t, id: t.id.toUpperCase() }).ok, false);
 });
 
+test("a team event whose date isn't a real day is refused, naming the date; no date or a real day is kept (F11)", () => {
+  const e = teamEvent();
+  for (const date of ["2026-02-30", "2026-13-01", "2027-02-29"]) {
+    assert.deepEqual(checkSnapshot(e.id, { ...e, date }), { ok: false, field: "event.date", message: "That date isn't on the calendar. Nothing was saved." }, date);
+  }
+  for (const date of ["Feb 30", "2026-2-3", 20260203, null]) {
+    assert.deepEqual(checkSnapshot(e.id, { ...e, date }), { ok: false, field: "event.date", message: "Enter the date like 2026-12-23. Nothing was saved." }, String(date));
+  }
+  for (const date of ["", "2028-02-29", "2026-12-31"]) assert.equal(checkSnapshot(e.id, { ...e, date }).ok, true, date);
+});
+
 test("a public copy sent as the director's copy is refused, for both kinds", () => {
   const t = tournament();
   assert.deepEqual(checkSnapshot(t.id, toPublic(t)), { ok: false, field: "event", message: "Only the director's full copy of an event can be saved." });

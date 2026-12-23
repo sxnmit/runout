@@ -5,7 +5,7 @@
 // Contract: apps/mobile/tests/dms7-contract.md, "components/director/team/create-team.ts".
 
 import type { Rng } from "@runout/domain/engine";
-import { createTeamEvent } from "@runout/domain/teams";
+import { createTeamEvent, teamDateProblem } from "@runout/domain/teams";
 import { directorPath } from "../../../lib/director/events-here.ts";
 import type { DirectorStore } from "../../../lib/director/store.ts";
 
@@ -26,11 +26,16 @@ export type CreateTeamResult = { ok: true; id: string; path: string } | { ok: fa
 
 /**
  * Makes the event with createTeamEvent (`rng` for its id), keeps it with a key from `newKey`
- * (@runout/domain/random in the app), rev 0, unsent, no undo. Sends nothing. `path` is
+ * (@runout/domain/random in the app), rev 0, unsent, no undo. Sends nothing. A date that isn't
+ * empty or a real YYYY-MM-DD day is refused with teamDateProblem's words, and nothing is kept. `path` is
  * directorPath(id, "team").
  */
 export async function createTeam(deps: { store: DirectorStore; rng: Rng; newKey: () => string }, init: { name: string; date: string }): Promise<CreateTeamResult> {
-  const e = createTeamEvent({ name: init.name, date: init.date }, deps.rng);
+  // The date is checked as the lives create form checks it: YYYY-MM-DD and a real day, or empty.
+  const date = init.date.trim();
+  const problem = teamDateProblem(date);
+  if (problem) return { ok: false, message: problem };
+  const e = createTeamEvent({ name: init.name, date }, deps.rng);
   const kept = await deps.store.save({ t: e, key: deps.newKey(), undo: [], rev: 0, unsent: true });
   if (!kept) return { ok: false, message: TEAM_NO_ROOM };
   return { ok: true, id: e.id, path: directorPath(e.id, "team") };
