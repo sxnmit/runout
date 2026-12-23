@@ -3,9 +3,8 @@
 // Pure and plain .ts so Node tests load it. Game rules stay in @runout/domain/engine: whether a
 // player may be added, removed or change lives is the engine's answer, with its words.
 // Contract: apps/mobile/tests/dms4-contract.md, "components/director/players/player-form.ts".
-// DMS4 test-first stub: the Builder fills these in.
 
-import type { Tournament } from "@runout/domain/engine";
+import { addPlayer, adjustLives, livesForRating, removePlayer, type Tournament } from "@runout/domain/engine";
 
 /** What the add-player form holds, as typed. */
 export type AddForm = {
@@ -29,75 +28,73 @@ export type AddCheck = { ok: true; step: (t: Tournament) => Tournament } | { ok:
 
 /** Checks the form as the web does, then answers the engine call (addPlayer) to apply. The name is left to the engine. */
 export function addPlayerStep(form: AddForm): AddCheck {
-  void form;
-  throw new Error("DMS4: addPlayerStep is not built yet");
+  if (form.unrated) {
+    const lives = Number(cleanLives(form.lives));
+    if (!(lives >= 1)) return { ok: false, message: NEED_LIVES };
+    return { ok: true, step: (t) => addPlayer(t, { name: form.name, rating: null, lives, paid: form.paid }) };
+  }
+  const typed = cleanRating(form.rating);
+  if (typed === "") return { ok: false, message: NEED_RATING };
+  const rating = Number(typed);
+  return { ok: true, step: (t) => addPlayer(t, { name: form.name, rating, lives: livesForRating(rating), paid: form.paid }) };
 }
 
 /** The rating field keeps digits only, at most 3 (the web input's rule). */
 export function cleanRating(text: string): string {
-  void text;
-  throw new Error("DMS4: cleanRating is not built yet");
+  return text.replace(/[^0-9]/g, "").slice(0, 3);
 }
 
 /** The lives field keeps digits only, at most 2 (the web input's rule). */
 export function cleanLives(text: string): string {
-  void text;
-  throw new Error("DMS4: cleanLives is not built yet");
+  return text.replace(/[^0-9]/g, "").slice(0, 2);
 }
 
 /** The line under the rating field, the web's words: chart note, or "Gives you N lives based on the rating chart." ("1 life"). */
 export function livesHint(rating: string): string {
-  void rating;
-  throw new Error("DMS4: livesHint is not built yet");
+  const typed = cleanRating(rating);
+  if (typed === "") return "Lives are set from the rating chart.";
+  const lives = livesForRating(Number(typed));
+  return `Gives you ${lives} ${lives === 1 ? "life" : "lives"} based on the rating chart.`;
 }
 
 /** The Start button: "Add at least 2 players to start" under 2 players, else "Start with N players". */
 export function startLabel(t: Tournament): string {
-  void t;
-  throw new Error("DMS4: startLabel is not built yet");
+  return t.players.length < 2 ? "Add at least 2 players to start" : `Start with ${t.players.length} players`;
 }
 
 /** Whether the add form shows: not done and not cancelled (the engine still has the last word). */
 export function canAddPlayers(t: Tournament): boolean {
-  void t;
-  throw new Error("DMS4: canAddPlayers is not built yet");
+  return t.status !== "done" && t.cancelled == null;
 }
 
 /** The form's title: "Add a player" in setup, "Add a late player" while running. */
 export function addTitle(t: Tournament): string {
-  void t;
-  throw new Error("DMS4: addTitle is not built yet");
+  return t.status === "setup" ? "Add a player" : "Add a late player";
 }
 
 /** While running, the web's note under the title: "They sit out round N and are in the next draw." Else null. */
 export function lateNote(t: Tournament): string | null {
-  void t;
-  throw new Error("DMS4: lateNote is not built yet");
+  return t.status === "running" && t.cancelled == null ? `They sit out round ${t.round} and are in the next draw.` : null;
 }
 
 /** Whether Remove shows on a player row: setup only and not cancelled, as the engine allows. */
 export function canRemove(t: Tournament): boolean {
-  void t;
-  throw new Error("DMS4: canRemove is not built yet");
+  return t.status === "setup" && t.cancelled == null;
 }
 
 /** The engine call for one life more (+1) or less (-1), for apply(). */
 export function livesStep(playerId: string, delta: 1 | -1): (t: Tournament) => Tournament {
-  void playerId;
-  void delta;
-  throw new Error("DMS4: livesStep is not built yet");
+  return (t) => adjustLives(t, playerId, delta);
 }
 
 /** The engine call for Remove (engine `removePlayer`), for apply(). */
 export function removeStep(playerId: string): (t: Tournament) => Tournament {
-  void playerId;
-  throw new Error("DMS4: removeStep is not built yet");
+  return (t) => removePlayer(t, playerId);
 }
 
 /** One player row: name, rating, lives now, out or not. Order as the copy holds them (the web's list). Never the paid amount. */
 export type PlayerRow = { id: string; name: string; rating: number | null; lives: number; out: boolean };
 
 export function playerRows(t: Tournament): PlayerRow[] {
-  void t;
-  throw new Error("DMS4: playerRows is not built yet");
+  return t.players.map((p) => ({ id: p.id, name: p.name, rating: p.rating, lives: p.lives, out: p.lives === 0 }));
 }
