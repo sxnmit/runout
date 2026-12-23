@@ -4,14 +4,10 @@
 // parseWhole, updateSettings, setPaid); this file only reads them and words them as the web's
 // Payouts tab does (apps/events/components/director.tsx PayoutsTab). It never works out money.
 // Contract: apps/mobile/tests/dms5-contract.md, "components/director/payouts/payouts-view.ts".
-// DMS5 test-first stub: the Builder fills these in.
 
-import type { Payouts, Tournament } from "@runout/domain/engine";
-import type { WholeRule } from "@runout/domain/money";
-
-const notBuilt = (name: string): never => {
-  throw new Error(`DMS5: ${name} is not built yet`);
-};
+import { payouts, setPaid, updateSettings, type Payouts, type Tournament } from "@runout/domain/engine";
+import { MAX_ENTRY, parseWhole, type WholeRule } from "@runout/domain/money";
+import { directorPot } from "@runout/domain/director/pot";
 
 /** A label and a whole-dollar amount, one line of the tab. */
 export type MoneyLine = { label: string; amount: number };
@@ -45,29 +41,66 @@ export type PayoutsView = {
 export type SettingField = "entryFee" | "houseFee" | "firstPct" | "tables";
 
 /** Each field's label and the parseWhole rule the web uses for it. */
-export const SETTING_FIELDS = {} as Record<SettingField, { label: string; rule: WholeRule }>;
+export const SETTING_FIELDS: Record<SettingField, { label: string; rule: WholeRule }> = {
+  entryFee: { label: "Entry ($)", rule: { money: true, max: MAX_ENTRY } },
+  houseFee: { label: "Your cut each ($)", rule: { money: true, max: MAX_ENTRY } },
+  firstPct: { label: "1st gets (%)", rule: { min: 50, max: 100 } },
+  tables: { label: "Tables", rule: { min: 1, max: 100 } },
+};
 
 /** The web's locked note (finished event). */
-export const LOCKED_NOTE = "";
+export const LOCKED_NOTE = "The event is finished, so the entry, your cut and the split are locked. Undo the last result to change them.";
 /** The web's note under the settings once someone has paid. */
-export const NEW_ENTRY_NOTE = "";
+export const NEW_ENTRY_NOTE = "A new entry applies to players who pay from now on. Anyone already paid stays at what they paid.";
 /** The web's deposit-to-hold note. */
-export const DEPOSIT_NOTE = "";
+export const DEPOSIT_NOTE = "Just a note for you. Runout won't ask players for a deposit or track who paid, and players don't see this.";
 
 /** How a paid toggle is applied: not undoable, as the web (a payment is a record, not a step of play). */
-export const PAID_OPTS = {} as { undoable: boolean };
+export const PAID_OPTS: { undoable: boolean } = { undoable: false };
+
+const namesOf = (players: { name: string }[]) => players.map((p) => p.name).join(", ");
 
 /** What the Payouts tab shows for this copy. */
 export function payoutsView(t: Tournament): PayoutsView {
-  void t;
-  return notBuilt("payoutsView");
+  const p = payouts(t);
+  const locked = t.status === "done";
+  const split = p.split
+    ? {
+        heading: `Each of ${p.split.players.length} gets`,
+        each: p.split.each,
+        line: `${namesOf(p.split.players)} split $${p.prize}.${p.split.leftover > 0 ? ` $${p.split.leftover} doesn't split evenly. Settle it yourself.` : ""}`,
+      }
+    : null;
+  return {
+    payouts: p,
+    pot: directorPot(t),
+    places: split
+      ? null
+      : [
+          { label: "1st place", amount: p.first },
+          { label: "2nd place", amount: p.second },
+        ],
+    split,
+    lines: [
+      { label: p.paidOtherFee > 0 ? `Entries (${p.entrants} players)` : `${p.entrants} players × $${t.entryFee}`, amount: p.expected },
+      { label: "Your cut", amount: p.house },
+      { label: `Collected so far (${p.paidCount} of ${p.entrants})`, amount: p.collected },
+    ],
+    otherFeeNote:
+      p.paidOtherFee > 0
+        ? `${p.paidOtherFee} ${p.paidOtherFee === 1 ? "player" : "players"} paid before the entry changed to $${t.entryFee}. Collected counts what each player paid.`
+        : null,
+    owingNote: p.unpaid.length > 0 ? `Still owing: ${namesOf(p.unpaid)}` : null,
+    locked,
+    lockedNote: locked ? LOCKED_NOTE : null,
+    newEntryNote: !locked && p.paidCount > 0 ? NEW_ENTRY_NOTE : null,
+    deposit: { on: t.depositToHold === true, canToggle: t.status === "setup", note: DEPOSIT_NOTE },
+  };
 }
 
 /** Whether a field can't be changed now (entry, cut and split once the event is done). */
 export function fieldLocked(t: Tournament, field: SettingField): boolean {
-  void t;
-  void field;
-  return notBuilt("fieldLocked");
+  return field !== "tables" && t.status === "done";
 }
 
 /**
@@ -77,28 +110,28 @@ export function fieldLocked(t: Tournament, field: SettingField): boolean {
 export type SettingChange = { kind: "none" } | { kind: "error"; error: string } | { kind: "save"; value: number; step: (t: Tournament) => Tournament };
 
 export function settingChange(t: Tournament, field: SettingField, text: string): SettingChange {
-  void t;
-  void field;
-  void text;
-  return notBuilt("settingChange");
+  // As the web's NumberField: an emptied field puts the saved value back, a typo shows why.
+  if (text.trim() === "") return { kind: "none" };
+  const typed = parseWhole(text, SETTING_FIELDS[field].rule);
+  if (!typed.ok) return { kind: "error", error: typed.error };
+  if (typed.value === t[field]) return { kind: "none" };
+  const value = typed.value;
+  return { kind: "save", value, step: (x) => updateSettings(x, { [field]: value }) };
 }
 
 /** One row of who has paid, in the event's player order. Only on the director's Payouts tab. */
 export type PaidRow = { id: string; name: string; paid: boolean; label: "Paid" | "Not paid" };
 
 export function paidRows(t: Tournament): PaidRow[] {
-  void t;
-  return notBuilt("paidRows");
+  return t.players.map((p) => ({ id: p.id, name: p.name, paid: p.paid === true, label: p.paid === true ? "Paid" : "Not paid" }));
 }
 
 /** The engine's setPaid for one player, applied with PAID_OPTS. */
 export function paidStep(id: string, paid: boolean): (t: Tournament) => Tournament {
-  void id;
-  void paid;
-  return notBuilt("paidStep");
+  return (t) => setPaid(t, id, paid);
 }
 
 /** Turns the deposit-to-hold note on or off (updateSettings), as the web's button. */
 export function depositStep(): (t: Tournament) => Tournament {
-  return notBuilt("depositStep");
+  return (t) => updateSettings(t, { depositToHold: t.depositToHold !== true });
 }

@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { DirectorEventProvider } from "@/components/director/event-context";
 import { SaveStateChip } from "@/components/director/save-state";
+import { LeftRunningBanner } from "@/components/director/finish/left-running-banner";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -97,6 +98,7 @@ export default function DirectorEventLayout() {
         </Screen>
       ) : (
         <DirectorEventProvider value={event}>
+          <LeftRunningBanner key={id} id={id} />
           <Slot />
         </DirectorEventProvider>
       )}
