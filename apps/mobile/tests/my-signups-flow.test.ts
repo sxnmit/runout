@@ -340,3 +340,109 @@ test("a build without the database address checks nothing", async () => {
   assert.deepEqual([...failed], [E1]);
   assert.equal((await flow.cancel((await flow.load())[0])).ok, false);
 });
+
+// Reviewer's repro on PR 332: a check that started before the cancel answers just after the
+// seen store saves "cancelled", while the code is still on the phone. It must not write
+// "confirmed" back, or the codeless row would drop out of the list instead of showing Cancelled.
+test("a check answering right after the cancel's save keeps the row as cancelled", async () => {
+  const server = fakeServer();
+  const store = fakeStore();
+  const codes = createSignupCodes(store);
+  const realSeen = createSeenStore(store);
+  server.events.set(E1, { name: "Friday", date: "2026-12-27", status: "setup" });
+  server.regs.set(E1, [{ code: C1, name: "Ann", status: "confirmed", withdrawnBy: null }]);
+  // The check's reads saw "confirmed" and answer only once the cancel has saved its entry.
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  // The code is gone before "cancelled" is saved, so the #269 guard alone keeps a late check out.
+  let codeAtSave: unknown = "not saved";
+  const seen: typeof realSeen = {
+    ...realSeen,
+    async put(entry) {
+      if (entry.status === "cancelled") codeAtSave = await codes.get(E1);
+      const saved = await realSeen.put(entry);
+      if (entry.status === "cancelled") release();
+      return saved;
+    },
+  };
+  const request = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const res = await server.request(input, init);
+    if (!String(input).endsWith("/cancel_signup")) await gate;
+    return res;
+  }) as typeof fetch;
+  const flow = createMySignupsFlow({ codes, seen, config: CONFIG, request });
+  await codes.put({ eventId: E1, code: C1, name: "Ann" });
+  const [row] = await flow.load();
+  const checking = flow.check(row);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(server.calls.some((c) => c.fn === "my_signup"));
+  assert.equal((await flow.cancel(row)).ok, true);
+  await checking;
+  const rows = await flow.load();
+  assert.equal(rows.length, 1, "the row stays on the list");
+  assert.equal(rows[0].seen?.status, "cancelled");
+  assert.equal(rows[0].code, null);
+  assert.equal(await codes.get(E1), null);
+  assert.equal(codeAtSave, null, "code removed before the cancelled entry is saved");
+});
+
+// The same race one step later: the check read the code while it was still there, but its
+// read only comes back after the cancel removed the code and saved "cancelled".
+test("a check whose code read straddles the cancel saves nothing", async () => {
+  const server = fakeServer();
+  const store = fakeStore();
+  const realCodes = createSignupCodes(store);
+  const seen = createSeenStore(store);
+  server.events.set(E1, { name: "Friday", date: "2026-12-27", status: "setup" });
+  server.regs.set(E1, [{ code: C1, name: "Ann", status: "confirmed", withdrawnBy: null }]);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  let reached: () => void = () => undefined;
+  const guardReached = new Promise<void>((r) => (reached = r));
+  let holdGet = true;
+  const codes: typeof realCodes = {
+    ...realCodes,
+    async get(eventId) {
+      const value = await realCodes.get(eventId);
+      if (holdGet) {
+        holdGet = false;
+        reached();
+        await gate;
+      }
+      return value;
+    },
+  };
+  const realPut = seen.put;
+  seen.put = async (entry) => {
+    const saved = await realPut(entry);
+    if (entry.status === "cancelled") release();
+    return saved;
+  };
+  const flow = createMySignupsFlow({ codes, seen, config: CONFIG, request: server.request });
+  await realCodes.put({ eventId: E1, code: C1, name: "Ann" });
+  const [row] = await flow.load();
+  const checking = flow.check(row);
+  await guardReached;
+  assert.equal((await flow.cancel(row)).ok, true);
+  await checking;
+  const rows = await flow.load();
+  assert.equal(rows.length, 1, "the row stays on the list");
+  assert.equal(rows[0].seen?.status, "cancelled");
+});
+
+test("a refused cancel (event started) still reads the row again after a running check", async () => {
+  const { server, codes, flow } = await setup();
+  server.events.set(E1, { name: "Friday", date: "2026-12-27", status: "setup" });
+  server.regs.set(E1, [{ code: C1, name: "Ann", status: "confirmed", withdrawnBy: null }]);
+  await codes.put({ eventId: E1, code: C1, name: "Ann" });
+  const [row] = await flow.load();
+  const checking = flow.check(row);
+  server.events.set(E1, { name: "Friday", date: "2026-12-27", status: "running" });
+  const outcome = await flow.cancel(row);
+  await checking;
+  assert.equal(outcome.ok, false);
+  assert.equal(!outcome.ok && outcome.kind, "started");
+  const [after] = await flow.load();
+  assert.equal(after.seen?.status, "playing");
+  assert.ok(after.code, "a refused cancel keeps the code");
+});
