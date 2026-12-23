@@ -17,6 +17,8 @@ import {
   isOpenAt,
   isUpcoming,
   mayDo,
+  mayLinkAccount,
+  LINK_ACCOUNT_ROLES,
   mayView,
   tableCount,
   DEFAULT_RADIUS_KM,
@@ -200,4 +202,24 @@ test("deleting a venue needs its name typed", () => {
   assert.equal(deleteConfirmed("Shy Lounge", "Shy"), false);
   assert.equal(deleteConfirmed("Shy Lounge", ""), false);
   assert.equal(deleteConfirmed("Shy Lounge", null), false);
+});
+
+test("linking a hall page to a venue account (#344): the hall's owner or an admin, who also owns or manages that account; unlinking needs only the hall", () => {
+  assert.deepEqual([...LINK_ACCOUNT_ROLES], ["owner", "manager"]);
+  const staff = ["player", "venue_staff"] as const;
+  assert.equal(mayLinkAccount([...staff], true, "owner", false), true);
+  assert.equal(mayLinkAccount([...staff], true, "manager", false), true);
+  assert.equal(mayLinkAccount([...staff], true, "staff", false), false);
+  assert.equal(mayLinkAccount([...staff], true, null, false), false);
+  // Not the hall's owner: no, whatever the role on the account.
+  assert.equal(mayLinkAccount([...staff], false, "owner", false), false);
+  assert.equal(mayLinkAccount([...staff], false, null, true), false);
+  // Lost venue staff: no.
+  assert.equal(mayLinkAccount(["player"], true, "owner", false), false);
+  // An admin needs a role on the account to link, none to unlink.
+  assert.equal(mayLinkAccount(["player", "admin"], false, null, false), false);
+  assert.equal(mayLinkAccount(["player", "admin"], false, "manager", false), true);
+  assert.equal(mayLinkAccount(["player", "admin"], false, null, true), true);
+  assert.equal(mayLinkAccount([...staff], true, null, true), true);
+  assert.equal(mayDo([...staff], "link-account", true), true);
 });

@@ -414,7 +414,7 @@ export const MAX_UPCOMING_EVENTS = 50;
 // Who may do what
 // ---------------------------------------------------------------------------
 
-export type VenueAction = "create" | "edit" | "hide" | "delete" | "post-event";
+export type VenueAction = "create" | "edit" | "hide" | "delete" | "post-event" | "link-account";
 
 /** Whether the caller is an admin: admins moderate every venue. */
 export const isAdmin = (roles: readonly Role[]): boolean => roles.includes("admin");
@@ -433,6 +433,23 @@ export function mayDo(roles: readonly Role[], action: VenueAction, isOwner: bool
 
 /** A listed venue is shown to everyone; a hidden one only to its owner and admins. */
 export const mayView = (roles: readonly Role[], hidden: boolean, isOwner: boolean): boolean => !hidden || isOwner || isAdmin(roles);
+
+/**
+ * The roles on a venue account (venue staff, 0005) that may link it to a
+ * hall page: the ones who make its membership plans. Plain staff can't.
+ */
+export const LINK_ACCOUNT_ROLES = ["owner", "manager"] as const;
+
+/**
+ * Whether the caller may link a hall page to a venue account: they may change
+ * the hall page (mayDo "link-account": its owner or an admin) and hold
+ * `accountRole` on that venue account. Unlinking (no account) needs only the
+ * first, so a hall's owner can always undo a link.
+ */
+export function mayLinkAccount(roles: readonly Role[], isOwner: boolean, accountRole: string | null, unlinking: boolean): boolean {
+  if (!mayDo(roles, "link-account", isOwner)) return false;
+  return unlinking || (LINK_ACCOUNT_ROLES as readonly string[]).includes(accountRole ?? "");
+}
 
 /** How many venues one account may own (a guard against spam listings). */
 export const MAX_OWNED_VENUES = 10;

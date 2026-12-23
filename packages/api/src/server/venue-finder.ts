@@ -13,6 +13,7 @@ import {
   deleteConfirmed,
   isOpenAt,
   mayDo,
+  mayLinkAccount,
   mayView,
   MAX_OWNED_VENUES,
   MAX_RESULTS,
@@ -28,6 +29,7 @@ import type {
   DeletedVenueReply,
   FinderReply,
   MyVenuesReply,
+  VenueAccountReply,
   VenueChangedReply,
   VenueDetailReply,
   VenueEventBody,
@@ -46,6 +48,9 @@ export const NO_VENUE = "There is no such venue, or it isn't listed right now.";
 export const NOT_STAFF = "Only venue staff can list a venue. Ask a Runout admin to add the venue staff role to your account.";
 export const NOT_YOURS = "Only this venue's owner or a Runout admin can change it.";
 const NO_ACCOUNT = "Finish making your account first.";
+export const NOT_ACCOUNT_STAFF = "Only an owner or manager of that venue account can link it to a hall page.";
+export const NO_VENUE_ACCOUNT = "There is no such venue account.";
+export const ACCOUNT_TAKEN = "That venue account is already linked to another hall page. Unlink it there first.";
 
 /** The caller's roles: none when signed out or before they make an account. */
 export async function rolesFor(accounts: AccountStore | undefined, userId: string | null): Promise<Role[] | null> {
@@ -76,6 +81,7 @@ function profileOf(row: VenueProfileRow): VenueProfile {
     about: row.about,
     hidden: row.hidden,
     updatedAt: row.updatedAt,
+    venueAccountId: row.venueId,
   };
 }
 
@@ -158,7 +164,7 @@ async function mayChange(
   accounts: AccountStore | undefined,
   userId: string,
   venueId: string | null,
-  action: "edit" | "hide" | "delete" | "post-event",
+  action: "edit" | "hide" | "delete" | "post-event" | "link-account",
   now: number,
 ): Promise<VenueOutcome<{ name: string; hidden: boolean }>> {
   if (!venueId) return no("not-found", NO_VENUE);
@@ -236,4 +242,39 @@ export async function deleteVenueEvent(
     return no("not-found", "That event isn't on this venue's list any more.");
   }
   return ok({ id: input.eventId, deleted: true });
+}
+
+/**
+ * Links a hall page to the venue account that runs the room and owns its
+ * membership plans (#344), or clears the link (venueAccountId null). The
+ * caller must be able to change the hall page and, to link, be an owner or
+ * manager of that venue account. 0191's server_venue_profile_link asks both
+ * again under locks, so a staff change at the same moment ends as "not
+ * staff", never as a link nobody allowed.
+ */
+export async function linkVenueAccount(
+  store: VenueFinderStore,
+  accounts: AccountStore | undefined,
+  input: { userId: string; venueId: string | null; venueAccountId: string | null; now: number },
+): Promise<VenueOutcome<VenueAccountReply>> {
+  const allowed = await mayChange(store, accounts, input.userId, input.venueId, "link-account", input.now);
+  if (!allowed.ok) return allowed;
+  const account = input.venueAccountId?.toLowerCase() ?? null;
+  const roles = (await rolesFor(accounts, input.userId)) ?? [];
+  const role = account ? await store.accountRole(account, input.userId) : null;
+  if (!mayLinkAccount(roles, true, role, account === null)) return no("forbidden", NOT_ACCOUNT_STAFF, "venueAccountId");
+  const status = await store.link(input.userId, input.venueId!, account);
+  switch (status) {
+    case "linked":
+    case "unlinked":
+      return ok({ id: input.venueId!, venueAccountId: account });
+    case "no-profile":
+      return no("not-found", NO_VENUE);
+    case "no-venue":
+      return no("not-found", NO_VENUE_ACCOUNT, "venueAccountId");
+    case "not-staff":
+      return no("forbidden", NOT_ACCOUNT_STAFF, "venueAccountId");
+    case "taken":
+      return no("refused", ACCOUNT_TAKEN, "venueAccountId");
+  }
 }

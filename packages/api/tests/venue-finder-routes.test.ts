@@ -265,3 +265,63 @@ test("public reads are counted per connection", async () => {
   assert.equal((await t.raw("GET", "/api/v1/finder?city=toronto", { ip: "198.51.100.10" })).status, 200);
   await t.pg.close();
 });
+
+test("membership link (#344): the hall's owner links the venue account they run; everyone sees it; others are refused in plain words", async () => {
+  const t = await setup();
+  const ROOM = "00000000-0000-4000-8000-00000000c344";
+  const ELSE = "00000000-0000-4000-8000-00000000d344";
+  await t.pg.exec(`
+    insert into venue.venues (id, name, timezone) values ('${ROOM}', 'Shy Lounge room', 'America/Toronto'), ('${ELSE}', 'Elsewhere', 'America/Toronto');
+    insert into venue.staff (venue_id, user_id, role) values ('${ROOM}', '${STAFF}', 'manager'), ('${ROOM}', '${OTHER}', 'staff'), ('${ELSE}', '${OTHER}', 'owner');
+  `);
+  const id = await t.list();
+  const second = await t.list(STAFF, { name: "Shy Lounge annex" });
+  const link = (user: string, venueAccountId: unknown, hall = id) => t.as(user, "PUT", `/api/v1/venue-profiles/${hall}/account`, { venueAccountId });
+  assert.equal(detail(await t.raw("GET", `/api/v1/venue-profiles/${id}`)).venue.venueAccountId, null);
+
+  // Bad bodies: the shape is fixed.
+  assert.equal((await link(STAFF, "not-a-uuid")).status, 400);
+  assert.equal((await t.as(STAFF, "PUT", `/api/v1/venue-profiles/${id}/account`, { venueAccountId: ROOM, extra: 1 })).status, 400);
+  assert.equal((await t.as(STAFF, "PUT", `/api/v1/venue-profiles/${id}/account`, {})).status, 400);
+  assert.equal((await t.raw("PUT", `/api/v1/venue-profiles/${id}/account`, { body: { venueAccountId: ROOM } })).status, 401);
+  assert.equal((await t.as(STAFF, "POST", `/api/v1/venue-profiles/${id}/account`, { venueAccountId: ROOM })).status, 404);
+
+  // A venue account the caller doesn't run (or that doesn't exist) is refused the same way.
+  for (const account of [ELSE, NOBODY]) {
+    const r = await link(STAFF, account);
+    assert.equal(r.status, 403, account);
+    assert.deepEqual([r.body.error?.fields[0]?.path, /owner or manager of that venue account/.test(r.body.error?.message ?? "")], ["venueAccountId", true]);
+  }
+  // Someone who doesn't own the hall page, even staff on the account: the usual "owner or admin".
+  const notOwner = await link(OTHER, ROOM);
+  assert.equal(notOwner.status, 403);
+  assert.match(notOwner.body.error?.message ?? "", /owner or a Runout admin/);
+  // An admin may change the hall page but runs no venue account here.
+  assert.equal((await link(ADMIN, ROOM)).status, 403);
+
+  const linked = await link(STAFF, ROOM.toUpperCase());
+  assert.equal(linked.status, 200, JSON.stringify(linked.body));
+  assert.deepEqual(linked.body.data, { id, venueAccountId: ROOM });
+  // Anyone, signed out too, sees the link on the hall page and in the finder.
+  assert.equal(detail(await t.raw("GET", `/api/v1/venue-profiles/${id}`)).venue.venueAccountId, ROOM);
+  const found = find(await t.raw("GET", "/api/v1/finder?city=toronto")).results.find((r) => r.id === id);
+  assert.equal(found?.venueAccountId, ROOM);
+
+  // One account, one hall page.
+  const taken = await link(STAFF, ROOM, second);
+  assert.equal(taken.status, 422);
+  assert.match(taken.body.error?.message ?? "", /already linked to another hall page/);
+
+  // Unlink needs only the hall page: the owner undoes it after leaving the account (still venue
+  // staff through another venue; leaving the last one takes the role, and the hall page, away).
+  await t.pg.exec(`insert into venue.staff (venue_id, user_id, role) values ('${ELSE}', '${STAFF}', 'staff');
+    delete from venue.staff where venue_id = '${ROOM}' and user_id = '${STAFF}'`);
+  assert.equal((await link(STAFF, ROOM)).status, 403);
+  const unlinked = await link(STAFF, null);
+  assert.deepEqual([unlinked.status, unlinked.body.data], [200, { id, venueAccountId: null }]);
+  assert.equal(detail(await t.raw("GET", `/api/v1/venue-profiles/${id}`)).venue.venueAccountId, null);
+  // A hall page that isn't there.
+  assert.equal((await link(STAFF, null, NOBODY)).status, 404);
+  assert.ok(t.logs.some((l) => l.route === "PUT /api/v1/venue-profiles/:id/account"));
+  await t.pg.close();
+});
