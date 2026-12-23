@@ -1,0 +1,105 @@
+// The event shell: the event's name, the save-state chip, Undo and the tab bar (DIRECTOR_TABS),
+// above the tab that is open. useDirectorEvent opens the event once here and the tabs read it
+// through components/director/event-context.tsx.
+import type { Stored } from "@runout/domain/director/save-state";
+import { Link, Slot, router, useLocalSearchParams, usePathname } from "expo-router";
+import { Undo2 } from "lucide-react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+import { DirectorEventProvider } from "@/components/director/event-context";
+import { SaveStateChip } from "@/components/director/save-state";
+import { Screen } from "@/components/screen";
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { Text } from "@/components/ui/text";
+import { DIRECTOR_TABS } from "@/lib/director/tabs";
+import { useDirectorEvent } from "@/lib/director/use-director-event";
+import { cn } from "@/lib/utils";
+
+export default function DirectorEventLayout() {
+  const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const event = useDirectorEvent<Stored>(id);
+  const pathname = usePathname();
+  const [note, setNote] = useState<string | null>(null);
+
+  if (event.status === "loading") {
+    return (
+      <Screen>
+        <Text variant="muted" aria-live="polite">
+          Opening the event
+        </Text>
+      </Screen>
+    );
+  }
+  if (event.status === "missing" || !event.saved) {
+    return (
+      <Screen>
+        <Text variant="h1">Not on this phone</Text>
+        <Text variant="muted">This event isn&apos;t kept on this phone. Open its director link to add it.</Text>
+        <Link href="/director" asChild>
+          <Button variant="outline" className="self-start">
+            <Text>Events I run on this phone</Text>
+          </Button>
+        </Link>
+      </Screen>
+    );
+  }
+
+  const t = event.saved.t;
+  const base = `/director/${encodeURIComponent(id)}`;
+  const undo = async () => setNote((await event.undo()) ? "Undone" : null);
+
+  return (
+    <View className="flex-1 bg-background">
+      <View className="gap-3 border-b border-border px-4 pb-3 pt-4">
+        <Text variant="h1" numberOfLines={2}>
+          {t.name || "Untitled event"}
+        </Text>
+        <View className="flex-row items-start justify-between gap-3">
+          <SaveStateChip state={event.save} />
+          <Button variant="outline" size="sm" disabled={!event.canUndo} onPress={undo} aria-label="Undo the last change">
+            <Icon as={Undo2} size={18} />
+            <Text>Undo</Text>
+          </Button>
+        </View>
+        {note ? (
+          <Text variant="caption" aria-live="polite">
+            {note}
+          </Text>
+        ) : null}
+        {t.kind === "team" ? null : (
+          <View role="tablist" className="flex-row rounded-control border border-border bg-card p-1">
+            {DIRECTOR_TABS.map((tab) => {
+              const open = pathname.endsWith(`/${tab.name}`);
+              return (
+                <Pressable
+                  key={tab.name}
+                  role="tab"
+                  aria-selected={open}
+                  onPress={() => {
+                    setNote(null);
+                    if (!open) router.replace(`${base}/${tab.name}`);
+                  }}
+                  className={cn("min-h-11 flex-1 items-center justify-center rounded-control px-1", open && "bg-primary")}
+                >
+                  <Text className={cn("text-small font-semibold", open ? "text-primary-foreground" : "text-muted-foreground")} numberOfLines={1}>
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </View>
+      {t.kind === "team" ? (
+        <Screen>
+          <Text variant="muted">Team events open in a browser for now. Use this event&apos;s director link there.</Text>
+        </Screen>
+      ) : (
+        <DirectorEventProvider value={event}>
+          <Slot />
+        </DirectorEventProvider>
+      )}
+    </View>
+  );
+}
