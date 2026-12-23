@@ -91,6 +91,16 @@ const FLOOR_FUNCTIONS = [
   "public.server_floor_table_change",
 ];
 
+/** 0222's menu and order functions (POS3): the menu, and the lines on a tab, each checking the caller's venue role. */
+const MENU_FUNCTIONS = [
+  "public.server_menu_item_add",
+  "public.server_menu_item_change",
+  "public.server_menu_read",
+  "public.server_tab_line_add",
+  "public.server_tab_line_remove",
+  "public.server_tab_lines",
+];
+
 async function refuses(run: () => Promise<unknown>, message: RegExp) {
   await assert.rejects(run, (e: Error) => message.test(e.message));
 }
@@ -285,8 +295,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...FLOOR_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
-      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions and 0221's floor functions: the other rules are in the server",
+      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...FLOOR_FUNCTIONS, ...MENU_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions, 0221's floor functions and 0222's menu and order functions: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }
@@ -566,8 +576,8 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions, 0190 the venue finder functions and 0221 the floor functions: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...FLOOR_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
+    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions, 0190 the venue finder functions, 0221 the floor functions and 0222 the menu and order functions: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...FLOOR_FUNCTIONS, ...MENU_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
@@ -632,6 +642,7 @@ test("0017's functions are for runout_server alone: anon and authenticated can't
     assert.deepEqual(theirs, [], role);
     // 0221's floor functions are no more theirs than 0017's.
     assert.deepEqual((await executable(db, role)).filter((f) => FLOOR_FUNCTIONS.includes(f)), [], `${role}: 0221`);
+    assert.deepEqual((await executable(db, role)).filter((f) => MENU_FUNCTIONS.includes(f)), [], `${role}: 0222`);
   }
   assert.ok(!(await executable(db, "runout_server")).includes("venue.server_require_role"), "the role check is only called from inside the functions");
   await db.exec("set role authenticated");

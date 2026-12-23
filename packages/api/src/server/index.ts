@@ -8,6 +8,7 @@ export { limitsFromEnv, LIMITS_SECRET_VARIABLE, type LimitsConfig } from "./limi
 export { signUp, signupSummary, type SignupInput, type SignupLimits, type SignupOutcome } from "./signup.ts";
 export { handleVenue, isVenuePath, type VenueDeps, type VenueErrorReport, type VenueRequestLog } from "./venue-handle.ts";
 export { handleVenueFloor, isVenueFloorPath, type VenueFloorDeps, type VenueFloorErrorReport, type VenueFloorRequestLog } from "./venue-floor-handle.ts";
+export { handleVenueMenu, isVenueMenuPath, type VenueMenuDeps, type VenueMenuErrorReport, type VenueMenuRequestLog } from "./venue-menu-handle.ts";
 export { staffAuthFromEnv, SUPABASE_URL_VARIABLE, JWT_SECRET_VARIABLE, type StaffAuthConfig } from "./staff-token.ts";
 export {
   endMembershipsOf,

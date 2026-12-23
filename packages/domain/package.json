@@ -26,7 +26,8 @@
     "./rating": "./src/rating.ts",
     "./membership": "./src/membership.ts",
     "./venue-finder": "./src/venue-finder.ts",
-    "./venue-floor": "./src/venue-floor.ts"
+    "./venue-floor": "./src/venue-floor.ts",
+    "./venue-menu": "./src/venue-menu.ts"
   },
   "scripts": {
     "lint": "eslint",

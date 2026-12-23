@@ -155,6 +155,9 @@ const tabOf = (t: FloorTabRow, asOf: number): FloorTab => ({
   endedAt: t.endedAtMs === null ? null : iso(t.endedAtMs),
   tableTimes: t.tableTimes.map((x) => tableTimeOf(x, asOf)),
   tableCents: tabTableCents(t.tableTimes.map(snapshotOf), asOf),
+  // TEST-FIRST STUB (Team C Tester, POS3): the Builder fills these from the tab's order lines.
+  lines: [],
+  itemsCents: 0,
 });
 
 const tableOf = (t: FloorTableRow): FloorTable => ({

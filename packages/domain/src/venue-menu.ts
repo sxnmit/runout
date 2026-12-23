@@ -1,0 +1,97 @@
+// The menu and orders' rules on our server (POS3, /tmp/team/pos-slices.md):
+// who may change the menu and the lines on a tab, the names a manager types,
+// the limits on a price and a quantity, and the answers staff see when an
+// item can't be added. Pure functions, no I/O. The database (0222's
+// server_menu_* and server_tab_line_* functions) keeps the same rules as its
+// backstop and words its refusals with the constants below, so the phone, the
+// web and the server say the same thing; tests/venue-menu.test.ts checks them.
+//
+// TEST-FIRST STUB (Team C Tester, POS3): constants and types are the
+// contract; the Builder writes the function bodies.
+
+import type { VenueRole } from "./venue-access.ts";
+import type { LabelCheck } from "./venue-floor.ts";
+import type { OrderLine } from "./venue.ts";
+
+/** What a menu or order route does, for the role-by-action table. */
+export type MenuAction = "read-menu" | "change-menu" | "add-line" | "remove-line";
+
+export const MENU_ACTIONS: readonly MenuAction[] = ["read-menu", "change-menu", "add-line", "remove-line"];
+
+/** Staff asking to add, change or hide a menu item. */
+export const MENU_MANAGERS_ONLY = "Only an owner or a manager of this venue can change its menu.";
+
+/** Adding to, or taking a line off, a tab that is closed (or paid, once POS4 closes tabs at checkout). */
+export const TAB_CLOSED = "That tab is closed. Nothing can be added to it or taken off it.";
+
+/** Adding an item a manager has hidden. */
+export const ITEM_HIDDEN = "That item is hidden on the menu right now.";
+
+/** Taking off a line that is already off the tab. */
+export const LINE_ALREADY_REMOVED = "That line was already taken off the tab.";
+
+/** The most a menu item can cost, in cents ($10,000). */
+export const MAX_ITEM_CENTS = 1_000_000;
+
+/** The most of one item one line can hold. */
+export const MAX_LINE_QUANTITY = 99;
+
+/** The most a stock count can be (Postgres's integer). */
+export const MAX_STOCK = 2_147_483_647;
+
+/** The longest item name and category, in characters (code points). */
+export const MAX_ITEM_NAME = 60;
+export const MAX_CATEGORY = 40;
+
+export type MenuRefusal = { code: "not-found" | "forbidden"; message: string };
+
+/**
+ * Null when `role` may do `action`; otherwise why not. No role (not on the
+ * staff, or no such venue) is always not-found with NO_SUCH_VENUE from
+ * @runout/domain/venue-floor, so nothing leaks. Any staff role reads the menu
+ * and adds and takes off lines; only an owner or a manager changes the menu.
+ */
+export function menuRefusal(role: VenueRole | null, action: MenuAction): MenuRefusal | null {
+  void role;
+  void action;
+  throw new Error("POS3: menuRefusal is not built yet");
+}
+
+/**
+ * An item's name or category as a manager typed it, cleaned the way
+ * checkFloorLabel cleans a tab's name (venue.tidy_label's spaces off both
+ * ends; nothing left is null) and limited to MAX_ITEM_NAME or MAX_CATEGORY
+ * characters, counted as code points. A name is needed; a category isn't.
+ */
+export function checkMenuText(raw: string | null | undefined, kind: "name" | "category"): LabelCheck {
+  void raw;
+  void kind;
+  throw new Error("POS3: checkMenuText is not built yet");
+}
+
+/** What staff see when they ask for more than is left: "That item is sold out." at 0 or less, else "Only N left." */
+export function notEnoughStock(left: number): string {
+  void left;
+  throw new Error("POS3: notEnoughStock is not built yet");
+}
+
+/** An item as the add-a-line rule reads it. stockQuantity null is unlimited. */
+export type StockedItem = { available: boolean; stockQuantity: number | null };
+
+/**
+ * Why `quantity` of `item` can't go on a tab, or null when it can: hidden
+ * first (ITEM_HIDDEN), then not enough left (notEnoughStock). The database
+ * checks the same thing again under the item's row lock, so two adds at once
+ * never take the count below zero.
+ */
+export function addLineRefusal(item: StockedItem, quantity: number): string | null {
+  void item;
+  void quantity;
+  throw new Error("POS3: addLineRefusal is not built yet");
+}
+
+/** One line's amount in cents: quantity times the unit price, checked as orderSubtotalCents checks it. */
+export function lineCents(line: OrderLine): number {
+  void line;
+  throw new Error("POS3: lineCents is not built yet");
+}

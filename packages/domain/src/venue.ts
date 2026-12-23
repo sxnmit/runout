@@ -278,3 +278,21 @@ export function checkoutTotals(input: {
   const tax = taxCents(subtotalCents, taxRateBp);
   return { subtotalCents, taxCents: tax, tipCents, totalCents: subtotalCents + tax + tipCents };
 }
+
+/** One line of food or drink on a tab (POS3): how many, at the price copied when it was added. */
+export type OrderLine = { quantity: number; unitPriceCents: number };
+
+/**
+ * What a tab's food and drink come to, in cents: each line's quantity times
+ * its unit price, added exactly. Pass only the lines still on the tab (not
+ * the ones taken off). No rounding here: every amount is already whole cents,
+ * and tax is checkoutTotals' job, charged once on the whole subtotal. A line
+ * with a quantity under 1, a price under 0, or anything not a whole number is
+ * refused with a plain-language error rather than counted.
+ *
+ * TEST-FIRST STUB (Team C Tester, POS3): the Builder writes the body.
+ */
+export function orderSubtotalCents(lines: readonly OrderLine[]): number {
+  void lines;
+  throw new Error("POS3: orderSubtotalCents is not built yet");
+}

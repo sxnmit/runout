@@ -13,6 +13,7 @@
     "./venue-finder-contract": "./src/venue-finder-contract.ts",
     "./venue-finder-client": "./src/venue-finder-client.ts",
     "./venue-floor-contract": "./src/venue-floor-contract.ts",
+    "./venue-menu-contract": "./src/venue-menu-contract.ts",
     "./membership-client": "./src/membership-client.ts",
     "./client": "./src/client.ts",
     "./server": "./src/server/index.ts",
