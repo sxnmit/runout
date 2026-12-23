@@ -5,13 +5,10 @@
 // server_menu_* and server_tab_line_* functions) keeps the same rules as its
 // backstop and words its refusals with the constants below, so the phone, the
 // web and the server say the same thing; tests/venue-menu.test.ts checks them.
-//
-// TEST-FIRST STUB (Team C Tester, POS3): constants and types are the
-// contract; the Builder writes the function bodies.
 
 import type { VenueRole } from "./venue-access.ts";
-import type { LabelCheck } from "./venue-floor.ts";
-import type { OrderLine } from "./venue.ts";
+import { NO_SUCH_VENUE, tidyLabel, type LabelCheck } from "./venue-floor.ts";
+import { orderSubtotalCents, type OrderLine } from "./venue.ts";
 
 /** What a menu or order route does, for the role-by-action table. */
 export type MenuAction = "read-menu" | "change-menu" | "add-line" | "remove-line";
@@ -52,9 +49,9 @@ export type MenuRefusal = { code: "not-found" | "forbidden"; message: string };
  * and adds and takes off lines; only an owner or a manager changes the menu.
  */
 export function menuRefusal(role: VenueRole | null, action: MenuAction): MenuRefusal | null {
-  void role;
-  void action;
-  throw new Error("POS3: menuRefusal is not built yet");
+  if (role === null) return { code: "not-found", message: NO_SUCH_VENUE };
+  if (action === "change-menu" && role !== "owner" && role !== "manager") return { code: "forbidden", message: MENU_MANAGERS_ONLY };
+  return null;
 }
 
 /**
@@ -64,15 +61,18 @@ export function menuRefusal(role: VenueRole | null, action: MenuAction): MenuRef
  * characters, counted as code points. A name is needed; a category isn't.
  */
 export function checkMenuText(raw: string | null | undefined, kind: "name" | "category"): LabelCheck {
-  void raw;
-  void kind;
-  throw new Error("POS3: checkMenuText is not built yet");
+  const label = typeof raw === "string" ? tidyLabel(raw) : "";
+  if (label === "") return kind === "name" ? { ok: false, message: "Give the item a name." } : { ok: true, label: null };
+  const max = kind === "name" ? MAX_ITEM_NAME : MAX_CATEGORY;
+  if ([...label].length > max) {
+    return { ok: false, message: kind === "name" ? `An item's name can be at most ${MAX_ITEM_NAME} characters.` : `A category can be at most ${MAX_CATEGORY} characters.` };
+  }
+  return { ok: true, label };
 }
 
 /** What staff see when they ask for more than is left: "That item is sold out." at 0 or less, else "Only N left." */
 export function notEnoughStock(left: number): string {
-  void left;
-  throw new Error("POS3: notEnoughStock is not built yet");
+  return left <= 0 ? "That item is sold out." : `Only ${left} left.`;
 }
 
 /** An item as the add-a-line rule reads it. stockQuantity null is unlimited. */
@@ -85,13 +85,12 @@ export type StockedItem = { available: boolean; stockQuantity: number | null };
  * never take the count below zero.
  */
 export function addLineRefusal(item: StockedItem, quantity: number): string | null {
-  void item;
-  void quantity;
-  throw new Error("POS3: addLineRefusal is not built yet");
+  if (!item.available) return ITEM_HIDDEN;
+  if (item.stockQuantity !== null && item.stockQuantity < quantity) return notEnoughStock(item.stockQuantity);
+  return null;
 }
 
 /** One line's amount in cents: quantity times the unit price, checked as orderSubtotalCents checks it. */
 export function lineCents(line: OrderLine): number {
-  void line;
-  throw new Error("POS3: lineCents is not built yet");
+  return orderSubtotalCents([line]);
 }

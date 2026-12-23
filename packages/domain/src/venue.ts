@@ -289,10 +289,18 @@ export type OrderLine = { quantity: number; unitPriceCents: number };
  * and tax is checkoutTotals' job, charged once on the whole subtotal. A line
  * with a quantity under 1, a price under 0, or anything not a whole number is
  * refused with a plain-language error rather than counted.
- *
- * TEST-FIRST STUB (Team C Tester, POS3): the Builder writes the body.
  */
 export function orderSubtotalCents(lines: readonly OrderLine[]): number {
-  void lines;
-  throw new Error("POS3: orderSubtotalCents is not built yet");
+  let sum = 0;
+  for (const line of lines) {
+    if (!Number.isInteger(line.quantity) || line.quantity < 1) {
+      throw new Error(`A line's quantity must be a whole number of at least 1 (got ${line.quantity}).`);
+    }
+    if (!Number.isInteger(line.unitPriceCents) || line.unitPriceCents < 0) {
+      throw new Error(`A line's price must be a whole number of cents, 0 or more (got ${line.unitPriceCents}).`);
+    }
+    sum += line.quantity * line.unitPriceCents;
+  }
+  if (!Number.isSafeInteger(sum)) throw new Error("The lines add up to more than can be counted exactly.");
+  return sum;
 }

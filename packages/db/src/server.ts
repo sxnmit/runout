@@ -69,6 +69,7 @@ export type {
   FloorTabRow,
   VenueFloorStore,
 } from "./venue-floor-store.ts";
+export type { MenuCalls, MenuItemChange, MenuItemRow, MenuItemWrite, MenuRow, TabLineRow, TabLineStep, VenueMenuStore } from "./venue-menu-store.ts";
 export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
 
 export {
