@@ -20,7 +20,7 @@ import {
   type FormProblem,
   type Saver,
 } from "@/lib/account";
-import { LINK_ORIGIN } from "@/lib/account-auth";
+import { accountPageUrl } from "@/lib/account-auth";
 import { signOut } from "@/lib/auth-steps";
 import { accountDeps, useAccount } from "@/lib/use-account";
 
@@ -136,7 +136,7 @@ export default function AccountScreen() {
           {account.needsConsent ? (
             <View className="gap-2">
               <Text role="alert">The terms or privacy notice changed. Read them and agree on your web account page to keep using your account.</Text>
-              <Button variant="outline" onPress={() => void openPage(`${LINK_ORIGIN}/account`)}>
+              <Button variant="outline" onPress={() => void openPage(accountPageUrl("account"))}>
                 <Text>Open my web account page</Text>
               </Button>
             </View>
@@ -260,10 +260,10 @@ function FinishProfile({ email, onDone }: { email: string; onDone: () => void })
           <Text>Email me about new events and features (optional)</Text>
         </CheckRow>
         <View className="flex-row flex-wrap gap-x-4">
-          <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(`${LINK_ORIGIN}/terms`)}>
+          <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("terms"))}>
             <Text>Read the terms</Text>
           </Button>
-          <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(`${LINK_ORIGIN}/privacy`)}>
+          <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("privacy"))}>
             <Text>Read the privacy notice</Text>
           </Button>
         </View>

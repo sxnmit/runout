@@ -4,6 +4,7 @@
 // plan. tests/ph7-contract.md has the interfaces. Supabase Auth is a stand-in here; the
 // real supabase-js client is driven in tests/ph7-session.test.ts.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -13,7 +14,7 @@ import { authErrorMessage, CURRENT_VERSIONS, DELETE_CONFIRMATION, LINK_SENT, SIG
 import { createApi } from "../lib/api.ts";
 import type { KeyStore } from "../lib/session-store.ts";
 import { appPath, LINK_HOST } from "../lib/links.ts";
-import { CONFIRM_LINK, LINK_ORIGIN, openAuthLink, readAuthLink, RESET_LINK, sendReset, setNewPassword, type AccountAuthApi } from "../lib/account-auth.ts";
+import { accountPageUrl, CONFIRM_LINK, LINK_ORIGIN, openAuthLink, readAuthLink, RESET_LINK, sendReset, setNewPassword, type AccountAuthApi } from "../lib/account-auth.ts";
 import {
   ACCOUNT_SECTIONS,
   accountFacts,
@@ -683,6 +684,56 @@ test("7: Settings lists Support, Privacy policy, Terms and the app version from 
   assert.equal(by.terms.url, `${LINK_ORIGIN}/terms`);
   assert.equal(by.version.value, version);
   assert.equal(by.version.url, null);
+  // Privacy and Terms are built on the web site they're given, not the claimed link host (UI QA PH7-1).
+  const other = Object.fromEntries(settingsRows(version, "https://runout.example").map((r) => [r.key, r.url]));
+  assert.equal(other.privacy, "https://runout.example/privacy");
+  assert.equal(other.terms, "https://runout.example/terms");
+  assert.equal(accountPageUrl("terms", "https://runout.example"), "https://runout.example/terms");
+  assert.equal(accountPageUrl("privacy", "https://runout.example"), "https://runout.example/privacy");
+  assert.equal(accountPageUrl("account", "https://runout.example"), "https://runout.example/account");
+});
+
+/**
+ * The account links as a build with EXPO_PUBLIC_RUNOUT_WEB_URL set sees them. Node has no page
+ * and no setting, so in this process the web site and the claimed link host are the same
+ * address and a mix-up between them can't show; a fresh process with the setting can.
+ */
+function linksWithWebSetting(origin: string) {
+  const url = (f: string) => JSON.stringify(new URL(f, import.meta.url).href);
+  const code = `
+    const auth = await import(${url("../lib/account-auth.ts")});
+    const account = await import(${url("../lib/account.ts")});
+    const rows = Object.fromEntries(account.settingsRows("0.1.0").map((r) => [r.key, r.url]));
+    console.log(JSON.stringify({
+      reset: auth.RESET_LINK,
+      resetOpens: auth.readAuthLink(auth.RESET_LINK + "#access_token=a&refresh_token=b&type=recovery").kind,
+      confirm: auth.CONFIRM_LINK,
+      terms: auth.accountPageUrl("terms"),
+      privacy: auth.accountPageUrl("privacy"),
+      account: auth.accountPageUrl("account"),
+      rowPrivacy: rows.privacy,
+      rowTerms: rows.terms,
+    }));`;
+  const out = execFileSync(process.execPath, ["--conditions=react-server", "--input-type=module", "-e", code], {
+    env: { ...process.env, EXPO_PUBLIC_RUNOUT_WEB_URL: origin },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return JSON.parse(out.trim().split("\n").pop() ?? "");
+}
+
+test("7 / 3: with a web site set, Privacy, Terms and the web account page move to it, and the reset link stays on the claimed host", () => {
+  const seen = linksWithWebSetting("https://runout.example");
+  // Pages the app doesn't draw open on the web site (UI QA PH7-1).
+  assert.equal(seen.terms, "https://runout.example/terms");
+  assert.equal(seen.privacy, "https://runout.example/privacy");
+  assert.equal(seen.account, "https://runout.example/account");
+  assert.equal(seen.confirm, "https://runout.example/account");
+  assert.equal(seen.rowPrivacy, "https://runout.example/privacy");
+  assert.equal(seen.rowTerms, "https://runout.example/terms");
+  // The reset email must still open the app: only LINK_HOST is claimed and read (Reviewer, 46519ae).
+  assert.equal(seen.reset, `https://${LINK_HOST}/account/reset`);
+  assert.equal(seen.resetOpens, "tokens");
 });
 
 test("7: every Settings link opens a real page (the web app has it) or an email, never a dead address", () => {
