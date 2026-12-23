@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { MAX_KEY_LENGTH, MIN_KEY_LENGTH, parseDirectorKey, sameKey } from "../src/access.ts";
-import { checkSnapshot, decideSave, refuseBeforeLock, type StoredSave } from "../src/save.ts";
+import { checkSave, checkSnapshot, decideSave, refuseBeforeLock, type StoredSave } from "../src/save.ts";
+import { directorCopy } from "../src/load.ts";
 import { addPlayer, createTournament, toPublic } from "../src/engine.ts";
 import { addTeam, createTeamEvent, toPublic as toPublicTeams } from "../src/teams.ts";
 
@@ -173,15 +174,34 @@ test("an event whose id is missing or differs from the path's is refused (is dis
   assert.equal(checkSnapshot(t.id, { ...t, id: t.id.toUpperCase() }).ok, false);
 });
 
-test("a team event whose date isn't a real day is refused, naming the date; no date or a real day is kept (F11)", () => {
+test("a team event whose date isn't a real day is refused on save, naming the date; no date or a real day is kept (F11)", () => {
   const e = teamEvent();
   for (const date of ["2026-02-30", "2026-13-01", "2027-02-29"]) {
-    assert.deepEqual(checkSnapshot(e.id, { ...e, date }), { ok: false, field: "event.date", message: "That date isn't on the calendar. Nothing was saved." }, date);
+    assert.deepEqual(checkSave(e.id, { ...e, date }), { ok: false, field: "event.date", message: "That date isn't on the calendar. Nothing was saved." }, date);
   }
   for (const date of ["Feb 30", "2026-2-3", 20260203, null]) {
-    assert.deepEqual(checkSnapshot(e.id, { ...e, date }), { ok: false, field: "event.date", message: "Enter the date like 2026-12-23. Nothing was saved." }, String(date));
+    assert.deepEqual(checkSave(e.id, { ...e, date }), { ok: false, field: "event.date", message: "Enter the date like 2026-12-23. Nothing was saved." }, String(date));
   }
-  for (const date of ["", "2028-02-29", "2026-12-31"]) assert.equal(checkSnapshot(e.id, { ...e, date }).ok, true, date);
+  for (const date of ["", "2028-02-29", "2026-12-31"]) assert.equal(checkSave(e.id, { ...e, date }).ok, true, date);
+  // checkSave is checkSnapshot first: its refusals come through unchanged, and a lives event has no date check.
+  assert.deepEqual(checkSave(e.id, { ...e, id: "other" }), checkSnapshot(e.id, { ...e, id: "other" }));
+  const t = tournament();
+  assert.equal(checkSave(t.id, { ...t, date: "Jan 8" }).ok, true);
+});
+
+test("an old team event saved with a bad date still loads, date as stored, so its director can fix it (F11)", () => {
+  const e = teamEvent();
+  for (const date of ["2026-02-30", "Jan 8"]) {
+    const old = { ...e, date };
+    // The load path's checks (checkSnapshot, directorCopy) don't look at the date.
+    assert.equal(checkSnapshot(e.id, old).ok, true, date);
+    const loaded = directorCopy(e.id, { priv: old, pub: null });
+    assert.equal(loaded.ok, true, date);
+    assert.equal(loaded.ok && "kind" in loaded.event && loaded.event.date, date);
+    // A save of it as it is is refused; once the director fixes the date it saves.
+    assert.equal(checkSave(e.id, old).ok, false);
+    assert.equal(checkSave(e.id, { ...old, date: "2026-02-28" }).ok, true);
+  }
 });
 
 test("a public copy sent as the director's copy is refused, for both kinds", () => {

@@ -17,6 +17,7 @@ import {
   TEAM_NUMBER_FIELDS,
   TEAM_TEXT_FIELDS,
   numberChange,
+  savedTextProblem,
   shareTeamLink,
   teamLinks,
   textChange,
@@ -56,6 +57,7 @@ export default function TeamSettingsTab() {
       apply={apply}
       placeholder={PLACEHOLDER[field]}
       multiline={multiline}
+      savedProblem={savedTextProblem(e, field)}
     />
   );
 
