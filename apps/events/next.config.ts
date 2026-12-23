@@ -15,6 +15,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Shared rules ship as TypeScript source from the workspace.
   transpilePackages: ["@runout/api", "@runout/db", "@runout/domain", "@runout/ui"],
+  // QA only (preview/phone-qa): the phone web export lives in public/app. Real files there
+  // are served first; every other /app path falls back to its index.html for expo-router.
+  async rewrites() {
+    return { beforeFiles: [], afterFiles: [], fallback: [{ source: "/app/:path*", destination: "/app/index.html" }] };
+  },
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },
