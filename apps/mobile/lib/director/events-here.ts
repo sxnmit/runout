@@ -19,14 +19,9 @@ export const REMOVED_NOTE = "Removed from this phone. The event stays online, an
 export const NO_ANSWER = "Couldn't reach Runout to check that link, so nothing was added. Check your connection and try again.";
 export const NO_ROOM = "This phone has no room to keep that event. Free up some space and try again.";
 
-/**
- * The in-app path of an event's director screen. Never carries the key. DMS7: a team event's
- * is /director/team/<id> (STUB: `kind` is not read yet; see tests/dms7-contract.md).
- */
-export const directorPath = (eventId: string, kind: "lives" | "team" = "lives") => {
-  void kind;
-  return `/director/${encodeURIComponent(eventId)}`;
-};
+/** The in-app path of an event's director screen. Never carries the key. A team event's is /director/team/<id> (DMS7). */
+export const directorPath = (eventId: string, kind: "lives" | "team" = "lives") =>
+  kind === "team" ? `/director/team/${encodeURIComponent(eventId)}` : `/director/${encodeURIComponent(eventId)}`;
 
 const isEventCopy = (x: Record<string, unknown>, id: string): x is Stored & Record<string, unknown> =>
   x.id === id && typeof x.name === "string" && typeof x.date === "string" && typeof x.updatedAt === "number";
