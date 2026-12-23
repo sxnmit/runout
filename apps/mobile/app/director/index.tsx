@@ -2,7 +2,7 @@
 // its key with the server before anything is kept (lib/director/events-here.ts); the key goes
 // to the secure store and never into a route.
 import type { SaveState } from "@runout/domain/director/save-state";
-import { router, useFocusEffect } from "expo-router";
+import { Link, router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import { EventRow } from "@/components/director/event-row";
@@ -55,7 +55,7 @@ export default function DirectorEvents() {
     if (!result.ok) return setMessage(result.message);
     setLink("");
     await reload();
-    router.push(directorPath(result.eventId));
+    router.push(directorPath(result.eventId, result.kind));
   };
 
   const remove = async (id: string) => {
@@ -70,10 +70,15 @@ export default function DirectorEvents() {
         <Text variant="muted">Events you can run from this phone. Changes save here first and go online as soon as there is a connection.</Text>
       </View>
 
-      {/* DMS2: create a new event. */}
+      {/* DMS2: create a new lives event. DMS7: a team event is made beside it. */}
       <Button size="lg" onPress={() => router.push("/director/new")}>
         <Text>New event</Text>
       </Button>
+      <Link href="/director/team/new" asChild>
+        <Button variant="outline" className="self-start">
+          <Text>New team event</Text>
+        </Button>
+      </Link>
 
       <Card>
         <CardHeader>
@@ -117,7 +122,7 @@ export default function DirectorEvents() {
               key={row.id}
               row={row}
               save={states[row.id] ?? { status: "saved", message: null }}
-              onOpen={() => router.push(directorPath(row.id))}
+              onOpen={() => router.push(directorPath(row.id, row.kind))}
               onRemove={() => void remove(row.id)}
             />
           ))
