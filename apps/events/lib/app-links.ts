@@ -18,7 +18,7 @@ export const ANDROID_PACKAGE = "com.runout.app";
 export const ANDROID_CERT_SHA256: string | null = null;
 
 /** The paths the app opens. Same list as LINK_PATHS in apps/mobile/lib/links.ts. */
-export const APP_LINK_PATHS = ["/live/*", "/join/*", "/leagues/team/join"] as const;
+export const APP_LINK_PATHS = ["/live/*", "/join/*", "/leagues/team/join", "/account/reset"] as const;
 
 export function appleAppSiteAssociation(teamId: string | null = APPLE_TEAM_ID) {
   return {
