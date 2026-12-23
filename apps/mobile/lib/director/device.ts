@@ -6,9 +6,13 @@
 
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
+import type { SignupsReader } from "../../components/director/export/export-view.ts";
 import { apiBaseFromEnv } from "../api.ts";
+import { authClient } from "../auth.ts";
 import { deviceStore } from "../device-store.ts";
+import type { DeleteRpc } from "./delete.ts";
 import { createDirectorServer, type DirectorServer } from "./server.ts";
+import { createSignupServer } from "./signup-server.ts";
 import { createDirectorStore, type CopyStore, type DirectorStore } from "./store.ts";
 import { createDirectorSync, type DirectorSync } from "./sync.ts";
 
@@ -80,3 +84,25 @@ export function director(): Director {
   }
   return made;
 }
+
+/**
+ * delete_event for DMS6's Delete the event (lib/director/delete.ts), through the app's database
+ * client (lib/auth.ts). Null when this build has no database address. This is the only place the
+ * delete meets a client; the key goes only into p_key.
+ */
+export function deleteRpc(): DeleteRpc | null {
+  const client = authClient();
+  if (!client) return null;
+  return async (fn, args, signal) => {
+    // signal: delete.ts's time limit stops a stalled request (supabase-js's abortSignal).
+    const { error } = await client.rpc(fn, args).abortSignal(signal);
+    return { error: error ? { message: error.message, code: error.code } : null };
+  };
+}
+
+/**
+ * The director's sign-up list (GET /api/v1/events/:id/signups, key in the Authorization header),
+ * for DMS6's Fargo IDs. It goes through DMS3's lib/director/signup-server.ts, the one file that
+ * reads that list from the server (tests/dms3-privacy.test.ts checks).
+ */
+export const readSignups: SignupsReader = (request) => createSignupServer({ origin: apiBaseFromEnv() }).list(request);
