@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import { useState } from "react";
-import { BackButton, Field, LinkRow, StatusLine } from "@/components/account/parts";
+import { Field, LinkRow, StatusLine } from "@/components/account/parts";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,7 +31,6 @@ export default function SignInScreen() {
   const problem = (field: "email" | "password") => (step && !step.ok && step.field === field ? step.message : null);
   return (
     <Screen>
-      <BackButton />
       <Text variant="h1">Sign in</Text>
       <Card>
         <CardContent className="gap-4">

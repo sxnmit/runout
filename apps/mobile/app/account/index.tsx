@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Share, View } from "react-native";
-import { BackButton, CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
+import { CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -89,7 +89,6 @@ export default function AccountScreen() {
     const view = meView(state);
     return (
       <Screen>
-        <BackButton />
         <Text variant="h1">Your account</Text>
         {state.kind === "new" ? (
           <FinishProfile email={state.email} onDone={() => void reload()} />
@@ -218,7 +217,6 @@ export default function AccountScreen() {
 
   return (
     <Screen>
-      <BackButton />
       <Text variant="h1">{account.displayName}</Text>
       <StatusLine step={note} />
       {ACCOUNT_SECTIONS.map((s) => sections[s])}

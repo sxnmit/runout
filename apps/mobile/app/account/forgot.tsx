@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BackButton, Field, StatusLine } from "@/components/account/parts";
+import { Field, StatusLine } from "@/components/account/parts";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,7 +23,6 @@ export default function ForgotScreen() {
   };
   return (
     <Screen>
-      <BackButton />
       <Text variant="h1">Forgot your password?</Text>
       <Card>
         <CardHeader>

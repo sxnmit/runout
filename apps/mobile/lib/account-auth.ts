@@ -6,7 +6,7 @@
 // never the server's own text.
 import { authErrorMessage, checkEmail, checkPassword, LINK_SENT } from "@runout/domain/accounts";
 import type { AuthApi, Step } from "./auth-steps.ts";
-import { LINK_HOST } from "./links.ts";
+import { LINK_HOST, WEB_ORIGIN } from "./links.ts";
 
 type AuthError = { code?: string; status?: number; message?: string } | null;
 type Session = { access_token: string; user: { id: string; email?: string } } | null;
@@ -20,7 +20,7 @@ export interface AccountAuthApi extends AuthApi {
   exchangeCodeForSession(code: string): Promise<{ data: { session: Session }; error: AuthError }>;
 }
 
-export const LINK_ORIGIN = `https://${LINK_HOST}`;
+export const LINK_ORIGIN = WEB_ORIGIN;
 /** The sign-up confirm email comes back to the web account page (the app doesn't claim /account). */
 export const CONFIRM_LINK = `${LINK_ORIGIN}/account`;
 /** The reset email comes back here: the app's Reset screen when installed, else the web reset page. */

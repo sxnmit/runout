@@ -1,7 +1,7 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
-import { BackButton, CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
+import { CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,7 +53,6 @@ export default function SignUpScreen() {
   if (sent) {
     return (
       <Screen>
-        <BackButton />
         <Text variant="h1">Check your email</Text>
         <Card>
           <CardHeader>
@@ -71,7 +70,6 @@ export default function SignUpScreen() {
 
   return (
     <Screen>
-      <BackButton />
       <Text variant="h1">Create your account</Text>
       <Card>
         <CardHeader>
