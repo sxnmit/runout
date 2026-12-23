@@ -4,7 +4,7 @@
 // list sent as a Postgres array instead of JSON, only shows here. Every venue
 // finder store call is run once, with its main answers.
 //
-// The races at the end are 0191 and 0192's (#344): linking a hall page to the
+// The races at the end are 0191, 0192 and 0193's (#344): linking a hall page to the
 // venue account behind its membership plans, with one connection per caller.
 // A holder connection locks the venue account's row (or the hall page's)
 // first, every caller is seen waiting on a lock, then the holder lets go, so
@@ -111,10 +111,11 @@ test("every venue finder store call runs on real Postgres: casts on every parame
 });
 
 // ---------------------------------------------------------------------------
-// 0191 and 0192: linking a hall page to a venue account, raced
+// 0191 to 0193: linking a hall page to a venue account, raced
 // ---------------------------------------------------------------------------
 
 const MANAGER = "0b000000-0000-4000-8000-0000000000c3";
+const ADMIN = "0b000000-0000-4000-8000-0000000000d4";
 const ROOM = "0b000000-0000-4000-8000-00000000a191";
 const ROOM2 = "0b000000-0000-4000-8000-00000000b191";
 const ELSE = "0b000000-0000-4000-8000-00000000c191";
@@ -127,9 +128,9 @@ before(() => {
   (cluster as Cluster).createDatabase("linkbase", "ven");
   (cluster as Cluster).psqlFile(
     "linkbase",
-    `insert into auth.users (id) values ('${MANAGER}');
-     insert into public.accounts (user_id, display_name) values ('${MANAGER}', 'Max');
-     insert into public.account_roles (user_id, role) values ('${OTHER}', 'venue_staff'), ('${MANAGER}', 'venue_staff') on conflict do nothing;
+    `insert into auth.users (id) values ('${MANAGER}'), ('${ADMIN}');
+     insert into public.accounts (user_id, display_name) values ('${MANAGER}', 'Max'), ('${ADMIN}', 'Ada');
+     insert into public.account_roles (user_id, role) values ('${OTHER}', 'venue_staff'), ('${MANAGER}', 'venue_staff'), ('${ADMIN}', 'admin') on conflict do nothing;
      insert into venue.venues (id, name, timezone) values ('${ROOM}', 'Race Room', 'America/Toronto'), ('${ROOM2}', 'Race Room 2', 'America/Toronto'),
        ('${ELSE}', 'Elsewhere', 'America/Toronto');
      insert into venue.staff (venue_id, user_id, role) values ('${ROOM}', '${STAFF}', 'owner'), ('${ROOM}', '${MANAGER}', 'manager'),
@@ -328,4 +329,50 @@ test("race: the same hall linked and unlinked at once by its owner; they take tu
   const now = await a.linkOf(hall);
   assert.ok(now === null || now === ROOM);
   await a.admin.end();
+});
+
+test("race (0193): the hall page's owner is removed from the venue account while they clear it off their own page; it waits, then clears, logged", { skip }, async () => {
+  const a = linkArena(1);
+  await a.promote(MANAGER);
+  const hall = await a.stores[0].create(MANAGER, doc(), 10);
+  assert.equal(await a.stores[0].link(MANAGER, hall, ROOM), "linked");
+  const release = await a.hold();
+  const racing = a.stores[0].link(MANAGER, hall, null);
+  await a.blocked(1);
+  await release((sql) => sql`delete from venue.staff where venue_id = ${ROOM} and user_id = ${MANAGER}`);
+  // 0192 answered "held" here and left ROOM's plans on MANAGER's page.
+  assert.equal(await racing, "unlinked");
+  assert.equal(await a.linkOf(hall), null);
+  const log = await a.admin<{ actor: string; by: string }[]>`
+    select actor, detail ->> 'by' as by from public.audit_log where action = 'venue.profile_unlinked'`;
+  assert.deepEqual(log.map((l) => [l.actor, l.by]), [[MANAGER, "hall-owner"]]);
+  await a.admin.end();
+});
+
+test("race (0193): an admin clears a hall page while the account's owner moves the account to another page; it ends on the other page only, and only a real clear is logged", { skip }, async () => {
+  for (const adminFirst of [true, false]) {
+    const a = linkArena(2);
+    await a.promote(MANAGER);
+    const hall = await a.stores[0].create(MANAGER, doc(), 10);
+    const theirs = await a.stores[0].create(STAFF, doc({ name: "Annex" }), 10);
+    assert.equal(await a.stores[0].link(MANAGER, hall, ROOM), "linked");
+    const release = await a.hold();
+    const clear = () => a.stores[0].link(ADMIN, hall, null);
+    const move = () => a.stores[1].link(STAFF, theirs, ROOM);
+    // The first one started is the first one waiting, so it goes first once the holder lets go.
+    const first = adminFirst ? clear() : move();
+    await a.blocked(1);
+    const second = adminFirst ? move() : clear();
+    await a.blocked(2);
+    await release();
+    const [cleared, moved] = adminFirst ? [await first, await second] : [await second, await first];
+    assert.deepEqual([cleared, moved], ["unlinked", "linked"], String(adminFirst));
+    assert.equal(await a.linkOf(hall), null);
+    assert.equal(await a.linkOf(theirs), ROOM);
+    const [{ n }] = await a.admin<{ n: number }[]>`
+      select count(*)::int as n from public.audit_log where action = 'venue.profile_unlinked' and actor = ${ADMIN}`;
+    // The admin cleared ROOM off the page only when they went first; after the move there was nothing to clear.
+    assert.equal(n, adminFirst ? 1 : 0, String(adminFirst));
+    await a.admin.end();
+  }
 });

@@ -453,22 +453,27 @@ export type LinkRefusal = "hall" | "account" | "held";
  *   - linking (`next` set) needs the hall page (`mayChangeHall`: mayDo
  *     "link-account", its owner or an admin) and owner on `next`; if the page
  *     is linked to another account, owner on that one too;
- *   - clearing (`next` null) needs owner on the linked account only, so a
- *     link set by someone who later left the account is always its owners'
- *     to undo, on a hall page they don't own.
+ *   - clearing (`next` null) needs owner on the linked account, so a link
+ *     set by someone who later left the account is always its owners' to
+ *     undo, on a hall page they don't own; or the hall page itself: its owner
+ *     (`ownsHall`, venue staff role or not, since clearing only takes
+ *     someone else's plans off their own page) or an admin (`mayChangeHall`).
+ *     0193 logs those two clears to the audit log.
  * Null when allowed. The database function asks again under locks.
  */
 export function linkRefusal(input: {
   mayChangeHall: boolean;
+  /** The caller owns the hall page (with or without the venue staff role). */
+  ownsHall: boolean;
   current: string | null;
   currentRole: string | null;
   next: string | null;
   nextRole: string | null;
 }): LinkRefusal | null {
-  const { mayChangeHall, current, currentRole, next, nextRole } = input;
+  const { mayChangeHall, ownsHall, current, currentRole, next, nextRole } = input;
   if (next === null) {
-    if (current === null) return mayChangeHall ? null : "hall";
-    return ownsAccount(currentRole) ? null : "held";
+    if (current === null) return mayChangeHall || ownsHall ? null : "hall";
+    return ownsAccount(currentRole) || ownsHall || mayChangeHall ? null : "held";
   }
   if (!mayChangeHall) return "hall";
   if (!ownsAccount(nextRole)) return "account";

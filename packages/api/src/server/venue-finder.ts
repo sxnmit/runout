@@ -12,6 +12,7 @@ import {
   checkVenueProfile,
   deleteConfirmed,
   isOpenAt,
+  isAdmin,
   mayDo,
   linkRefusal,
   mayView,
@@ -50,7 +51,8 @@ export const NOT_YOURS = "Only this venue's owner or a Runout admin can change i
 const NO_ACCOUNT = "Finish making your account first.";
 export const NOT_ACCOUNT_OWNER = "Only an owner of that venue account can link it to a hall page.";
 export const NO_VENUE_ACCOUNT = "There is no such venue account.";
-export const LINK_HELD = "This hall page is linked to a venue account you don't own. Only an owner of that venue account can unlink or change it.";
+export const LINK_HELD = "This hall page is linked to a venue account you don't own. Only an owner of that venue account, the hall page's owner or a Runout admin can unlink it, and only an owner of that account can change it.";
+const NOT_ADMIN = "Only a Runout admin can do this.";
 
 /** The caller's roles: none when signed out or before they make an account. */
 export async function rolesFor(accounts: AccountStore | undefined, userId: string | null): Promise<Role[] | null> {
@@ -249,10 +251,12 @@ export async function deleteVenueEvent(
  * membership plans (#344), or clears the link (venueAccountId null). The link
  * belongs to the venue account (decision 0036, D-L02): linking needs the hall
  * page (its owner or an admin) and owner on that venue account (and on the one
- * it replaces, if any); clearing needs only owner on the linked account, on a
- * hall page the caller may not otherwise change. Linking an account that backs
- * another hall page moves it here. 0192's server_venue_profile_link asks again
- * under locks, so a staff change at the same moment is waited for and seen.
+ * it replaces, if any); clearing needs owner on the linked account (on any
+ * hall page), or the hall page's owner (venue staff role or not), or an admin.
+ * Linking an account that backs another hall page moves it here. 0193's
+ * server_venue_profile_link asks again under locks, so a staff change at the
+ * same moment is waited for and seen, and logs a clear by the hall's owner or
+ * an admin to the audit log.
  */
 export async function linkVenueAccount(
   store: VenueFinderStore,
@@ -271,7 +275,7 @@ export async function linkVenueAccount(
   // A hidden hall page that isn't yours is "no such venue", as for a read, unless
   // you own the venue account linked to it (it's yours to unlink).
   if (!mayView(roles, row.hidden, isOwner) && !(next === null && currentRole === "owner")) return no("not-found", NO_VENUE);
-  const refused = linkRefusal({ mayChangeHall: mayDo(roles, "link-account", isOwner), current, currentRole, next, nextRole });
+  const refused = linkRefusal({ mayChangeHall: mayDo(roles, "link-account", isOwner), ownsHall: isOwner, current, currentRole, next, nextRole });
   if (refused === "hall") return no("forbidden", NOT_YOURS);
   if (refused === "account") return no("forbidden", NOT_ACCOUNT_OWNER, "venueAccountId");
   if (refused === "held") return no("forbidden", LINK_HELD);
@@ -289,4 +293,29 @@ export async function linkVenueAccount(
     case "held":
       return no("forbidden", LINK_HELD);
   }
+}
+
+/**
+ * The admin recovery for a hall page's link (decision 0036, D-L02): a Runout
+ * admin clears the link on any hall page, hidden ones included, whoever set
+ * it (DELETE /api/v1/admin/venue-profiles/:id/account). Admin only, checked
+ * here and again in 0193's server_venue_profile_link, which writes the clear
+ * to the audit log ('venue.profile_unlinked', by 'admin').
+ */
+export async function adminUnlinkVenueAccount(
+  store: VenueFinderStore,
+  accounts: AccountStore | undefined,
+  input: { userId: string; venueId: string | null; now: number },
+): Promise<VenueOutcome<VenueAccountReply>> {
+  const roles = await rolesFor(accounts, input.userId);
+  if (roles === null) return no("forbidden", NO_ACCOUNT);
+  if (!isAdmin(roles)) return no("forbidden", NOT_ADMIN);
+  if (!input.venueId) return no("not-found", NO_VENUE);
+  const row = await store.get(input.venueId, new Date(input.now));
+  if (!row) return no("not-found", NO_VENUE);
+  const status = await store.link(input.userId, input.venueId, null);
+  if (status === "unlinked") return ok({ id: input.venueId, venueAccountId: null });
+  if (status === "no-profile") return no("not-found", NO_VENUE);
+  // Only if the admin role went away between the check above and the function's.
+  return no("forbidden", NOT_ADMIN);
 }

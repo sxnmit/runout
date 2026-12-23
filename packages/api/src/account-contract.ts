@@ -15,6 +15,8 @@
 //   DELETE /api/v1/admin/accounts/:userId/roles/:role     take it away (admin)
 //   GET    /api/v1/admin/audit?limit=&before=     the newest audit entries (admin)
 //   POST   /api/v1/admin/audit/purge              run retention now (admin)
+//   DELETE /api/v1/admin/venue-profiles/:id/account   clear a hall page's link to a venue account
+//                                                  (admin; logged; venue-finder-contract.ts's VenueAccountReply)
 
 import { z } from "zod";
 import type { ConsentKind, GrantableRole, Role } from "@runout/domain/accounts";

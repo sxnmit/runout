@@ -20,7 +20,8 @@
 //                                                                that owns its membership plans, or null to unlink
 //                                                                (linking: the hall's owner or admin who also owns
 //                                                                that venue account; unlinking: an owner of the
-//                                                                linked venue account)
+//                                                                linked venue account, the hall's owner or an admin;
+//                                                                admins also have DELETE /api/v1/admin/venue-profiles/:id/account)
 
 import { z } from "zod";
 import { Uuid } from "./contract.ts";

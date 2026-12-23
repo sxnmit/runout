@@ -10,7 +10,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
-import { handleVenueFinder, isVenueFinderPath, PUBLIC_READS_PER_MINUTE, type VenueFinderDeps, type VenueFinderRequestLog } from "../src/server/index.ts";
+import { handleAccount, handleVenueFinder, isVenueFinderPath, PUBLIC_READS_PER_MINUTE, type VenueFinderDeps, type VenueFinderRequestLog } from "../src/server/index.ts";
 import type { ApiError } from "../src/contract.ts";
 import type { FinderReply, MyVenuesReply, VenueDetailReply } from "../src/venue-finder-contract.ts";
 
@@ -318,19 +318,17 @@ test("membership link (#344): an owner of the venue account links it to their ha
   assert.equal(detail(await t.raw("GET", `/api/v1/venue-profiles/${second}`)).venue.venueAccountId, ROOM);
 
   // The link belongs to the account. Made an owner, OTHER links ROOM to their own hall page,
-  // then is removed from ROOM: they can neither keep changing it nor clear it.
+  // then is removed from ROOM: they can't swap in another account while ROOM is on it.
   await t.pg.exec(`update venue.staff set role = 'owner' where venue_id = '${ROOM}' and user_id = '${OTHER}'`);
   assert.equal((await link(OTHER, ROOM, olis)).status, 200);
   await t.pg.exec(`delete from venue.staff where venue_id = '${ROOM}' and user_id = '${OTHER}'`);
-  for (const to of [null, ELSE]) {
-    const held = await link(OTHER, to, olis);
-    assert.equal(held.status, 403, String(to));
-    assert.match(held.body.error?.message ?? "", /linked to a venue account you don't own/);
-  }
+  const held = await link(OTHER, ELSE, olis);
+  assert.equal(held.status, 403);
+  assert.match(held.body.error?.message ?? "", /linked to a venue account you don't own/);
   // A hidden hall page is still no such venue for others.
   assert.equal((await t.as(OTHER, "PUT", `/api/v1/venue-profiles/${olis}/hidden`, { hidden: true })).status, 200);
-  assert.equal((await link(ADMIN, null, olis)).status, 403);
   assert.equal((await link(PLAYER, ROOM, olis)).status, 404);
+  assert.equal((await link(PLAYER, null, olis)).status, 404);
   // ROOM's owner (STAFF) doesn't own OTHER's hidden hall page and still clears the link there.
   const freed = await link(STAFF, null, olis);
   assert.deepEqual([freed.status, freed.body.data], [200, { id: olis, venueAccountId: null }]);
@@ -339,5 +337,64 @@ test("membership link (#344): an owner of the venue account links it to their ha
   // A hall page that isn't there.
   assert.equal((await link(STAFF, null, NOBODY)).status, 404);
   assert.ok(t.logs.some((l) => l.route === "PUT /api/v1/venue-profiles/:id/account"));
+  await t.pg.close();
+});
+
+test("membership link recovery (#344, 0193): the hall page's owner takes another account's plans off their own page; an admin clears any page through the admin route; both are logged", async () => {
+  const t = await setup();
+  const ROOM = "00000000-0000-4000-8000-00000000c344";
+  await t.pg.exec(`
+    insert into venue.venues (id, name, timezone) values ('${ROOM}', 'Shy Lounge room', 'America/Toronto');
+    insert into venue.staff (venue_id, user_id, role) values ('${ROOM}', '${STAFF}', 'owner'), ('${ROOM}', '${OTHER}', 'owner');
+  `);
+  const olis = await t.list(OTHER, { name: "Oli's" });
+  const link = (user: string, venueAccountId: string | null, hall = olis) => t.as(user, "PUT", `/api/v1/venue-profiles/${hall}/account`, { venueAccountId });
+  const linkOf = async () => detail(await t.as(ADMIN, "GET", `/api/v1/venue-profiles/${olis}`)).venue.venueAccountId;
+  const audit = async () =>
+    (await t.pg.query<{ actor: string; detail: { profileId: string; venueId: string; by: string } }>(
+      "select actor, detail from public.audit_log where action = 'venue.profile_unlinked' order by id",
+    )).rows;
+
+  // OTHER links ROOM to their page, then ROOM's other owner removes them. Their page still shows ROOM's plans;
+  // they clear it (hidden or not), and it's logged as the hall owner's.
+  assert.equal((await link(OTHER, ROOM)).status, 200);
+  assert.equal((await t.as(OTHER, "PUT", `/api/v1/venue-profiles/${olis}/hidden`, { hidden: true })).status, 200);
+  await t.pg.exec(`delete from venue.staff where venue_id = '${ROOM}' and user_id = '${OTHER}'`);
+  // ROOM was their only venue account, so they lost the venue staff role too: they can't edit the page any more, but can clear it.
+  assert.equal((await t.pg.query(`select 1 from public.account_roles where user_id = '${OTHER}' and role = 'venue_staff'`)).rows.length, 0);
+  assert.equal((await link(OTHER, ROOM)).status, 403);
+  const cleared = await link(OTHER, null);
+  assert.deepEqual([cleared.status, cleared.body.data], [200, { id: olis, venueAccountId: null }]);
+  assert.equal(await linkOf(), null);
+  assert.deepEqual(await audit(), [{ actor: OTHER, detail: { profileId: olis, venueId: ROOM, by: "hall-owner" } }]);
+  // An owner of the account clearing it isn't a recovery: nothing more is logged.
+  await t.pg.exec(`update public.venue_profiles set venue_id = '${ROOM}' where id = '${olis}'`);
+  assert.equal((await link(STAFF, null)).status, 200);
+  assert.equal((await audit()).length, 1);
+
+  // The admin route: admin only, on any hall page (hidden too), logged as the admin's.
+  await t.pg.exec(`update public.venue_profiles set venue_id = '${ROOM}' where id = '${olis}'`);
+  const admin = async (user: string | null, hall: string = olis, method = "DELETE") => {
+    const headers: Record<string, string> = { "x-real-ip": "203.0.113.7" };
+    if (user) headers.authorization = `Bearer ${await token(user, START)}`;
+    const response = await handleAccount(new Request(`http://localhost/api/v1/admin/venue-profiles/${hall}/account`, { method, headers }), t.deps);
+    return { status: response.status, body: (await response.json()) as Sent["body"] };
+  };
+  assert.equal((await admin(null)).status, 401);
+  for (const user of [STAFF, OTHER, PLAYER]) {
+    const r = await admin(user);
+    assert.equal(r.status, 403, user);
+    assert.match(r.body.error?.message ?? "", /Only a Runout admin/);
+  }
+  assert.equal(await linkOf(), ROOM);
+  assert.equal((await admin(ADMIN, olis, "PUT")).status, 404);
+  assert.equal((await admin(ADMIN, "not-a-uuid")).status, 404);
+  assert.equal((await admin(ADMIN, NOBODY)).status, 404);
+  const done = await admin(ADMIN);
+  assert.deepEqual([done.status, done.body.data], [200, { id: olis, venueAccountId: null }]);
+  assert.equal(await linkOf(), null);
+  // Again with nothing linked: fine, nothing logged.
+  assert.equal((await admin(ADMIN)).status, 200);
+  assert.deepEqual((await audit()).map((a) => [a.actor, a.detail.by]), [[OTHER, "hall-owner"], [ADMIN, "admin"]]);
   await t.pg.close();
 });

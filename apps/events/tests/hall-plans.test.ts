@@ -46,7 +46,7 @@ test("staff are offered only the venue accounts they own, by name", () => {
 test("the edit page names the link in plain words", () => {
   assert.match(linkedText(null, []), /^Not linked/);
   assert.equal(linkedText("v1", [{ venueId: "v1", name: "Cue Club" }]), "Linked to Cue Club. Its open membership plans show on this page.");
-  assert.match(linkedText("v9", [{ venueId: "v1", name: "Cue Club" }]), /you don't own.*Only an owner of that venue account can unlink or change it/);
+  assert.match(linkedText("v9", [{ venueId: "v1", name: "Cue Club" }]), /you don't own.*Only an owner of that venue account can change it; you can unlink it/);
 });
 
 test("only an owner of the linked venue account may unlink or change it", () => {

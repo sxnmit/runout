@@ -875,7 +875,8 @@ function AccountLink({ venue, api, token, onChange }: { venue: VenueProfile; api
           You don&apos;t own a venue account yet. Venue accounts are where membership plans are made, and their owners link them to a hall page.
         </p>
       )}
-      {linked && mayChange && choices !== null && (
+      {/* The hall page's owner may always clear it (0193); changing it needs owner on the linked account. */}
+      {linked && choices !== null && (
         <button className="btn" type="button" disabled={busy} onClick={() => change(null, "Unlinked. The plans no longer show on the public page.")}>
           Unlink
         </button>
