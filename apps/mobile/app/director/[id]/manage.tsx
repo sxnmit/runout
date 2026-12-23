@@ -11,7 +11,7 @@ import { Link, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
-import { exportFile, exportView, loadFargoIds, needsFargoIds, shareExport, type FargoIds } from "@/components/director/export/export-view";
+import { exportFile, exportView, loadFargoIds, needsFargoIds, SHARE_FAILED, shareExport, type FargoIds } from "@/components/director/export/export-view";
 import { shareSheet } from "@/components/director/export/share-sheet";
 import { sayOnList } from "@/components/director/manage/left-line";
 import {
@@ -245,7 +245,7 @@ function RemoveCard({ saved, id, busy, onConfirm, onKeep }: Answer & { saved: Pa
           // DMS2's share screen has the director link to copy or share.
           <Link href={`/director/${encodeURIComponent(id)}/share` as never} asChild>
             <Button variant="outline" className="self-start">
-              <Text>Copy director link</Text>
+              <Text>Share or copy the director link</Text>
             </Button>
           </Link>
         ) : null}
@@ -353,7 +353,11 @@ function Results({ t, directorKey }: { t: Tournament; directorKey: string }) {
         <Text variant="small" aria-label="Summary to share">
           {view.summary}
         </Text>
-        {said ? <Alert text={said} /> : null}
+        {said === SHARE_FAILED ? <Alert text={said} /> : said ? (
+          <Text role="status" aria-live="polite" className="text-small">
+            {said}
+          </Text>
+        ) : null}
       </CardContent>
     </Card>
   );

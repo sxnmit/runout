@@ -72,22 +72,42 @@ export function exportView(t: Tournament, fargo: FargoIds): ExportView | null {
   };
 }
 
+/**
+ * What handing something to the share sheet came to. "copied": no share sheet (a browser without
+ * one), so the summary went to the clipboard instead. "downloaded": the web build saved the CSV
+ * as a download.
+ */
+export type ShareAnswer = "shared" | "dismissed" | "failed" | "copied" | "downloaded";
+
 /** The share sheet (expo-file-system + expo-sharing in the app; see the contract's open question on expo-sharing). */
 export type FileSharer = {
-  shareFile(file: ExportFile): Promise<"shared" | "dismissed" | "failed">;
-  shareText(text: string): Promise<"shared" | "dismissed" | "failed">;
+  shareFile(file: ExportFile): Promise<ShareAnswer>;
+  shareText(text: string): Promise<ShareAnswer>;
 };
 
 /** What the screen says when the share sheet couldn't open. */
 export const SHARE_FAILED = "Couldn't open the share sheet on this phone. Try again.";
 
-/** Hands a file (or the summary text) to the share sheet. Null when it opened, or was dismissed; SHARE_FAILED when it couldn't open. */
+/** What the screen says when the summary went to the clipboard because there was no share sheet (QA F13). */
+export const SUMMARY_COPIED = "Summary copied. Paste it into a message or post.";
+
+/** What the screen says once the web build saved a CSV as a download (QA F13). */
+export const downloadedLine = (name: string) => `Saved ${name} to your downloads.`;
+
+/**
+ * Hands a file (or the summary text) to the share sheet. Null when it opened, or was dismissed;
+ * SHARE_FAILED when it couldn't open; a confirmation when the summary was copied instead or the
+ * CSV was saved as a download, so the tap never ends with nothing on screen.
+ */
 export async function shareExport(sharer: FileSharer, what: ExportFile | { summary: string }): Promise<string | null> {
-  let answer: "shared" | "dismissed" | "failed";
+  let answer: ShareAnswer;
   try {
     answer = "summary" in what ? await sharer.shareText(what.summary) : await sharer.shareFile(what);
   } catch {
     answer = "failed";
   }
-  return answer === "failed" ? SHARE_FAILED : null;
+  if (answer === "failed") return SHARE_FAILED;
+  if (answer === "copied") return SUMMARY_COPIED;
+  if (answer === "downloaded") return downloadedLine("summary" in what ? "the summary" : what.name);
+  return null;
 }
