@@ -3,6 +3,9 @@
 // from "PH2 Sign-up and waiting list" in the phone slices plan.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { checkSignup, type SignupInput } from "@runout/domain/signup";
 import type { SignupSummary } from "@runout/api/contract";
 import { createApi } from "../lib/api.ts";
@@ -18,6 +21,7 @@ import {
   LEGAL_LINKS,
   legalUrl,
   memberPriceLine,
+  legalPageOpener,
   openLegalPage,
   toSignupBody,
   waitingLine,
@@ -442,4 +446,51 @@ test("a legal page opens through the in-app browser opener", async () => {
   const opened: string[] = [];
   await openLegalPage("terms", async (url) => void opened.push(url));
   assert.deepEqual(opened, ["https://runout-dev.vercel.app/terms"]);
+});
+
+function fakeOpeners(browserFails = false) {
+  const calls: string[] = [];
+  const deps = {
+    browser: {
+      async openBrowserAsync(url: string, options?: { dismissButtonStyle?: string; showTitle?: boolean }) {
+        calls.push(`sheet ${url} ${options?.dismissButtonStyle}`);
+        if (browserFails) throw new Error("No matching browser activity found");
+        return { type: "dismiss" };
+      },
+    },
+    newTab: (url: string) => void calls.push(`tab ${url}`),
+    outside: async (url: string) => void calls.push(`outside ${url}`),
+  };
+  return { deps, calls };
+}
+
+test("on a phone, Privacy and Terms open in the in-app browser sheet, never the phone's browser", async () => {
+  for (const platform of ["ios", "android"]) {
+    const { deps, calls } = fakeOpeners();
+    const open = legalPageOpener(platform, deps);
+    await openLegalPage("privacy", open);
+    await openLegalPage("terms", open);
+    assert.deepEqual(calls, [
+      "sheet https://runout-dev.vercel.app/privacy close",
+      "sheet https://runout-dev.vercel.app/terms close",
+    ], platform);
+  }
+});
+
+test("a phone with no in-app browser falls back to its own browser; the web build opens a new tab", async () => {
+  const phone = fakeOpeners(true);
+  await openLegalPage("terms", legalPageOpener("android", phone.deps));
+  assert.deepEqual(phone.calls, ["sheet https://runout-dev.vercel.app/terms close", "outside https://runout-dev.vercel.app/terms"]);
+  const web = fakeOpeners();
+  await openLegalPage("privacy", legalPageOpener("web", web.deps));
+  assert.deepEqual(web.calls, ["tab https://runout-dev.vercel.app/privacy"]);
+});
+
+test("the sign-up screen opens legal pages through expo-web-browser", () => {
+  const screen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../app/signup/[id]/index.tsx"), "utf8");
+  assert.match(screen, /import \* as WebBrowser from "expo-web-browser";/);
+  assert.match(screen, /legalPageOpener\(Platform\.OS, \{\s*browser: WebBrowser,/);
+  // The phone's own browser is only the fallback inside legalPageOpener.
+  assert.equal((screen.match(/Linking\.openURL\(/g) ?? []).length, 1);
+  assert.match(screen, /outside: \(url\) => Linking\.openURL\(url\)/);
 });

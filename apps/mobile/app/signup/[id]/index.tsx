@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Platform, View, type TextInputProps } from "react-native";
 import type { SignupSummary } from "@runout/api/contract";
@@ -17,6 +18,7 @@ import {
   emptyForm,
   fetchMemberPriceLine,
   LEGAL_LINKS,
+  legalPageOpener,
   openLegalPage,
   type DoneResult,
   type FieldErrors,
@@ -34,12 +36,13 @@ import {
 
 type Load = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; summary: SignupSummary | null };
 
-// The in-app browser: a new tab on the web build. expo-web-browser (a sheet inside the app)
-// isn't in this repo's lockfile yet, so a phone opens the page in its own browser for now.
-const openPage = async (url: string) => {
-  if (Platform.OS === "web") globalThis.open?.(url, "_blank", "noopener");
-  else await Linking.openURL(url);
-};
+// Privacy and Terms open in an in-app browser (expo-web-browser) on a phone, a new tab on the
+// web build. The rules are lib/signup.ts legalPageOpener.
+const openPage = legalPageOpener(Platform.OS, {
+  browser: WebBrowser,
+  newTab: (url) => void globalThis.open?.(url, "_blank", "noopener"),
+  outside: (url) => Linking.openURL(url),
+});
 
 /** PH8 hook: after a sign-up lands. Does nothing until notifications are built. */
 const afterRegister: (eventId: string) => void = () => {};

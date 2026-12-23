@@ -293,3 +293,28 @@ export const legalUrl = (page: LegalPage) => `https://${LINK_HOST}/${page}`;
 
 /** Opens a legal page with the screen's in-app browser. */
 export const openLegalPage = (page: LegalPage, open: (url: string) => Promise<void>) => open(legalUrl(page));
+
+/** The part of expo-web-browser the opener uses (passed in so tests run without a phone). */
+export interface InAppBrowser {
+  openBrowserAsync(url: string, options?: { dismissButtonStyle?: "done" | "close" | "cancel"; showTitle?: boolean }): Promise<unknown>;
+}
+
+/**
+ * The screen's page opener. A phone opens the page in a browser sheet inside the app
+ * (expo-web-browser), with a Close button back to the form. If the phone has no browser that
+ * can show one (some Android phones), the page opens in the phone's browser instead. The web
+ * build opens a new tab.
+ */
+export function legalPageOpener(
+  platform: string,
+  deps: { browser: InAppBrowser; newTab: (url: string) => void; outside: (url: string) => Promise<unknown> },
+): (url: string) => Promise<void> {
+  if (platform === "web") return async (url) => deps.newTab(url);
+  return async (url) => {
+    try {
+      await deps.browser.openBrowserAsync(url, { dismissButtonStyle: "close", showTitle: true });
+    } catch {
+      await deps.outside(url);
+    }
+  };
+}
