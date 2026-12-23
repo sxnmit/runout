@@ -1,9 +1,11 @@
-// Migration 0191 (#344) on PGlite, with Supabase's default grants: a hall page
-// (venue_profiles) links to the venue account (venue.venues) that owns its
-// membership plans. Only the server's function sets the link; the Data API and
-// the server's login can't write the column. The hall's owner (or an admin)
-// who is also an owner or manager of the venue account links it; anyone who
-// may change the hall unlinks it; one venue account backs at most one hall.
+// Migrations 0191 and 0192 (#344) on PGlite, with Supabase's default grants: a
+// hall page (venue_profiles) links to the venue account (venue.venues) that
+// owns its membership plans. Only the server's function sets the link; the
+// Data API and the server's login can't write the column. The link belongs to
+// the venue account: the hall's owner (or an admin) who is also an OWNER of the
+// venue account links it; an owner of the linked account clears it, on any
+// hall page; one venue account backs at most one hall (linking it to a second
+// one moves it).
 // Real races for the same function run on Postgres 16 in
 // packages/api/tests/venue-finder-postgres.test.ts.
 
@@ -82,7 +84,7 @@ test("every hall starts unlinked, and nobody but the server's function writes th
   assert.deepEqual(rows, [{ rls: true, nullable: "YES" }]);
 });
 
-test("the hall's owner who owns or manages the venue account links it; the link shows on the page and in the finder", async () => {
+test("the hall's owner who owns the venue account links it; the link shows on the page and in the finder", async () => {
   const db = await database();
   const v = pgliteStore(db).venues!;
   const id = await v.create(STAFF, doc(), 10);
@@ -97,61 +99,93 @@ test("the hall's owner who owns or manages the venue account links it; the link 
   assert.equal(await v.link(STAFF, id, HALL), "linked");
   assert.equal(await v.update(STAFF, id, doc({ name: "Shy Lounge & Bar" })), true);
   assert.equal((await v.get(id, NOW))?.venueId, HALL);
-
-  // A manager of the account who owns the hall page links too.
-  const managed = await v.create(OTHER, doc({ name: "Oli's" }), 10);
-  assert.equal(await v.link(OTHER, managed, SECOND), "linked");
 });
 
-test("plain staff, outsiders and admins who aren't on the account can't link; only the hall's owner or an admin may try", async () => {
+test("managers, plain staff, outsiders and admins who don't own the account can't link; only the hall's owner or an admin may try", async () => {
   const db = await database();
   const v = pgliteStore(db).venues!;
   const id = await v.create(STAFF, doc(), 10);
   // STAFF owns the hall page but isn't on SECOND's staff.
-  assert.equal(await v.link(STAFF, id, SECOND), "not-staff");
+  assert.equal(await v.link(STAFF, id, SECOND), "not-owner");
+  // A manager of the account who owns a hall page can't link it.
+  const managed = await v.create(OTHER, doc({ name: "Oli's" }), 10);
+  assert.equal(await v.link(OTHER, managed, HALL), "not-owner");
   // An admin may change any hall page but holds no role on HALL.
-  assert.equal(await v.link(ADMIN, id, HALL), "not-staff");
+  assert.equal(await v.link(ADMIN, id, HALL), "not-owner");
   // Someone who doesn't own the hall page: the bug guard refuses before anything else.
-  await assert.rejects(v.link(OTHER, id, HALL), /owner or an admin/);
+  await assert.rejects(v.link(OTHER, id, SECOND), /owner or an admin/);
   await assert.rejects(v.link(CLERK, id, HALL), /owner or an admin/);
   // A plain staff member who owns a hall page still can't link the account.
   await db.exec(`insert into public.account_roles (user_id, role) values ('${CLERK}', 'venue_staff') on conflict do nothing`);
   const clerks = await v.create(CLERK, doc({ name: "Cal's" }), 10);
-  assert.equal(await v.link(CLERK, clerks, HALL), "not-staff");
+  assert.equal(await v.link(CLERK, clerks, HALL), "not-owner");
   // The hall's owner loses venue staff (the account role): no link, as for any change.
   await db.exec(`delete from public.account_roles where user_id = '${STAFF}'`);
   await assert.rejects(v.link(STAFF, id, HALL), /owner or an admin/);
   assert.equal((await v.get(id, NOW))?.venueId, null);
-  // An admin who manages the account may link it.
+  // An admin who also owns the account may link it; a manager admin may not.
   await db.exec(`insert into venue.staff (venue_id, user_id, role) values ('${HALL}', '${ADMIN}', 'manager')`);
+  assert.equal(await v.link(ADMIN, id, HALL), "not-owner");
+  await db.exec(`update venue.staff set role = 'owner' where venue_id = '${HALL}' and user_id = '${ADMIN}'`);
   assert.equal(await v.link(ADMIN, id, HALL), "linked");
 });
 
-test("one venue account backs one hall page; unlinking frees it; unknown ids answer plainly", async () => {
+test("one venue account backs one hall page: its owner linking a second page moves it; unknown ids answer plainly", async () => {
   const db = await database();
   const v = pgliteStore(db).venues!;
   const first = await v.create(STAFF, doc(), 10);
   const second = await v.create(STAFF, doc({ name: "Shy Lounge 2" }), 10);
   assert.equal(await v.link(STAFF, first, HALL), "linked");
-  assert.equal(await v.link(STAFF, second, HALL), "taken");
-  // The unique index backs the function: a direct write is refused too.
+  // The unique index backs the function: a direct write is refused.
   await assert.rejects(db.query(`update public.venue_profiles set venue_id = '${HALL}' where id = '${second}'`), /unique|duplicate/);
-  assert.equal(await v.link(STAFF, first, null), "unlinked");
-  assert.equal((await v.get(first, NOW))?.venueId, null);
   assert.equal(await v.link(STAFF, second, HALL), "linked");
-  assert.equal(await v.link(STAFF, second, NOBODY), "no-venue");
+  assert.equal((await v.get(first, NOW))?.venueId, null);
   assert.equal((await v.get(second, NOW))?.venueId, HALL);
+  // Even from a hall page someone else owns.
+  const olis = await v.create(OTHER, doc({ name: "Oli's" }), 10);
+  await db.exec(`update venue.staff set role = 'owner' where venue_id = '${HALL}' and user_id = '${OTHER}'`);
+  assert.equal(await v.link(OTHER, olis, HALL), "linked");
+  assert.equal((await v.get(second, NOW))?.venueId, null);
+  assert.equal(await v.link(STAFF, second, NOBODY), "no-venue");
   assert.equal(await v.link(STAFF, NOBODY, HALL), "no-profile");
+  assert.equal(await v.link(STAFF, NOBODY, null), "no-profile");
 });
 
-test("unlinking needs only the hall page: its owner undoes a link after leaving the account's staff", async () => {
+test("the link belongs to the account: a removed member can't keep or clear it, any owner of the account clears it from a hall page they don't own", async () => {
   const db = await database();
   const v = pgliteStore(db).venues!;
+  // OTHER is made an owner of HALL, links it to OTHER's own hall page, then is removed.
+  await db.exec(`update venue.staff set role = 'owner' where venue_id = '${HALL}' and user_id = '${OTHER}'`);
   const id = await v.create(OTHER, doc(), 10);
   assert.equal(await v.link(OTHER, id, HALL), "linked");
   await db.exec(`delete from venue.staff where venue_id = '${HALL}' and user_id = '${OTHER}'`);
-  // Still has the venue staff account role through SECOND: still the hall's owner.
-  assert.equal(await v.link(OTHER, id, HALL), "not-staff");
+  // Still venue staff through SECOND, so still the hall page's owner, but the link isn't theirs.
+  assert.equal(await v.link(OTHER, id, null), "held");
+  assert.equal(await v.link(OTHER, id, SECOND), "held");
+  assert.equal(await v.link(OTHER, id, HALL), "not-owner");
+  assert.equal((await v.get(id, NOW))?.venueId, HALL);
+  // A manager or plain staff of the account can't clear it either.
+  await db.exec(`insert into venue.staff (venue_id, user_id, role) values ('${HALL}', '${ADMIN}', 'manager')`);
+  assert.equal(await v.link(ADMIN, id, null), "held");
+  assert.equal(await v.link(CLERK, id, null), "held");
+  // STAFF, the account's owner, doesn't own the hall page and clears it there.
+  assert.equal(await v.link(STAFF, id, null), "unlinked");
+  assert.equal((await v.get(id, NOW))?.venueId, null);
+  // Clearing nothing is a no-op for anyone.
+  assert.equal(await v.link(CLERK, id, null), "unlinked");
+});
+
+test("owner on both accounts changes the link from one to the other", async () => {
+  const db = await database();
+  const v = pgliteStore(db).venues!;
+  await db.exec(`insert into venue.staff (venue_id, user_id, role) values ('${SECOND}', '${STAFF}', 'owner')`);
+  const id = await v.create(STAFF, doc(), 10);
+  assert.equal(await v.link(STAFF, id, HALL), "linked");
+  assert.equal(await v.link(STAFF, id, SECOND), "linked");
+  assert.equal((await v.get(id, NOW))?.venueId, SECOND);
+  // Not an owner of the current one any more: held.
+  await db.exec(`delete from venue.staff where venue_id = '${SECOND}' and user_id = '${STAFF}'`);
+  assert.equal(await v.link(STAFF, id, HALL), "held");
   assert.equal(await v.link(OTHER, id, null), "unlinked");
 });
 
@@ -169,12 +203,21 @@ test("deleting the venue account clears the link; deleting the hall page leaves 
   assert.equal(rows[0].n, 1);
 });
 
-test("running 0191 twice changes nothing and keeps the links", async () => {
+test("running 0191 and 0192 again changes nothing and keeps the links and 0192's rule", async () => {
   const db = await database();
   const v = pgliteStore(db).venues!;
   const id = await v.create(STAFF, doc(), 10);
+  const olis = await v.create(OTHER, doc({ name: "Oli's" }), 10);
   assert.equal(await v.link(STAFF, id, HALL), "linked");
-  await db.exec(readFileSync(new URL("../supabase/migrations/0191_venue_profile_link.sql", import.meta.url), "utf8"));
+  for (const f of ["0191_venue_profile_link.sql", "0192_venue_profile_link_owners.sql", "0192_venue_profile_link_owners.sql"]) {
+    await db.exec(readFileSync(new URL(`../supabase/migrations/${f}`, import.meta.url), "utf8"));
+  }
   assert.equal((await v.get(id, NOW))?.venueId, HALL);
+  assert.equal(await v.link(OTHER, olis, HALL), "not-owner");
   assert.equal(await v.link(STAFF, id, null), "unlinked");
+  for (const role of ["anon", "authenticated"]) {
+    await db.exec(`reset role; set role ${role}`);
+    await assert.rejects(db.query(`select public.server_venue_profile_link('${STAFF}', '${id}', null)`), /permission denied/, role);
+  }
+  await db.exec("reset role");
 });

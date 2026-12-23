@@ -27,7 +27,7 @@ import type { Plan } from "@runout/domain/membership";
 import type { FinderReply, MyVenuesReply, VenueDetailReply, VenueProfile } from "@runout/api/venue-finder-contract";
 import { accessToken, authClient, authEnabled } from "@/lib/auth";
 import { blankForm, bodyOf, eventWhen, formOf, hoursText, instantIn, tablesText, venueErrorView, type VenueForm } from "@/lib/venue-form";
-import { linkChoices, linkedText, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
+import { linkChoices, linkedText, ownsLink, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
 import "@/app/venues.css";
 
 function Page({ eyebrow, title, children, back }: { eyebrow: string; title: string; children: React.ReactNode; back?: { href: string; label: string } }) {
@@ -306,7 +306,7 @@ export function VenuePage() {
           </ul>
         </section>
       )}
-      {v.venueAccountId && <HallPlans venueAccountId={v.venueAccountId} />}
+      {v.venueAccountId && <HallPlans hallId={v.id} venueAccountId={v.venueAccountId} onUnlinked={() => setTries((n) => n + 1)} />}
       <section className="card stack" aria-labelledby="events">
         <h2 className="venues-h2" id="events">
           Upcoming events
@@ -337,9 +337,17 @@ export function VenuePage() {
   );
 }
 
-/** A linked hall's open membership plans (public, GET /api/v1/memberships/venues/:id/plans) and the way to join one. */
-function HallPlans({ venueAccountId }: { venueAccountId: string }) {
+/**
+ * A linked hall's open membership plans (public, GET /api/v1/memberships/venues/:id/plans)
+ * and the way to join one. An owner of the linked venue account also gets Unlink here,
+ * since the link is theirs even on a hall page they don't own (decision 0036, D-L02).
+ */
+function HallPlans({ hallId, venueAccountId, onUnlinked }: { hallId: string; venueAccountId: string; onUnlinked: () => void }) {
   const [plans, setPlans] = useState<{ kind: "loading" } | { kind: "ready"; plans: Plan[] } | { kind: "failed" }>({ kind: "loading" });
+  const signed = useSigned();
+  const [mine, setMine] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     void membershipClient(null)
@@ -351,6 +359,28 @@ function HallPlans({ venueAccountId }: { venueAccountId: string }) {
       live = false;
     };
   }, [venueAccountId]);
+  const token = signed.kind === "ready" ? signed.token : null;
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    void venueStaffClient(token)
+      .myVenues()
+      .then((r) => {
+        if (live) setMine(r.ok && ownsLink(venueAccountId, linkChoices(r.data.venues)));
+      });
+    return () => {
+      live = false;
+    };
+  }, [token, venueAccountId]);
+  const unlink = async () => {
+    if (signed.kind !== "ready") return;
+    setBusy(true);
+    setProblem(null);
+    const r = await signed.api.linkAccount(hallId, null);
+    setBusy(false);
+    if (!r.ok) return setProblem(r.message);
+    onUnlinked();
+  };
   return (
     <section className="card stack" aria-labelledby="memberships" aria-busy={plans.kind === "loading"}>
       <h2 className="venues-h2" id="memberships">
@@ -370,6 +400,19 @@ function HallPlans({ venueAccountId }: { venueAccountId: string }) {
         <Link className="btn primary" href={plansPath(venueAccountId)}>
           See plans and join
         </Link>
+      )}
+      {mine && (
+        <>
+          <p className="small muted">You own this venue account. Unlinking takes its plans off this hall page.</p>
+          <button className="btn" type="button" disabled={busy} onClick={unlink}>
+            Unlink my venue account
+          </button>
+        </>
+      )}
+      {problem && (
+        <p className="field-error" role="alert">
+          {problem}
+        </p>
       )}
     </section>
   );
@@ -761,8 +804,10 @@ export function EditVenue() {
 
 /**
  * Links this hall page to the venue account that runs the room and owns its
- * membership plans, or unlinks it. Only accounts where the user is an owner
- * or manager are offered; the server checks again.
+ * membership plans, or unlinks it. Only venue accounts the user owns are
+ * offered, a link to an account they don't own stays as it is (its owners
+ * control it), and linking an account that backs another hall page moves it
+ * here; the server checks again.
  */
 function AccountLink({ venue, api, token, onChange }: { venue: VenueProfile; api: VenueClient; token: string; onChange: () => Promise<void> }) {
   const [choices, setChoices] = useState<AccountChoice[] | null>(null);
@@ -785,7 +830,8 @@ function AccountLink({ venue, api, token, onChange }: { venue: VenueProfile; api
     };
   }, [token]);
   const linked = venue.venueAccountId;
-  const others = (choices ?? []).filter((c) => c.venueId !== linked);
+  const mayChange = !linked || ownsLink(linked, choices ?? []);
+  const others = mayChange ? (choices ?? []).filter((c) => c.venueId !== linked) : [];
   const choice = picked || others[0]?.venueId || "";
 
   const change = async (to: string | null, done: string) => {
@@ -823,12 +869,13 @@ function AccountLink({ venue, api, token, onChange }: { venue: VenueProfile; api
           </button>
         </div>
       )}
+      {others.length > 0 && <p className="small muted">If that venue account is linked to another hall page, linking moves it here.</p>}
       {choices !== null && others.length === 0 && !linked && (
         <p className="small muted">
-          You aren&apos;t an owner or manager of a venue account yet. Venue accounts are where membership plans are made.
+          You don&apos;t own a venue account yet. Venue accounts are where membership plans are made, and their owners link them to a hall page.
         </p>
       )}
-      {linked && (
+      {linked && mayChange && choices !== null && (
         <button className="btn" type="button" disabled={busy} onClick={() => change(null, "Unlinked. The plans no longer show on the public page.")}>
           Unlink
         </button>

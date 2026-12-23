@@ -4,11 +4,11 @@
 // list sent as a Postgres array instead of JSON, only shows here. Every venue
 // finder store call is run once, with its main answers.
 //
-// The races at the end are 0191's (#344): linking a hall page to the venue
-// account behind its membership plans, with one connection per caller. A
-// holder connection locks the venue account's row first, every caller is seen
-// waiting on a lock, then the holder lets go, so each race is certain rather
-// than likely (as in venue-races.test.ts).
+// The races at the end are 0191 and 0192's (#344): linking a hall page to the
+// venue account behind its membership plans, with one connection per caller.
+// A holder connection locks the venue account's row (or the hall page's)
+// first, every caller is seen waiting on a lock, then the holder lets go, so
+// each race is certain rather than likely (as in venue-races.test.ts).
 //
 // Off unless RUNOUT_PG_BIN names a Postgres 16 bin folder (CI's races job
 // sets it): see packages/db/src/cluster.ts.
@@ -111,24 +111,29 @@ test("every venue finder store call runs on real Postgres: casts on every parame
 });
 
 // ---------------------------------------------------------------------------
-// 0191: linking a hall page to a venue account, raced
+// 0191 and 0192: linking a hall page to a venue account, raced
 // ---------------------------------------------------------------------------
 
 const MANAGER = "0b000000-0000-4000-8000-0000000000c3";
 const ROOM = "0b000000-0000-4000-8000-00000000a191";
+const ROOM2 = "0b000000-0000-4000-8000-00000000b191";
+const ELSE = "0b000000-0000-4000-8000-00000000c191";
 let linkDatabases = 0;
 
 before(() => {
   if (!BIN) return;
   // A copy of "ven" before any test writes to it (roles are cluster-wide, so supabaseLike runs once).
+  // STAFF owns ROOM and ROOM2, MANAGER manages ROOM and owns ELSE.
   (cluster as Cluster).createDatabase("linkbase", "ven");
   (cluster as Cluster).psqlFile(
     "linkbase",
     `insert into auth.users (id) values ('${MANAGER}');
      insert into public.accounts (user_id, display_name) values ('${MANAGER}', 'Max');
      insert into public.account_roles (user_id, role) values ('${OTHER}', 'venue_staff'), ('${MANAGER}', 'venue_staff') on conflict do nothing;
-     insert into venue.venues (id, name, timezone) values ('${ROOM}', 'Race Room', 'America/Toronto');
-     insert into venue.staff (venue_id, user_id, role) values ('${ROOM}', '${STAFF}', 'owner'), ('${ROOM}', '${MANAGER}', 'manager');`,
+     insert into venue.venues (id, name, timezone) values ('${ROOM}', 'Race Room', 'America/Toronto'), ('${ROOM2}', 'Race Room 2', 'America/Toronto'),
+       ('${ELSE}', 'Elsewhere', 'America/Toronto');
+     insert into venue.staff (venue_id, user_id, role) values ('${ROOM}', '${STAFF}', 'owner'), ('${ROOM}', '${MANAGER}', 'manager'),
+       ('${ROOM2}', '${STAFF}', 'owner'), ('${ELSE}', '${MANAGER}', 'owner');`,
   );
 });
 
@@ -148,22 +153,26 @@ function linkArena(count: number) {
     }
     assert.fail(`${waiting} callers never all waited on a lock`);
   };
-  /** Locks the venue account's row as keep_an_owner and 0017's server_venue_lock do; `run` may change things before it lets go. */
-  const hold = async () => {
+  /** Locks a row first (the venue account's, as keep_an_owner and 0017's server_venue_lock do, by default); `run` may change things before it lets go. */
+  const hold = async (lock: (sql: postgres.ReservedSql) => Promise<unknown> = (sql) => sql`select 1 from venue.venues where id = ${ROOM} for update`) => {
     const holder = await admin.reserve();
     await holder`begin`;
-    await holder`select 1 from venue.venues where id = ${ROOM} for update`;
+    await lock(holder);
     return async (run?: (sql: postgres.ReservedSql) => Promise<unknown>) => {
-      if (run) await run(holder);
-      await holder`commit`;
-      holder.release();
+      try {
+        if (run) await run(holder);
+        await holder`commit`;
+      } finally {
+        holder.release();
+      }
     };
   };
   const linkOf = async (hall: string) => (await admin<{ venue_id: string | null }[]>`select venue_id from public.venue_profiles where id = ${hall}`)[0]?.venue_id ?? null;
-  return { admin, stores, blocked, hold, linkOf };
+  const promote = (user: string, venue = ROOM) => admin`update venue.staff set role = 'owner' where venue_id = ${venue} and user_id = ${user}`;
+  return { admin, stores, blocked, hold, linkOf, promote };
 }
 
-test("0191 on real Postgres: the server's login can't write the column, only call the function; parameters are cast", { skip }, async () => {
+test("0191/0192 on real Postgres: the server's login can't write the column, only call the function; parameters are cast", { skip }, async () => {
   const a = linkArena(1);
   const [v] = a.stores;
   const hall = await v.create(STAFF, doc(), 10);
@@ -172,6 +181,8 @@ test("0191 on real Postgres: the server's login can't write the column, only cal
   assert.equal(await v.link(STAFF, hall, ROOM), "linked");
   assert.equal((await v.get(hall, NOW))?.venueId, ROOM);
   assert.equal((await v.findInCity("toronto", NOW, 20))[0].venueId, ROOM);
+  assert.equal(await v.link(STAFF, hall, ROOM2), "linked");
+  assert.equal(await v.link(MANAGER, hall, null), "held");
   assert.equal(await v.link(STAFF, hall, null), "unlinked");
   const { dir, port } = cluster as Cluster;
   const server = postgres({ host: dir, port, user: "runout_server", database: `venue_link_${linkDatabases}`, max: 1, onnotice: () => {} });
@@ -190,7 +201,7 @@ test("0191 on real Postgres: the server's login can't write the column, only cal
   await a.admin.end();
 });
 
-test("race: two hall pages take the same venue account at once; exactly one gets it, the other hears taken", { skip }, async () => {
+test("race: the account's owner links it to two hall pages at once; they take turns, it ends on exactly one", { skip }, async () => {
   const a = linkArena(2);
   const first = await a.stores[0].create(STAFF, doc(), 10);
   const second = await a.stores[0].create(STAFF, doc({ name: "Annex" }), 10);
@@ -198,43 +209,61 @@ test("race: two hall pages take the same venue account at once; exactly one gets
   const racing = [a.stores[0].link(STAFF, first, ROOM), a.stores[1].link(STAFF, second, ROOM)];
   await a.blocked(2);
   await release();
-  const results = await Promise.all(racing);
-  assert.deepEqual([...results].sort(), ["linked", "taken"]);
+  assert.deepEqual(await Promise.all(racing), ["linked", "linked"]);
   const [{ n }] = await a.admin<{ n: number }[]>`select count(*)::int as n from public.venue_profiles where venue_id = ${ROOM}`;
   assert.equal(n, 1);
-  assert.equal(await a.linkOf(results[0] === "linked" ? first : second), ROOM);
   await a.admin.end();
 });
 
-test("race: a manager is removed from the venue account while they link it; the link waits and is refused", { skip }, async () => {
+test("race: a co-owner is removed from the venue account while they link it; the link waits and is refused", { skip }, async () => {
   const a = linkArena(1);
+  await a.promote(MANAGER);
   const hall = await a.stores[0].create(MANAGER, doc(), 10);
   const release = await a.hold();
   const racing = a.stores[0].link(MANAGER, hall, ROOM);
   await a.blocked(1);
   // The removal commits under the holder's lock, as 0017's server_venue_remove_member would.
   await release((sql) => sql`delete from venue.staff where venue_id = ${ROOM} and user_id = ${MANAGER}`);
-  assert.equal(await racing, "not-staff");
+  assert.equal(await racing, "not-owner");
   assert.equal(await a.linkOf(hall), null);
   await a.admin.end();
 });
 
-test("race: a manager is demoted to plain staff while they link; refused. Promoted while they wait: allowed", { skip }, async () => {
+test("race: an owner is demoted to manager while they link; refused. Promoted to owner while they wait: allowed", { skip }, async () => {
   const a = linkArena(1);
+  await a.promote(MANAGER);
   const hall = await a.stores[0].create(MANAGER, doc(), 10);
   let release = await a.hold();
   let racing = a.stores[0].link(MANAGER, hall, ROOM);
   await a.blocked(1);
-  await release((sql) => sql`update venue.staff set role = 'staff' where venue_id = ${ROOM} and user_id = ${MANAGER}`);
-  assert.equal(await racing, "not-staff");
+  await release((sql) => sql`update venue.staff set role = 'manager' where venue_id = ${ROOM} and user_id = ${MANAGER}`);
+  assert.equal(await racing, "not-owner");
   assert.equal(await a.linkOf(hall), null);
 
   release = await a.hold();
   racing = a.stores[0].link(MANAGER, hall, ROOM);
   await a.blocked(1);
-  await release((sql) => sql`update venue.staff set role = 'manager' where venue_id = ${ROOM} and user_id = ${MANAGER}`);
+  await release((sql) => sql`update venue.staff set role = 'owner' where venue_id = ${ROOM} and user_id = ${MANAGER}`);
   assert.equal(await racing, "linked");
   assert.equal(await a.linkOf(hall), ROOM);
+  await a.admin.end();
+});
+
+test("race: a co-owner who linked the account to their own hall page is removed while they move it and the other owner clears it; the account never stays on their page", { skip }, async () => {
+  const a = linkArena(2);
+  await a.promote(MANAGER);
+  const hall = await a.stores[0].create(MANAGER, doc(), 10);
+  assert.equal(await a.stores[0].link(MANAGER, hall, ROOM), "linked");
+  const release = await a.hold();
+  // MANAGER, about to be removed, tries to swap in their own account ELSE; STAFF, ROOM's other owner, clears it.
+  const racing = [a.stores[0].link(MANAGER, hall, ELSE), a.stores[1].link(STAFF, hall, null)];
+  await a.blocked(2);
+  await release((sql) => sql`delete from venue.staff where venue_id = ${ROOM} and user_id = ${MANAGER}`);
+  const [moved, cleared] = await Promise.all(racing);
+  assert.equal(cleared, "unlinked");
+  const now = await a.linkOf(hall);
+  // MANAGER went first and was refused (ROOM isn't theirs now), or went second on the cleared page with their own account.
+  assert.ok((moved === "held" && now === null) || (moved === "linked" && now === ELSE), `${moved} ${now}`);
   await a.admin.end();
 });
 
@@ -250,18 +279,50 @@ test("race: the venue account is deleted while a hall links it; no-venue, and no
   await a.admin.end();
 });
 
+test("race: re-linking or clearing a hall while its linked account is deleted: no deadlock (accounts are locked before hall pages)", { skip }, async () => {
+  for (const to of [ROOM, null]) {
+    const a = linkArena(1);
+    await a.admin.unsafe(`alter database venue_link_${linkDatabases} set deadlock_timeout = '50ms'`);
+    const hall = await a.stores[0].create(STAFF, doc(), 10);
+    assert.equal(await a.stores[0].link(STAFF, hall, ROOM), "linked");
+    // The holder starts the delete's own transaction: it holds the account's row, as the delete does.
+    const release = await a.hold();
+    const racing = a.stores[0].link(STAFF, hall, to);
+    await a.blocked(1);
+    // "on delete set null" needs the hall page's row: 0191's function held it here, and Postgres ended one side with 40P01.
+    await release((sql) => sql`delete from venue.venues where id = ${ROOM}`);
+    assert.equal(await racing, to ? "no-venue" : "unlinked", String(to));
+    assert.equal(await a.linkOf(hall), null);
+    const [{ n }] = await a.admin<{ n: number }[]>`select count(*)::int as n from venue.venues where id = ${ROOM}`;
+    assert.equal(n, 0);
+    await a.admin.end();
+  }
+});
+
+test("race: the hall page's link changes while a caller waits on it; the caller starts again and checks the new link", { skip }, async () => {
+  const a = linkArena(1);
+  const hall = await a.stores[0].create(STAFF, doc(), 10);
+  assert.equal(await a.stores[0].link(STAFF, hall, ROOM), "linked");
+  // The holder changes the link to ELSE (MANAGER's) and keeps the hall page's row until it commits.
+  const release = await a.hold((sql) => sql`update public.venue_profiles set venue_id = ${ELSE} where id = ${hall}`);
+  // STAFF read ROOM (theirs) as the current link; under the locks it is ELSE, which isn't.
+  const racing = a.stores[0].link(STAFF, hall, ROOM2);
+  await a.blocked(1);
+  await release();
+  assert.equal(await racing, "held");
+  assert.equal(await a.linkOf(hall), ELSE);
+  await a.admin.end();
+});
+
 test("race: the same hall linked and unlinked at once by its owner; they take turns and the column matches the last one", { skip }, async () => {
   const a = linkArena(2);
   const hall = await a.stores[0].create(STAFF, doc(), 10);
   assert.equal(await a.stores[0].link(STAFF, hall, ROOM), "linked");
-  // The holder locks the hall page's row this time, so both callers wait on it.
-  const holder = await a.admin.reserve();
-  await holder`begin`;
-  await holder`select 1 from public.venue_profiles where id = ${hall} for update`;
+  // The holder locks the hall page's row this time, so both callers wait.
+  const release = await a.hold((sql) => sql`select 1 from public.venue_profiles where id = ${hall} for update`);
   const racing = [a.stores[0].link(STAFF, hall, null), a.stores[1].link(STAFF, hall, ROOM)];
   await a.blocked(2);
-  await holder`commit`;
-  holder.release();
+  await release();
   const results = await Promise.all(racing);
   assert.deepEqual([...results].sort(), ["linked", "unlinked"]);
   const now = await a.linkOf(hall);

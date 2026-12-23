@@ -13,7 +13,7 @@ import {
   deleteConfirmed,
   isOpenAt,
   mayDo,
-  mayLinkAccount,
+  linkRefusal,
   mayView,
   MAX_OWNED_VENUES,
   MAX_RESULTS,
@@ -48,9 +48,9 @@ export const NO_VENUE = "There is no such venue, or it isn't listed right now.";
 export const NOT_STAFF = "Only venue staff can list a venue. Ask a Runout admin to add the venue staff role to your account.";
 export const NOT_YOURS = "Only this venue's owner or a Runout admin can change it.";
 const NO_ACCOUNT = "Finish making your account first.";
-export const NOT_ACCOUNT_STAFF = "Only an owner or manager of that venue account can link it to a hall page.";
+export const NOT_ACCOUNT_OWNER = "Only an owner of that venue account can link it to a hall page.";
 export const NO_VENUE_ACCOUNT = "There is no such venue account.";
-export const ACCOUNT_TAKEN = "That venue account is already linked to another hall page. Unlink it there first.";
+export const LINK_HELD = "This hall page is linked to a venue account you don't own. Only an owner of that venue account can unlink or change it.";
 
 /** The caller's roles: none when signed out or before they make an account. */
 export async function rolesFor(accounts: AccountStore | undefined, userId: string | null): Promise<Role[] | null> {
@@ -246,35 +246,47 @@ export async function deleteVenueEvent(
 
 /**
  * Links a hall page to the venue account that runs the room and owns its
- * membership plans (#344), or clears the link (venueAccountId null). The
- * caller must be able to change the hall page and, to link, be an owner or
- * manager of that venue account. 0191's server_venue_profile_link asks both
- * again under locks, so a staff change at the same moment ends as "not
- * staff", never as a link nobody allowed.
+ * membership plans (#344), or clears the link (venueAccountId null). The link
+ * belongs to the venue account (decision 0036, D-L02): linking needs the hall
+ * page (its owner or an admin) and owner on that venue account (and on the one
+ * it replaces, if any); clearing needs only owner on the linked account, on a
+ * hall page the caller may not otherwise change. Linking an account that backs
+ * another hall page moves it here. 0192's server_venue_profile_link asks again
+ * under locks, so a staff change at the same moment is waited for and seen.
  */
 export async function linkVenueAccount(
   store: VenueFinderStore,
   accounts: AccountStore | undefined,
   input: { userId: string; venueId: string | null; venueAccountId: string | null; now: number },
 ): Promise<VenueOutcome<VenueAccountReply>> {
-  const allowed = await mayChange(store, accounts, input.userId, input.venueId, "link-account", input.now);
-  if (!allowed.ok) return allowed;
-  const account = input.venueAccountId?.toLowerCase() ?? null;
+  if (!input.venueId) return no("not-found", NO_VENUE);
+  const row = await store.get(input.venueId, new Date(input.now));
+  if (!row) return no("not-found", NO_VENUE);
   const roles = (await rolesFor(accounts, input.userId)) ?? [];
-  const role = account ? await store.accountRole(account, input.userId) : null;
-  if (!mayLinkAccount(roles, true, role, account === null)) return no("forbidden", NOT_ACCOUNT_STAFF, "venueAccountId");
-  const status = await store.link(input.userId, input.venueId!, account);
+  const isOwner = row.owners.includes(input.userId);
+  const next = input.venueAccountId?.toLowerCase() ?? null;
+  const current = row.venueId;
+  const currentRole = current ? await store.accountRole(current, input.userId) : null;
+  const nextRole = next ? (next === current ? currentRole : await store.accountRole(next, input.userId)) : null;
+  // A hidden hall page that isn't yours is "no such venue", as for a read, unless
+  // you own the venue account linked to it (it's yours to unlink).
+  if (!mayView(roles, row.hidden, isOwner) && !(next === null && currentRole === "owner")) return no("not-found", NO_VENUE);
+  const refused = linkRefusal({ mayChangeHall: mayDo(roles, "link-account", isOwner), current, currentRole, next, nextRole });
+  if (refused === "hall") return no("forbidden", NOT_YOURS);
+  if (refused === "account") return no("forbidden", NOT_ACCOUNT_OWNER, "venueAccountId");
+  if (refused === "held") return no("forbidden", LINK_HELD);
+  const status = await store.link(input.userId, input.venueId, next);
   switch (status) {
     case "linked":
     case "unlinked":
-      return ok({ id: input.venueId!, venueAccountId: account });
+      return ok({ id: input.venueId, venueAccountId: next });
     case "no-profile":
       return no("not-found", NO_VENUE);
     case "no-venue":
       return no("not-found", NO_VENUE_ACCOUNT, "venueAccountId");
-    case "not-staff":
-      return no("forbidden", NOT_ACCOUNT_STAFF, "venueAccountId");
-    case "taken":
-      return no("refused", ACCOUNT_TAKEN, "venueAccountId");
+    case "not-owner":
+      return no("forbidden", NOT_ACCOUNT_OWNER, "venueAccountId");
+    case "held":
+      return no("forbidden", LINK_HELD);
   }
 }

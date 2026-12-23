@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { linkChoices, linkedText, planLine, plansPath, priceText, shownPlans } from "../lib/hall-plans.ts";
+import { linkChoices, linkedText, ownsLink, planLine, plansPath, priceText, shownPlans } from "../lib/hall-plans.ts";
 
 const plan = (over: Partial<{ id: string; name: string; priceCents: number; currency: string; interval: "month" | "year"; eventDiscountPct: number; active: boolean }> = {}) => ({
   id: "p1",
@@ -33,21 +33,25 @@ test("the plans page address is the venue account's, escaped", () => {
   assert.equal(plansPath("a/b"), "/memberships/venue/a%2Fb");
 });
 
-test("staff are offered only the venue accounts they own or manage, by name", () => {
+test("staff are offered only the venue accounts they own, by name", () => {
   const mine = [
     { venueId: "v3", name: "Shy Lounge", role: "staff" },
     { venueId: "v2", name: "Oli's", role: "manager" },
     { venueId: "v1", name: "Cue Club", role: "owner" },
   ];
-  assert.deepEqual(linkChoices(mine), [
-    { venueId: "v1", name: "Cue Club" },
-    { venueId: "v2", name: "Oli's" },
-  ]);
+  assert.deepEqual(linkChoices(mine), [{ venueId: "v1", name: "Cue Club" }]);
   assert.deepEqual(linkChoices([]), []);
 });
 
 test("the edit page names the link in plain words", () => {
   assert.match(linkedText(null, []), /^Not linked/);
   assert.equal(linkedText("v1", [{ venueId: "v1", name: "Cue Club" }]), "Linked to Cue Club. Its open membership plans show on this page.");
-  assert.match(linkedText("v9", [{ venueId: "v1", name: "Cue Club" }]), /you don't manage/);
+  assert.match(linkedText("v9", [{ venueId: "v1", name: "Cue Club" }]), /you don't own.*Only an owner of that venue account can unlink or change it/);
+});
+
+test("only an owner of the linked venue account may unlink or change it", () => {
+  const choices = [{ venueId: "v1", name: "Cue Club" }];
+  assert.equal(ownsLink("v1", choices), true);
+  assert.equal(ownsLink("v9", choices), false);
+  assert.equal(ownsLink(null, choices), false);
 });

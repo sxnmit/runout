@@ -1,4 +1,4 @@
-// The venue finder part of the store (migrations 0190 and 0191): one short transaction
+// The venue finder part of the store (migrations 0190 to 0192): one short transaction
 // per call, each through one of 0190's server_venue_* functions as
 // runout_server. The rules are the server's (packages/domain/src/venue-finder.ts);
 // these calls only read and write what it decided, and the functions repeat
@@ -49,8 +49,12 @@ export type VenueFoundRow = VenueProfileRow & { distanceKm: number | null; upcom
 
 /** What the server writes for a profile (the domain's VenueProfileDoc). */
 export type VenueProfileWrite = Omit<VenueProfileRow, "id" | "hidden" | "createdAt" | "updatedAt" | "venueId">;
-/** What linking a hall page to a venue account did (0191's server_venue_profile_link). */
-export type VenueLinkStatus = "linked" | "unlinked" | "no-profile" | "no-venue" | "not-staff" | "taken";
+/**
+ * What linking a hall page to a venue account did (0192's server_venue_profile_link):
+ * not-owner, the caller isn't an owner of the account they link; held, the hall page is
+ * linked to an account the caller doesn't own.
+ */
+export type VenueLinkStatus = "linked" | "unlinked" | "no-profile" | "no-venue" | "not-owner" | "held";
 export type VenueEventWrite = Omit<VenueEventRow, "id">;
 
 export interface VenueFinderStore {
@@ -68,7 +72,7 @@ export interface VenueFinderStore {
   deleteEvent(userId: string, venueId: string, eventId: string): Promise<boolean>;
   /** The caller's role at a venue account (owner, manager, staff), or null when they aren't on its staff. */
   accountRole(accountId: string, userId: string): Promise<string | null>;
-  /** Links the hall page `venueId` to the venue account `accountId`, or clears the link (null). */
+  /** Links the hall page `venueId` to the venue account `accountId` (moving it from another hall page), or clears the link (null). */
   link(userId: string, venueId: string, accountId: string | null): Promise<VenueLinkStatus>;
 }
 

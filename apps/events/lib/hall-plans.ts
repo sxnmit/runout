@@ -28,8 +28,9 @@ export const shownPlans = <P extends Pick<Plan, "active" | "priceCents" | "name"
 export type AccountChoice = { venueId: string; name: string };
 
 /**
- * The venue accounts the signed-in user may link this hall to: the ones where
- * they are an owner or a manager (the people who make its plans), by name.
+ * The venue accounts the signed-in user may link this hall to: the ones they
+ * own (decision 0036, D-L02: the link belongs to the venue account and only its
+ * owners set, move or clear it), by name.
  */
 export function linkChoices(mine: readonly { venueId: string; name: string; role: string }[]): AccountChoice[] {
   return mine
@@ -44,5 +45,8 @@ export function linkedText(linked: string | null, choices: readonly AccountChoic
   const known = choices.find((c) => c.venueId === linked);
   return known
     ? `Linked to ${known.name}. Its open membership plans show on this page.`
-    : "Linked to a venue account you don't manage. Its open membership plans show on this page.";
+    : "Linked to a venue account you don't own. Its open membership plans show on this page. Only an owner of that venue account can unlink or change it.";
 }
+
+/** Whether the signed-in user owns the linked venue account, so may unlink or change it (they're offered it in `choices`). */
+export const ownsLink = (linked: string | null, choices: readonly AccountChoice[]): boolean => linked !== null && choices.some((c) => c.venueId === linked);

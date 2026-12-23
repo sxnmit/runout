@@ -18,8 +18,9 @@
 //   DELETE /api/v1/venue-profiles/:id/events/:eventId            remove one (owner or admin)
 //   PUT    /api/v1/venue-profiles/:id/account                    { venueAccountId } link the hall to the venue account
 //                                                                that owns its membership plans, or null to unlink
-//                                                                (owner or admin; linking also needs owner or
-//                                                                manager on that venue account)
+//                                                                (linking: the hall's owner or admin who also owns
+//                                                                that venue account; unlinking: an owner of the
+//                                                                linked venue account)
 
 import { z } from "zod";
 import { Uuid } from "./contract.ts";

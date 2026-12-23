@@ -17,7 +17,7 @@ import {
   isOpenAt,
   isUpcoming,
   mayDo,
-  mayLinkAccount,
+  linkRefusal,
   LINK_ACCOUNT_ROLES,
   mayView,
   tableCount,
@@ -204,22 +204,32 @@ test("deleting a venue needs its name typed", () => {
   assert.equal(deleteConfirmed("Shy Lounge", null), false);
 });
 
-test("linking a hall page to a venue account (#344): the hall's owner or an admin, who also owns or manages that account; unlinking needs only the hall", () => {
-  assert.deepEqual([...LINK_ACCOUNT_ROLES], ["owner", "manager"]);
-  const staff = ["player", "venue_staff"] as const;
-  assert.equal(mayLinkAccount([...staff], true, "owner", false), true);
-  assert.equal(mayLinkAccount([...staff], true, "manager", false), true);
-  assert.equal(mayLinkAccount([...staff], true, "staff", false), false);
-  assert.equal(mayLinkAccount([...staff], true, null, false), false);
-  // Not the hall's owner: no, whatever the role on the account.
-  assert.equal(mayLinkAccount([...staff], false, "owner", false), false);
-  assert.equal(mayLinkAccount([...staff], false, null, true), false);
-  // Lost venue staff: no.
-  assert.equal(mayLinkAccount(["player"], true, "owner", false), false);
-  // An admin needs a role on the account to link, none to unlink.
-  assert.equal(mayLinkAccount(["player", "admin"], false, null, false), false);
-  assert.equal(mayLinkAccount(["player", "admin"], false, "manager", false), true);
-  assert.equal(mayLinkAccount(["player", "admin"], false, null, true), true);
-  assert.equal(mayLinkAccount([...staff], true, null, true), true);
-  assert.equal(mayDo([...staff], "link-account", true), true);
+test("linking a hall page to a venue account (#344): only an owner of the account sets, moves or clears it; setting also needs the hall page", () => {
+  assert.deepEqual([...LINK_ACCOUNT_ROLES], ["owner"]);
+  const r = (mayChangeHall: boolean, current: string | null, currentRole: string | null, next: string | null, nextRole: string | null) =>
+    linkRefusal({ mayChangeHall, current, currentRole, next, nextRole });
+  // Linking an unlinked hall page: the hall page and owner on the account.
+  assert.equal(r(true, null, null, "x", "owner"), null);
+  assert.equal(r(true, null, null, "x", "manager"), "account");
+  assert.equal(r(true, null, null, "x", "staff"), "account");
+  assert.equal(r(true, null, null, "x", null), "account");
+  assert.equal(r(false, null, null, "x", "owner"), "hall");
+  // Again with the same account: fine for its owner.
+  assert.equal(r(true, "x", "owner", "x", "owner"), null);
+  assert.equal(r(true, "x", "manager", "x", "manager"), "account");
+  // Changing to another account: owner on both.
+  assert.equal(r(true, "x", "owner", "y", "owner"), null);
+  assert.equal(r(true, "x", null, "y", "owner"), "held");
+  assert.equal(r(true, "x", "manager", "y", "owner"), "held");
+  // Clearing: owner on the linked account, whoever owns the hall page; the hall's owner alone can't.
+  assert.equal(r(false, "x", "owner", null, null), null);
+  assert.equal(r(true, "x", "owner", null, null), null);
+  assert.equal(r(true, "x", "manager", null, null), "held");
+  assert.equal(r(true, "x", null, null, null), "held");
+  // Clearing nothing: only for whoever may change the hall page.
+  assert.equal(r(true, null, null, null, null), null);
+  assert.equal(r(false, null, null, null, null), "hall");
+  assert.equal(mayDo(["player", "venue_staff"], "link-account", true), true);
+  assert.equal(mayDo(["player", "admin"], "link-account", false), true);
+  assert.equal(mayDo(["player"], "link-account", true), false);
 });

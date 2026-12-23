@@ -435,20 +435,45 @@ export function mayDo(roles: readonly Role[], action: VenueAction, isOwner: bool
 export const mayView = (roles: readonly Role[], hidden: boolean, isOwner: boolean): boolean => !hidden || isOwner || isAdmin(roles);
 
 /**
- * The roles on a venue account (venue staff, 0005) that may link it to a
- * hall page: the ones who make its membership plans. Plain staff can't.
+ * The role on a venue account (venue staff, 0005) that controls its link to a
+ * hall page: owner only, the role 0005's keep_an_owner always keeps at least
+ * one of. Managers and plain staff can't (decision 0036, D-L02).
  */
-export const LINK_ACCOUNT_ROLES = ["owner", "manager"] as const;
+export const LINK_ACCOUNT_ROLES = ["owner"] as const;
+
+const ownsAccount = (role: string | null): boolean => (LINK_ACCOUNT_ROLES as readonly string[]).includes(role ?? "");
+
+/** Why a link change is refused: "hall" (may not change the hall page), "account" (doesn't own the new account), "held" (the hall page is linked to an account the caller doesn't own). */
+export type LinkRefusal = "hall" | "account" | "held";
 
 /**
- * Whether the caller may link a hall page to a venue account: they may change
- * the hall page (mayDo "link-account": its owner or an admin) and hold
- * `accountRole` on that venue account. Unlinking (no account) needs only the
- * first, so a hall's owner can always undo a link.
+ * Whether the caller may set, change or clear a hall page's link to a venue
+ * account (#344). The link belongs to the venue account, not to whoever set
+ * it:
+ *   - linking (`next` set) needs the hall page (`mayChangeHall`: mayDo
+ *     "link-account", its owner or an admin) and owner on `next`; if the page
+ *     is linked to another account, owner on that one too;
+ *   - clearing (`next` null) needs owner on the linked account only, so a
+ *     link set by someone who later left the account is always its owners'
+ *     to undo, on a hall page they don't own.
+ * Null when allowed. The database function asks again under locks.
  */
-export function mayLinkAccount(roles: readonly Role[], isOwner: boolean, accountRole: string | null, unlinking: boolean): boolean {
-  if (!mayDo(roles, "link-account", isOwner)) return false;
-  return unlinking || (LINK_ACCOUNT_ROLES as readonly string[]).includes(accountRole ?? "");
+export function linkRefusal(input: {
+  mayChangeHall: boolean;
+  current: string | null;
+  currentRole: string | null;
+  next: string | null;
+  nextRole: string | null;
+}): LinkRefusal | null {
+  const { mayChangeHall, current, currentRole, next, nextRole } = input;
+  if (next === null) {
+    if (current === null) return mayChangeHall ? null : "hall";
+    return ownsAccount(currentRole) ? null : "held";
+  }
+  if (!mayChangeHall) return "hall";
+  if (!ownsAccount(nextRole)) return "account";
+  if (current !== null && current !== next && !ownsAccount(currentRole)) return "held";
+  return null;
 }
 
 /** How many venues one account may own (a guard against spam listings). */
