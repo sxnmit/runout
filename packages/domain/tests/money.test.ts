@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_ENTRY, parseWhole } from "../src/money.ts";
+import { MAX_ENTRY, cutProblem, parseWhole } from "../src/money.ts";
 
 // What a director types into a dollar or count field (#162). A typo is refused
 // with a reason, never read as $0 or as the digits that happen to be in it.
@@ -58,4 +58,15 @@ test("counts take digits only", () => {
   assert.equal(refused(""), "Enter a number");
   assert.equal(refused("0", { min: 1 }), "At least 1");
   assert.equal(refused("1000", { max: 999 }), "No more than 999");
+});
+
+test("a cut above the entry fee is refused from either field; a free event's entry is not (F1)", () => {
+  assert.equal(cutProblem("houseFee", 30, 50), "Your cut can't be more than the entry fee ($30)");
+  assert.equal(cutProblem("houseFee", 30, 30), null, "the cut can be the whole entry");
+  assert.equal(cutProblem("houseFee", 30, 0), null);
+  assert.equal(cutProblem("houseFee", 0, 5), "Your cut can't be more than the entry fee ($0)");
+  assert.equal(cutProblem("houseFee", 1500, 2000), "Your cut can't be more than the entry fee ($1,500)");
+  assert.equal(cutProblem("entryFee", 3, 5), "The entry fee can't be less than your cut ($5)");
+  assert.equal(cutProblem("entryFee", 5, 5), null);
+  assert.equal(cutProblem("entryFee", 0, 5), null, "a free event takes no money, so its cut doesn't matter");
 });

@@ -13,7 +13,8 @@ import { parseWhole, type Typed, type WholeRule } from "@runout/domain/money";
  * `onDraft` reports what is typed as it changes (null once nothing is waiting
  * to be saved), and anything still waiting is saved if the field goes away.
  * When that button refuses the value, `ref.showProblem()` takes the director
- * back to the field with its reason showing.
+ * back to the field with its reason showing. `check` refuses a new number
+ * that reads fine but can't go with the rest, such as a cut above the entry.
  */
 export function NumberField({
   label,
@@ -25,6 +26,7 @@ export function NumberField({
   max,
   disabled,
   describedBy,
+  check,
   ref,
 }: {
   label: string;
@@ -34,6 +36,8 @@ export function NumberField({
   disabled?: boolean;
   /** The id of a note that explains the field, such as why it is locked. */
   describedBy?: string;
+  /** Why a new value (not the saved one) can't be saved, or null when it can. */
+  check?: (n: number) => string | null;
   ref?: Ref<FieldHandle>;
 } & WholeRule) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -42,18 +46,23 @@ export function NumberField({
   const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
   const rule = { money, min, max };
+  const read = (text: string): Typed => {
+    const typed = parseWhole(text, rule);
+    const problem = typed.ok && typed.value !== value ? check?.(typed.value) : null;
+    return problem ? { ok: false, error: problem } : typed;
+  };
 
   useImperativeHandle(ref, () => ({
     showProblem() {
       input.current?.focus();
-      const typed = draft == null || draft.trim() === "" ? null : parseWhole(draft, rule);
+      const typed = draft == null || draft.trim() === "" ? null : read(draft);
       if (typed && !typed.ok) setError(typed.error);
     },
   }));
 
   const change = (text: string) => {
     setDraft(text);
-    const typed = text.trim() === "" ? null : parseWhole(text, rule);
+    const typed = text.trim() === "" ? null : read(text);
     // Once a reason is showing, it follows the typing, so it goes as soon as the value is fixed.
     if (error) setError(typed && !typed.ok ? typed.error : null);
     onDraft?.(typed);
@@ -67,7 +76,7 @@ export function NumberField({
       onDraft?.(null);
       return;
     }
-    const typed = parseWhole(draft, rule);
+    const typed = read(draft);
     if (!typed.ok) return setError(typed.error);
     setDraft(null);
     setError(null);
