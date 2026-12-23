@@ -93,8 +93,9 @@ export function director(): Director {
 export function deleteRpc(): DeleteRpc | null {
   const client = authClient();
   if (!client) return null;
-  return async (fn, args) => {
-    const { error } = await client.rpc(fn, args);
+  return async (fn, args, signal) => {
+    // signal: delete.ts's time limit stops a stalled request (supabase-js's abortSignal).
+    const { error } = await client.rpc(fn, args).abortSignal(signal);
     return { error: error ? { message: error.message, code: error.code } : null };
   };
 }
