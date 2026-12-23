@@ -1,33 +1,16 @@
-// Small pieces the account screens share: a back button, a labelled field with its problem
-// under it, a tick box, a status line and a link row. Built from the kit (components/ui) and
+// Small pieces the account screens share: a labelled field with its problem under it, a
+// tick box, a status line and a link row. Built from the kit (components/ui) and
 // its dark tokens only. The tick box follows React Native Reusables' Checkbox (role
 // checkbox, 44 px target, Check icon), drawn on a Pressable because @rn-primitives/checkbox
-// isn't in the lockfile.
+// isn't in the lockfile. Back is the root stack's shared header (components/stack-header.tsx).
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { Check, ChevronLeft, ChevronRight } from "lucide-react-native";
+import { Check, ChevronRight } from "lucide-react-native";
 import { Platform, Pressable, View, type TextInputProps } from "react-native";
-import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-
-/** Back to where the person came from, or to the Me tab when the screen was opened by a link. */
-export function BackButton({ label = "Back" }: { label?: string }) {
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="self-start px-0"
-      onPress={() => (router.canGoBack() ? router.back() : router.replace("/me"))}
-      aria-label={label}
-    >
-      <Icon as={ChevronLeft} size={20} />
-      <Text>{label}</Text>
-    </Button>
-  );
-}
 
 type FieldProps = Omit<TextInputProps, "value" | "onChangeText"> & {
   label: string;

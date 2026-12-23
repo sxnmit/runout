@@ -48,9 +48,10 @@ export interface AccountAuthApi extends AuthApi {   // AuthApi from lib/auth-ste
   setSession(input: { access_token: string; refresh_token: string }): Promise<{ data: { session: Session }; error: AuthError }>;
   exchangeCodeForSession(code: string): Promise<{ data: { session: Session }; error: AuthError }>;
 }
-export const LINK_ORIGIN = `https://${LINK_HOST}`;
-export const CONFIRM_LINK = `${LINK_ORIGIN}/account`;        // sign-up confirm email comes back here (web page)
-export const RESET_LINK = `${LINK_ORIGIN}/account/reset`;    // reset email comes back here (app if installed)
+export const LINK_ORIGIN = WEB_ORIGIN;                      // Runout's web site (lib/links.ts)
+export function accountPageUrl(page: "account" | "terms" | "privacy", origin?: string): string;
+export const CONFIRM_LINK = accountPageUrl("account");      // sign-up confirm email comes back here (web page)
+export const RESET_LINK = `https://${LINK_HOST}/account/reset`; // reset email: always the claimed host, so it opens the app
 export type AuthLink =
   | { kind: "none" }
   | { kind: "tokens"; accessToken: string; refreshToken: string; type: string | null }
@@ -121,7 +122,7 @@ export function deleteMyAccount(deps: AccountDeps, typed: string): Promise<{ ok:
 
 export type SettingsRow = { key: "support" | "privacy" | "terms" | "version"; label: string; url: string | null; value: string | null };
 export function appVersion(config: { version?: string } | null | undefined): string;   // Constants.expoConfig
-export function settingsRows(version: string): SettingsRow[];
+export function settingsRows(version: string, origin?: string): SettingsRow[];
 ```
 
 Behaviour the tests pin:

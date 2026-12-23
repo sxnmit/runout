@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import { ExternalLink } from "lucide-react-native";
 import { Pressable, View } from "react-native";
-import { BackButton, openPage } from "@/components/account/parts";
+import { openPage } from "@/components/account/parts";
 import { Screen } from "@/components/screen";
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
@@ -14,7 +14,6 @@ export default function SettingsScreen() {
   const rows = settingsRows(appVersion(Constants.expoConfig));
   return (
     <Screen>
-      <BackButton />
       <Text variant="h1">Settings</Text>
       <Card className="py-0">
         {rows.map((row, i) => {

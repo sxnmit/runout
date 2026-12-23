@@ -1,13 +1,13 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
-import { BackButton, CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
+import { CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { canSubmitSignUp, createAccount, emptySignUp, ME_ROUTES, OFF_MESSAGE, signUpProblems, type FormProblem, type SignUpForm } from "@/lib/account";
-import { LINK_ORIGIN } from "@/lib/account-auth";
+import { accountPageUrl } from "@/lib/account-auth";
 import { accountDeps } from "@/lib/use-account";
 
 type Field = NonNullable<FormProblem["field"]>;
@@ -53,7 +53,6 @@ export default function SignUpScreen() {
   if (sent) {
     return (
       <Screen>
-        <BackButton />
         <Text variant="h1">Check your email</Text>
         <Card>
           <CardHeader>
@@ -71,7 +70,6 @@ export default function SignUpScreen() {
 
   return (
     <Screen>
-      <BackButton />
       <Text variant="h1">Create your account</Text>
       <Card>
         <CardHeader>
@@ -140,10 +138,10 @@ export default function SignUpScreen() {
             </CheckRow>
           </View>
           <View className="flex-row flex-wrap gap-x-4">
-            <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(`${LINK_ORIGIN}/terms`)}>
+            <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("terms"))}>
               <Text>Read the terms</Text>
             </Button>
-            <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(`${LINK_ORIGIN}/privacy`)}>
+            <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("privacy"))}>
               <Text>Read the privacy notice</Text>
             </Button>
           </View>

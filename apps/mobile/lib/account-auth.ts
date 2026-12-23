@@ -6,7 +6,7 @@
 // never the server's own text.
 import { authErrorMessage, checkEmail, checkPassword, LINK_SENT } from "@runout/domain/accounts";
 import type { AuthApi, Step } from "./auth-steps.ts";
-import { LINK_HOST } from "./links.ts";
+import { LINK_HOST, WEB_ORIGIN, webUrl } from "./links.ts";
 
 type AuthError = { code?: string; status?: number; message?: string } | null;
 type Session = { access_token: string; user: { id: string; email?: string } } | null;
@@ -20,11 +20,24 @@ export interface AccountAuthApi extends AuthApi {
   exchangeCodeForSession(code: string): Promise<{ data: { session: Session }; error: AuthError }>;
 }
 
-export const LINK_ORIGIN = `https://${LINK_HOST}`;
+/** Runout's web site (lib/links.ts WEB_ORIGIN), where the pages the app doesn't draw live. */
+export const LINK_ORIGIN = WEB_ORIGIN;
+
+/** The web pages the account screens open: the web account page, the terms, the privacy notice. */
+export type AccountPage = "account" | "terms" | "privacy";
+/** A page on Runout's web site (the set web address, else this build's own site). `origin` is there for tests. */
+export const accountPageUrl = (page: AccountPage, origin: string = LINK_ORIGIN): string => webUrl(`/${page}`, origin);
+
 /** The sign-up confirm email comes back to the web account page (the app doesn't claim /account). */
-export const CONFIRM_LINK = `${LINK_ORIGIN}/account`;
-/** The reset email comes back here: the app's Reset screen when installed, else the web reset page. */
-export const RESET_LINK = `${LINK_ORIGIN}/account/reset`;
+export const CONFIRM_LINK = accountPageUrl("account");
+/**
+ * The reset email comes back here: the app's Reset screen when installed, else the web reset
+ * page. Always on the claimed link host, never the web site setting: only LINK_HOST is in
+ * app.json and apple-app-site-association, and readAuthLink reads only LINK_HOST links, so a
+ * reset link on any other host (a set EXPO_PUBLIC_RUNOUT_WEB_URL, a dev build's Metro address)
+ * would never open the app.
+ */
+export const RESET_LINK = `https://${LINK_HOST}/account/reset`;
 
 export type AuthLink =
   | { kind: "none" }

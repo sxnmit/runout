@@ -2,7 +2,7 @@ import * as Linking from "expo-linking";
 import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform } from "react-native";
-import { BackButton, Field, StatusLine } from "@/components/account/parts";
+import { Field, StatusLine } from "@/components/account/parts";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -70,7 +70,6 @@ export default function ResetScreen() {
 
   return (
     <Screen>
-      <BackButton />
       <Text variant="h1">Choose a new password</Text>
       <Card>
         {!auth ? (

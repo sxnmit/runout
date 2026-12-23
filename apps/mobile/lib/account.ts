@@ -15,7 +15,7 @@ import {
   REQUIRED_CONSENTS,
   SIGNUP_SENT,
 } from "@runout/domain/accounts";
-import { CONFIRM_LINK, LINK_ORIGIN, type AccountAuthApi } from "./account-auth.ts";
+import { accountPageUrl, CONFIRM_LINK, LINK_ORIGIN, type AccountAuthApi } from "./account-auth.ts";
 import type { Api } from "./api.ts";
 import type { KeyStore } from "./session-store.ts";
 
@@ -376,11 +376,11 @@ export function appVersion(config: { version?: string } | null | undefined): str
  * Settings: Support, Privacy, Terms and the app version. Runout has no support page or
  * address yet (Sunny's step), so Support shows words, not a link, until there is one.
  */
-export function settingsRows(version: string): SettingsRow[] {
+export function settingsRows(version: string, origin: string = LINK_ORIGIN): SettingsRow[] {
   return [
     { key: "support", label: "Help and support", url: null, value: "Ask the director running your event. A Runout support contact is on the way." },
-    { key: "privacy", label: "Privacy policy", url: `${LINK_ORIGIN}/privacy`, value: null },
-    { key: "terms", label: "Terms of use", url: `${LINK_ORIGIN}/terms`, value: null },
+    { key: "privacy", label: "Privacy policy", url: accountPageUrl("privacy", origin), value: null },
+    { key: "terms", label: "Terms of use", url: accountPageUrl("terms", origin), value: null },
     { key: "version", label: "App version", url: null, value: version },
   ];
 }
