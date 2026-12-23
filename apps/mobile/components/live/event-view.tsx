@@ -1,5 +1,6 @@
 // One event on the phone: banners, the info header, the followed player and the four live
 // tabs, kept up to date by useLiveEvent while the app is on screen.
+import { router } from "expo-router";
 import { useState } from "react";
 import { Linking, View } from "react-native";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import { Text } from "@/components/ui/text";
 import { apiBaseFromEnv } from "@/lib/api";
 import { FollowPlayer } from "./follow-card";
 import { InfoHeader } from "./info-header";
-import { defaultTab, eventBanners, info, memberLine, offlineBanner, TABS, type Tab } from "./model";
+import { defaultTab, eventBanners, info, memberLine, noCopy, offlineBanner, TABS, type Tab } from "./model";
 import { Banner, Empty, TabBar } from "./parts";
 import { DrawTab, PayoutsTab, StandingsTab, TablesTab } from "./tabs";
 import { canReadEvents, useEventPrice, useLiveEvent } from "./use-live-event";
@@ -48,14 +49,16 @@ export function EventView({ id }: { id: string }) {
         </View>
       );
     }
+    const state = noCopy(snap);
+    if (state === "not-found") return <NotFound />;
     return (
       <Empty
         text={
-          snap.load === "loading"
+          state === "loading"
             ? "Loading the event"
-            : snap.load === "error"
+            : state === "error"
               ? "Couldn't reach Runout. Trying again."
-              : snap.load === "unreadable"
+              : state === "unreadable"
                 ? "This event can't be shown in the app yet. Open it in a browser."
                 : "This tournament hasn't been published yet. Check back in a moment."
         }
@@ -77,6 +80,21 @@ export function EventView({ id }: { id: string }) {
       {tab === "standings" && <StandingsTab t={t} />}
       {tab === "tables" && <TablesTab t={t} />}
       {tab === "payouts" && <PayoutsTab t={t} price={price} />}
+    </View>
+  );
+}
+
+/** An id Runout has no event for (never made, or a mistyped link): say so and offer a way home. */
+function NotFound() {
+  return (
+    <View className="gap-4 py-6" accessibilityLiveRegion="polite">
+      <View className="gap-1">
+        <Text variant="h1">We can't find this event</Text>
+        <Text variant="muted">The link may be wrong, or the director hasn't saved the event yet. Ask them for a new link, or scan the QR code at the hall.</Text>
+      </View>
+      <Button size="lg" onPress={() => router.replace("/")}>
+        <Text>Go to Home</Text>
+      </Button>
     </View>
   );
 }

@@ -66,7 +66,7 @@ function DrawCard({ round, open, onToggle }: { round: DrawRound; open: boolean; 
 
 export function StandingsTab({ t }: { t: PublicTournament }) {
   const rows = standingRows(t);
-  if (rows.length === 0) return <Empty text="Nobody has signed up yet." />;
+  if (rows.length === 0) return <Empty text={t.status === "setup" ? "Standings start once the director makes the draw." : "Nobody has signed up yet."} />;
   return (
     <Section title={`${t.status === "setup" ? "Signed up" : "Standings"} · ${fieldLine(t)}`}>
       {rows.map((row, i) => {

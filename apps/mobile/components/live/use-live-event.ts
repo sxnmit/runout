@@ -13,7 +13,7 @@ const config = configFromEnv();
 /** Whether this build can read public copies at all (EXPO_PUBLIC_SUPABASE_URL and key set). */
 export const canReadEvents = config !== null;
 
-const EMPTY: Snapshot = { event: null, load: "loading", summary: null, lastGood: null, failures: 0, checkedAt: 0 };
+const EMPTY: Snapshot = { event: null, load: "loading", summary: null, summaryRead: false, lastGood: null, failures: 0, checkedAt: 0 };
 
 export function useLiveEvent(id: string): Snapshot {
   const [snap, setSnap] = useState<Snapshot>(EMPTY);

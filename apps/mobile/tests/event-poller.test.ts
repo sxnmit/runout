@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { addPlayer, createTournament, currentMatches, reportWinner, start, toPublic, type Tournament } from "@runout/domain/engine";
+import { noCopy } from "../components/live/model.ts";
 import { createPoller, type AppStateLike, type RevRead, type Snapshot, type SummaryRead } from "../components/live/poller.ts";
 import type { Fetched } from "../lib/public-event.ts";
 
@@ -347,4 +348,21 @@ test("a tick still waiting skips the next one instead of stacking requests", asy
   assert.equal(asked, 1);
   release({ kind: "rev", rev: null });
   poller.stop();
+});
+
+test("PH1-1: a never-made id ends as Not found once the server says it has no sign-up list", async () => {
+  const server: Server = { rev: { kind: "unknown" }, state: { status: "missing" }, summary: { kind: "summary", summary: null } };
+  const h = harness(server);
+  h.poller.start();
+  await h.settle();
+  assert.equal(h.last().load, "missing");
+  assert.equal(h.last().summaryRead, true);
+  assert.equal(noCopy(h.last()), "not-found");
+  server.summary = { kind: "failed" };
+  h.poller.stop();
+  const h2 = harness(server);
+  h2.poller.start();
+  await h2.settle();
+  assert.equal(noCopy(h2.last()), "loading", "no answer about the sign-up list: keep asking, don't say Not found");
+  h2.poller.stop();
 });

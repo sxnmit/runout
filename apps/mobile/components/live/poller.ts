@@ -28,6 +28,8 @@ export type Snapshot = {
   event: LiveEvent | null;
   load: Load;
   summary: SignupSummary | null;
+  /** True once a sign-up summary read has answered, so a null summary means the server has none. */
+  summaryRead: boolean;
   /** When the last tick that reached Runout finished. */
   lastGood: number | null;
   /** Ticks in a row that reached nothing. */
@@ -65,7 +67,7 @@ export function createPoller(deps: PollerDeps) {
   const pollMs = deps.pollMs ?? POLL_MS;
   const summaryMs = deps.summaryMs ?? SUMMARY_MS;
 
-  let snap: Snapshot = { event: null, load: "loading", summary: null, lastGood: null, failures: 0, checkedAt: 0 };
+  let snap: Snapshot = { event: null, load: "loading", summary: null, summaryRead: false, lastGood: null, failures: 0, checkedAt: 0 };
   /** The revision the shown copy was read at. undefined: the copy has never been read. */
   let seenRev: number | null | undefined = undefined;
   let summaryAt: number | null = null;
@@ -135,6 +137,7 @@ export function createPoller(deps: PollerDeps) {
         if (stopped || request.signal.aborted) return;
         if (s.kind === "summary") {
           changes.summary = s.summary;
+          changes.summaryRead = true;
           summaryAt = before;
         }
       }

@@ -93,6 +93,35 @@ export function info(t: PublicTournament | null, summary: SignupSummary | null):
   };
 }
 
+/** What the sign-up card offers this phone: Sign up, or that it already signed up (lib/signup-codes.ts). */
+export type MySignup =
+  | { kind: "none" }
+  /** The saved name is on the confirmed list. */
+  | { kind: "in"; text: string }
+  /** A code is saved but the name isn't on the confirmed list: waiting list, or the list hasn't caught up. */
+  | { kind: "saved"; text: string };
+
+export function mySignup(signedUp: string[], saved: { name: string } | null): MySignup {
+  if (!saved) return { kind: "none" };
+  const key = (s: string) => s.trim().toLowerCase();
+  const name = saved.name.trim();
+  if (signedUp.some((n) => key(n) === key(name))) return { kind: "in", text: name ? `You're in as ${name}` : "You're in" };
+  return { kind: "saved", text: name ? `You signed up on this phone as ${name}` : "You signed up on this phone" };
+}
+
+/** What the screen shows while there is no public copy to draw. */
+export type NoCopy = "loading" | "error" | "unreadable" | "not-found" | "unpublished";
+
+/**
+ * No public copy and no sign-up list on the server means Runout knows nothing about this id:
+ * Not found, never "not published yet" for good. A summary read that failed decides nothing.
+ */
+export function noCopy(s: { load: string; summary: unknown; summaryRead: boolean }): NoCopy {
+  if (s.load === "loading" || s.load === "error" || s.load === "unreadable") return s.load;
+  if (s.load === "missing" && s.summaryRead && !s.summary) return "not-found";
+  return s.load === "missing" && !s.summaryRead ? "loading" : "unpublished";
+}
+
 /** The member price line, when this person's membership at the event's hall lowers the entry. */
 export function memberLine(price: { cents: number; member: boolean; venueName: string | null } | null, entryFee: number): string | null {
   if (!price || !price.member || price.cents >= entryFee * 100) return null;

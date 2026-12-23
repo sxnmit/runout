@@ -14,7 +14,9 @@ import {
   followResults,
   info,
   memberLine,
+  mySignup,
   NO_SIGNUPS,
+  noCopy,
   offlineBanner,
   parseEvent,
   payouts,
@@ -315,4 +317,23 @@ test("the followed player is kept on this phone only, one per event", async () =
   };
   assert.equal(await followStore(broken).get("abc123"), null);
   await followStore(broken).set("abc123", "p1");
+});
+
+// ---------------------------------------------------------------- QA PH1-1, PH1-2
+
+test("PH1-2: a phone that signed up is told it's in, not offered Sign up again", () => {
+  assert.deepEqual(mySignup(["Ann", "Nia Nextupqa"], null), { kind: "none" }, "no saved code: the Sign up button stays");
+  assert.deepEqual(mySignup(["Ann", "Nia Nextupqa"], { name: "Nia Nextupqa" }), { kind: "in", text: "You're in as Nia Nextupqa" });
+  assert.deepEqual(mySignup(["nia nextupqa "], { name: " Nia Nextupqa" }), { kind: "in", text: "You're in as Nia Nextupqa" }, "case and spaces don't matter");
+  const waiting = mySignup(["Ann"], { name: "Wanda Waitqa" });
+  assert.equal(waiting.kind, "saved", "a code whose name isn't confirmed (waiting list) never reads as in");
+  assert.equal(waiting.text, "You signed up on this phone as Wanda Waitqa");
+});
+
+test("PH1-1: an id with no public copy and no sign-up list is Not found, not 'not published yet'", () => {
+  assert.equal(noCopy({ load: "missing", summary: null, summaryRead: true }), "not-found");
+  assert.equal(noCopy({ load: "missing", summary: null, summaryRead: false }), "loading", "a failed summary read decides nothing");
+  assert.equal(noCopy({ load: "loading", summary: null, summaryRead: false }), "loading");
+  assert.equal(noCopy({ load: "error", summary: null, summaryRead: false }), "error");
+  assert.equal(noCopy({ load: "unreadable", summary: null, summaryRead: true }), "unreadable");
 });
