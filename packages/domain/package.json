@@ -30,7 +30,8 @@
     "./director/refusal": "./src/director/refusal.ts",
     "./director/save-state": "./src/director/save-state.ts",
     "./director/signup-settings": "./src/director/signup-settings.ts",
-    "./director/pot": "./src/director/pot.ts"
+    "./director/pot": "./src/director/pot.ts",
+    "./director/results-export": "./src/director/results-export.ts"
   },
   "scripts": {
     "lint": "eslint",

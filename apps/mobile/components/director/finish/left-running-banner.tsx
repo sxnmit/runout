@@ -26,9 +26,6 @@ import {
 /** How often the banner looks at the clock again. The quiet time is 12 hours, so a minute is plenty. */
 const TICK_MS = 60_000;
 
-/** End early opens DMS6's manage screen, which isn't built yet: the button stays hidden until it is. */
-const SHOWN: BannerAction["label"][] = ["Finish it", "Still playing"];
-
 export function LeftRunningBanner({ id }: { id: string }) {
   const event = useOpenDirectorEvent<Tournament>();
   const still = useMemo(() => createStillPlaying(copyStore()), []);
@@ -86,13 +83,11 @@ export function LeftRunningBanner({ id }: { id: string }) {
           <CardDescription>{LEFT_RUNNING_TEXT}</CardDescription>
         </CardHeader>
         <CardContent className="flex-row flex-wrap gap-2">
-          {bannerActions(id)
-            .filter((a) => SHOWN.includes(a.label))
-            .map((action) => (
-              <Button key={action.label} variant={action.label === "Finish it" ? "default" : "outline"} onPress={() => void press(action)}>
-                <Text>{action.label}</Text>
-              </Button>
-            ))}
+          {bannerActions(id).map((action) => (
+            <Button key={action.label} variant={action.label === "Finish it" ? "default" : "outline"} onPress={() => void press(action)}>
+              <Text>{action.label}</Text>
+            </Button>
+          ))}
         </CardContent>
       </Card>
     </View>

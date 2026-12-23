@@ -9,6 +9,7 @@ import { Pressable, View } from "react-native";
 import { DirectorEventProvider } from "@/components/director/event-context";
 import { SaveStateChip } from "@/components/director/save-state";
 import { LeftRunningBanner } from "@/components/director/finish/left-running-banner";
+import { CancelledBanner } from "@/components/director/manage/cancelled-banner";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -66,6 +67,13 @@ export default function DirectorEventLayout() {
                 <Text>Share</Text>
               </Button>
             )}
+            {t.kind === "team" ? null : (
+              <Link href={`${base}/manage`} asChild>
+                <Button variant="outline" size="sm" aria-label="This event: cancel, end early, remove, delete or share results">
+                  <Text>This event</Text>
+                </Button>
+              </Link>
+            )}
             <Button variant="outline" size="sm" disabled={!event.canUndo} onPress={undo} aria-label="Undo the last change">
               <Icon as={Undo2} size={18} />
               <Text>Undo</Text>
@@ -107,6 +115,7 @@ export default function DirectorEventLayout() {
         </Screen>
       ) : (
         <DirectorEventProvider value={event}>
+          <CancelledBanner />
           <LeftRunningBanner key={id} id={id} />
           <Slot />
         </DirectorEventProvider>
