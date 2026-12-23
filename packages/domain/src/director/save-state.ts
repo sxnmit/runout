@@ -1,7 +1,7 @@
-// DMS1 STUB (test-first). Contract: apps/mobile/tests/dms1-contract.md, section "packages/domain/src/director".
+// Contract: apps/mobile/tests/dms1-contract.md, section "packages/domain/src/director".
 // The save-state rules every director save follows, on the web and the phone: what a
 // stored copy holds, what each server answer means for it, and the words a director reads.
-// Pure: no storage, network or clock. The Builder replaces each `notBuilt` body.
+// Pure: no storage, network or clock.
 
 /** Anything a director saves: a lives tournament or a team event. Same shape as apps/events/lib/store.ts Stored. */
 export type Stored = { id: string; name: string; date: string; updatedAt: number; kind?: string; status?: string };
@@ -62,46 +62,107 @@ export const KEPT = "Your changes are kept on this phone.";
 export const CONFLICT = "Another device changed this event first. Your last change was not applied. Check and redo it.";
 export const DELETED_NOTE = "This event was deleted, so changes to it can't be saved.";
 
-const notBuilt = (name: string): never => {
-  throw new Error(`DMS1: ${name} is not built yet`);
+const LABELS: Record<SaveStatus, string> = {
+  saved: "Saved",
+  saving: "Saving",
+  offline: "Saved offline",
+  refused: "Not saved",
+  deleted: "Not saved",
+  // After a conflict the phone holds the server's copy, so it is saved; CONFLICT says the change was not.
+  stale: "Saved",
 };
 
 /** The chip's word for a status: Saved, Saving, Saved offline or Not saved. */
 export function saveStateLabel(status: SaveStatus): string {
-  return notBuilt(`saveStateLabel(${status})`);
+  return LABELS[status];
+}
+
+/** What a director does next after a refusal, by the server's code. The phone has no page to reload. */
+function nextStepFor(code: string): string | null {
+  switch (code) {
+    case "no-key":
+    case "wrong-key":
+      return "Run this event from the phone that created it.";
+    case "too-large":
+      return "Undo your last change and it will save again.";
+    case "save-id-reused":
+      // The server's words already say the next change saves again.
+      return null;
+    default:
+      return "If it keeps happening, update the app and try again.";
+  }
 }
 
 /** The line a director reads when a save is refused for good: the server's words, KEPT, and what to do. */
 export function refusalNote(code: string, message: string): string {
-  return notBuilt(`refusalNote(${code}, ${message.length})`);
+  const next = nextStepFor(code);
+  return [message.trim(), KEPT, next].filter((part): part is string => Boolean(part)).join(" ");
 }
 
 /** What to do with a save answer. */
 export function stepFor(answer: SaveAnswer): SaveStep {
-  return notBuilt(`stepFor(${answer.status})`);
+  switch (answer.status) {
+    case "saved":
+      return { do: "done", rev: answer.rev };
+    case "error":
+    // The phone has no old save path, so use-legacy waits and tries again like no answer.
+    case "use-legacy":
+      return { do: "retry" };
+    case "refused":
+      return { do: "stop", message: refusalNote(answer.code, answer.message) };
+    case "stale":
+      return { do: "adopt" };
+    case "deleted":
+      return { do: "gone" };
+  }
+}
+
+/** Where this device and the server last agreed, before `held` takes another change. */
+const agreedPoint = <T extends Stored>(held: Saved<T>): { t: T; undo: number } | undefined =>
+  held.unsent ? held.synced : { t: held.t, undo: held.undo.length };
+
+/** Undo steps cut to UNDO_DEPTH, oldest dropped, with the agreed point moved by as many steps. */
+function capped<T extends Stored>(undo: T[], synced: { t: T; undo: number } | undefined) {
+  const cut = Math.max(0, undo.length - UNDO_DEPTH);
+  if (cut === 0) return { undo, synced };
+  return { undo: undo.slice(cut), synced: synced && { t: synced.t, undo: Math.max(0, synced.undo - cut) } };
 }
 
 /** The copy made by a director's change `next` on top of `held`, with a new save id. */
 export function nextChange<T extends Stored>(held: Saved<T>, next: T, saveId: string, opts: { undoable?: boolean } = {}): Saved<T> {
-  return notBuilt(`nextChange(${held.t.id}, ${next.id}, ${saveId.length}, ${String(opts.undoable)})`);
+  const steps = opts.undoable === false ? held.undo : [...held.undo, held.t];
+  const { undo, synced } = capped(steps, agreedPoint(held));
+  return { ...held, t: next, undo, unsent: true, synced, saveId };
 }
 
 /** The copy after Undo: the last undo step as a new change with a new save id, or null with nothing to undo. */
 export function undoChange<T extends Stored>(held: Saved<T>, saveId: string): Saved<T> | null {
-  return notBuilt(`undoChange(${held.t.id}, ${saveId.length})`);
+  const prev = held.undo[held.undo.length - 1];
+  if (prev === undefined) return null;
+  return { ...held, t: prev, undo: held.undo.slice(0, -1), unsent: true, synced: agreedPoint(held), saveId };
 }
 
 /** The copy as it goes out: its save id (given one if it has none) recorded as `unanswered`. */
 export function markSending<T extends Stored>(copy: Saved<T>, newSaveId: () => string): Saved<T> {
-  return notBuilt(`markSending(${copy.t.id}, ${typeof newSaveId})`);
+  const saveId = copy.saveId || newSaveId();
+  return { ...copy, saveId, unanswered: { t: copy.t, rev: copy.rev ?? 0, saveId, undo: copy.undo.length } };
 }
 
 /** True when a stored `unanswered` record is a save this copy still waits on: same event, same base revision, a save id. */
 export function fitsUnanswered<T extends Stored>(earlier: Unanswered<T>, copy: Saved<T>): boolean {
-  return notBuilt(`fitsUnanswered(${earlier.saveId.length}, ${copy.t.id})`);
+  return earlier.t.id === copy.t.id && earlier.rev === (copy.rev ?? 0) && typeof earlier.saveId === "string" && earlier.saveId.length > 0;
 }
 
 /** The copy to keep once the server stored `sending` as `rev`. `now` is the copy held now. */
 export function afterSaved<T extends Stored>(now: Saved<T>, sending: Saved<T>, rev: number): Saved<T> {
-  return notBuilt(`afterSaved(${now.t.id}, ${sending.t.id}, ${rev})`);
+  // A change made while that save was in flight is still unsent, under its own save id.
+  const more = Boolean(now.unsent && now.saveId && now.saveId !== sending.saveId);
+  return {
+    ...now,
+    rev,
+    unsent: more,
+    synced: more ? { t: sending.t, undo: sending.undo.length } : undefined,
+    saveId: more ? now.saveId : undefined,
+    unanswered: undefined,
+  };
 }

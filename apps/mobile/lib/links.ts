@@ -39,12 +39,30 @@ export function appPath(input: string): string | null {
   return LINK_PATHS.some((l) => opens(l.prefix)) ? path : null;
 }
 
+/** A director key's shape: what newKey makes (36 characters) and room for older ones, never a short guess. */
+const DIRECTOR_KEY = /^[A-Za-z0-9._~-]{16,200}$/;
+const DIRECTOR_PATH = /^\/(t|team)\/([a-z0-9]{6,16})\/?$/;
+
 /**
- * DMS1 STUB (test-first, tests/dms1-contract.md). The event and key in a pasted director link:
- * https://LINK_HOST/t/<event id>#k=<key> (lives) or /team/<event id>#k=<key> (team), or the
- * same under runout://. Null for anything else, a key in the query string included. appPath
- * stays null for these links, so a key never becomes an in-app route.
+ * The event and key in a pasted director link: https://LINK_HOST/t/<event id> with the key
+ * after the address's hash mark (lives) or /team/<event id> (team), or the same under
+ * runout://. Null for anything else, a key in the query string included. appPath stays null
+ * for these links, so a key never becomes an in-app route.
  */
 export function directorLink(input: string): { eventId: string; key: string; kind: "lives" | "team" } | null {
-  throw new Error(`DMS1: directorLink is not built yet (${input.length})`);
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    // Not an address: nothing to open.
+    return null;
+  }
+  if (url.username || url.password || url.search) return null;
+  const path = url.protocol === "https:" && url.host === LINK_HOST ? url.pathname : url.protocol === "runout:" ? `/${url.host}${url.pathname}` : null;
+  const match = path === null ? null : DIRECTOR_PATH.exec(path);
+  if (!match) return null;
+  const hash = new URLSearchParams(url.hash.slice(1));
+  const key = hash.get("k");
+  if (key === null || !DIRECTOR_KEY.test(key) || [...hash.keys()].length !== 1) return null;
+  return { eventId: match[2], key, kind: match[1] === "team" ? "team" : "lives" };
 }

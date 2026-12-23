@@ -1,11 +1,20 @@
-// DMS1 STUB (test-first). Contract: apps/mobile/tests/dms1-contract.md.
-// Moved here from apps/events/lib/director-refusal.ts by the Builder (same rules, same words),
-// and the web file then imports from @runout/domain/director/refusal.
-// How a refusal from a director's sign-up route reads.
+// How a refusal from a director's sign-up route reads. Moved here from
+// apps/events/lib/director-refusal.ts (same rules, same words) so the web and the phone share
+// one copy. Pure, so it can be tested on its own.
 
 export const NOT_DIRECTOR = "This device is not the director of this event.";
 
-/** A refusal in the app's words; `notDirector` tells the screen to stop asking. */
+/**
+ * A refusal in the app's words. A missing or wrong key reads as "not the director". So does
+ * `rate-limited`: on the three director sign-up routes the wrong-key limit is the only limit
+ * and the right key is never blocked, so a 429 there always means this device's key is wrong.
+ * Without this, a wrong device's Sign-ups tab, which asks every 6 seconds, would trip the
+ * limit within a minute and show "Too many wrong director keys" instead.
+ *
+ * `notDirector` tells the tab to stop asking: the answer will not change until the device has
+ * the right key (a reload starts again).
+ */
 export function refusal(code: string, message: string): { error: string; notDirector: boolean } {
-  throw new Error(`DMS1: refusal(${code}, ${message.length}) is not built yet`);
+  if (code === "no-key" || code === "wrong-key" || code === "rate-limited") return { error: NOT_DIRECTOR, notDirector: true };
+  return { error: message, notDirector: false };
 }

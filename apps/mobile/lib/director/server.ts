@@ -1,9 +1,10 @@
-// DMS1 STUB (test-first). Contract: apps/mobile/tests/dms1-contract.md, "lib/director/server.ts".
 // The three director routes the phone uses, through @runout/api/client (saveEventOnServer,
-// loadEventFromServer, revFromServer) with the app's server origin (lib/api.ts apiBaseFromEnv).
-// The key goes only in the Authorization header, never in the address.
+// loadEventFromServer, revFromServer) with the app's server origin (lib/api.ts apiBaseFromEnv
+// in lib/director/device.ts). The key goes only in the Authorization header, never in the
+// address. Contract: apps/mobile/tests/dms1-contract.md, "lib/director/server.ts".
 
-import type { ServerLoad, ServerRev, ServerSave } from "@runout/api/client";
+import { loadEventFromServer, revFromServer, saveEventOnServer, type ServerLoad, type ServerRev, type ServerSave } from "@runout/api/client";
+import { DEFAULT_TIMEOUT_MS } from "../api.ts";
 
 export type DirectorServer = {
   /** PUT /api/v1/events/:id with the key, baseRev and the save id as Idempotency-Key. */
@@ -16,12 +17,18 @@ export type DirectorServer = {
 
 /** `origin` null (no server set in this build): every call answers { status: "error" } and sends nothing. */
 export function createDirectorServer(opts: { origin: string | null; fetch?: typeof fetch; timeoutMs?: number }): DirectorServer {
-  const notBuilt = (name: string): never => {
-    throw new Error(`DMS1: DirectorServer.${name} is not built yet (${String(opts.origin !== null)})`);
-  };
+  const { origin } = opts;
+  if (origin === null) {
+    return {
+      save: async () => ({ status: "error" }),
+      load: async () => ({ status: "error" }),
+      rev: async () => ({ status: "error" }),
+    };
+  }
+  const options = { origin, timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, ...(opts.fetch ? { fetch: opts.fetch } : {}) };
   return {
-    save: async () => notBuilt("save"),
-    load: async () => notBuilt("load"),
-    rev: async () => notBuilt("rev"),
+    save: (request) => saveEventOnServer(request, options),
+    load: (request) => loadEventFromServer(request, options),
+    rev: (id) => revFromServer(id, options),
   };
 }
