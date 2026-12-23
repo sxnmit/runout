@@ -20,3 +20,9 @@ test("A7: apps/events/lib/director-refusal.ts takes refusal from @runout/domain/
   assert.match(text, /from "@runout\/domain\/director\/refusal"/);
   assert.equal(/function refusal\b/.test(text), false, "the web keeps no copy of the rule");
 });
+
+test("DMS3: apps/events/lib/signup-settings.ts takes the settings rule from @runout/domain/director/signup-settings", () => {
+  const text = read("signup-settings.ts");
+  assert.match(text, /from "@runout\/domain\/director\/signup-settings"/);
+  assert.equal(/function settingsSender\b|const (toggleOpen|capFromSpots|spotsRefused)\s*=/.test(text), false, "the web keeps no copy of the rule");
+});

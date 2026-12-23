@@ -28,7 +28,8 @@
     "./venue-finder": "./src/venue-finder.ts",
     "./director/adopt": "./src/director/adopt.ts",
     "./director/refusal": "./src/director/refusal.ts",
-    "./director/save-state": "./src/director/save-state.ts"
+    "./director/save-state": "./src/director/save-state.ts",
+    "./director/signup-settings": "./src/director/signup-settings.ts"
   },
   "scripts": {
     "lint": "eslint",
