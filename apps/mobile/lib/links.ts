@@ -13,6 +13,8 @@ export const LINK_PATHS = [
   { prefix: "/join/", web: "app/join/[id]/page.tsx", app: "app/join/[id].tsx" },
   /** A league team invite: /leagues/team/join#<code>. */
   { prefix: "/leagues/team/join", web: "app/leagues/team/join/page.tsx", app: "app/leagues/team/join.tsx" },
+  /** The reset password email's link: /account/reset#<session>. /account itself is not claimed. */
+  { prefix: "/account/reset", web: "app/account/reset/page.tsx", app: "app/account/reset.tsx" },
 ] as const;
 
 /**
