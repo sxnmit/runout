@@ -3,6 +3,7 @@
 // from "PH2 Sign-up and waiting list" in the phone slices plan.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -444,6 +445,20 @@ test("Privacy and Terms point at the web pages", () => {
   // Built on the web site (UI QA PH2-1), so a web build or EXPO_PUBLIC_RUNOUT_WEB_URL moves them with it.
   assert.equal(legalUrl("privacy"), webUrl("/privacy"));
   assert.equal(legalUrl("terms"), webUrl("/terms"));
+  assert.equal(legalUrl("privacy", "https://runout.example"), "https://runout.example/privacy");
+  assert.equal(legalUrl("terms", "http://192.168.1.20:8081"), "http://192.168.1.20:8081/terms");
+});
+
+test("Privacy and Terms follow EXPO_PUBLIC_RUNOUT_WEB_URL when it is set (UI QA PH2-1)", () => {
+  // Node has no page and no setting, so the default origin above equals the old fixed address.
+  // A fresh process with the setting proves the default really comes from lib/links.ts.
+  const signup = new URL("../lib/signup.ts", import.meta.url).href;
+  const out = execFileSync(
+    process.execPath,
+    ["--conditions=react-server", "--input-type=module", "-e", `const m = await import(${JSON.stringify(signup)}); console.log(JSON.stringify([m.legalUrl("privacy"), m.legalUrl("terms")]));`],
+    { env: { ...process.env, EXPO_PUBLIC_RUNOUT_WEB_URL: "https://runout.example" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  );
+  assert.deepEqual(JSON.parse(out.trim().split("\n").pop() ?? ""), ["https://runout.example/privacy", "https://runout.example/terms"]);
 });
 
 test("a legal page opens through the in-app browser opener", async () => {

@@ -10,7 +10,7 @@
 import { checkSignup, type SignupInput } from "@runout/domain/signup";
 import type { SignupBody, SignupReply, SignupSummary } from "@runout/api/contract";
 import { route, MESSAGES, type Api, type ApiCall } from "./api.ts";
-import { webUrl } from "./links.ts";
+import { WEB_ORIGIN, webUrl } from "./links.ts";
 import type { SignupCodes } from "./signup-codes.ts";
 
 /** What the player has typed, every field as text. */
@@ -288,8 +288,11 @@ export const LEGAL_LINKS: readonly { label: string; page: LegalPage }[] = [
   { label: "Terms", page: "terms" },
 ];
 
-/** The web page on Runout's web site (lib/links.ts webUrl: the set web address, else this build's own site), not the claimed link host. */
-export const legalUrl = (page: LegalPage) => webUrl(`/${page}`);
+/**
+ * The web page on Runout's web site (lib/links.ts WEB_ORIGIN: the set web address, else this
+ * build's own site), not the claimed link host. `origin` is there for tests.
+ */
+export const legalUrl = (page: LegalPage, origin: string = WEB_ORIGIN) => webUrl(`/${page}`, origin);
 
 /** Opens a legal page with the screen's in-app browser. */
 export const openLegalPage = (page: LegalPage, open: (url: string) => Promise<void>) => open(legalUrl(page));
