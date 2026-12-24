@@ -357,12 +357,12 @@ test("screen: Unlink opens a confirm step first; only its own button sends", () 
   // The confirm step's button is the one that calls unlinkPlayer, and Keep it closes the question.
   assert.match(screen, /variant="destructive"[^>]*onPress=\{\(\) => void unlink\(p\)\}/);
   assert.match(screen, /onPress=\{\(\) => setAsking\(null\)\}[\s\S]{0,40}Keep it/);
-  assert.match(screen, /forgetUnlinked\(account\.userId, player\.playerId\)/, "the phone's offer list follows the unlink");
+  assert.match(screen, /unlinkAndForget\(deps\.api, account\.userId, player, forgetUnlinked\)/, "the phone's offer list follows the unlink");
 });
 
 test("screen: every edit shows busy, keeps one call at a time and handles signed out", () => {
-  assert.match(screen, /if \(busy\) return null;/);
+  assert.match(screen, /once\(\(\) => run\(fn\)\)/, "one call at a time (fix-366-marketing-tap pins the guard)");
   assert.match(screen, /"Saving"/);
-  assert.match(screen, /r\.code === "not-signed-in"/);
+  assert.match(screen, /onDone=\{applyEdit\}/, "signed out reloads via useAccount's applyEdit (reloadsAfter in lib/account.ts)");
   assert.match(screen, /<CheckRow checked=\{on\} disabled=\{busy\}/, "the box shows the account's current state");
 });

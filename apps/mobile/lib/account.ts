@@ -457,3 +457,65 @@ export async function unlinkPlayer(api: EditApi, player: { playerId: string; nam
   const reply = await api.delete<GetAccountReply>(`/account/players/${encodeURIComponent(player.playerId)}`, undefined, { auth: "required" });
   return edited(reply, `${player.name} is no longer linked to your account.`);
 }
+
+/** Unlink, then (only when the server said yes) put this phone's sign-up for that player back in the by-hand list. */
+export async function unlinkAndForget(
+  api: EditApi,
+  userId: string,
+  player: { playerId: string; name: string },
+  forget: (userId: string, playerId: string) => Promise<unknown>,
+): Promise<EditResult> {
+  const r = await unlinkPlayer(api, player);
+  if (r.ok) {
+    try {
+      await forget(userId, player.playerId);
+    } catch {
+      // Only the phone's offer list; the account itself is already unlinked.
+    }
+  }
+  return r;
+}
+
+/** What a tap on the marketing box asks the server for: the opposite of the account's current choice. */
+export function marketingTap(account: AccountReply): boolean {
+  return !wantsMarketing(account);
+}
+
+/** A tap on the marketing box: sends PUT /account/consents/marketing with the new choice. */
+export async function tapMarketing(api: EditApi, account: AccountReply): Promise<EditResult> {
+  return setMarketing(api, marketingTap(account));
+}
+
+/**
+ * The screen's account after an edit. On success it is exactly what the server answered (so the box,
+ * name and player list show the server's state, not what was asked for); on any failure it stays as it was.
+ */
+export function afterEdit(state: AccountState, r: EditResult): AccountState {
+  if (!r.ok || state.kind !== "ready") return state;
+  return { ...state, account: r.account };
+}
+
+/** A failed edit reads the account again when the server says the sign-in or the record is gone. */
+export function reloadsAfter(r: EditResult): boolean {
+  return !r.ok && (r.code === "not-signed-in" || r.code === "not-found");
+}
+
+/** Runs one edit at a time: a second tap while one is on its way sends nothing and gives null. */
+export function oneAtATime(): <T>(fn: () => Promise<T>) => Promise<T | null> {
+  let running = false;
+  return async (fn) => {
+    if (running) return null;
+    running = true;
+    try {
+      return await fn();
+    } finally {
+      running = false;
+    }
+  };
+}
+
+/** The facts card's rows beside the edit cards: name, player records and marketing are in their own cards, so not twice. */
+export const EDITED_FACTS: readonly string[] = ["Name", "Player records", "Email me about new events and features"];
+export function screenFacts(email: string, account: AccountReply): AccountFact[] {
+  return accountFacts(email, account).filter((f) => !EDITED_FACTS.includes(f.label));
+}

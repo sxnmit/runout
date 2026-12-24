@@ -10,7 +10,6 @@ import type { AccountReply } from "@runout/api/account-contract";
 import { DELETE_CONFIRMATION } from "@runout/domain/accounts";
 import {
   ACCOUNT_SECTIONS,
-  accountFacts,
   canDelete,
   canRename,
   deleteMyAccount,
@@ -18,9 +17,11 @@ import {
   finishProfile,
   ME_ROUTES,
   meView,
+  oneAtATime,
   renameAccount,
-  setMarketing,
-  unlinkPlayer,
+  screenFacts,
+  tapMarketing,
+  unlinkAndForget,
   unlinkQuestion,
   wantsMarketing,
   type AccountSection,
@@ -56,7 +57,7 @@ const saveExport: Saver = async (fileName, json) => {
 // Sign out, Sign out on every device, and Delete my account with the typed confirm words.
 // Two taps from Me (Apple 5.1.1(v)). A signed-in person with no account yet finishes it here.
 export default function AccountScreen() {
-  const { state, reload, replace } = useAccount();
+  const { state, reload, applyEdit } = useAccount();
   const deps = useMemo(() => accountDeps(), []);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
@@ -129,15 +130,10 @@ export default function AccountScreen() {
   }
 
   const { account, email } = state;
-  /** After an edit: the new account on success; a sign-out the server saw takes the screen back to signed out. */
-  const after = (r: EditResult) => {
-    if (r.ok) replace(r.account);
-    else if (r.code === "not-signed-in" || r.code === "not-found") void reload();
-  };
   const sections: Record<AccountSection, React.ReactNode> = {
-    name: <NameCard key="name" account={account} onDone={after} />,
-    players: <PlayersCard key="players" account={account} onDone={after} />,
-    emails: <EmailsCard key="emails" account={account} onDone={after} />,
+    name: <NameCard key="name" account={account} onDone={applyEdit} />,
+    players: <PlayersCard key="players" account={account} onDone={applyEdit} />,
+    emails: <EmailsCard key="emails" account={account} onDone={applyEdit} />,
     facts: (
       <Card key="facts">
         <CardHeader>
@@ -145,7 +141,7 @@ export default function AccountScreen() {
           <CardDescription>The same as your account page on the web.</CardDescription>
         </CardHeader>
         <CardContent className="gap-3">
-          {accountFacts(email, account).map((f) => (
+          {screenFacts(email, account).map((f) => (
             <View key={f.label} className="gap-0.5">
               <Text variant="caption">{f.label}</Text>
               <Text>{f.value}</Text>
@@ -300,8 +296,9 @@ type EditProps = { account: AccountReply; onDone: (r: EditResult) => void };
 function useEdit(onDone: (r: EditResult) => void) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<EditResult | null>(null);
-  const edit = async (fn: () => Promise<EditResult>) => {
-    if (busy) return null;
+  // The guard is a closure, not busy: two fast taps land before a re-render, and the second must send nothing.
+  const [once] = useState(oneAtATime);
+  const run = async (fn: () => Promise<EditResult>) => {
     setBusy(true);
     setResult(null);
     let r: EditResult;
@@ -315,6 +312,7 @@ function useEdit(onDone: (r: EditResult) => void) {
     onDone(r);
     return r;
   };
+  const edit = (fn: () => Promise<EditResult>) => once(() => run(fn));
   return { busy, result, edit, clear: () => setResult(null) };
 }
 
@@ -322,6 +320,12 @@ function useEdit(onDone: (r: EditResult) => void) {
 function NameCard({ account, onDone }: EditProps) {
   const deps = useMemo(() => accountDeps(), []);
   const [name, setName] = useState(account.displayName);
+  // A new name from the server (this phone's save or a reload after another device's) replaces what's typed.
+  const [shown, setShown] = useState(account.displayName);
+  if (shown !== account.displayName) {
+    setShown(account.displayName);
+    setName(account.displayName);
+  }
   const { busy, result, edit, clear } = useEdit(onDone);
   const problem = result && !result.ok && result.field === "displayName" ? result.message : null;
   return (
@@ -358,10 +362,8 @@ function PlayersCard({ account, onDone }: EditProps) {
   const [asking, setAsking] = useState<string | null>(null);
   const { busy, result, edit } = useEdit(onDone);
   const unlink = async (player: AccountReply["players"][number]) => {
-    const r = await edit(() => unlinkPlayer(deps.api, player));
-    if (!r) return;
-    setAsking(null);
-    if (r.ok) await forgetUnlinked(account.userId, player.playerId);
+    const r = await edit(() => unlinkAndForget(deps.api, account.userId, player, forgetUnlinked));
+    if (r) setAsking(null);
   };
   return (
     <Card>
@@ -416,7 +418,7 @@ function EmailsCard({ account, onDone }: EditProps) {
         <CardDescription>Sign-in and account emails always come. This is only for news.</CardDescription>
       </CardHeader>
       <CardContent className="gap-3">
-        <CheckRow checked={on} disabled={busy} onChange={(v) => void edit(() => setMarketing(deps.api, v))}>
+        <CheckRow checked={on} disabled={busy} onChange={() => void edit(() => tapMarketing(deps.api, account))}>
           <Text>Email me about new events and features</Text>
           <Text variant="caption">{busy ? "Saving" : on ? "On" : "Off"}</Text>
         </CheckRow>
