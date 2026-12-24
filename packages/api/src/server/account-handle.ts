@@ -1,0 +1,272 @@
+// The HTTP entry point for the accounts routes (/api/v1/account and
+// /api/v1/admin; account-contract.ts lists them). Framework-free, like
+// venue-handle.ts, whose steps it follows in the same order, so a caller
+// without a valid sign-in learns nothing and cannot dodge the request limit:
+//   1. the route (404 for no such address);
+//   2. the server path is on (use-legacy without the database, the limits'
+//      secret or the sign-in keys);
+//   3. the caller's Supabase token is verified (401 not-signed-in); a request
+//      without a valid one is counted by the caller's address (then 429);
+//   4. the caller's request is counted per user (429);
+//   5. the body's shape (400, 413, 415);
+//   6. the use case (accounts.ts): role table, then the database.
+// Answers carry no-store. The request log holds the method, the route
+// pattern, the status, the time and the request id; never a token, a user
+// id, a code or a body.
+
+import { randomUUID } from "node:crypto";
+import { StoreUnavailable, type Store } from "@runout/db/server";
+import { ConsentBody, CreateAccountBody, DeleteAccountBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
+import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
+import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
+import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
+import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
+import {
+  changeConsent,
+  createAccount,
+  deleteAccount,
+  exportAccount,
+  getAccount,
+  linkPlayer,
+  purgeAudit,
+  readAudit,
+  setRole,
+  unlinkPlayer,
+  updateAccount,
+  type AccountOutcome,
+} from "./accounts.ts";
+import { adminUnlinkVenueAccount } from "./venue-finder.ts";
+
+export type AccountRequestLog = { method: string; route: string; status: number; ms: number; requestId: string };
+export type AccountErrorReport = { requestId: string; route: string; kind: "unavailable" | "internal"; code: string };
+
+export type AccountDeps = {
+  /** Null without RUNOUT_DATABASE_URL: every route answers use-legacy. */
+  store: Store | null;
+  /** Null without RUNOUT_LIMITS_SECRET: every route answers use-legacy. */
+  limits: LimitsConfig | null;
+  /** Null without RUNOUT_SUPABASE_URL: every route answers use-legacy, never "let everyone in". */
+  auth: StaffAuthConfig | null;
+  /**
+   * Runs before an account is deleted, once the deletion is confirmed and
+   * allowed: the app passes memberships.ts's endMembershipsOf, so a deleted
+   * account leaves no Stripe subscription running. A throw leaves the account
+   * as it is (StoreUnavailable answers unavailable).
+   */
+  beforeDelete?: (userId: string) => Promise<unknown>;
+  now?: () => number;
+  log?: (line: AccountRequestLog) => void;
+  report?: (error: AccountErrorReport) => void;
+  requestId?: () => string;
+};
+
+export type AccountRouteName =
+  | "GET /api/v1/account"
+  | "POST /api/v1/account"
+  | "PATCH /api/v1/account"
+  | "DELETE /api/v1/account"
+  | "GET /api/v1/account/export"
+  | "PUT /api/v1/account/consents/:kind"
+  | "POST /api/v1/account/players"
+  | "DELETE /api/v1/account/players/:playerId"
+  | "PUT /api/v1/admin/accounts/:userId/roles/:role"
+  | "DELETE /api/v1/admin/accounts/:userId/roles/:role"
+  | "GET /api/v1/admin/audit"
+  | "POST /api/v1/admin/audit/purge"
+  | "DELETE /api/v1/admin/venue-profiles/:id/account";
+
+type Matched = { name: AccountRouteName; a?: string; b?: string };
+
+const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players)(?:\/([^/]+))?)?$/;
+const ROLE_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/roles\/([^/]+)$/;
+const AUDIT_PATH = /^\/api\/v1\/admin\/audit(\/purge)?$/;
+const HALL_LINK_PATH = /^\/api\/v1\/admin\/venue-profiles\/([^/]+)\/account$/;
+
+/** Whether a path belongs to these routes (the app's catch-all sends those here). */
+export const isAccountPath = (path: string): boolean => /^\/api\/v1\/(account|admin)(\/|$)/.test(path.replace(/\/+$/, ""));
+
+function route(method: string, path: string): Matched | null {
+  const role = ROLE_PATH.exec(path);
+  if (role) {
+    if (method === "PUT") return { name: "PUT /api/v1/admin/accounts/:userId/roles/:role", a: role[1], b: role[2] };
+    if (method === "DELETE") return { name: "DELETE /api/v1/admin/accounts/:userId/roles/:role", a: role[1], b: role[2] };
+    return null;
+  }
+  const audit = AUDIT_PATH.exec(path);
+  if (audit) {
+    if (audit[1]) return method === "POST" ? { name: "POST /api/v1/admin/audit/purge" } : null;
+    return method === "GET" ? { name: "GET /api/v1/admin/audit" } : null;
+  }
+  const hall = HALL_LINK_PATH.exec(path);
+  if (hall) return method === "DELETE" ? { name: "DELETE /api/v1/admin/venue-profiles/:id/account", a: hall[1] } : null;
+  const m = ACCOUNT_PATH.exec(path);
+  if (!m) return null;
+  const [, kind, item] = m;
+  if (kind === undefined) {
+    if (method === "GET") return { name: "GET /api/v1/account" };
+    if (method === "POST") return { name: "POST /api/v1/account" };
+    if (method === "PATCH") return { name: "PATCH /api/v1/account" };
+    if (method === "DELETE") return { name: "DELETE /api/v1/account" };
+    return null;
+  }
+  if (kind === "export") return item === undefined && method === "GET" ? { name: "GET /api/v1/account/export" } : null;
+  if (kind === "consents") return item !== undefined && method === "PUT" ? { name: "PUT /api/v1/account/consents/:kind", a: item } : null;
+  if (item === undefined) return method === "POST" ? { name: "POST /api/v1/account/players" } : null;
+  return method === "DELETE" ? { name: "DELETE /api/v1/account/players/:playerId", a: item } : null;
+}
+
+const MESSAGES: Partial<Record<ErrorCode, string>> = {
+  "not-signed-in": "Sign in again to do this.",
+  "not-found": "There is no such address in the Runout API.",
+  "too-large": "That request is too big. Nothing was changed.",
+  "unsupported-media-type": "A change has to be sent as JSON. Nothing was changed.",
+  "use-legacy": "Accounts aren't switched on here yet.",
+  unavailable: "Could not reach the database. Nothing was changed. Try again in a moment.",
+  internal: "Something went wrong on the server. Nothing was changed.",
+};
+
+/** The most any account route reads, in bytes of request body. */
+const MAX_ACCOUNT_BYTES = 2_048;
+
+type Schema<T> = { safeParse(x: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } };
+
+async function body<T>(request: Request, schema: Schema<T>, shape: string): Promise<T> {
+  if (!isJson(request.headers.get("content-type"))) refuse({ code: "unsupported-media-type" });
+  const text = await readLimited(request, MAX_ACCOUNT_BYTES);
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    refuse({ code: "invalid", message: "The request is not valid JSON. Nothing was changed.", fields: [{ path: "", message: "not JSON" }] });
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) refuse({ code: "invalid", message: shape, fields: issues(parsed.error) });
+  return parsed.data;
+}
+
+const idOf = (raw: string | undefined) => {
+  const parsed = Uuid.safeParse(raw);
+  return parsed.success ? parsed.data.toLowerCase() : null;
+};
+
+/** A whole number from a query value, or null when absent; anything else is a 400. */
+function numberParam(url: URL, name: string, max: number): number | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null || raw === "") return null;
+  if (!/^\d{1,15}$/.test(raw) || Number(raw) < 1 || Number(raw) > max) {
+    refuse({ code: "invalid", message: `${name} must be a whole number from 1 to ${max}.`, fields: [{ path: name, message: "not a whole number in range" }] });
+  }
+  return Number(raw);
+}
+
+function settle<T>(outcome: AccountOutcome<T>): T {
+  if (outcome.ok) return outcome.reply;
+  return refuse({ code: outcome.code, message: outcome.message, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] });
+}
+
+export async function handleAccount(request: Request, deps: AccountDeps): Promise<Response> {
+  const started = Date.now();
+  const requestId = deps.requestId?.() ?? `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "");
+  const found = route(request.method, path);
+  const routeName = found?.name ?? `${request.method} unknown`;
+
+  let status: number;
+  let data: unknown;
+  let retryAfter: number | undefined;
+  try {
+    if (!found) refuse({ code: "not-found" });
+    if (!deps.store?.accounts || !deps.limits || !deps.auth) refuse({ code: "use-legacy" });
+    const { limits, auth } = deps;
+    const store = deps.store;
+    const accounts = store.accounts!;
+    const now = (deps.now ?? Date.now)();
+
+    const token = bearerToken(request.headers.get("authorization"));
+    const caller = token ? await verifyStaffToken(auth, token, now) : null;
+    if (!caller) {
+      const unsigned = unsignedStaffLimits(callerOf(request.headers, limits.secret), now);
+      const tooMany = overLimit(unsigned, (await store.limit(check(now, unsigned, []))).counts, now);
+      if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
+      refuse({ code: "not-signed-in" });
+    }
+    const { userId } = caller;
+
+    const counted = staffLimits(userOf(userId, limits.secret), now);
+    const over = overLimit(counted, (await store.limit(check(now, counted, []))).counts, now);
+    if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
+
+    switch (found.name) {
+      case "GET /api/v1/account":
+        data = settle(await getAccount(accounts, userId));
+        break;
+      case "POST /api/v1/account": {
+        const parsed = await body(request, CreateAccountBody, "A new account needs a display name and your answers to the terms, the privacy notice and marketing.");
+        data = settle(await createAccount(accounts, { userId, body: parsed }));
+        break;
+      }
+      case "PATCH /api/v1/account": {
+        const { displayName } = await body(request, UpdateAccountBody, "A profile change names the new display name, nothing else.");
+        data = settle(await updateAccount(accounts, { userId, displayName }));
+        break;
+      }
+      case "DELETE /api/v1/account": {
+        const { confirm } = await body(request, DeleteAccountBody, 'Deleting an account needs { "confirm": "delete my account" }.');
+        data = settle(await deleteAccount(accounts, { userId, confirm }, deps.beforeDelete));
+        break;
+      }
+      case "GET /api/v1/account/export":
+        data = settle(await exportAccount(accounts, { userId }));
+        break;
+      case "PUT /api/v1/account/consents/:kind": {
+        const { granted } = await body(request, ConsentBody, "A consent change is { granted: true } or { granted: false }.");
+        data = settle(await changeConsent(accounts, { userId, kind: found.a ?? null, granted }));
+        break;
+      }
+      case "POST /api/v1/account/players": {
+        const { eventId, code } = await body(request, LinkPlayerBody, "Linking a player needs the event and the private code from your sign-up link.");
+        data = settle(await linkPlayer(accounts, { userId, eventId, code }));
+        break;
+      }
+      case "DELETE /api/v1/account/players/:playerId":
+        data = settle(await unlinkPlayer(accounts, { userId, playerId: idOf(found.a) }));
+        break;
+      case "PUT /api/v1/admin/accounts/:userId/roles/:role":
+      case "DELETE /api/v1/admin/accounts/:userId/roles/:role":
+        data = settle(await setRole(accounts, { userId, targetId: idOf(found.a), role: found.b ?? null, grant: request.method === "PUT" }));
+        break;
+      case "GET /api/v1/admin/audit":
+        data = settle(await readAudit(accounts, { userId, limit: numberParam(url, "limit", 200), before: numberParam(url, "before", Number.MAX_SAFE_INTEGER) }));
+        break;
+      case "POST /api/v1/admin/audit/purge":
+        data = settle(await purgeAudit(accounts, { userId, now }));
+        break;
+      case "DELETE /api/v1/admin/venue-profiles/:id/account":
+        if (!store.venues) refuse({ code: "use-legacy" });
+        data = settle(await adminUnlinkVenueAccount(store.venues, accounts, { userId, venueId: idOf(found.a), now }));
+        break;
+    }
+    status = 200;
+  } catch (e) {
+    let failure: Failure;
+    if (e instanceof Refused) failure = e.failure;
+    else {
+      const unavailable = e instanceof StoreUnavailable || e instanceof AuthUnavailable || codeOf(e) === "40P01";
+      failure = { code: unavailable ? "unavailable" : "internal" };
+      deps.report?.({ requestId, route: routeName, kind: unavailable ? "unavailable" : "internal", code: codeOf(e) });
+    }
+    status = ERROR_STATUS[failure.code];
+    retryAfter = failure.retryAfter;
+    const error: ApiError = {
+      code: failure.code,
+      message: failure.message ?? MESSAGES[failure.code] ?? "That was refused.",
+      requestId,
+      fields: failure.fields ?? [],
+    };
+    deps.log?.({ method: request.method, route: routeName, status, ms: Date.now() - started, requestId });
+    return reply(status, { error }, requestId, "no-store", retryAfter);
+  }
+  deps.log?.({ method: request.method, route: routeName, status, ms: Date.now() - started, requestId });
+  return reply(status, { data }, requestId);
+}

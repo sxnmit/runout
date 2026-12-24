@@ -67,7 +67,7 @@ type Reply = { data?: LoadEventReply | { rev: number | null }; error?: ApiError 
 type Sent = { status: number; headers: Headers; body: Reply };
 
 /** A store whose every method does `fn`. */
-const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn, readSignupSummary: fn, withSignupLocked: fn, loadSignups: fn, withSignupAdmin: fn });
+const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn, readSignupSummary: fn, withSignupLocked: fn, loadSignups: fn, withSignupAdmin: fn, createVenue: fn, withVenueLocked: fn, withInviteLocked: fn });
 
 async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> = {}) {
   const pg = await freshDatabase();
@@ -233,6 +233,23 @@ test("a row with no usable director copy answers event null, the reason and the 
   assert.deepEqual(loaded(await get(team.id)), { event: null, rev: 2, unusable: "no-director-copy" });
   assert.deepEqual(loaded(await get(odd.id)), { event: null, rev: 5, unusable: "wrong-kind" });
   assert.deepEqual(loaded(await get(broken.id)), { event: null, rev: 6, unusable: "unreadable" });
+  await pg.close();
+});
+
+test("a team event stored with a date that isn't on the calendar still opens, so its director can fix the date (F11)", async () => {
+  const { get, put, insert, pg } = await setup();
+  // As a phone build before the date check saved it.
+  const old = { ...teamEvent(), date: "2026-02-30" };
+  await insert(old.id, toPublicTeams(old), old, 1);
+  const got = loaded(await get(old.id));
+  assert.deepEqual(got, { event: json(old), rev: 1 }, "loads whole, the date as stored");
+  // Saving it unchanged is refused, naming the date; with the date fixed it saves.
+  const same = await put(old.id, got.event, got.rev);
+  assert.equal(same.status, 400);
+  assert.deepEqual(errorOf(same).fields, [{ path: "event.date", message: "That date isn't on the calendar. Nothing was saved." }]);
+  const fixed = await put(old.id, { ...old, date: "2026-02-28" }, 1);
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+  assert.deepEqual(loaded(await get(old.id)), { event: json({ ...old, date: "2026-02-28" }), rev: 2 });
   await pg.close();
 });
 

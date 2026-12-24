@@ -1,6 +1,6 @@
 "use client";
 
-import { Sights, formatDate } from "@/components/ui";
+import { CancelledNotice, Sights, formatDate } from "@/components/ui";
 import { teamSl, type PublicTeamEvent } from "@runout/domain/teams";
 
 /** The public sign-up board for a team event. Shows nothing private. */
@@ -48,15 +48,19 @@ export default function TeamPublic({ e }: { e: PublicTeamEvent }) {
               ))}
             </div>
           )}
-          <div className="banner stack" style={{ gap: 4 }}>
-            <span className="label">{left > 0 ? "To register" : "Field is full"}</span>
-            <span>
-              {left > 0
-                ? `A $${e.deposit} deposit holds your team's spot.`
-                : "New teams can still join the waiting list."}
-              {e.registerInfo ? ` ${e.registerInfo}` : ""}
-            </span>
-          </div>
+          {e.cancelled ? (
+            <CancelledNotice cancelled={e.cancelled} />
+          ) : (
+            <div className="banner stack" style={{ gap: 4 }}>
+              <span className="label">{left > 0 ? "To register" : "Field is full"}</span>
+              <span>
+                {left > 0
+                  ? `A $${e.deposit} deposit holds your team's spot.`
+                  : "New teams can still join the waiting list."}
+                {e.registerInfo ? ` ${e.registerInfo}` : ""}
+              </span>
+            </div>
+          )}
         </div>
         <div className="stack" style={{ gap: 6 }}>
           <span className="label muted">Teams in ({secured.length})</span>

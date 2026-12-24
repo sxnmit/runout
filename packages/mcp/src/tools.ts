@@ -8,11 +8,17 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   addPlayer,
   addRegistrations,
+  cancelEvent,
+  cancelSignup,
   createEvent,
+  deleteEvent,
+  endEarly,
   loadEvent,
   loadRegistrations,
+  mySignup,
   readPublicEvent,
   registerPlayer,
+  reopenEvent,
   reportResult,
   setRegistrationStatus,
   setSignup,
@@ -31,6 +37,10 @@ export type RunoutTool = Tool & { run: (db: Db, args: Args) => Promise<Result<un
 const id = { type: "string", description: "The event id, as in its live link /live/<id>." };
 const key = { type: "string", description: "The director key for this event. Keep it private: whoever has it can change the event." };
 const ref = { id, key };
+const code = {
+  type: "string",
+  description: "The private code a sign-up came with (the part after #c= in its link). Whoever has it can cancel that sign-up: keep it private.",
+};
 
 const object = (properties: Record<string, object>, required: string[] = []): Tool["inputSchema"] => ({
   type: "object",
@@ -41,6 +51,7 @@ const object = (properties: Record<string, object>, required: string[] = []): To
 
 const reads = { readOnlyHint: true, openWorldHint: false };
 const writes = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const reason = { type: "string", description: "Optional, shown to players. At most 140 characters." };
 
 export const TOOLS: RunoutTool[] = [
   {
@@ -60,7 +71,7 @@ export const TOOLS: RunoutTool[] = [
   {
     name: "register_player",
     description:
-      "Signs a player up for an event, as the public register page does. Answers confirmed, waitlisted, or listed when that phone was already on the list. No key needed.",
+      "Signs a player up for an event, as the public register page does. Answers confirmed or waitlisted with the sign-up's private code (give it only to the player: it cancels the sign-up), or listed, with no code, when that phone was already on the list (privateLinks: true means that earlier sign-up came with its own private link; otherwise only the host can change it). No key needed.",
     inputSchema: object(
       {
         id,
@@ -81,6 +92,21 @@ export const TOOLS: RunoutTool[] = [
         id,
         player: { name, phone, email: email ?? "", fargoId: fargoId ?? "", fargoRating: fargoRating ?? null, skill: skill ?? null },
       } as Parameters<typeof registerPlayer>[1]),
+  },
+  {
+    name: "my_signup",
+    description: "The sign-up a private code belongs to: the name and its status. Null when the code matches no sign-up for this event. Needs the code, not the key.",
+    inputSchema: object({ id, code }, ["id", "code"]),
+    annotations: reads,
+    run: (db, args) => mySignup(db, args as { id: string; code: string }),
+  },
+  {
+    name: "cancel_signup",
+    description:
+      "Cancels the sign-up a private code belongs to, for the player who holds it, and brings in the next person on the waiting list. Refused once the tournament has started. Needs the code, not the key.",
+    inputSchema: object({ id, code }, ["id", "code"]),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    run: (db, args) => cancelSignup(db, args as { id: string; code: string }),
   },
   {
     name: "create_event",
@@ -179,5 +205,36 @@ export const TOOLS: RunoutTool[] = [
     ),
     annotations: { ...writes, idempotentHint: true },
     run: (db, args) => setRegistrationStatus(db, args as Parameters<typeof setRegistrationStatus>[1]),
+  },
+  {
+    name: "cancel_event",
+    description:
+      "Calls an event off, lives or team. Its public pages say it was cancelled, with the reason, and sign-ups are refused. Everything is kept, so reopen_event puts it back. Needs the key.",
+    inputSchema: object({ ...ref, reason }, ["id", "key"]),
+    annotations: writes,
+    run: (db, args) => cancelEvent(db, args as Parameters<typeof cancelEvent>[1]),
+  },
+  {
+    name: "reopen_event",
+    description: "Takes a cancellation back. The event is as it was before. Needs the key.",
+    inputSchema: object(ref, ["id", "key"]),
+    annotations: writes,
+    run: (db, args) => reopenEvent(db, args as EventRef),
+  },
+  {
+    name: "end_event_early",
+    description:
+      "Stops a running lives tournament now. Unfinished matches are not played; everyone still alive shares first place and the prize is split evenly between them, which changes who gets paid. It can't be taken back from here: only Undo on the director's phone reverses it. Confirm with the director first. Needs the key.",
+    inputSchema: object({ ...ref, reason }, ["id", "key"]),
+    annotations: { ...writes, destructiveHint: true },
+    run: (db, args) => endEarly(db, args as Parameters<typeof endEarly>[1]),
+  },
+  {
+    name: "delete_event",
+    description:
+      "Deletes an event for good: its public pages, the director's copy, every sign-up with its phone and email, and its saved rows. There is no undo; cancel_event is the step that can be taken back. Confirm with the director by the event's name first. Needs the key.",
+    inputSchema: object(ref, ["id", "key"]),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    run: (db, args) => deleteEvent(db, args as EventRef),
   },
 ];

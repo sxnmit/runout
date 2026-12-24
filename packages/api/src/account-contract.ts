@@ -1,0 +1,67 @@
+// The accounts routes' contract (/api/v1/account and /api/v1/admin): request
+// bodies as zod schemas and the reply shapes, shared by the server
+// (server/account-handle.ts) and the browser client (account-client.ts).
+// Errors use contract.ts's codes and shape.
+//
+//   GET    /api/v1/account                        your account, or { account: null } before you make one
+//   POST   /api/v1/account                        make it: display name and consent
+//   PATCH  /api/v1/account                        change the display name
+//   DELETE /api/v1/account                        delete it ({ confirm: "delete my account" })
+//   GET    /api/v1/account/export                 everything Runout keeps about you, as JSON
+//   PUT    /api/v1/account/consents/:kind         give or withdraw one consent (marketing; terms and privacy only on)
+//   POST   /api/v1/account/players                link a player record by a sign-up's private code
+//   DELETE /api/v1/account/players/:playerId      unlink one
+//   PUT    /api/v1/admin/accounts/:userId/roles/:role     grant a role (admin)
+//   DELETE /api/v1/admin/accounts/:userId/roles/:role     take it away (admin)
+//   GET    /api/v1/admin/audit?limit=&before=     the newest audit entries (admin)
+//   POST   /api/v1/admin/audit/purge              run retention now (admin)
+//   DELETE /api/v1/admin/venue-profiles/:id/account   clear a hall page's link to a venue account
+//                                                  (admin; logged; venue-finder-contract.ts's VenueAccountReply)
+
+import { z } from "zod";
+import type { ConsentKind, GrantableRole, Role } from "@runout/domain/accounts";
+import { EventId } from "./contract.ts";
+
+/** Long enough for any real name; the rule (60 characters) is checked after cleaning, with the domain's own words. */
+const Name = z.string().max(400);
+
+export const CreateAccountBody = z.strictObject({
+  displayName: Name,
+  consents: z.strictObject({ terms: z.boolean(), privacy: z.boolean(), marketing: z.boolean().optional() }),
+});
+export type CreateAccountBody = z.infer<typeof CreateAccountBody>;
+
+export const UpdateAccountBody = z.strictObject({ displayName: Name });
+export type UpdateAccountBody = z.infer<typeof UpdateAccountBody>;
+
+export const DeleteAccountBody = z.strictObject({ confirm: z.string().max(100) });
+export type DeleteAccountBody = z.infer<typeof DeleteAccountBody>;
+
+export const ConsentBody = z.strictObject({ granted: z.boolean() });
+export type ConsentBody = z.infer<typeof ConsentBody>;
+
+export const LinkPlayerBody = z.strictObject({ eventId: EventId, code: z.string().max(64) });
+export type LinkPlayerBody = z.infer<typeof LinkPlayerBody>;
+
+export type ConsentState = { kind: ConsentKind; version: string; granted: boolean; at: string; current: boolean };
+
+export type AccountReply = {
+  userId: string;
+  displayName: string;
+  createdAt: string;
+  updatedAt: string;
+  roles: Role[];
+  players: { playerId: string; name: string; linkedAt: string }[];
+  /** The newest record of each kind. */
+  consents: ConsentState[];
+  /** True when the current terms or privacy notice still needs a yes (a new version since). */
+  needsConsent: boolean;
+};
+
+export type GetAccountReply = { account: AccountReply | null };
+export type LinkPlayerReply = { playerId: string; name: string; already: boolean };
+export type DeleteAccountReply = { deleted: true; signInRemoved: boolean };
+export type RoleReply = { userId: string; role: GrantableRole; granted: boolean; changed: boolean };
+export type AuditEntry = { id: number; at: string; actor: string | null; subject: string | null; action: string; detail: unknown };
+export type AuditReply = { entries: AuditEntry[]; nextBefore: number | null };
+export type PurgeReply = { purged: number; before: string };

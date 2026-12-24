@@ -2,6 +2,7 @@
 // Match play for team formats (Toledo and friends) will build on these types.
 
 import { uid, type Rng } from "./engine.ts";
+import { refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
 
 type TeamPlayer = { name: string; sl: number };
 
@@ -37,9 +38,32 @@ export type TeamEvent = {
   registerInfo: string;
   /** Private: costs other than prizes (table time, door prizes, raffles). */
   otherCosts: number;
+  /** Set while the director has called the event off. Public. */
+  cancelled?: Cancelled;
   teams: Team[];
   updatedAt: number;
 };
+
+/** The words for a team event date typed in another shape, as the phone's lives create form says it. */
+export const DATE_SHAPE = "Enter the date like 2026-12-23.";
+/** The words for a date that reads as YYYY-MM-DD but isn't a real day (2026-02-30, 2026-13-01). */
+export const NO_SUCH_DATE = "That date isn't on the calendar.";
+
+/**
+ * Why a team event's date can't be kept, or null when it can: no date ("" or missing) or a real
+ * calendar day written YYYY-MM-DD, as the web's date picker writes it. The phone's fields and the
+ * server's save check both ask this, so 2026-02-30 never reaches the sign-up page.
+ */
+export function teamDateProblem(date: unknown): string | null {
+  if (date === undefined || date === "") return null;
+  if (typeof date !== "string") return DATE_SHAPE;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return DATE_SHAPE;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return NO_SUCH_DATE;
+  return null;
+}
 
 export type TeamInput = {
   name: string;
@@ -133,6 +157,7 @@ function cleanPlayers(players: TeamPlayer[]): TeamPlayer[] {
 }
 
 export function addTeam(e0: TeamEvent, input: TeamInput, paid = 0, rng: Rng = Math.random): TeamEvent {
+  refuseIfCancelled(e0);
   const errors = validateTeam(e0, input);
   if (errors.length) throw new Error(errors[0]);
   const e = clone(e0);
@@ -206,7 +231,7 @@ export function removeTeam(e0: TeamEvent, id: string): TeamEvent {
   return touch(e);
 }
 
-export function updateEvent(e0: TeamEvent, patch: Partial<Omit<TeamEvent, "v" | "kind" | "id" | "teams" | "updatedAt">>): TeamEvent {
+export function updateEvent(e0: TeamEvent, patch: Partial<Omit<TeamEvent, "v" | "kind" | "id" | "teams" | "updatedAt" | "cancelled">>): TeamEvent {
   const e = { ...clone(e0), ...patch };
   e.name = e.name.trim() || e0.name;
   e.teamFee = int(e.teamFee, 0, e0.teamFee);
@@ -214,7 +239,8 @@ export function updateEvent(e0: TeamEvent, patch: Partial<Omit<TeamEvent, "v" | 
   e.maxTeams = int(e.maxTeams, 2, e0.maxTeams);
   e.slCap = int(e.slCap, 1, e0.slCap);
   e.otherCosts = int(e.otherCosts, 0, e0.otherCosts);
-  e.prizes = e.prizes.map((p) => int(p, 0, 0));
+  // A prize that is not a number keeps what it was, like every other amount here, rather than becoming $0.
+  e.prizes = e.prizes.map((p, i) => int(p, 0, e0.prizes[i] ?? 0));
   // A lower cap or deposit must not quietly leave more teams in than there are spots.
   const secured = securedTeams(e).length;
   if (secured > e.maxTeams) {
@@ -290,6 +316,7 @@ export function toPublic(e: TeamEvent): PublicTeamEvent {
     teamSize: e.teamSize,
     prizes: e.prizes,
     registerInfo: e.registerInfo,
+    ...(e.cancelled ? { cancelled: { at: e.cancelled.at, reason: e.cancelled.reason } } : {}),
     updatedAt: e.updatedAt,
     teams: e.teams
       .filter((t) => !t.withdrawn)

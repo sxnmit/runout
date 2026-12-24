@@ -108,6 +108,7 @@ On `dev` that live doesn't have (as of Dec 14):
 | `0013_api_limits` | The request limits' counter table for logic migration slice 3A, readable and writable only by the server's role |
 | `0014_server_signups` | Grants and policies so the server's role can sign players up (logic migration slice 3B). No new table, nothing changes for the public roles; safe to run again |
 | `0016_server_signup_admin` | Grants and policies so the server's role can open and close sign-ups and set the cap (logic migration slice 4). No new table, nothing changes for the public roles; safe to run again. Run after `0014` |
+| `0017_server_venue_access` | Approved functions for venue access (logic migration slice 5, box 8): venues, staff and invites only through 13 `security definer` functions that check the caller's venue role, executable by the server's role only; the server's role gets no table in `venue`. No new table, no new login, nothing changes for the public roles; safe to run again. Run after `0005`, `0006` and `0012` |
 
 Joining later:
 
@@ -163,7 +164,7 @@ Read the diff against AGENTS.md and the journey in #41. Cancel and delete both c
 - First line: `Sign-off: <role>: approved` or `Sign-off: <role>: changes requested`. Roles: `Reviewer`, `UI QA`, `Backend QA`. Engineer, PM and Coordinator never sign off.
 - Second line: `Head:` and the **full** 40-character SHA of the commit that was checked.
 - Then at least one line saying what was checked and where the evidence is.
-- Then, optionally, one `Lesson (<role>): ...` line: something the next ticket in this role should know, with the evidence. The weekly retro collects these; nobody edits `.claude/agent-memory/` during a ticket.
+- Then, optionally, one `Lesson (<role>): ...` line: something the next ticket in this role should know, with the evidence. The weekly retro collects these; nobody edits `.claude/agent-memory/` during a ticket. When a run has extra agents of one role, the lead also merges that run's shared lessons into the role's file at the end of the run (LEAD.md, Usage playbook).
 - Last, for session agents, `Role: <role>`, the same role as the first line. The automated roles end with their run link instead.
 
 So a session sign-off with a lesson ends:

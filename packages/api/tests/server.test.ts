@@ -68,7 +68,7 @@ async function setup(store?: (pg: PGlite) => Store | null, extra: Partial<Deps> 
 }
 
 /** A store whose every method does `fn`. */
-const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn, readSignupSummary: fn, withSignupLocked: fn, loadSignups: fn, withSignupAdmin: fn });
+const everyMethod = (fn: () => never | Promise<never>): Store => ({ withEventLocked: fn, loadEvent: fn, readRev: fn, limit: fn, readSignupSummary: fn, withSignupLocked: fn, loadSignups: fn, withSignupAdmin: fn, createVenue: fn, withVenueLocked: fn, withInviteLocked: fn });
 
 const errorOf = (sent: Sent) => {
   assert.ok(sent.body.error, `expected an error, got ${JSON.stringify(sent.body)}`);
@@ -121,6 +121,21 @@ test("a team event saves, and its public copy holds no contacts, notes or paymen
   assert.deepEqual(stored.state, JSON.parse(JSON.stringify(toPublicTeams(e))));
   const text = JSON.stringify(stored.state);
   for (const secret of ["416-555-0102", "pays cash", "otherCosts", '"paid"']) assert.ok(!text.includes(secret), secret);
+  await pg.close();
+});
+
+test("a team event with a date that isn't on the calendar is refused with the field named, and nothing is written (F11)", async () => {
+  const { put, row, pg } = await setup();
+  const e = teamEvent();
+  const sent = await put(e.id, { event: { ...e, date: "2026-02-30" }, baseRev: 0 });
+  assert.equal(sent.status, 400);
+  assert.deepEqual(errorOf(sent).fields, [{ path: "event.date", message: "That date isn't on the calendar. Nothing was saved." }]);
+  assert.equal(await row(e.id), undefined, "nothing was created");
+  assert.equal((await put(e.id, { event: { ...e, date: "2027-01-15" }, baseRev: 0 })).status, 200);
+  const later = await put(e.id, { event: { ...e, date: "2026-13-01" }, baseRev: 1 });
+  assert.equal(later.status, 400);
+  assert.equal((await row(e.id)).rev, 1, "the saved event is as it was");
+  assert.equal((await row(e.id)).state.date, "2027-01-15");
   await pg.close();
 });
 

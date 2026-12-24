@@ -1,0 +1,174 @@
+/* Leagues (/leagues, docs/specs/leagues.md L7 and L8). Imported by
+   app/leagues/shared.tsx, kept out of globals.css so parallel branches merge
+   cleanly. Colours come only from the theme's tokens (one dark theme). */
+.lg-title {
+  overflow-wrap: anywhere;
+}
+
+.lg-sub {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lg-scroll {
+  overflow-x: auto;
+}
+
+.lg-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+
+.lg-table th,
+.lg-table td {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lg-table th[scope="row"],
+.lg-table thead th:nth-child(2) {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.lg-table thead th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.lg-table .lg-pts {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.lg-table tr.lg-mine th,
+.lg-table tr.lg-mine td {
+  background: var(--accent-soft);
+}
+
+.lg-table tr.lg-out {
+  color: var(--muted);
+}
+
+.lg-nights,
+.lg-fixtures,
+.lg-rounds,
+.lg-plain {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.lg-fixtures {
+  gap: 10px;
+}
+
+.lg-night-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lg-fixture-row {
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.lg-fixture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.lg-teams {
+  overflow-wrap: anywhere;
+}
+
+.lg-score {
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-tag {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.lg-tag.ok {
+  color: var(--ok);
+}
+
+.lg-tag.warn {
+  color: var(--warn);
+}
+
+.lg-win {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.lg-champ {
+  margin: 0;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.lg-key {
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.lg-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lg-pills button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.lg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.lg-score-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.lg-score-inputs .field {
+  width: 120px;
+}
+
+.lg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

@@ -50,7 +50,8 @@ export function CheckIn({
     countRef.current?.focus();
     onFocused();
   }, [focusCount, onFocused]);
-  const locked = t.status !== "setup";
+  // Closed once the tournament starts or is called off: the list is shown as it stands.
+  const locked = t.status !== "setup" || t.cancelled != null;
   const count = checkInCount(t, registrations);
   const { confirmed, waiting } = checkInRows(t, registrations, query);
   const waitingCount = registrations.filter((r) => r.status === "waitlisted").length;

@@ -1,0 +1,56 @@
+import { Link } from "expo-router";
+import { ChevronRight } from "lucide-react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
+import { LinkRow } from "@/components/account/parts";
+import { Screen } from "@/components/screen";
+import { LinkOffer } from "@/components/signups/link-offer";
+import { Button } from "@/components/ui/button";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Icon } from "@/components/ui/icon";
+import { Text } from "@/components/ui/text";
+import { meView } from "@/lib/account";
+import { useAccount } from "@/lib/use-account";
+
+// The Me tab (PH7): signed out it offers Sign in and Create account; signed in it shows the
+// name and links to My sign-ups, Account and Settings. Delete is on Account, two taps from
+// here (Apple 5.1.1(v)). What it shows comes from meView in lib/account.ts. Below the card,
+// the Run an event row (DMS1) opens the director area.
+export default function Me() {
+  const { state, reload } = useAccount();
+  const view = meView(state);
+  return (
+    <Screen>
+      <Text variant="h1">Me</Text>
+      <Card className="pb-0">
+        <CardHeader>
+          <CardTitle>{view.heading === "Me" ? (view.signedIn ? "Your account" : "Your Runout account") : view.heading}</CardTitle>
+          {view.detail ? <CardDescription>{view.detail}</CardDescription> : null}
+          {state.kind === "loading" ? <ActivityIndicator accessibilityLabel="Checking your sign-in" /> : null}
+        </CardHeader>
+        {state.kind === "error" ? (
+          <View className="px-4">
+            <Button variant="outline" onPress={() => void reload()}>
+              <Text>Try again</Text>
+            </Button>
+          </View>
+        ) : null}
+        <View>
+          {view.links.map((l) => (
+            <LinkRow key={l.href} label={l.label} href={l.href} />
+          ))}
+        </View>
+      </Card>
+      <LinkOffer account={state} onLinked={reload} />
+      {/* The director area (DMS1): events this phone runs. */}
+      <Link href="/director" asChild>
+        <Pressable role="button" className="min-h-16 flex-row items-center gap-3 rounded-box border border-border bg-card px-4 py-3 active:bg-accent">
+          <View className="flex-1 gap-1">
+            <Text variant="h3">Run an event</Text>
+            <Text variant="muted">Events you direct from this phone, and director links.</Text>
+          </View>
+          <Icon as={ChevronRight} size={20} className="text-muted-foreground" />
+        </Pressable>
+      </Link>
+    </Screen>
+  );
+}

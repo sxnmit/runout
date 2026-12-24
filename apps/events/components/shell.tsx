@@ -67,25 +67,44 @@ export function DirectorShell<Tab extends string>({
   );
 }
 
-/** Shown when the event is not on this device, or the link is for the other kind of event. */
-export function EventUnavailable({ status, fixHref }: { status: "missing" | "wrong-kind"; fixHref: string }) {
+/**
+ * Shown when the event is not on this device, the link is for the other kind
+ * of event, or the event was deleted (from this phone or another).
+ */
+export function EventUnavailable({
+  status,
+  fixHref,
+}: {
+  status: "missing" | "wrong-kind" | "deleted";
+  fixHref: string;
+}) {
   return (
     <main className="app">
       <header className="top">
         <Logo />
       </header>
       <div className="content">
-        <p className="empty">
-          {status === "missing"
-            ? "This event isn't saved on this device. Open it on the phone that created it, or use the director link."
-            : "This link opens a different kind of event."}
-        </p>
+        {status === "deleted" ? (
+          <div className="stack" role="status">
+            <h1 className="title">This event was deleted</h1>
+            <p className="muted">
+              It was deleted for everyone, with its sign-ups. Its public page and board no longer work. It can&apos;t be
+              brought back.
+            </p>
+          </div>
+        ) : (
+          <p className="empty">
+            {status === "missing"
+              ? "This event isn't saved on this device. Open it on the phone that created it, or use the director link."
+              : "This link opens a different kind of event."}
+          </p>
+        )}
         {status === "wrong-kind" ? (
           <Link className="btn primary" href={fixHref}>
             Open it the right way
           </Link>
         ) : (
-          <Link className="btn" href="/">
+          <Link className={`btn${status === "deleted" ? " primary" : ""}`} href="/">
             Back to start
           </Link>
         )}

@@ -72,12 +72,21 @@ test("when the spots are full, the next player waits, and moves up when a spot o
   await expect(director.getByText(/^Waiting list/)).toHaveCount(0);
   await expect(director.getByText("Removed (1)")).toBeVisible();
 
-  // Signing up again with the same number, typed another way, is recognised, not counted twice.
+  // Ben's phone holds his sign-up, so it shows him he moved up.
+  await expect(ben.getByRole("status")).toContainText("You're in", { timeout: 12_000 });
+
+  // Signing up again with the same number, typed another way on another phone, is recognised, not counted twice.
   // The answer says the number is on the list but not whether it has a spot, since anyone can type a number.
-  await signUp(ben, id, "Ben", "+1 (416) 555 0102");
-  await expect(ben.getByRole("status")).toContainText("You're on the list");
-  await expect(ben.getByRole("status")).not.toContainText("Entry is");
-  await expect(ben.getByRole("status")).not.toContainText("waiting list");
+  const other = await playerDevice(browser, db);
+  await signUp(other, id, "Ben", "+1 (416) 555 0102");
+  await expect(other.getByRole("status")).toContainText("You're on the list");
+  await expect(other.getByRole("status")).not.toContainText("Entry is");
+  await expect(other.getByRole("status")).not.toContainText("waiting list");
+  // Sign-ups here get private links (sign_up answered), so the player is pointed to the one from that sign-up.
+  await expect(other.getByRole("status")).toContainText("Signed up on another phone? Open the private link from that sign-up to see or cancel it.");
+  // No private link comes with it: that would hand Ben's sign-up to whoever typed his number.
+  await expect(other.getByRole("button", { name: /Cancel my spot/ })).toHaveCount(0);
+  await expect(other.getByText("Your private link")).toHaveCount(0);
 
   // Restoring Ann puts her back in line where she first signed up. Ben holds the only spot, so she waits.
   await director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Restore" }).click();
@@ -90,9 +99,9 @@ test("restoring a removed player when a spot is free confirms them, and they kee
   const db: Db = new Map();
   const { page: director, id } = await directorWithEvent(browser, db);
   await openSignups(director, 2);
-  const player = await playerDevice(browser, db);
-  await signUp(player, id, "Ann", "416-555-0101");
-  await signUp(player, id, "Ben", "416-555-0102");
+  // Two phones: a phone that signed up shows its sign-up, not the form.
+  await signUp(await playerDevice(browser, db), id, "Ann", "416-555-0101");
+  await signUp(await playerDevice(browser, db), id, "Ben", "416-555-0102");
   await expect(director.getByText("Confirmed (2)")).toBeVisible({ timeout: 12_000 });
   await director.locator(".person", { hasText: "Ann" }).getByRole("button", { name: "Remove" }).click();
   await expect(director.getByText("Confirmed (1)")).toBeVisible();
@@ -185,7 +194,10 @@ test("a phone remembers the player, so signing up again is quick", async ({ brow
   await signUp(player, id, "Ann Lee", "416-555-0101", { email: "ann@example.com" });
   await expect(player.getByRole("status")).toContainText("You're in");
 
-  await player.reload();
+  // Next week's event: the form is filled in already.
+  const { page: nextWeek, id: next } = await directorWithEvent(browser, db);
+  await openSignups(nextWeek);
+  await player.goto(`/join/${next}`);
   await expect(player.getByLabel("Name", { exact: true })).toHaveValue("Ann Lee");
   await expect(player.getByLabel("Phone", { exact: true })).toHaveValue("416-555-0101");
   // A remembered email is shown, not sent unseen.
@@ -335,15 +347,173 @@ test("a sign-up that cannot reach the server says so in plain words, and works o
   await openSignups(director);
 
   const player = await playerDevice(browser, db);
-  await player.context().route("**/rest/v1/rpc/register_player", (route) => route.abort("internetdisconnected"));
+  await player.context().route("**/rest/v1/rpc/sign_up", (route) => route.abort("internetdisconnected"));
   await signUp(player, id, "Ann Lee", "(416) 555-0199");
   await expect(player.locator("p[role=alert]")).toHaveText("Could not reach the server. Check your connection and try again.");
-  await expect(player.getByRole("status")).toHaveCount(0);
+  await expect(player.getByRole("status")).toHaveText("");
   expect(db.get(id)?.signup?.registrations ?? []).toEqual([]);
 
-  await player.context().unroute("**/rest/v1/rpc/register_player");
+  await player.context().unroute("**/rest/v1/rpc/sign_up");
   await player.getByRole("button", { name: "Sign up" }).click();
   await expect(player.getByRole("status")).toContainText("You're in");
+});
+
+test("a database without the private codes still signs players up, and says the host takes a spot off", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director);
+
+  // As a database that has had 0002 but not 0011_signup_codes.sql answers:
+  // no sign_up, so the app signs up with register_player, which gives no code.
+  const player = await playerDevice(browser, db);
+  await player.context().route("**/rest/v1/rpc/sign_up", (route) =>
+    route.fulfill({
+      status: 404,
+      headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+      body: JSON.stringify({ code: "PGRST202", message: "Could not find the function" }),
+    }),
+  );
+  await signUp(player, id, "Ann Lee", "(416) 555-0199");
+  await expect(player.getByRole("status")).toContainText("You're in");
+  await expect(player.getByText("Can't make it? Ask the host to take you off the list.")).toBeVisible();
+  await expect(player.getByRole("button", { name: "Copy my private link" })).toHaveCount(0);
+  expect((db.get(id)?.signup?.registrations ?? []).map((r) => r.name)).toEqual(["Ann Lee"]);
+
+  // The same phone again: on the list, and no private link to send anyone looking for, since none was ever given.
+  await signUp(player, id, "Ann Lee", "+1 416 555 0199");
+  await expect(player.getByRole("status")).toContainText("You're on the list");
+  await expect(player.getByRole("status")).toContainText("Can't make it? Ask the host to take you off the list.");
+  await expect(player.getByRole("status")).not.toContainText("private link");
+  expect((db.get(id)?.signup?.registrations ?? []).map((r) => r.name)).toEqual(["Ann Lee"]);
+});
+
+// #161: the most common way to set up sign-ups is to type the spots and tap open.
+test("spots typed and open tapped straight away keep the limit, and the next player waits", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignupsTab(director);
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("2");
+  // The tap on open is what takes the focus out of the field.
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup && { open: db.get(id)?.signup?.open, cap: db.get(id)?.signup?.cap }).toEqual({ open: true, cap: 2 });
+  await expect(spots).toHaveValue("2");
+
+  await director.reload();
+  await openSignupsTab(director);
+  await expect(director.getByLabel("Spots (0 for no limit)")).toHaveValue("2");
+
+  for (const [name, phone, answer] of [
+    ["Ann", "416-555-0111", "You're in"],
+    ["Ben", "416-555-0112", "You're in"],
+    ["Cy", "416-555-0113", "You're on the waiting list"],
+  ]) {
+    const player = await playerDevice(browser, db);
+    await signUp(player, id, name, phone);
+    await expect(player.getByRole("status")).toContainText(answer);
+  }
+});
+
+test("a tap that lands before the spots field is left still sends the typed spots", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignups(director, 5);
+  await expect.poll(() => db.get(id)?.signup?.cap).toBe(5);
+
+  // Some phones do not take the focus off a field when a button is tapped.
+  // A click sent straight to the button stands in for that: the field never loses focus.
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("3");
+  await director.getByRole("button", { name: "Sign-ups are open" }).dispatchEvent("click");
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup && { open: db.get(id)?.signup?.open, cap: db.get(id)?.signup?.cap }).toEqual({ open: false, cap: 3 });
+
+  // And typed again, then opened the same way.
+  await spots.fill("0");
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).dispatchEvent("click");
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup && { open: db.get(id)?.signup?.open, cap: db.get(id)?.signup?.cap }).toEqual({ open: true, cap: null });
+  await spots.blur();
+  await expect(spots).toHaveValue("0");
+});
+
+test("spots with a typo are refused, and sign-ups do not open without them", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  const sent: unknown[] = [];
+  director.on("request", (r) => {
+    if (r.url().endsWith("/rpc/set_signup")) sent.push(r.postDataJSON());
+  });
+  await openSignupsTab(director);
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("2O");
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.locator(".card [role=alert]")).toHaveText("Enter a whole number, like 2");
+  await expect(director.locator(".toast")).toHaveText("Spots: Enter a whole number, like 2");
+  await expect(spots).toHaveValue("2O");
+  // Back to the field, so the director can fix it.
+  await expect(spots).toBeFocused();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  expect(sent).toEqual([]);
+  expect(db.get(id)?.signup).toBeUndefined();
+
+  await spots.fill("12");
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup?.cap).toBe(12);
+});
+
+test("spots with a typo and a tap that never leaves the field: the field shows why and takes the focus", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignupsTab(director);
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("2O");
+  // Some phones do not take the focus off a field when a button is tapped.
+  await director.getByRole("button", { name: "Sign-ups are closed. Tap to open" }).dispatchEvent("click");
+  await expect(director.locator(".toast")).toHaveText("Spots: Enter a whole number, like 2");
+  await expect(director.locator(".card [role=alert]")).toHaveText("Enter a whole number, like 2");
+  await expect(spots).toHaveAttribute("aria-invalid", "true");
+  await expect(spots).toBeFocused();
+  expect(db.get(id)?.signup).toBeUndefined();
+});
+
+// A double tap on slow venue wifi: the second tap lands while the first save is on its way.
+test("a double tap on open leaves sign-ups open", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id } = await directorWithEvent(browser, db);
+  await openSignupsTab(director);
+  await expect(director.getByLabel("Spots (0 for no limit)")).toHaveValue("0");
+
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await director.route("**/rest/v1/rpc/set_signup", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const sent: unknown[] = [];
+  director.on("request", (r) => {
+    if (r.url().endsWith("/rpc/set_signup")) sent.push(r.postDataJSON());
+  });
+
+  const button = director.getByRole("button", { name: "Sign-ups are closed. Tap to open" });
+  await button.click();
+  // While the save is on its way the button says it is busy, and a second tap does nothing.
+  await expect(button).toHaveAttribute("aria-busy", "true");
+  await expect(button).toBeDisabled();
+  await button.dispatchEvent("click");
+  release();
+
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).not.toHaveAttribute("aria-busy", "true");
+  await expect.poll(() => db.get(id)?.signup?.open).toBe(true);
+  expect(sent).toEqual([{ p_id: id, p_key: expect.any(String), p_open: true, p_cap: null }]);
+
+  // The next tap closes them, as it should.
+  await director.getByRole("button", { name: "Sign-ups are open" }).click();
+  await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup?.open).toBe(false);
 });
 
 // Slice 3B: the sign-up page reads the summary and signs up through
@@ -369,6 +539,7 @@ test("with the server on, the sign-up page reads and signs up through /api/v1 an
   await expect(ann.getByRole("status")).toContainText("You're on the waiting list");
   await signUp(ann, id, "Ben", "+1 416 555 0102");
   await expect(ann.getByRole("status")).toContainText("You're on the list");
+  await expect(ann.getByRole("status")).toContainText("Open the private link from that sign-up");
 
   expect(calls).toContain(`GET /api/v1/events/${id}/signup`);
   expect(calls).toContain(`POST /api/v1/events/${id}/signups`);
@@ -527,3 +698,68 @@ for (const [what, blocked] of [
     await directorContext.close();
   });
 }
+
+// #161 on the server path (slice 4): the same saves go through PUT
+// /api/v1/events/:id/signup-settings, in order, one at a time.
+test("with the server on, typed spots survive the open tap, a double tap leaves sign-ups open, and the next player waits", async ({ browser }) => {
+  const db: Db = new Map();
+  const calls: string[] = [];
+  const { page: director, id, context } = await directorDevice(browser, db, { server: true, calls });
+  const sent: unknown[] = [];
+  director.on("request", (r) => {
+    if (r.method() === "PUT" && r.url().endsWith("/signup-settings")) sent.push(r.postDataJSON());
+  });
+  await openSignupsTab(director);
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await expect(spots).toHaveValue("0");
+
+  // A slow first save, and a second tap while it is on its way.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await director.route(/\/api\/v1\/events\/[^/]+\/signup-settings$/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await spots.fill("2");
+  const button = director.getByRole("button", { name: "Sign-ups are closed. Tap to open" });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-busy", "true");
+  await button.dispatchEvent("click");
+  release();
+
+  await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeVisible();
+  await expect.poll(() => db.get(id)?.signup && { open: db.get(id)?.signup?.open, cap: db.get(id)?.signup?.cap }).toEqual({ open: true, cap: 2 });
+  await expect(spots).toHaveValue("2");
+  // The field's save and the tap's save both carry the typed 2; nothing closes them again.
+  expect(sent.length).toBeGreaterThan(0);
+  for (const body of sent) expect(body).toEqual({ open: expect.any(Boolean), cap: 2 });
+  expect((sent.at(-1) as { open: boolean }).open).toBe(true);
+
+  for (const [name, phone, answer] of [
+    ["Ann", "416-555-0111", "You're in"],
+    ["Ben", "416-555-0112", "You're in"],
+    ["Cy", "416-555-0113", "You're on the waiting list"],
+  ]) {
+    const player = await playerDevice(browser, db);
+    await signUp(player, id, name, phone);
+    await expect(player.getByRole("status")).toContainText(answer);
+  }
+  expect(calls.filter((c) => /rpc\/set_signup/.test(c))).toEqual([]);
+  await context.close();
+});
+
+test("a save that can't reach the server says so and leaves the focus where it was", async ({ browser }) => {
+  const db: Db = new Map();
+  const { page: director, id, context } = await directorDevice(browser, db, { server: true });
+  await openSignupsTab(director);
+  await director.route(/\/api\/v1\/events\/[^/]+\/signup-settings$/, (route) => route.abort("connectionfailed"));
+  const spots = director.getByLabel("Spots (0 for no limit)");
+  await spots.fill("3");
+  const button = director.getByRole("button", { name: "Sign-ups are closed. Tap to open" });
+  await button.click();
+  await expect(director.locator(".toast")).toHaveText("Could not reach the server. Check your connection and try again.");
+  // Not the spots' fault, so the keyboard is not pulled back up into the field.
+  await expect(spots).not.toBeFocused();
+  expect(db.get(id)?.signup).toBeUndefined();
+  await context.close();
+});
