@@ -46,14 +46,28 @@ export function Field({ label, value, onChangeText, problem, hint, ...input }: F
 }
 
 /** A tick box with its words. Never ticked unless the person ticks it. */
-export function CheckRow({ checked, onChange, children, problem }: { checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode; problem?: string | null }) {
+export function CheckRow({
+  checked,
+  onChange,
+  children,
+  problem,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  children: React.ReactNode;
+  problem?: string | null;
+  disabled?: boolean;
+}) {
   return (
     <View className="gap-1">
       <Pressable
         role="checkbox"
         aria-checked={checked}
+        aria-disabled={disabled || undefined}
+        disabled={disabled}
         onPress={() => onChange(!checked)}
-        className="min-h-11 flex-row items-center gap-3 py-1"
+        className={cn("min-h-11 flex-row items-center gap-3 py-1", disabled && "opacity-50")}
         hitSlop={4}
       >
         <View
