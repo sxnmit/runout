@@ -630,7 +630,9 @@ test("the public role can read the public tables and views and touch nothing els
      order by 1`;
   for (let run = 0; run < 2; run++) {
     for (const role of ["anon", "authenticated"]) {
-      assert.deepEqual((await db.query<{ name: string }>(sweep(role))).rows.map((r) => r.name), ["public_games", "public_matches", "tournaments"], role);
+      // A signed-in person also reads their own account rows (0100 grants authenticated select only; row security keeps it to their own).
+      const readable = role === "authenticated" ? ["account_consents", "account_players", "account_roles", "accounts"] : [];
+      assert.deepEqual((await db.query<{ name: string }>(sweep(role))).rows.map((r) => r.name), [...readable, "public_games", "public_matches", "tournaments"], role);
       // tournaments is read-only, like the views.
       assert.deepEqual((await db.query<{ name: string }>(writable(role))).rows.map((r) => r.name), [], role);
     }

@@ -467,17 +467,16 @@ test("0014 changes nothing for the public roles: they still read no contact deta
   await db.close();
 });
 
-test("the public roles can still write neither event table directly, exactly as before 0012", async () => {
+test("the public roles can write neither event table directly: 0008 refuses tournaments outright, keys stay closed as before 0012", async () => {
   const db = await freshDatabase();
   await db.exec("set role anon");
   await db.query(`select public.save_tournament('anonsave', '${KEY}', '{"id":"anonsave"}', '{"id":"anonsave"}', 0)`);
   for (const role of ["anon", "authenticated"]) {
     await db.exec(`set role ${role}`);
-    await refuses(() => db.query(`insert into public.tournaments (id, state) values ('${role}01', '{}')`), /row-level security/);
-    const update = await db.query(`update public.tournaments set state = '{"id":"anonsave","n":"taken"}' where id = 'anonsave'`);
-    assert.equal(update.affectedRows, 0, `${role}: no policy lets an update through`);
-    const del = await db.query(`delete from public.tournaments where id = 'anonsave'`);
-    assert.equal(del.affectedRows, 0, `${role}: no policy lets a delete through`);
+    // Before 0008 row security stopped these (an error or no rows changed); now the privilege itself is gone.
+    await refuses(() => db.query(`insert into public.tournaments (id, state) values ('${role}01', '{}')`), /permission denied/);
+    await refuses(() => db.query(`update public.tournaments set state = '{"id":"anonsave","n":"taken"}' where id = 'anonsave'`), /permission denied/);
+    await refuses(() => db.query(`delete from public.tournaments where id = 'anonsave'`), /permission denied/);
     await refuses(() => db.query("select * from public.tournament_keys"), /permission denied/);
     await refuses(() => db.query(`insert into public.tournament_keys (id, key_hash) values ('anonsave', 'h')`), /permission denied/);
     await refuses(() => db.query(`update public.tournament_keys set last_save_id = 'x'`), /permission denied/);
