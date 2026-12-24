@@ -61,9 +61,16 @@ export default function PayoutsTab() {
 
       {/* The big element: the prize ladder in scoreboard numerals, as a receipt would lead with the total. */}
       <View className="gap-4 rounded-box border border-border bg-card px-4 py-5">
-        <View className="flex-row items-baseline justify-between gap-3">
-          <Overline>Prize pot</Overline>
-          <Num className="text-subhead text-foreground">${view.pot}</Num>
+        {/* Prize money over the places that share it, with the sum that makes it, so the card adds up:
+            entries less your cut is the prize money, and 1st plus 2nd (or the split) is that. */}
+        <View className="gap-0.5">
+          <View className="flex-row items-baseline justify-between gap-3">
+            <Overline>Prize money</Overline>
+            <Num className="text-subhead text-foreground">${view.prizeMoney.amount}</Num>
+          </View>
+          <Text variant="muted" className="text-right" style={{ fontVariant: ["tabular-nums"] }}>
+            {view.prizeMoney.from}
+          </Text>
         </View>
         {view.split ? (
           <View aria-label="Prize split" className="gap-1">

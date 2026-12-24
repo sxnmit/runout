@@ -2,19 +2,23 @@
 // its key with the server before anything is kept (lib/director/events-here.ts); the key goes
 // to the secure store and never into a route.
 import type { SaveState } from "@runout/domain/director/save-state";
-import { Link, router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
+import { Plus, Users } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import { EventRow } from "@/components/director/event-row";
 import { forgetLine, waitingLine } from "@/components/director/manage/left-line";
+import { EmptyState, ListCard, ListRow, LoadingRows } from "@/components/pool/bits";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { director } from "@/lib/director/device";
 import { directorPath, openDirectorLink, removeFromDevice } from "@/lib/director/events-here";
 import type { DirectorRow } from "@/lib/director/store";
+import { cn } from "@/lib/utils";
 
 export default function DirectorEvents() {
   const { store, sync, server } = director();
@@ -58,6 +62,8 @@ export default function DirectorEvents() {
     router.push(directorPath(result.eventId, result.kind));
   };
 
+  const canOpen = !opening && link.trim() !== "";
+
   const remove = async (id: string) => {
     setMessage(await removeFromDevice({ store }, id));
     await reload();
@@ -70,15 +76,26 @@ export default function DirectorEvents() {
         <Text variant="muted">Events you can run from this phone. Changes save here first and go online as soon as there is a connection.</Text>
       </View>
 
-      {/* DMS2: create a new lives event. DMS7: a team event is made beside it. */}
-      <Button size="lg" onPress={() => router.push("/director/new")}>
-        <Text>New event</Text>
-      </Button>
-      <Link href="/director/team/new" asChild>
-        <Button variant="outline" className="self-start">
-          <Text>New team event</Text>
-        </Button>
-      </Link>
+      {/* DMS2: create a new lives event. DMS7: a team event is made beside it. Two rows of one card. */}
+      <ListCard>
+        <ListRow
+          title="New event"
+          detail="A lives event: players, the draw, tables and payouts"
+          lead={<RowMark icon={Plus} main />}
+          onPress={() => router.push("/director/new")}
+          label="New event"
+          role="button"
+        />
+        <ListRow
+          title="New team event"
+          detail="Teams of players, with your own prize split"
+          lead={<RowMark icon={Users} />}
+          onPress={() => router.push("/director/team/new")}
+          label="New team event"
+          role="button"
+          last
+        />
+      </ListCard>
 
       <Card>
         <CardHeader>
@@ -98,8 +115,14 @@ export default function DirectorEvents() {
             onSubmitEditing={open}
             returnKeyType="go"
           />
-          <Button onPress={open} disabled={opening || link.trim() === ""}>
-            <Text>{opening ? "Checking the link" : "Open"}</Text>
+          {/* Quiet (raised) until a link is pasted, then yellow: never the muddy dimmed yellow. */}
+          <Button
+            variant={canOpen ? "default" : "secondary"}
+            onPress={open}
+            disabled={!canOpen}
+            className={cn(!canOpen && "opacity-100")}
+          >
+            <Text className={cn(!canOpen && "text-muted-foreground")}>{opening ? "Checking the link" : "Open"}</Text>
           </Button>
         </CardContent>
       </Card>
@@ -113,9 +136,13 @@ export default function DirectorEvents() {
       <View className="gap-3">
         <Text variant="h2">On this phone</Text>
         {rows === null ? (
-          <Text variant="muted">Reading this phone&apos;s events</Text>
+          <ListCard>
+            <LoadingRows label="Reading this phone's events" rows={2} />
+          </ListCard>
         ) : rows.length === 0 ? (
-          <Text variant="muted">No events on this phone yet. Tap New event to make one, or open a director link to run one made elsewhere.</Text>
+          <ListCard>
+            <EmptyState title="No events on this phone yet" message="Tap New event to make one, or open a director link to run one made elsewhere." />
+          </ListCard>
         ) : (
           rows.map((row) => (
             <EventRow
@@ -129,5 +156,14 @@ export default function DirectorEvents() {
         )}
       </View>
     </Screen>
+  );
+}
+
+/** A row's lead mark: a rounded square with its icon. `main` (New event) is yellow; the rest raised. */
+function RowMark({ icon, main = false }: { icon: typeof Plus; main?: boolean }) {
+  return (
+    <View className={cn("h-10 w-10 items-center justify-center rounded-control", main ? "bg-primary" : "bg-raised")} aria-hidden>
+      <Icon as={icon} size={20} className={main ? "text-primary-foreground" : "text-foreground"} />
+    </View>
   );
 }

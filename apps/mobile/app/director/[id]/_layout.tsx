@@ -90,7 +90,9 @@ export default function DirectorEventLayout() {
             {noteLine}
           </Text>
         ) : null}
-        <View role="tablist" className="flex-row rounded-control border border-border bg-card p-1">
+        {/* The live view's tab look: a raised track, the open tab a card-coloured pill in ink with a short
+            yellow bar under its name. No filled yellow, so the screen's main button stays its one yellow. */}
+        <View role="tablist" className="flex-row gap-1 rounded-control bg-raised p-1">
           {DIRECTOR_TABS.map((tab) => {
             const open = pathname.endsWith(`/${tab.name}`);
             return (
@@ -98,15 +100,17 @@ export default function DirectorEventLayout() {
                 key={tab.name}
                 role="tab"
                 aria-selected={open}
+                accessibilityState={{ selected: open }}
                 onPress={() => {
                   setNote(null);
                   if (!open) router.replace(`${base}/${tab.name}`);
                 }}
-                className={cn("min-h-11 flex-1 items-center justify-center rounded-control px-1", open && "bg-primary")}
+                className={cn("min-h-11 flex-1 items-center justify-center rounded-control px-1", open ? "bg-card" : "active:bg-card")}
               >
-                <Text className={cn("text-small font-semibold", open ? "text-primary-foreground" : "text-muted-foreground")} numberOfLines={1}>
+                <Text className={cn("text-small", open ? "font-bold text-foreground" : "font-medium text-muted-foreground")} numberOfLines={1}>
                   {tab.label}
                 </Text>
+                <View className={cn("absolute bottom-1 h-0.5 w-6 rounded-full", open ? "bg-primary" : "bg-transparent")} aria-hidden />
               </Pressable>
             );
           })}
