@@ -322,3 +322,42 @@ test("tournaments saved before seeds get a stable one", () => {
   assert.equal(a.seed, b.seed, "every device derives the same seed");
   assert.deepEqual(a.draws, t.draws);
 });
+
+/** Plays rounds with random winners and returns the tournament as each round was drawn. */
+function playOut(t0: Tournament, rng: () => number): Tournament {
+  let t = t0;
+  while (t.status === "running") {
+    const m = currentMatches(t).find((x) => !x.winner && x.table != null)!;
+    t = reportWinner(t, m.id, rng() < 0.5 ? m.a : m.b, rng);
+  }
+  return t;
+}
+
+test("nobody meets the same player twice while a draw without a rematch exists", () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const rng = rngFrom(seed * 31);
+    let t = createTournament({ tables: 4 }, rng);
+    // Eight players with lives to spare: any three rounds leave a rematch-free fourth.
+    for (let i = 0; i < 8; i++) t = addPlayer(t, { name: `P${i}`, lives: 5 }, rng);
+    t = playOut(start(t, rng), rng);
+    const early = t.matches.filter((m) => m.round <= 4).map((m) => [m.a, m.b].sort().join("|"));
+    assert.equal(new Set(early).size, early.length, `seed ${seed}: a rematch in the first four rounds`);
+  }
+});
+
+test("with the same four left, nobody plays the same player in back-to-back rounds", () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const rng = rngFrom(seed * 97);
+    let t = createTournament({ tables: 4 }, rng);
+    for (let i = 0; i < 4 + (seed % 7); i++) t = addPlayer(t, { name: `P${i}`, lives: 3 }, rng);
+    t = playOut(start(t, rng), rng);
+    for (const d of t.draws.slice(1)) {
+      if (d.order.length + (d.bye ? 1 : 0) !== 4) continue;
+      const pairs = (round: number) => t.matches.filter((m) => m.round === round).map((m) => [m.a, m.b].sort().join("|"));
+      const last = new Set(pairs(d.round - 1));
+      const fourBefore = t.draws[d.round - 2];
+      if (fourBefore.order.length + (fourBefore.bye ? 1 : 0) !== 4) continue;
+      assert.ok(pairs(d.round).every((p) => !last.has(p)), `seed ${seed} round ${d.round}: back-to-back rematch`);
+    }
+  }
+});

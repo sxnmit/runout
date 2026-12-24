@@ -3,8 +3,8 @@
 //
 // The format: every living player is shuffled and paired off for the round. With
 // an odd number, one player sits out with a bye. When every match of the round
-// has been played, the survivors are shuffled again for the next round. Losing
-// costs a life, and the last player with a life wins.
+// has been played, the survivors are shuffled again for the next round, avoiding
+// rematches for as long as there is a pairing without one. Losing costs a life, and the last player with a life wins.
 
 export type Player = {
   id: string;
@@ -279,11 +279,32 @@ function assignTables(t: Tournament): void {
   }
 }
 
+/** How many shuffles a draw may try while looking for one without rematches. */
+const MAX_SHUFFLES = 5000;
+
+const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
+/**
+ * What each pair costs if it is drawn again: twice the number of times they
+ * have met, plus one if that was in the last round. Pairs that never met cost
+ * nothing. Doubling makes a third meeting worse than two second ones.
+ */
+function rematchCosts(t: Tournament): Map<string, number> {
+  const costs = new Map<string, number>();
+  for (const m of t.matches) {
+    const key = pairKey(m.a, m.b);
+    costs.set(key, (costs.get(key) ?? 0) + 2 + (m.round === t.round ? 1 : 0));
+  }
+  return costs;
+}
+
 /**
  * Draws the next round in place. Ends the tournament if one player is left.
- * The draw is one plain shuffle, recorded as it happened, so it can be shown.
- * It depends only on the seed, the round and who is alive, never on `rng`,
- * which is used for match ids alone.
+ * The bye and the order are shuffled until nobody meets someone they have
+ * already played. When that is not possible, the shuffle with the fewest
+ * rematches is kept. The draw is recorded as it happened, so it can be shown.
+ * It depends only on the seed, the round, who is alive and who has met, never
+ * on `rng`, which is used for match ids alone.
  */
 function drawRound(t: Tournament, rng: Rng): void {
   const random = drawRng(t.seed, t.round + 1);
@@ -292,22 +313,33 @@ function drawRound(t: Tournament, rng: Rng): void {
     t.status = "done";
     return;
   }
+  const costs = rematchCosts(t);
   t.round += 1;
 
+  // The bye goes to someone with the fewest byes so far, picked at random,
+  // so nobody sits out twice before everyone has sat out once.
+  const fewest = Math.min(...pool.map((p) => p.byes));
+  const candidates = pool.length % 2 === 1 ? pool.filter((p) => p.byes === fewest) : [];
+
   let bye: Player | null = null;
-  if (pool.length % 2 === 1) {
-    // The bye goes to someone with the fewest byes so far, picked at random,
-    // so nobody sits out twice before everyone has sat out once.
-    const fewest = Math.min(...pool.map((p) => p.byes));
-    const candidates = pool.filter((p) => p.byes === fewest);
-    bye = candidates[Math.floor(random() * candidates.length)];
-    bye.byes += 1;
+  let order: string[] = [];
+  let best = Infinity;
+  for (let tries = 0; tries < MAX_SHUFFLES && best > 0; tries++) {
+    const sitsOut = candidates.length ? candidates[Math.floor(random() * candidates.length)] : null;
+    const dealt = shuffle(
+      pool.filter((p) => p !== sitsOut).map((p) => p.id),
+      random,
+    );
+    let cost = 0;
+    for (let i = 0; i < dealt.length; i += 2) cost += costs.get(pairKey(dealt[i], dealt[i + 1])) ?? 0;
+    if (cost < best) {
+      best = cost;
+      bye = sitsOut;
+      order = dealt;
+    }
   }
 
-  const order = shuffle(
-    pool.filter((p) => p !== bye).map((p) => p.id),
-    random,
-  );
+  if (bye) bye.byes += 1;
   t.draws.push({ round: t.round, at: Date.now(), order, bye: bye?.id ?? null });
   for (let i = 0; i < order.length; i += 2) {
     t.matches.push({ id: uid(6, rng), round: t.round, a: order[i], b: order[i + 1], table: null, winner: null });
