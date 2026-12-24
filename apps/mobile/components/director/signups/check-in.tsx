@@ -110,9 +110,10 @@ export function CheckIn({
           <Text variant="label" className="text-muted-foreground">
             {CHECK_IN.title}
           </Text>
-          {/* tabIndex -1: focusable by the code above only, never a tab stop. */}
-          <View ref={target("count")} tabIndex={-1} accessible>
-            <Text variant="display" aria-live="polite" accessibilityLiveRegion="polite">
+          {/* tabIndex -1: focusable by the code above only, never a tab stop. The heading role sits on the
+              accessible wrapper, since VoiceOver reads only the wrapper and would drop the inner Text's. */}
+          <View ref={target("count")} tabIndex={-1} accessible role="heading" aria-level={1}>
+            <Text variant="display" role={undefined} aria-level={undefined} aria-live="polite" accessibilityLiveRegion="polite">
               {view.count}
             </Text>
           </View>

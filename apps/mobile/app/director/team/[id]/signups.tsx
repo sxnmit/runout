@@ -111,8 +111,11 @@ export default function TeamSignupsTab() {
       ) : null}
 
       <View className="gap-3">
-        <View ref={target("asking")} tabIndex={-1} accessible>
-          <Text variant="h2">{view.askingHeading}</Text>
+        {/* The heading role sits on the accessible wrapper: VoiceOver reads only the wrapper. */}
+        <View ref={target("asking")} tabIndex={-1} accessible role="heading" aria-level={2}>
+          <Text variant="h2" role={undefined} aria-level={undefined}>
+            {view.askingHeading}
+          </Text>
         </View>
         {view.empty ? <Text variant="muted">{view.empty}</Text> : null}
         {view.asking.map((card) => (

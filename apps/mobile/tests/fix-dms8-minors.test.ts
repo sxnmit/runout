@@ -110,6 +110,32 @@ test("minor 3: the focus hook moves focus once its target is drawn, then leaves 
   assert.equal(start.focused, 1, "after Back, Start gets the focus back");
 });
 
+test("minor 3: a target taken off screen is dropped, so a second Start never focuses the old Back", async () => {
+  const h = await focusHarness("web");
+  const start = node();
+  const back = node();
+  // Start asks: Back shows and takes the focus.
+  let hook = h.render(null, { start });
+  hook.focusNext("back");
+  h.render(null, { back, start: null });
+  assert.equal(back.focused, 1);
+  // Back: the question goes (React detaches Back's ref) and Start takes the focus.
+  hook = h.render(null, { back: null, start });
+  hook.focusNext("start");
+  h.render(null, { start });
+  assert.equal(start.focused, 1);
+  // Start again while the list is read: the question isn't drawn yet, so nothing is focused.
+  hook = h.render(null, { start: null });
+  hook.focusNext("back");
+  h.render(null, {});
+  assert.equal(back.focused, 1, "the old Back, no longer on screen, never takes the focus");
+  // The question shows with a new Back: that one takes it.
+  const back2 = node();
+  h.render(null, { back: back2 });
+  assert.equal(back2.focused, 1);
+  assert.equal(back.focused, 1);
+});
+
 test("minor 3: on a phone the hook moves the screen reader's focus", async () => {
   const h = await focusHarness("ios");
   const heading = node(42);
@@ -136,6 +162,15 @@ test("minor 3: check-in focuses its count when it opens and Back to sign-ups ref
   const tab = read("app/director/[id]/signups.tsx");
   assert.match(tab, /focusNext\("checkIn"\);\s*router\.setParams\(\{ view: "" \}\)/);
   assert.ok(tab.includes('ref={target("checkIn")}'));
+});
+
+test("minor 3: the focus wrappers carry the heading role, so VoiceOver still reads a heading", () => {
+  const v = read("components/director/signups/check-in.tsx");
+  assert.ok(v.includes('<View ref={target("count")} tabIndex={-1} accessible role="heading" aria-level={1}>'));
+  assert.match(v, /<Text variant="display" role=\{undefined\} aria-level=\{undefined\}/, "no second heading inside it");
+  const tab = read("app/director/team/[id]/signups.tsx");
+  assert.ok(tab.includes('<View ref={target("asking")} tabIndex={-1} accessible role="heading" aria-level={2}>'));
+  assert.match(tab, /<Text variant="h2" role=\{undefined\} aria-level=\{undefined\}>/, "no second heading inside it");
 });
 
 test("minor 3: Add a walk-in opens the Players tab with Name focused", () => {
@@ -230,6 +265,30 @@ test("minor 5: the server's problems stay until their field changes; whole-reque
   assert.deepEqual(liveProblems(p, { problems: server, sent }, { ...sent, teamName: "Cue Crew 2" }), [], "the name changed: it goes");
   const whole: TeamSignupProblem[] = [{ field: null, message: "This event has reached its limit" }];
   assert.deepEqual(liveProblems(p, { problems: whole, sent }, { ...sent, teamName: "Other" }), whole);
+});
+
+test("minor 5: a server-found player problem goes only when that player's own box changes", () => {
+  const p = page();
+  const sent = draft(p, ["4", "4", "4"], ["Gus", "Hal", "Ivy"]);
+  assert.deepEqual(found(p, sent), [], "the form itself finds nothing: these come from the server");
+  const name: TeamSignupProblem[] = [{ field: "player-2-name", message: "Hal is already on Breakers" }];
+  const shownName = { problems: name, sent };
+  assert.deepEqual(liveProblems(p, shownName, draft(p, ["4", "4", "4"], ["Gus", "Hank", "Ivy"])), [], "player 2 renamed: it goes");
+  assert.deepEqual(liveProblems(p, shownName, draft(p, ["4", "4", "4"], ["Gary", "Hal", "Ivy"])), name, "player 1 renamed: it stays");
+  assert.deepEqual(liveProblems(p, shownName, draft(p, ["4", "4", "4"], ["Gus", "Hal", "Ian"])), name, "player 3 renamed: it stays");
+  assert.deepEqual(liveProblems(p, shownName, draft(p, ["4", "5", "4"])), name, "player 2's SL changed, not the name: it stays");
+
+  const sl: TeamSignupProblem[] = [{ field: "player-2-sl", message: "Hal's SL doesn't match the league's" }];
+  const shownSl = { problems: sl, sent };
+  assert.deepEqual(liveProblems(p, shownSl, draft(p, ["4", "5", "4"])), [], "player 2's SL changed: it goes");
+  assert.deepEqual(liveProblems(p, shownSl, draft(p, ["5", "4", "4"])), sl, "player 1's SL changed: it stays");
+  assert.deepEqual(liveProblems(p, shownSl, draft(p, ["4", "4", "5"])), sl, "player 3's SL changed: it stays");
+  assert.deepEqual(liveProblems(p, shownSl, draft(p, ["4", "4", "4"], ["Gus", "Hank", "Ivy"])), sl, "player 2's name changed, not the SL: it stays");
+
+  const total: TeamSignupProblem[] = [{ field: "slTotal", message: "Combined skill level is 12. The cap is 11" }];
+  const shownTotal = { problems: total, sent };
+  assert.deepEqual(liveProblems(p, shownTotal, draft(p, ["4", "4", "3"])), [], "any SL changed: the total's line goes");
+  assert.deepEqual(liveProblems(p, shownTotal, draft(p, ["4", "4", "4"], ["Gus", "Hank", "Ivy"])), total, "a name changed: it stays");
 });
 
 test("minor 5: the form shows liveProblems of what the last send found, with the form as sent", () => {

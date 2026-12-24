@@ -13,6 +13,7 @@ export function moveFocus(node: unknown): void {
     (node as { focus?: () => void }).focus?.();
     return;
   }
+  // Deprecated pair (findNodeHandle + setAccessibilityFocus); the replacement is AccessibilityInfo.sendAccessibilityEvent(node, "focus").
   const tag = findNodeHandle(node as Parameters<typeof findNodeHandle>[0]);
   if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
 }
