@@ -9,7 +9,7 @@
 // answers and checks a note with the server's own rule before anything is sent.
 
 import type { MyVenuesReply } from "@runout/api/contract";
-import type { AppealReply, RatedMatchReply } from "@runout/api/rankings";
+import type { AppealReply, MyAppealReply, PlayerMatchReply, RatedMatchReply } from "@runout/api/rankings";
 import { HIDDEN_NAME, MAX_REASON, reasonOk } from "@runout/domain/rating";
 import type { ApiCall } from "../../lib/api.ts";
 import { dateText, gameLabel, OFF } from "./model.ts";
@@ -49,29 +49,35 @@ export const STATUS_TONE: Record<AppealStatus, "caution" | "ok" | "outline"> = {
 
 const nameOf = (m: RatedMatchReply, id: string) => (m.a.id === id ? m.a.name : m.b.id === id ? m.b.name : "") || HIDDEN_NAME;
 
+/**
+ * The recorded winner's name. The desk's match names the winner by id; a player's own appeal
+ * names a side instead, since a hidden opponent comes with no id.
+ */
+const winnerName = (m: RatedMatchReply | PlayerMatchReply) => ("winnerSide" in m ? m[m.winnerSide].name || HIDDEN_NAME : nameOf(m, m.winner));
+
 /** "Ann Lee vs Bob Ray", or "a match" when the server sent none. */
-export const matchTitle = (m: RatedMatchReply | undefined) => (m ? `${m.a.name || HIDDEN_NAME} vs ${m.b.name || HIDDEN_NAME}` : "A match");
+export const matchTitle = (m: RatedMatchReply | PlayerMatchReply | undefined) => (m ? `${m.a.name || HIDDEN_NAME} vs ${m.b.name || HIDDEN_NAME}` : "A match");
 
 /** The match's date, game and recorded winner, as one line. */
-export function matchDetail(m: RatedMatchReply | undefined): string {
+export function matchDetail(m: RatedMatchReply | PlayerMatchReply | undefined): string {
   if (!m) return "The match is no longer on record.";
-  const result = m.voided ? "doesn't count" : `recorded winner ${nameOf(m, m.winner)}`;
+  const result = m.voided ? "doesn't count" : `recorded winner ${winnerName(m)}`;
   return `${dateText(m.playedAt)} · ${gameLabel(m.gameType)} · ${result}`;
 }
 
 /** The outcome of one appeal, for the player: what happened, and the director's note. */
-export function appealOutcome(a: AppealReply): { label: string; tone: "caution" | "ok" | "outline"; body: string; note: string | null } {
+export function appealOutcome(a: MyAppealReply): { label: string; tone: "caution" | "ok" | "outline"; body: string; note: string | null } {
   const base = { label: STATUS_LABEL[a.status], tone: STATUS_TONE[a.status], note: a.status === "open" ? null : (a.note ?? null) };
   if (a.status === "open") return { ...base, body: MY_APPEALS_WORDS.open };
   if (a.status === "rejected") return { ...base, body: MY_APPEALS_WORDS.rejected };
   const m = a.match;
   if (m?.voided) return { ...base, body: MY_APPEALS_WORDS.upheldVoid };
-  if (m?.corrected) return { ...base, body: MY_APPEALS_WORDS.upheldWinner(nameOf(m, m.winner)) };
+  if (m?.corrected) return { ...base, body: MY_APPEALS_WORDS.upheldWinner(winnerName(m)) };
   return { ...base, body: MY_APPEALS_WORDS.upheldSame };
 }
 
 /** One appeal of the player's, as a row of words (newest first is the server's order). */
-export function myAppealLine(a: AppealReply) {
+export function myAppealLine(a: MyAppealReply) {
   const o = appealOutcome(a);
   const when = a.status !== "open" && a.decidedAt !== undefined ? `Decided ${dateText(a.decidedAt)}` : `Sent ${dateText(a.openedAt)}`;
   return {
@@ -90,9 +96,9 @@ export type MyAppealsView =
   | { kind: "off" }
   | { kind: "error"; message: string }
   | { kind: "empty" }
-  | { kind: "list"; appeals: AppealReply[] };
+  | { kind: "list"; appeals: MyAppealReply[] };
 
-export function myAppealsView(call: ApiCall<{ appeals: AppealReply[] }> | null): MyAppealsView {
+export function myAppealsView(call: ApiCall<{ appeals: MyAppealReply[] }> | null): MyAppealsView {
   if (call === null) return { kind: "loading" };
   if (!call.ok) {
     if (call.code === "not-found" || call.code === "use-legacy" || call.code === "no-server" || call.code === "not-signed-in") return { kind: "off" };
@@ -102,8 +108,8 @@ export function myAppealsView(call: ApiCall<{ appeals: AppealReply[] }> | null):
 }
 
 /** The newest appeal on each match, so a match row can say it was appealed. */
-export function appealsByMatch(appeals: AppealReply[] | null): Map<string, AppealReply> {
-  const out = new Map<string, AppealReply>();
+export function appealsByMatch<T extends Pick<AppealReply, "matchId" | "openedAt">>(appeals: T[] | null): Map<string, T> {
+  const out = new Map<string, T>();
   for (const a of appeals ?? []) {
     const held = out.get(a.matchId);
     if (!held || a.openedAt > held.openedAt) out.set(a.matchId, a);

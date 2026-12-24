@@ -3,7 +3,7 @@
 // the real lib/api.ts wrapper with a fetch stand-in.
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AppealReply, RatedMatchReply } from "@runout/api/rankings";
+import type { AppealReply, MyAppealReply, PlayerMatchReply, RatedMatchReply } from "@runout/api/rankings";
 import { HIDDEN_NAME } from "@runout/domain/rating";
 import { createApi, type ApiCall } from "../lib/api.ts";
 import {
@@ -57,6 +57,21 @@ const appeal = (over: Partial<AppealReply> = {}): AppealReply => ({
   match: match(),
   ...over,
 });
+
+/** The player's own view of a match (GET /rankings/me/appeals): sides may be hidden, the winner is a side. */
+const mine = (over: Partial<PlayerMatchReply> = {}): PlayerMatchReply => ({
+  id: match().id,
+  playedAt: PLAYED,
+  venueId: HALL,
+  gameType: "9-ball",
+  a: { id: ANN, name: "Ann Lee" },
+  b: { id: BOB, name: "Bob Ray" },
+  winnerSide: "a",
+  voided: false,
+  corrected: false,
+  ...over,
+});
+const myAppeal = (over: Partial<MyAppealReply> = {}): MyAppealReply => ({ ...appeal(), match: mine(), ...over });
 
 type Seen = { url: string; method: string; headers: Record<string, string>; body: unknown };
 function server(answer: (s: Seen) => Response, token: string | null = "tok-123") {
@@ -153,28 +168,37 @@ test("R5: the server's refusal comes back in its own words (already decided, not
 // ---- R6 words ----
 
 test("R6: each status says what happened; a decided one carries the hall's note, an open one none", () => {
-  const open = appealOutcome(appeal({ note: "should not show" }));
+  const open = appealOutcome(myAppeal({ note: "should not show" }));
   assert.deepEqual([open.label, open.tone, open.body, open.note], ["Open", "caution", MY_APPEALS_WORDS.open, null]);
-  const rejected = appealOutcome(appeal({ status: "rejected", note: "Sheet says Ann", decidedAt: PLAYED + 7_200_000 }));
+  const rejected = appealOutcome(myAppeal({ status: "rejected", note: "Sheet says Ann", decidedAt: PLAYED + 7_200_000 }));
   assert.deepEqual([rejected.label, rejected.tone, rejected.body, rejected.note], ["Rejected", "outline", MY_APPEALS_WORDS.rejected, "Sheet says Ann"]);
-  const changed = appealOutcome(appeal({ status: "upheld", note: "Ann agreed", match: match({ winner: BOB, corrected: true }) }));
+  const changed = appealOutcome(myAppeal({ status: "upheld", note: "Ann agreed", match: mine({ winnerSide: "b", corrected: true }) }));
   assert.deepEqual([changed.label, changed.tone, changed.body, changed.note], ["Upheld", "ok", "Upheld. The hall changed the result: Bob Ray won.", "Ann agreed"]);
-  const voided = appealOutcome(appeal({ status: "upheld", note: "Wrong match", match: match({ voided: true, corrected: true }) }));
+  const voided = appealOutcome(myAppeal({ status: "upheld", note: "Wrong match", match: mine({ voided: true, corrected: true }) }));
   assert.equal(voided.body, MY_APPEALS_WORDS.upheldVoid);
-  const same = appealOutcome(appeal({ status: "upheld", note: "Fine", match: match() }));
+  const same = appealOutcome(myAppeal({ status: "upheld", note: "Fine", match: mine() }));
   assert.equal(same.body, MY_APPEALS_WORDS.upheldSame);
-  assert.equal(appealOutcome(appeal({ status: "rejected" })).note, null);
+  assert.equal(appealOutcome(myAppeal({ status: "rejected" })).note, null);
+});
+
+test("R6: a hidden opponent who won is named by side, never by id: the words still say who won", () => {
+  const hidden = mine({ b: { id: null, name: HIDDEN_NAME }, winnerSide: "b" });
+  assert.match(matchDetail(hidden), new RegExp(`recorded winner ${HIDDEN_NAME}$`));
+  assert.match(matchDetail(mine({ a: { id: null, name: HIDDEN_NAME }, winnerSide: "b" })), /recorded winner Bob Ray$/);
+  const changed = appealOutcome(myAppeal({ status: "upheld", note: "Checked", match: mine({ a: { id: null, name: HIDDEN_NAME }, winnerSide: "a", corrected: true }) }));
+  assert.equal(changed.body, MY_APPEALS_WORDS.upheldWinner(HIDDEN_NAME));
+  assert.equal(myAppealLine(myAppeal({ match: hidden })).detail.endsWith(`recorded winner ${HIDDEN_NAME}`), true);
 });
 
 test("R6: a row names the match, when it was sent or decided, and reads aloud with the note", () => {
-  const sent = myAppealLine(appeal());
+  const sent = myAppealLine(myAppeal());
   assert.equal(sent.title, "Ann Lee vs Bob Ray");
   assert.match(sent.when, /^Sent /);
-  const decided = myAppealLine(appeal({ status: "rejected", note: "Sheet says Ann", decidedAt: PLAYED + 86_400_000 }));
+  const decided = myAppealLine(myAppeal({ status: "rejected", note: "Sheet says Ann", decidedAt: PLAYED + 86_400_000 }));
   assert.match(decided.when, /^Decided /);
   assert.match(decided.spoken, /Rejected\. .*Reason: Sheet says Ann$/);
-  assert.equal(myAppealLine(appeal({ match: match({ b: { id: BOB, name: HIDDEN_NAME } }) })).title, `Ann Lee vs ${HIDDEN_NAME}`);
-  assert.equal(myAppealLine(appeal({ match: undefined })).title, "A match");
+  assert.equal(myAppealLine(myAppeal({ match: mine({ b: { id: null, name: HIDDEN_NAME } }) })).title, `Ann Lee vs ${HIDDEN_NAME}`);
+  assert.equal(myAppealLine(myAppeal({ match: undefined })).title, "A match");
   assert.match(matchDetail(match()), /9-ball · recorded winner Ann Lee$/);
   assert.match(matchDetail(match({ voided: true })), /doesn't count$/);
 });
@@ -184,14 +208,14 @@ test("R6: the card stays away on an older server or when signed out, shows offli
   for (const code of ["not-found", "use-legacy", "no-server", "not-signed-in"]) assert.deepEqual(myAppealsView(fail(code)), { kind: "off" }, code);
   assert.deepEqual(myAppealsView(fail("offline", "Couldn't reach Runout.")), { kind: "error", message: "Couldn't reach Runout." });
   assert.deepEqual(myAppealsView(ok({ appeals: [] })), { kind: "empty" });
-  const two = [appeal({ id: "b" }), appeal({ id: "a" })];
+  const two = [myAppeal({ id: "b" }), myAppeal({ id: "a" })];
   assert.deepEqual(myAppealsView(ok({ appeals: two })), { kind: "list", appeals: two });
 });
 
 test("R6: a match row knows the newest appeal on it", () => {
-  const older = appeal({ id: "old", openedAt: 1, status: "rejected" });
-  const newer = appeal({ id: "new", openedAt: 2 });
-  const other = appeal({ id: "x", matchId: "m2" });
+  const older = myAppeal({ id: "old", openedAt: 1, status: "rejected" });
+  const newer = myAppeal({ id: "new", openedAt: 2 });
+  const other = myAppeal({ id: "x", matchId: "m2" });
   const by = appealsByMatch([older, newer, other]);
   assert.equal(by.get(match().id)?.id, "new");
   assert.equal(by.get("m2")?.id, "x");

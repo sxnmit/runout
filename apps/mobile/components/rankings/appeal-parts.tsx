@@ -16,7 +16,7 @@ import { dateText } from "./model";
 import { Chip, StateCard } from "./parts";
 
 /** A small status badge: Appeal open, upheld or rejected. */
-export function AppealBadge({ a, prefix = "" }: { a: AppealReply; prefix?: string }) {
+export function AppealBadge({ a, prefix = "" }: { a: Pick<AppealReply, "status">; prefix?: string }) {
   const label = `${prefix}${prefix ? STATUS_LABEL[a.status].toLowerCase() : STATUS_LABEL[a.status]}`;
   return (
     <Badge variant={STATUS_TONE[a.status]} aria-label={label}>

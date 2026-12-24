@@ -43,7 +43,7 @@ import {
   type GameType,
   type RatedMatch,
 } from "@runout/domain/rating";
-import { StoreUnavailable, type RankingsStore, type RankingsTx, type RatedMatchRow } from "@runout/db/server";
+import { StoreUnavailable, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "@runout/db/server";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import {
   AppealBody,
@@ -53,6 +53,9 @@ import {
   ResultsBody,
   type AppealReply,
   type LeaderboardReply,
+  type MyAppealReply,
+  type PlayerMatchReply,
+  type PlayerRef,
   type ProfileReply,
   type RatedMatchReply,
 } from "../rankings-contract.ts";
@@ -216,6 +219,16 @@ async function readLeaderboard(store: RankingsStore, url: URL): Promise<Leaderbo
   });
 }
 
+/**
+ * A player as this viewer may see them. Rankings are opt-in: unless the player
+ * chose public rankings or is one of the viewer's own records, they are Hidden
+ * player with no id. The profile's history and the player's own appeals both
+ * use this, so the two can't drift apart.
+ */
+function playerRefFor(p: RankingsPlayer | undefined, viewers: ReadonlySet<string>): PlayerRef {
+  return p && (p.public || viewers.has(p.id)) ? { id: p.id, name: p.name } : { id: null, name: HIDDEN_NAME };
+}
+
 async function readProfile(store: RankingsStore, rawId: string | undefined, viewer: string | null): Promise<ProfileReply> {
   const playerId = idOf(rawId);
   if (!playerId) return notFound("playerId", "There is no such player.");
@@ -233,11 +246,10 @@ async function readProfile(store: RankingsStore, rawId: string | undefined, view
     const history = stats.history.map((h) => {
       const o = opponents.get(h.opponent);
       const m = byId.get(h.matchId);
-      const shown = o && (o.public || viewers.has(o.id));
       return {
         matchId: h.matchId,
         at: h.at,
-        opponent: shown ? { id: o.id, name: o.name } : { id: null, name: HIDDEN_NAME },
+        opponent: playerRefFor(o, viewers),
         won: h.won,
         before: h.before,
         after: h.after,
@@ -348,22 +360,29 @@ async function listAppeals(store: RankingsStore, url: URL, userId: string): Prom
  * rankings shows as Hidden player, as on the profile. The deciding account is
  * never named.
  */
-async function myAppeals(store: RankingsStore, userId: string): Promise<{ appeals: AppealReply[] }> {
+async function myAppeals(store: RankingsStore, userId: string): Promise<{ appeals: MyAppealReply[] }> {
   return store.run(async (tx) => {
     const mine = await tx.playersOfAccount(userId);
     const viewers = new Set(mine);
     const rows = await tx.appealsBy(mine);
-    const out: AppealReply[] = [];
+    const out: MyAppealReply[] = [];
     for (const a of rows) {
       const m = await tx.match(a.matchId);
-      let match: RatedMatchReply | undefined;
+      let match: PlayerMatchReply | undefined;
       if (m) {
-        const shown = new Map((await tx.players([m.a, m.b])).map((p) => [p.id, p.public || viewers.has(p.id)]));
-        const r = await matchReply(tx, m);
+        // Built field by field: no player id leaves unless playerRefFor allows it
+        // (the winner goes as a side, not an id).
+        const people = new Map((await tx.players([m.a, m.b])).map((p) => [p.id, p]));
         match = {
-          ...r,
-          a: shown.get(r.a.id) ? r.a : { id: r.a.id, name: HIDDEN_NAME },
-          b: shown.get(r.b.id) ? r.b : { id: r.b.id, name: HIDDEN_NAME },
+          id: m.id,
+          playedAt: m.playedAt,
+          venueId: m.venueId,
+          gameType: isGameType(m.gameType) ? m.gameType : "other",
+          a: playerRefFor(people.get(m.a), viewers),
+          b: playerRefFor(people.get(m.b), viewers),
+          winnerSide: m.winner === m.a ? "a" : "b",
+          voided: m.voided,
+          corrected: m.corrected,
         };
       }
       const [p] = await tx.players([a.playerId]);

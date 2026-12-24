@@ -3,7 +3,7 @@
 
 import type { GetAccountReply } from "@runout/api/account-contract";
 import type { MyVenuesReply } from "@runout/api/contract";
-import type { AppealReply, LeaderboardReply, ProfileReply } from "@runout/api/rankings";
+import type { AppealReply, LeaderboardReply, MyAppealReply, ProfileReply } from "@runout/api/rankings";
 import { route, type Api } from "../../lib/api.ts";
 import { decisionBody, type Fix } from "./appeals.ts";
 import { leaderboardPath, myPlayerId, reasonProblem, type BoardFilter } from "./model.ts";
@@ -45,7 +45,7 @@ export async function findMyPlayer(api: Api, signal?: AbortSignal): Promise<MyPl
 }
 
 /** The signed-in player's own appeals, open or decided, newest first (journey R6). */
-export const loadMyAppeals = (api: Api, signal?: AbortSignal) => api.get<{ appeals: AppealReply[] }>("/rankings/me/appeals", { auth: "required", signal });
+export const loadMyAppeals = (api: Api, signal?: AbortSignal) => api.get<{ appeals: MyAppealReply[] }>("/rankings/me/appeals", { auth: "required", signal });
 
 /** The halls this account is on the staff of, with its role at each (the desk keeps owner and manager). */
 export const loadMyVenues = (api: Api, signal?: AbortSignal) => api.get<MyVenuesReply>("/venues", { auth: "required", signal });

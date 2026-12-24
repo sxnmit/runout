@@ -24,6 +24,8 @@ const U_NOBODY = "00000000-0000-4000-8000-0000000002ff";
 const ADA = "10000000-0000-4000-8000-0000000002a1";
 const BEN = "10000000-0000-4000-8000-0000000002b1";
 const CY = "10000000-0000-4000-8000-0000000002c1";
+/** A second, older record of Ben's, off public rankings. */
+const BEN2 = "10000000-0000-4000-8000-0000000002b2";
 const HALL = "20000000-0000-4000-8000-0000000002d1";
 
 const keys = await (async () => {
@@ -42,13 +44,14 @@ async function token(user: string, at: number): Promise<string> {
 const M = (k: number) => `30000000-0000-4000-8000-0000000002${String(k).padStart(2, "0")}`;
 const at = (k: number) => NOW - 5 * DAY + k * 60_000;
 
-/** Ada is on public rankings, Cy isn't. Ben played both of them at one hall. */
+/** Ada and Ben are on public rankings, Cy isn't. Ben played both of them at one hall, and also holds an older hidden record. */
 function seed(): RankingsSeed {
   return {
     players: [
       { id: ADA, name: "Ada Lee", accountId: U_ADA, public: true },
       { id: BEN, name: "Ben Ray", accountId: U_BEN, public: true },
       { id: CY, name: "Cy Sun", accountId: U_CY },
+      { id: BEN2, name: "Ben Ray (old)", accountId: U_BEN },
     ],
     venues: [{ id: HALL, name: "Test Hall", staff: [{ userId: U_OWN, role: "owner" }] }],
     matches: [
@@ -56,6 +59,10 @@ function seed(): RankingsSeed {
       { id: M(2), playedAt: at(2), venueId: HALL, gameType: "9-ball", a: BEN, b: CY, winner: CY },
       { id: M(3), playedAt: at(3), venueId: HALL, gameType: "8-ball", a: ADA, b: BEN, winner: ADA },
       { id: M(4), playedAt: at(4), venueId: HALL, gameType: "9-ball", a: ADA, b: CY, winner: CY },
+      // Cy, hidden, on side a this time, and the winner.
+      { id: M(5), playedAt: at(5), venueId: HALL, gameType: "9-ball", a: CY, b: BEN, winner: CY },
+      // Ben's older hidden record against Ada.
+      { id: M(6), playedAt: at(6), venueId: HALL, gameType: "8-ball", a: BEN2, b: ADA, winner: ADA },
     ],
   };
 }
@@ -114,7 +121,7 @@ test("a player sees each of their appeals as open, upheld or rejected, newest fi
     decidedAt?: number;
     openedAt: number;
     player: { id: string; name: string };
-    match?: { id: string; a: { id: string; name: string }; b: { id: string; name: string }; winner: string; corrected: boolean; voided: boolean };
+    match?: { id: string; a: { id: string | null; name: string }; b: { id: string | null; name: string }; winnerSide: "a" | "b"; corrected: boolean; voided: boolean };
   }[];
   assert.deepEqual(
     list.map((a) => [a.id, a.status]),
@@ -133,7 +140,7 @@ test("a player sees each of their appeals as open, upheld or rejected, newest fi
   assert.ok(typeof u.decidedAt === "number" && u.decidedAt >= u.openedAt);
   assert.deepEqual(o.player, { id: BEN, name: "Ben Ray" });
   // The upheld appeal's match now shows Ben as the winner and marked corrected.
-  assert.equal(u.match?.winner, BEN);
+  assert.equal(u.match?.winnerSide, "a");
   assert.equal(u.match?.corrected, true);
   assert.equal(r.match?.corrected, false);
   // Never the deciding account.
@@ -185,4 +192,70 @@ test("signed out is 401, and the address only reads (other methods are 404)", as
   assert.equal(out.body.error?.code, "not-signed-in");
   assert.equal((await env.send("POST", "/api/v1/rankings/me/appeals", { reason: "trying to write" }, U_BEN)).status, 404);
   assert.equal((await env.send("PATCH", "/api/v1/rankings/me/appeals", { public: true }, U_BEN)).status, 404);
+});
+
+type Side = { id: string | null; name: string };
+type MyMatch = { a: Side; b: Side; winnerSide: "a" | "b"; winner?: unknown };
+
+test("a hidden opponent is never identifiable: no id on either side, and the winner goes as a side", async () => {
+  const env = await setup();
+  await env.appeal(M(2), U_BEN, "Cy conceded the match"); // Ben (a) vs Cy (b), Cy won
+  await env.appeal(M(5), U_BEN, "I won this 5 to 3"); // Cy (a) vs Ben (b), Cy won
+  const res = await env.mine(U_BEN);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const list = res.body.data.appeals as { matchId: string; match: MyMatch }[];
+  const onB = list.find((a) => a.matchId === M(2))!.match;
+  const onA = list.find((a) => a.matchId === M(5))!.match;
+  assert.deepEqual(onB.b, { id: null, name: HIDDEN_NAME });
+  assert.deepEqual(onB.a, { id: BEN, name: "Ben Ray" });
+  assert.equal(onB.winnerSide, "b");
+  assert.deepEqual(onA.a, { id: null, name: HIDDEN_NAME });
+  assert.deepEqual(onA.b, { id: BEN, name: "Ben Ray" });
+  assert.equal(onA.winnerSide, "a");
+  // No winner id field at all, so it can't carry the hidden player's id.
+  assert.equal("winner" in onA, false);
+  assert.ok(!JSON.stringify(res.body).includes(CY), "the hidden player's id appears nowhere in the reply");
+  assert.ok(!JSON.stringify(res.body).includes("Cy Sun"), "nor their name");
+});
+
+test("an opponent shows on the player's appeals exactly as on their own profile's history", async () => {
+  const env = await setup();
+  for (const [m, why] of [
+    [M(1), "I won the last rack"],
+    [M(2), "Cy conceded the match"],
+    [M(5), "I won this 5 to 3"],
+  ] as const)
+    await env.appeal(m, U_BEN, why);
+  const appeals = (await env.mine(U_BEN)).body.data.appeals as { matchId: string; match: MyMatch }[];
+  const profile = await env.send("GET", `/api/v1/rankings/players/${BEN}`, undefined, U_BEN);
+  assert.equal(profile.status, 200, JSON.stringify(profile.body));
+  const history = profile.body.data.history as { matchId: string; opponent: Side; won: boolean }[];
+  assert.equal(appeals.length, 3);
+  for (const a of appeals) {
+    const h = history.find((x) => x.matchId === a.matchId);
+    assert.ok(h, a.matchId);
+    const benSide = a.match.a.id === BEN ? "a" : "b";
+    const other = a.match[benSide === "a" ? "b" : "a"];
+    assert.deepEqual(other, h!.opponent, a.matchId);
+    assert.equal(a.match.winnerSide === benSide, h!.won, a.matchId);
+  }
+});
+
+test("an account with several player records sees the appeals of each, its own hidden record named", async () => {
+  const env = await setup();
+  const first = await env.appeal(M(1), U_BEN, "I won the last rack"); // as BEN
+  const older = await env.appeal(M(6), U_BEN, "Ada scratched on the 8"); // as BEN2
+  const list = (await env.mine(U_BEN)).body.data.appeals as { id: string; player: Side; match: MyMatch }[];
+  assert.deepEqual(
+    list.map((a) => a.id),
+    [older, first],
+  );
+  assert.deepEqual(list[0].player, { id: BEN2, name: "Ben Ray (old)" });
+  // Hidden from the public, but it's the viewer's own record, so it's named.
+  assert.deepEqual(list[0].match.a, { id: BEN2, name: "Ben Ray (old)" });
+  assert.deepEqual(list[0].match.b, { id: ADA, name: "Ada Lee" });
+  // Ada, signed in, sees Ben's hidden record as Hidden player on her appeal of that match.
+  await env.appeal(M(6), U_ADA, "Recorded at the wrong hall");
+  const ada = (await env.mine(U_ADA)).body.data.appeals as { match: MyMatch }[];
+  assert.deepEqual(ada[0].match.a, { id: null, name: HIDDEN_NAME });
 });

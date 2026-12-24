@@ -6,7 +6,7 @@ import { cssInterop } from "nativewind";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import Svg, { Line, Polyline, Text as SvgText, type LineProps, type PolylineProps, type TextProps as SvgTextProps } from "react-native-svg";
-import type { AppealReply, LeaderboardRow, ProfileHistoryPoint } from "@runout/api/rankings";
+import type { LeaderboardRow, MyAppealReply, ProfileHistoryPoint } from "@runout/api/rankings";
 import { Badge } from "@/components/finder/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -187,7 +187,7 @@ export function MatchRow({
   now: number;
   last: boolean;
   /** The player's own appeal on this match, if they made one: shown instead of the appeal link. */
-  appeal?: AppealReply;
+  appeal?: MyAppealReply;
   onAppealed?: () => void;
 }) {
   const [open, setOpen] = useState(false);

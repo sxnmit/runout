@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import type { AppealReply, RatedMatchReply } from "@runout/api/rankings";
+import type { AppealReply, MyAppealReply, PlayerMatchReply, RatedMatchReply } from "@runout/api/rankings";
 import { createApi } from "../lib/api.ts";
 import { DESK_WORDS, MY_APPEALS_WORDS, NOTE_PROBLEM } from "../components/rankings/appeals.ts";
 
@@ -46,6 +46,13 @@ const appeal = (over: Partial<AppealReply> = {}): AppealReply => ({
   match: match(),
   ...over,
 });
+
+/** The player's own view (GET /rankings/me/appeals): the winner is a side, a hidden side has no id. */
+const mine = (over: Partial<PlayerMatchReply> = {}): PlayerMatchReply => {
+  const { winner, ...rest } = match();
+  return { ...rest, winnerSide: winner === ANN ? "a" : "b", ...over };
+};
+const myAppeal = (over: Partial<MyAppealReply> = {}): MyAppealReply => ({ ...appeal(), match: mine(), ...over });
 
 // ---- the harness ----------------------------------------------------------------------------
 
@@ -245,6 +252,24 @@ test("R5: Uphold opens a confirm step that says what changes; Back returns witho
   assert.deepEqual(c.decided, ["Upheld Bob Ray's appeal. They can see your note."]);
 });
 
+test("R5: while a decision is saving, its confirm and Back can't be pressed again, so a double tap sends once", async () => {
+  world.sent = [];
+  let answer: (r: Response) => void = () => {};
+  world.reply = (() => new Promise<Response>((r) => (answer = r))) as unknown as World["reply"];
+  const c = deskCard();
+  c.chip("Bob Ray won");
+  c.type("Checked the sheet");
+  await c.press("Uphold");
+  await c.press("Yes, uphold it");
+  assert.equal(world.sent.length, 1);
+  assert.equal(c.button("Saving").props.disabled, true, "the confirm is off while saving");
+  assert.equal(c.button("Back").props.disabled, true, "Back is off while saving");
+  answer(json(200, { data: { appeal: appeal({ status: "upheld" }) } }));
+  await settle();
+  assert.equal(world.sent.length, 1);
+  assert.deepEqual(c.decided, ["Upheld Bob Ray's appeal. They can see your note."]);
+});
+
 test("R5: upholding as It shouldn't count confirms taking the match out, and sends no winner", async () => {
   world.sent = [];
   world.reply = () => json(200, { data: { appeal: appeal({ status: "upheld" }) } });
@@ -382,9 +407,9 @@ test("R5: with two halls the director picks one; no appeals says so; 403 has no 
 
 test("R6: the player's card shows each appeal's status, what happened and the hall's note; open has no note", () => {
   const list = [
-    appeal({ id: "a1", status: "open", note: undefined }),
-    appeal({ id: "a2", status: "upheld", note: "Ann agreed at the desk", decidedAt: PLAYED + 86_400_000, match: match({ winner: BOB, corrected: true }) }),
-    appeal({ id: "a3", status: "rejected", note: "The sheet says Ann won", decidedAt: PLAYED + 86_400_000 }),
+    myAppeal({ id: "a1", status: "open", note: undefined }),
+    myAppeal({ id: "a2", status: "upheld", note: "Ann agreed at the desk", decidedAt: PLAYED + 86_400_000, match: mine({ winnerSide: "b", corrected: true }) }),
+    myAppeal({ id: "a3", status: "rejected", note: "The sheet says Ann won", decidedAt: PLAYED + 86_400_000 }),
   ];
   const c = mount(parts_.MyAppealsCard, { view: { kind: "list", appeals: list }, onRetry: () => {}, busy: false });
   const t = c.text();
@@ -427,7 +452,7 @@ test("R6: on their own page the player's appeals are read and shown, and the app
   let reread = 0;
   world.calls = {
     [BOB]: callOf({ ok: true, status: 200, data: PROFILE(true) }),
-    [`appeals|${BOB}`]: { call: { ok: true, status: 200, data: { appeals: [appeal({ status: "rejected", note: "Sheet says Ann" })] } }, retry: () => reread++, busy: false },
+    [`appeals|${BOB}`]: { call: { ok: true, status: 200, data: { appeals: [myAppeal({ status: "rejected", note: "Sheet says Ann" })] } }, retry: () => reread++, busy: false },
   };
   const s = mount(player.default, {});
   const card = s.els().find((e) => kind(e) === "MyAppealsCard");
