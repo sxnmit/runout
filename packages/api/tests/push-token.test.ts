@@ -11,6 +11,8 @@ import { freshDatabase, pgliteConnection, pgliteStore } from "@runout/db/local";
 import { pushStoreOver, type PushStore } from "@runout/db/push";
 import type { RequestLog, ErrorReport } from "../src/server/handle.ts";
 import { handlePushToken, isPushTokenPath, pushTokenLimits, PUSH_TOKEN_PER_MINUTE, type PushTokenDeps } from "../src/server/push-token.ts";
+import { createNotifier } from "../src/server/push-triggers.ts";
+import { pushTokensOn, quietSender, senderFromEnv } from "../src/server/push-send.ts";
 import type { ApiError } from "../src/contract.ts";
 
 const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
@@ -55,6 +57,8 @@ async function setup(over: Partial<PushTokenDeps> = {}) {
   const deps: PushTokenDeps = {
     store: pgliteStore(pg),
     push,
+    // On for the tests of what a stored token does; the switch's own tests below turn it off.
+    tokensOn: true,
     limits: { secret: LIMITS_SECRET },
     now: () => clock,
     log: (l) => logs.push(l),
@@ -219,5 +223,99 @@ test("a database failure is 503 or 500 with a report of kind and code only; noth
   const everything = JSON.stringify([t.logs, t.reports, put.body, del.body]);
   for (const secret of [t.ann.code, TOKEN, t.ann.registrationId, "Ann"]) assert.ok(!everything.includes(secret), "nothing private is logged, reported or answered");
   for (const line of t.logs) assert.deepEqual(Object.keys(line).sort(), ["eventId", "method", "ms", "requestId", "route", "status"]);
+  await t.pg.close();
+});
+
+// The token switch (PUSH_TOKENS_ENABLED): off until Sunny answers how long a token may be
+// kept (Waiting page F-3). Off stores nothing; DELETE and the purge keep working.
+
+test("token switch off by default: POST is 503 use-legacy 'not available yet', stores nothing and counts no limit", async () => {
+  for (const tokensOn of [undefined, false]) {
+    const t = await setup({ tokensOn });
+    for (let i = 0; i < PUSH_TOKEN_PER_MINUTE + 5; i++) {
+      const sent = await t.call("POST", { code: t.ann.code, token: TOKEN });
+      assert.equal(sent.status, 503, String(tokensOn));
+      assert.equal(sent.body.error?.code, "use-legacy");
+      assert.equal(sent.body.error?.message, "Notifications aren't available here yet.");
+      assert.equal(sent.headers.get("cache-control"), "no-store");
+    }
+    // Refused before the body is read: a malformed call gets the same answer.
+    assert.equal((await t.call("POST", { nonsense: true })).status, 503);
+    assert.deepEqual(await t.tokens(), []);
+    assert.equal(t.logs.at(-1)?.status, 503);
+    assert.deepEqual(t.reports, []);
+    // None of those were counted: turned on, the very next call is saved, not 429.
+    t.deps.tokensOn = true;
+    assert.equal((await t.call("POST", { code: t.ann.code, token: TOKEN })).status, 200);
+    assert.deepEqual(await t.tokens(), [TOKEN]);
+    await t.pg.close();
+  }
+});
+
+test("token switch on stores as before; turned off again, DELETE still forgets the token", async () => {
+  const t = await setup({ tokensOn: true });
+  assert.deepEqual((await t.call("POST", { code: t.ann.code, token: TOKEN })).body, { data: { saved: true } });
+  assert.deepEqual(await t.tokens(), [TOKEN]);
+  t.deps.tokensOn = false;
+  assert.equal((await t.call("POST", { code: t.ann.code, token: TOKEN_2 })).status, 503);
+  assert.deepEqual(await t.tokens(), [TOKEN], "an off POST changes nothing, not even a replace");
+  assert.deepEqual((await t.call("DELETE", { code: t.ann.code })).body, { data: { deleted: true } });
+  assert.deepEqual(await t.tokens(), []);
+  await t.pg.close();
+});
+
+test("pushTokensOn is exactly 'true'; with push on and the switch off the sender is the quiet one", async () => {
+  for (const value of [undefined, "", "false", "TRUE", "1", "on", " true"]) {
+    assert.equal(pushTokensOn({ PUSH_TOKENS_ENABLED: value }), false, String(value));
+    assert.equal(senderFromEnv({ RUNOUT_PUSH: "on", PUSH_TOKENS_ENABLED: value }), quietSender, String(value));
+  }
+  assert.equal(pushTokensOn({ PUSH_TOKENS_ENABLED: "true" }), true);
+  assert.equal(senderFromEnv({ PUSH_TOKENS_ENABLED: "true" }), null, "RUNOUT_PUSH off: no push at all");
+  const real = senderFromEnv({ RUNOUT_PUSH: "on", PUSH_TOKENS_ENABLED: "true" });
+  assert.ok(real && real !== quietSender);
+  const realFetch = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = (async () => {
+    fetched++;
+    return Response.json({ data: [] });
+  }) as typeof fetch;
+  try {
+    const to = TOKEN;
+    const result = await quietSender.send([{ to, title: "t", body: "b", data: { kind: "promoted", eventId: "pusht001" }, channelId: "calls", sound: "default", priority: "high" }]);
+    assert.deepEqual(result, { sent: 0, failed: 0, deadTokens: [] });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(fetched, 0, "the quiet sender calls nobody");
+});
+
+test("switch off: the purge still runs (the daily job, and the claim's small purge on the server path), an ended event still loses its tokens, and nothing is sent", async () => {
+  const t = await setup({ tokensOn: true });
+  const ben = await signUp(t.pg, "pusht001", "Ben", "416-555-0102");
+  await t.call("POST", { code: t.ann.code, token: TOKEN });
+  await t.call("POST", { code: ben.code, token: TOKEN_2 });
+  t.deps.tokensOn = false;
+  const push = t.deps.push!;
+
+  // The daily job (pg_cron runs push_purge() as the owner): a token past 30 days goes.
+  await t.pg.query("update public.push_tokens set created_at = now() - interval '31 days' where token = $1", [TOKEN]);
+  assert.equal((await t.pg.query<{ n: number }>("select public.push_purge() as n")).rows[0].n, 1);
+  assert.deepEqual(await t.tokens(), [TOKEN_2]);
+
+  // Without pg_cron (staging has none), a claim runs push_purge(100): the quiet notifier still claims.
+  await t.pg.query("update public.push_tokens set created_at = now() - interval '31 days' where token = $1", [TOKEN_2]);
+  let sends = 0;
+  const notify = createNotifier({ push, sender: { send: async (m) => ((sends += m.length), quietSender.send(m)) } });
+  await notify.promoted("pusht001", [ben.registrationId]);
+  assert.deepEqual(await t.tokens(), [], "the claim's purge took the old token");
+  assert.equal(sends, 0, "nothing left to send to");
+
+  // An ended event's tokens are deleted on the server path, switch off or on.
+  t.deps.tokensOn = true;
+  await t.call("POST", { code: t.ann.code, token: TOKEN });
+  t.deps.tokensOn = false;
+  const quiet = createNotifier({ push, sender: quietSender });
+  await quiet.saved("pusht001", { id: "pusht001", name: "Thursday", status: "done" });
+  assert.deepEqual(await t.tokens(), []);
   await t.pg.close();
 });

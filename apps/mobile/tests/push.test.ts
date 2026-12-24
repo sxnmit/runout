@@ -180,6 +180,31 @@ test("a server without the route (503 use-legacy, or 404 with no body) answers n
   }
 });
 
+test("the server's token switch off (503 use-legacy, PUSH_TOKENS_ENABLED unset): one call, not-available, no retry, nothing broken shown", async () => {
+  // The exact answer packages/api's push-token route gives with the switch off.
+  const off: Answer = {
+    status: 503,
+    body: { error: { code: "use-legacy", message: "Notifications aren't available here yet.", requestId: "req_0123456789abcdef", fields: [] } },
+  };
+  const s = setup({ reply: off });
+  await s.ready;
+  assert.equal(await s.push.afterRegister(EVENT), "not-available");
+  assert.equal(s.sent.length, 1, "one POST, never retried");
+  assert.equal(s.sent[0].method, "POST");
+  assert.equal(await s.push.bannerShown(), false, "permission was granted: no 'You won't be called' banner");
+  assert.deepEqual([...s.flags.map.keys()], [storeKey(ASKED_KEY)], "the phone keeps nothing but the asked flag");
+  // A later sign-up asks nothing again and sends its one call; still no loop.
+  await s.codes.put({ eventId: "def456", code: CODE.replace("0", "f"), name: "Ann Lee" });
+  assert.equal(await s.push.afterRegister("def456"), "not-available");
+  assert.equal(s.calls.request, 1);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(s.sent.length, 2);
+  // Forgetting still goes through quietly.
+  await s.push.forget(EVENT);
+  assert.equal(s.sent.length, 3);
+  assert.equal(s.sent[2].method, "DELETE");
+});
+
 test("no push on this build (web) answers not-available and asks nothing", async () => {
   const s = setup({ permission: "unavailable" });
   await s.ready;
