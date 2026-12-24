@@ -38,6 +38,9 @@ export type TeamView = { id: string; seasonId: string; divisionId: string; name:
 export type StoredResult = { homeGames: number; awayGames: number; state: ResultState; enteredBy: "home" | "away" | "operator"; rev: number };
 export type ResultReply = { result: StoredResult | null; history: unknown[] };
 
+/** What making a team answers, once: the codes are never shown again. */
+export type NewTeamReply = { team: TeamView; captainCode: string; joinCode: string; leaveCode: string };
+
 export type JoinReply = { team: { id: string; name: string; seasonId: string; leagueId: string }; rosterId: string; leaveCode: string };
 
 export type MyLeagueRow = {
