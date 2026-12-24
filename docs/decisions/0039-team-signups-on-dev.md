@@ -8,6 +8,7 @@ Status: assumed (small), by the Fixer on Dec 24, carried out in PR #80. The prod
 - Small D-T02: a cancelled event (0010) takes no new team requests and no restores, the same rule 0010's trigger gives player sign-ups. `register_team` and a restore read the event row `for share` after the team settings row, the order `delete_event` already takes, so a cancel being saved is waited for and never deadlocks. Declining still works while cancelled. Every phone hears "This event was cancelled", whether it asked before or not. The public page shows the cancelled notice instead of the form, and the director's Sign-ups tab hides Add team and Restore while cancelled, as the Teams tab hides Add a team.
 - Small D-T03: team names are cleaned and checked by the player sign-up's own `cleanName` and `hasHiddenCharacters` (Unicode NFC, lone surrogates refused, on top of the old list), and the action sends the cleaned names. Dev's sign-up code already said its list was the same as #80's.
 - Small D-T04: team sign-up keeps calling its database functions straight from the page, the way a player's own sign-up (`my_signup`, `cancel_signup`) still does on dev, and is not moved onto server routes here. Moving it is its own slice (a server route, store methods and `runout_server` grants), left as a follow-up so this pull request stays a merge.
+- Small D-T05: the five public team functions now pin `search_path` to `''`, as dev's lesson check asks of every security definer function outside the old allowlist; every name in them was already written in full.
 
 ## Not done here
 

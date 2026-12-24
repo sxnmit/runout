@@ -184,7 +184,7 @@ returns jsonb
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select jsonb_build_object(
     'open', s.open,
@@ -216,7 +216,7 @@ create or replace function public.register_team(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_team text := public.team_clean_name(p_team_name);
@@ -367,7 +367,7 @@ create or replace function public.set_team_signup(p_id text, p_key text, p_open 
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   perform public.require_director(p_id, p_key);
@@ -388,7 +388,7 @@ create or replace function public.load_team_requests(p_id text, p_key text)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_spots integer;
@@ -429,7 +429,7 @@ create or replace function public.set_team_request_status(p_id text, p_key text,
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_request public.team_requests%rowtype;
