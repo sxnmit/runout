@@ -1,8 +1,8 @@
 // How Runout writes an event's time: always on the hall's own clock (its IANA time zone), never
 // the viewer's device zone or UTC, in the format people in that city read ("7:30 PM" in Toronto,
-// "19:30" in Berlin). One home for the phone app and both web apps, so a hall's 7:30 PM event
-// reads 7:30 PM everywhere. Written from Intl parts by hand, so every engine (Hermes, Node, a
-// browser) gives the same characters: no narrow no-break space before PM, no "p.m.".
+// "19:30" in Berlin). The one home for this, used by the phone app and the web apps, so a hall's
+// 7:30 PM event reads 7:30 PM everywhere. Written from Intl parts by hand, so every engine
+// (Hermes, Node, a browser) gives the same characters: no narrow no-break space, no "p.m.".
 
 /** Runout's home zone: used only when a hall's zone is missing or not one Intl knows. */
 export const HOME_ZONE = "America/Toronto";
@@ -13,16 +13,20 @@ export const HOME_ZONE = "America/Toronto";
  */
 const TWELVE_HOUR = ["America/", "US/", "Canada/", "Pacific/Honolulu", "Pacific/Auckland", "Australia/", "Asia/Manila", "Asia/Kolkata", "Asia/Calcutta"];
 
-/** The hall's zone if Intl knows it, else Runout's home zone (never UTC). */
-export function hallZone(timeZone: string | null | undefined): string {
-  if (!timeZone) return HOME_ZONE;
+/** Whether a time zone name is one Intl knows ("America/Toronto"). */
+export function isTimeZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone }).format(0);
-    return timeZone;
+    return true;
   } catch {
-    // An unknown zone name: Intl throws RangeError. Read it as the home zone.
-    return HOME_ZONE;
+    // An unknown zone name: Intl throws RangeError.
+    return false;
   }
+}
+
+/** The hall's zone if Intl knows it, else Runout's home zone (never UTC), so a screen never throws. */
+export function hallZone(timeZone: string | null | undefined): string {
+  return timeZone && isTimeZone(timeZone) ? timeZone : HOME_ZONE;
 }
 
 /** Whether people in this zone read a 12 hour clock. */
@@ -90,12 +94,28 @@ export function hallWhen(at: string | number | Date, timeZone: string | null | u
   return day ? `${day}, ${hallTime(at, timeZone)}` : "";
 }
 
+/** A posted "HH:MM" wall-clock time ("18:00", 24:00 allowed for midnight), or null when it isn't one. */
+function wallParts(hhmm: string): { hour: number; minute: number } | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) return null;
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  if (hour > 24 || minute > 59) return null;
+  return { hour: hour % 24, minute };
+}
+
 /**
- * A "HH:MM" opening time typed for the hall ("18:00") written the city's way ("6:00 PM").
- * Opening hours are already the hall's own clock, so no zone moves them.
+ * A "HH:MM" opening time typed for the hall ("18:00") written the city's way ("6:00 PM" or
+ * "18:00"). Opening hours are already the hall's own clock, so no zone moves them. Empty when
+ * it isn't a time.
  */
 export function hallHour(hhmm: string, timeZone: string | null | undefined): string {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
-  if (!m) return hhmm;
-  return clockText(Number(m[1]) % 24, Number(m[2]), usesTwelveHour(hallZone(timeZone)));
+  const p = wallParts(hhmm);
+  return p ? clockText(p.hour, p.minute, usesTwelveHour(hallZone(timeZone))) : "";
+}
+
+/** A posted "HH:MM" time on a 12 hour clock ("18:00" is "6:00 PM"), with no hall to ask. Empty when it isn't a time. */
+export function wallClock(hhmm: string): string {
+  const p = wallParts(hhmm);
+  return p ? clockText(p.hour, p.minute, true) : "";
 }

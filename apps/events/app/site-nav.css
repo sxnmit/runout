@@ -1,20 +1,43 @@
-/* The site header (components/site-nav.tsx): the wordmark, then the areas as pills in a row
-   under it that scrolls sideways when it doesn't fit the column. */
+/* The site header (components/site-nav.tsx): one row, wordmark left and the areas as pills on
+   the right. The bar runs the full window width whatever the page's column (a 480 px phone
+   column on a laptop too), with its row held to the widest page (1200 px). */
 .site-top {
-  flex-wrap: wrap;
-  height: auto;
-  min-height: 60px;
-  row-gap: 0;
-  padding-bottom: var(--space-2);
+  width: 100vw;
+  max-width: none;
+  height: 56px;
+  margin-inline: calc(50% - 50vw);
+  padding: 0;
+  padding-top: env(safe-area-inset-top);
   border-bottom: 1px solid var(--line);
 }
 
+/* A window with a classic scroll bar is narrower than 100vw: never scroll sideways for it. */
+html:has(.site-top) {
+  overflow-x: clip;
+}
+
+.site-top-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 1200px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 var(--space-4);
+}
+
+.site-top-row > .logo {
+  flex: none;
+}
+
 .site-nav {
-  flex: 1 0 100%;
+  flex: 1 1 auto;
   min-width: 0;
-  margin: 0 calc(-1 * var(--space-4));
   overflow-x: auto;
   scrollbar-width: none;
+  /* The pills that don't fit fade out at the right edge, so the row reads as one that scrolls (a mask uses only the alpha). */
+  mask-image: linear-gradient(to right, var(--ink) calc(100% - 24px), transparent);
 }
 
 .site-nav::-webkit-scrollbar {
@@ -24,17 +47,17 @@
 .site-nav ul {
   display: flex;
   gap: var(--space-1);
-  margin: 0;
-  padding: 0 var(--space-4);
-  list-style: none;
   width: max-content;
+  margin: 0 0 0 auto;
+  padding: 0 var(--space-4) 0 0;
+  list-style: none;
 }
 
 .site-nav-link {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-pill);
   color: var(--muted);
@@ -60,4 +83,28 @@
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+}
+
+@media (min-width: 900px) {
+  .site-top {
+    height: 64px;
+  }
+
+  .site-top-row {
+    padding: 0 var(--space-5);
+    gap: var(--space-5);
+  }
+
+  /* Every pill fits beside the wordmark: no fade, no right padding. */
+  .site-nav {
+    mask-image: none;
+  }
+
+  .site-nav ul {
+    padding-right: 0;
+  }
+
+  .site-nav-link {
+    min-height: 44px;
+  }
 }
