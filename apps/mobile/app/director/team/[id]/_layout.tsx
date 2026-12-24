@@ -1,9 +1,11 @@
 // DMS7 team event shell: the web team director's head (name, Registration or Cancelled, spots
-// held and money in), the save-state chip, Undo and the tab bar (Teams, Money, Settings), above
-// the tab that is open. useDirectorEvent opens the event once here, on DMS1's store and save
+// held and money in), the save-state chip, Undo and the tab bar (Teams, Sign-ups, Money, Settings),
+// above the tab that is open. useDirectorEvent opens the event once here, on DMS1's store and save
 // path, and the tabs read it through components/director/event-context.tsx. A lives event that
-// lands here goes to the lives screens.
-// Contract: apps/mobile/tests/dms7-contract.md.
+// lands here goes to the lives screens. DMS8: the team requests are polled once here
+// (useTeamSignups), so the Sign-ups tab's count stays current on every tab, and shared with the tabs
+// through TeamSignupsProvider.
+// Contracts: apps/mobile/tests/dms7-contract.md, dms8-contract.md.
 import type { Stored } from "@runout/domain/director/save-state";
 import { Link, Redirect, Slot, router, useLocalSearchParams, usePathname } from "expo-router";
 import { Undo2 } from "lucide-react-native";
@@ -12,13 +14,16 @@ import { Pressable, View } from "react-native";
 import { DirectorEventProvider } from "@/components/director/event-context";
 import { CancelledBanner } from "@/components/director/manage/cancelled-banner";
 import { SaveStateChip } from "@/components/director/save-state";
+import { TeamSignupsProvider } from "@/components/director/team/team-signups-context";
 import { isTeamEvent, teamHeader, teamTabs } from "@/components/director/team/team-view";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { directorPath } from "@/lib/director/events-here";
+import { askingCount } from "@/lib/director/team-signups";
 import { useDirectorEvent } from "@/lib/director/use-director-event";
+import { useTeamSignups } from "@/lib/director/use-team-signups";
 import { cn } from "@/lib/utils";
 
 export default function TeamEventLayout() {
@@ -26,6 +31,9 @@ export default function TeamEventLayout() {
   const event = useDirectorEvent<Stored>(id);
   const pathname = usePathname();
   const [note, setNote] = useState<string | null>(null);
+  // Only a team event's key reads team requests: a lives event that lands here is sent on below.
+  const teamKey = event.saved && isTeamEvent(event.saved.t) ? event.saved.key : null;
+  const signups = useTeamSignups(id, teamKey);
 
   if (event.status === "loading") {
     return (
@@ -85,7 +93,7 @@ export default function TeamEventLayout() {
           </Text>
         ) : null}
         <View role="tablist" className="flex-row rounded-control border border-border bg-card p-1">
-          {teamTabs(t).map((tab) => {
+          {teamTabs(t, askingCount(signups.state.admin)).map((tab) => {
             const open = pathname.endsWith(`/${tab.name}`);
             return (
               <Pressable
@@ -107,8 +115,10 @@ export default function TeamEventLayout() {
         </View>
       </View>
       <DirectorEventProvider value={event}>
-        <CancelledBanner />
-        <Slot />
+        <TeamSignupsProvider value={signups}>
+          <CancelledBanner />
+          <Slot />
+        </TeamSignupsProvider>
       </DirectorEventProvider>
     </View>
   );

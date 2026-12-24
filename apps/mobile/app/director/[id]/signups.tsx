@@ -3,17 +3,26 @@
 // with each row's actions in a bottom sheet. The list (with players' phones and emails) is read
 // with the director key and kept in memory only, by lib/director/use-signups.ts. Add to event and
 // Remove from players change the event through DMS1's apply, so they save offline too.
+// DMS8: "Check in at the door" (N of M here) opens check-in in place of the tab, on the same list,
+// so it works offline from the list loaded here; ?view=check-in opens it directly (the Round tab's
+// "Back to check-in"). The event's cancelled: no button, as the web.
 import type { Tournament } from "@runout/domain/engine";
 import { addRegistrations } from "@runout/domain/signup";
+import { router, useLocalSearchParams } from "expo-router";
+import { ChevronRight } from "lucide-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { SignupActions } from "@/components/director/signups/actions";
+import { CheckIn } from "@/components/director/signups/check-in";
 import { SignupRow } from "@/components/director/signups/row";
 import { SignupSettingsCard } from "@/components/director/signups/settings";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
+import { checkInEntry } from "@/lib/director/check-in";
+import { directorPath } from "@/lib/director/events-here";
 import { LOADING, type ChangeResult, type SignupRow as Row } from "@/lib/director/signups";
 import type { DirectorEvent } from "@/lib/director/use-director-event";
 import { useSignups } from "@/lib/director/use-signups";
@@ -48,6 +57,9 @@ export default function SignupsTab() {
   const [message, setMessage] = useState<string | null>(null);
   // The sign-up whose sheet is open, by id: the sheet reads that row from the newest view.
   const [sheetFor, setSheetFor] = useState<string | null>(null);
+  // Check-in is open when the address says so, so "Back to check-in" from the Round tab lands in it.
+  const { view: shown } = useLocalSearchParams<{ view?: string }>();
+  const checkingIn = shown === "check-in";
 
   const say = (result: ChangeResult) => setMessage(result.ok ? null : result.message);
 
@@ -58,6 +70,22 @@ export default function SignupsTab() {
           {state.notDirector ? state.problem : LOADING}
         </Text>
         {!state.notDirector && state.problem ? <Text variant="muted">{state.problem}</Text> : null}
+      </Screen>
+    );
+  }
+
+  const registrations = state.list?.registrations ?? [];
+  const entry = checkInEntry(t, registrations);
+  if (checkingIn && entry) {
+    return (
+      <Screen>
+        <CheckIn
+          t={t}
+          registrations={registrations}
+          apply={event.apply}
+          onBack={() => router.setParams({ view: "" })}
+          onWalkIn={() => router.replace(`${directorPath(t.id)}/players`)}
+        />
       </Screen>
     );
   }
@@ -74,6 +102,22 @@ export default function SignupsTab() {
 
   return (
     <Screen>
+      {entry ? (
+        <Pressable
+          role="button"
+          accessibilityRole="button"
+          aria-label={`${entry.label}, ${entry.count}`}
+          onPress={() => router.setParams({ view: "check-in" })}
+          className="min-h-14 flex-row items-center justify-between gap-3 rounded-box border border-primary bg-card px-4 py-3 active:bg-accent"
+        >
+          <View className="flex-1 gap-0.5">
+            <Text className="font-semibold">{entry.label}</Text>
+            <Text variant="muted">{entry.count}</Text>
+          </View>
+          <Icon as={ChevronRight} size={20} className="text-primary" />
+        </Pressable>
+      ) : null}
+
       <SignupSettingsCard view={view} toggle={signups.toggle} setSpots={signups.setSpots} onResult={say} />
 
       {view.locked ? <Text variant="muted">{view.locked}. Move up, Remove and Restore still work.</Text> : null}

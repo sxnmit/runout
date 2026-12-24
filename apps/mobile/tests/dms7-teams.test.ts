@@ -38,13 +38,17 @@ const draftOf = (name: string, extra: Partial<TeamDraft> = {}): TeamDraft => {
   };
 };
 
-test("A1: the shell's tabs are the web's: Teams (count of teams not withdrawn), Money, Settings", () => {
+// DMS8 (tests/dms8-contract.md, B1): the web's team director gained a Sign-ups tab after Teams
+// (PR 80), so the phone's does too; its count is the team requests waiting.
+test("A1: the shell's tabs are the web's: Teams (count of teams not withdrawn), Sign-ups, Money, Settings", () => {
   const e = three();
   assert.deepEqual(teamTabs(e), [
     { name: "teams", label: "Teams (3)" },
+    { name: "signups", label: "Sign-ups" },
     { name: "money", label: "Money" },
     { name: "settings", label: "Settings" },
   ]);
+  assert.equal(teamTabs(e, 2)[1].label, "Sign-ups (2)", "the requests waiting are counted");
   const out = setWithdrawn(e, teamId(e, "Side Pocket"), true);
   assert.equal(teamTabs(out)[0].label, "Teams (2)", "a withdrawn team isn't counted");
   assert.equal(teamTabs(teamEvent())[0].label, "Teams (0)");

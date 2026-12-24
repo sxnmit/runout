@@ -3,6 +3,7 @@
 // with what the sign-up page keeps private) and "This event" (cancel, reopen, remove, delete).
 // Fields commit through textChange and numberChange (team-view.ts) and the open event's apply;
 // updateEvent's own refusals (a cap below the teams holding spots) show under the field.
+// DMS8: after "Share sign-up page", the web's note when sign-ups are closed (afterShareNote).
 // Contract: apps/mobile/tests/dms7-contract.md.
 import type { TeamEvent } from "@runout/domain/teams";
 import { useLocalSearchParams } from "expo-router";
@@ -11,6 +12,7 @@ import { View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { shareSheet } from "@/components/director/export/share-sheet";
 import { ChangeField, type TeamApply } from "@/components/director/team/team-fields";
+import { useOpenTeamSignups } from "@/components/director/team/team-signups-context";
 import { TeamThisEvent } from "@/components/director/team/team-this-event";
 import {
   LINKS,
@@ -27,6 +29,7 @@ import {
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
+import { afterShareNote } from "@/lib/director/team-signups";
 
 const DETAILS: TeamTextField[] = ["name", "date", "startTime", "venue", "format"];
 const NUMBERS: TeamNumberField[] = ["teamFee", "deposit", "maxTeams", "slCap"];
@@ -35,7 +38,9 @@ const PLACEHOLDER: Partial<Record<TeamTextField, string>> = { date: "YYYY-MM-DD"
 export default function TeamSettingsTab() {
   const event = useOpenDirectorEvent<TeamEvent>();
   const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const signups = useOpenTeamSignups();
   const [said, setSaid] = useState<string | null>(null);
+  const [shareNote, setShareNote] = useState<string | null>(null);
 
   const saved = event.saved;
   if (!saved) return null;
@@ -45,7 +50,15 @@ export default function TeamSettingsTab() {
     return done.ok ? null : done.message;
   };
   const links = teamLinks(e.id, saved.key);
-  const share = async (link: string) => setSaid(await shareTeamLink(shareSheet, link));
+  const share = async (link: string) => {
+    setShareNote(null);
+    setSaid(await shareTeamLink(shareSheet, link));
+  };
+  // The web's note after sharing the sign-up page while sign-ups are closed.
+  const shareSignup = async () => {
+    await share(links.signup);
+    setShareNote(afterShareNote(signups.state.admin));
+  };
 
   const text = (field: TeamTextField, multiline = false) => (
     <ChangeField
@@ -85,7 +98,7 @@ export default function TeamSettingsTab() {
         <Text variant="label" className="text-muted-foreground">
           {LINKS.label}
         </Text>
-        <Button variant="outline" onPress={() => void share(links.signup)}>
+        <Button variant="outline" onPress={() => void shareSignup()}>
           <Text>{LINKS.shareSignup}</Text>
         </Button>
         <Button variant="outline" onPress={() => void share(links.director)}>
@@ -96,6 +109,11 @@ export default function TeamSettingsTab() {
         {said ? (
           <Text role="alert" className="text-small font-semibold text-status-caution">
             {said}
+          </Text>
+        ) : null}
+        {shareNote ? (
+          <Text role="status" className="text-small font-semibold text-status-caution">
+            {shareNote}
           </Text>
         ) : null}
       </View>

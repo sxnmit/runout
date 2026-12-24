@@ -2,10 +2,14 @@
 // pick a winner then confirm, the waiting list, this round's results, the draw record and the
 // standings. Every rule is the engine's (components/director/round/round-view.ts names the
 // calls); the copy changes only through the open event's apply, and Undo is the shell's.
-// Contract: apps/mobile/tests/dms4-contract.md.
+// DMS8: before the question, Start reads the sign-up list once (at most START_CHECK_MS, "Checking
+// sign-ups") and asks the web's "N signed up but not checked in" question when it applies, with
+// "Back to check-in". Without a list it asks the phone's own question.
+// Contracts: apps/mobile/tests/dms4-contract.md, dms8-contract.md.
 import type { Tournament } from "@runout/domain/engine";
-import { useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import type { Registration } from "@runout/domain/signup";
+import { router, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { startLabel } from "@/components/director/players/player-form";
@@ -26,6 +30,9 @@ import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
+import { apiBaseFromEnv } from "@/lib/api";
+import { CHECKING, checkInPath, listForStart, readRegistrations, startPrompt } from "@/lib/director/check-in";
+import { createSignupServer } from "@/lib/director/signup-server";
 import { cn } from "@/lib/utils";
 
 type Pick = { matchId: string; winnerId: string };
@@ -38,11 +45,35 @@ export default function RoundTab() {
   const { ask } = useLocalSearchParams<{ ask?: string }>();
   // The Players tab's Start opens this tab with the question already showing (QA F14).
   const [asking, setAsking] = useState(() => asksOnOpen(ask));
+  // The sign-up list read for the question now asked (null while it is read).
+  const [read, setRead] = useState<{ list: Registration[] | null } | null>(null);
   const [picked, setPicked] = useState<Pick | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const t = event.saved?.t;
+  const saved = event.saved;
+  const t = saved?.t;
+  const eventId = saved?.t.id ?? null;
+  const key = saved?.key ?? null;
+  // Only an event that has reached the server has a sign-up list to read.
+  const onServer = (saved?.rev ?? 0) > 0;
+  const checking = asking && onServer && read === null;
+
+  /** One read of the sign-up list for Start, as the web's tryStart: at most START_CHECK_MS, else none. */
+  const readList = useCallback(
+    async () => (eventId && key ? listForStart(() => readRegistrations(createSignupServer({ origin: apiBaseFromEnv() }), eventId, key)) : null),
+    [eventId, key],
+  );
+  const reading = useRef(false);
+  useEffect(() => {
+    if (!checking || reading.current) return;
+    reading.current = true;
+    void readList().then((list) => {
+      reading.current = false;
+      setRead({ list });
+    });
+  }, [checking, readList]);
+
   if (!t) return null;
   const v = roundView(t);
   const grid = tableGrid(width, v.tables.length);
@@ -57,8 +88,18 @@ export default function RoundTab() {
     return result.ok;
   };
 
+  const close = () => {
+    setAsking(false);
+    setRead(null);
+  };
   const begin = async () => {
-    if (await run(startStep)) setAsking(false);
+    if (await run(startStep)) close();
+  };
+  // Never on the server: no list to wait for, the phone's own question straight away.
+  const prompt = !asking ? null : !onServer ? { text: startQuestion(t), start: "Start", back: "Back", backTo: null } : read ? startPrompt(t, read.list) : null;
+  const back = () => {
+    close();
+    if (prompt?.backTo === "check-in") router.replace(checkInPath(t.id));
   };
   const confirm = async () => {
     if (!pick) return;
@@ -92,28 +133,29 @@ export default function RoundTab() {
             </Text>
           </CardHeader>
           <CardContent className="gap-3">
-            {asking ? (
+            {prompt ? (
               <View className="gap-3" aria-live="polite">
-                <Text>{startQuestion(t)}</Text>
+                <Text>{prompt.text}</Text>
                 <View className="flex-row flex-wrap gap-2">
                   <Button onPress={begin} disabled={busy}>
-                    <Text>Start</Text>
+                    <Text>{prompt.start}</Text>
                   </Button>
-                  <Button variant="outline" onPress={() => setAsking(false)} disabled={busy}>
-                    <Text>Back</Text>
+                  <Button variant="outline" onPress={back} disabled={busy}>
+                    <Text>{prompt.back}</Text>
                   </Button>
                 </View>
               </View>
             ) : (
               <Button
                 className="self-start"
-                disabled={t.players.length < 2}
+                disabled={t.players.length < 2 || checking}
                 onPress={() => {
                   setProblem(null);
+                  setRead(null);
                   setAsking(true);
                 }}
               >
-                <Text>{startLabel(t)}</Text>
+                <Text>{checking ? CHECKING : startLabel(t)}</Text>
               </Button>
             )}
           </CardContent>
