@@ -12,6 +12,7 @@ import { Badge } from "@/components/finder/badge";
 import { fetchHall } from "@/components/finder/data";
 import { eventWhen, hoursText, safeWebsite, telHref, venueErrorView } from "@/components/finder/format";
 import { Loading, Problem } from "@/components/finder/states";
+import { HallMemberships } from "@/components/memberships/hall-memberships";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -235,18 +236,7 @@ export default function HallScreen() {
         </Card>
       ) : null}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Memberships</CardTitle>
-        </CardHeader>
-        <CardContent className="gap-3">
-          <Text variant="muted">Membership plans are on the Runout website for now.</Text>
-          <Button variant="outline" className="self-start" onPress={() => openWeb("/memberships")}>
-            <Icon as={ExternalLink} size={18} />
-            <Text>Memberships on the web</Text>
-          </Button>
-        </CardContent>
-      </Card>
+      <HallMemberships venueAccountId={v.venueAccountId} openWeb={openWeb} />
     </Screen>
   );
 }
