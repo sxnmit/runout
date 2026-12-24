@@ -37,6 +37,14 @@ export const TABLE_IN_USE = "That table is already in use.";
 /** The answer for someone not on the venue's staff, or a venue that does not exist: the same, so nothing leaks. */
 export const NO_SUCH_VENUE = "There is no such venue.";
 
+/**
+ * 0224's words (venue.refuse_archived, venue.keep_archived_venue) when a step
+ * is tried on a venue archived because it had money records. A step that
+ * races the archive gets them from the database; the server answers them as
+ * 409 conflict, and the phone shows the venue as closed.
+ */
+export const VENUE_ARCHIVED = "This venue is archived. Nothing can be added to it or changed.";
+
 /** A role that may read but not change tables or rates. */
 export const MANAGERS_ONLY = "Only an owner or a manager of this venue can change its tables and rates.";
 

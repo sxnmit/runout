@@ -16,7 +16,7 @@
 // writes and waits on nothing, and again once it is locked, so a retry that
 // raced its first try is answered with the first try's payment.
 
-import { NO_SUCH_VENUE, tableTimeSoFarCents } from "@runout/domain/venue-floor";
+import { NO_SUCH_VENUE, tableTimeSoFarCents, VENUE_ARCHIVED } from "@runout/domain/venue-floor";
 import { isVenueRole } from "@runout/domain/venue-access";
 import { lineCents, TAB_CLOSED } from "@runout/domain/venue-menu";
 import { IDEMPOTENCY_KEY_USED, ledgerEntries, posRefusal, STALE_TOTAL, TAB_PAID, tabCheckoutTotals, TENDERED_SHORT, type PosAction } from "@runout/domain/venue-pos";
@@ -49,6 +49,8 @@ function answerOf(e: unknown): PosRefused | null {
   const message = messageOf(e);
   if (code === NO_ROW) return message === "No such tab at this venue." ? missing("tabId", "tab") : null;
   if (code !== RAISED) return null;
+  // 0224: the venue was archived while this checkout ran. A clear refusal, not a server error.
+  if (message === VENUE_ARCHIVED) return refused("conflict", message);
   if (message === TAB_PAID || message === TAB_CLOSED) return refused("conflict", message);
   if (message === IDEMPOTENCY_KEY_USED) return refused("conflict", message, "idempotencyKey");
   if (message === STILL_RUNNING) return refused("conflict", STALE_TOTAL, "expectTotalCents");

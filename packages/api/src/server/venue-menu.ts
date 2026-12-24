@@ -10,7 +10,7 @@
 // naming the field. Tabs come back as the floor sends them (venue-floor.ts's
 // tabOf). No HTTP here (venue-menu-handle.ts) and no SQL.
 
-import { NO_SUCH_VENUE } from "@runout/domain/venue-floor";
+import { NO_SUCH_VENUE, VENUE_ARCHIVED } from "@runout/domain/venue-floor";
 import { isVenueRole } from "@runout/domain/venue-access";
 import {
   checkMenuText,
@@ -44,8 +44,8 @@ const NOT_FOUND: Record<string, [field: string, what: string]> = {
   "No such tab at this venue.": ["tabId", "tab"],
   "No such menu item at this venue.": ["menuItemId", "menu item"],
 };
-/** 0222's refusals as things stand: the domain's words, answered as they are. */
-const CONFLICTS = new Set([TAB_CLOSED, ITEM_HIDDEN, LINE_ALREADY_REMOVED]);
+/** 0222's refusals as things stand, and 0224's for a venue archived mid-step: the domain's words, answered as they are. */
+const CONFLICTS = new Set([TAB_CLOSED, ITEM_HIDDEN, LINE_ALREADY_REMOVED, VENUE_ARCHIVED]);
 const STOCK = /^(That item is sold out\.|Only \d+ left\.)$/;
 /** 0222's words for a void reason it won't keep (the server checks first, so only a race with a changed rule gets here). */
 const REASONS = new Set([VOID_REASON_NEEDED, `A reason can be at most ${MAX_VOID_REASON} characters.`]);

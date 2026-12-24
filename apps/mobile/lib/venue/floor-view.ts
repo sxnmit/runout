@@ -138,7 +138,8 @@ export function floorView(received: Received, phoneNowMs: number, hour12: boolea
     .filter((tab) => tab.endedAt === null)
     .sort(byStart)
     .map((tab): TabRow => {
-      const cents = tab.tableTimes.reduce((sum, tt) => sum + shownTableTimeCents(tt, at), 0);
+      // Table time so far plus the food and drink on it (POS3: the server's own itemsCents).
+      const cents = tab.tableTimes.reduce((sum, tt) => sum + shownTableTimeCents(tt, at), 0) + tab.itemsCents;
       return {
         tabId: tab.tabId,
         label: tab.label,

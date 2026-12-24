@@ -26,7 +26,9 @@
 //   another venue's payment is not this venue's); 409 conflict when the rules
 //   say no as things stand: STALE_TOTAL (field expectTotalCents), TAB_PAID,
 //   TAB_CLOSED (@runout/domain/venue-menu: a tab closed by the old path with no
-//   payment), IDEMPOTENCY_KEY_USED (field idempotencyKey); 503 use-legacy
+//   payment), IDEMPOTENCY_KEY_USED (field idempotencyKey), VENUE_ARCHIVED
+//   (@runout/domain/venue-floor: 0224 archived the venue while the step ran;
+//   later calls are not-found, since its staff are gone); 503 use-legacy
 //   without the server's database, limits secret or sign-in keys, or a store
 //   without its checkout part (Store.pos, as POS1's Store.floor). Every answer
 //   carries no-store. Checkout and receipt requests count in the floor's own

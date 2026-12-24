@@ -31,7 +31,9 @@
 //   all is 415, as any route that takes JSON); 404 not-found with `fields[0].path` naming itemId,
 //   tabId, menuItemId or lineId when the venue has no such row (a table time's
 //   id is not a tab); 409 conflict when the rules say no as things stand:
-//   TAB_CLOSED, ITEM_HIDDEN, notEnoughStock(left), LINE_ALREADY_REMOVED; 503
+//   TAB_CLOSED, ITEM_HIDDEN, notEnoughStock(left), LINE_ALREADY_REMOVED,
+//   VENUE_ARCHIVED (@runout/domain/venue-floor: 0224 archived the venue while
+//   the step ran; later calls are not-found, since its staff are gone); 503
 //   use-legacy without the server's database, limits secret or sign-in keys
 //   (or a store without its menu part, Store.menu, as POS1's Store.floor).
 //   Every answer carries no-store. Menu and order requests count in the floor's

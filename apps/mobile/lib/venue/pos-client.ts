@@ -2,12 +2,11 @@
 // cash checkout and receipt routes, through lib/api.ts. Every call needs a sign-in. The phone
 // reads the menu but never changes it (setup is on the web venue app), and takes cash only:
 // no card route, no card body. A write is never sent twice by this file.
-//
-// STUB: written test-first by the Team C Tester. The Builder fills it in.
+// Every call keeps lib/api.ts's own time limit (DEFAULT_TIMEOUT_MS).
 
 import type { CheckoutAnswer, CheckoutBody, ReceiptReply } from "@runout/api/venue-pos-contract";
 import type { MenuReply, TabLineReply } from "@runout/api/venue-menu-contract";
-import type { Api, ApiCall } from "../api.ts";
+import { route, type Api, type ApiCall } from "../api.ts";
 
 export type PosClient = {
   /** GET /venues/:venueId/menu. */
@@ -24,6 +23,16 @@ export type PosClient = {
   receipt(venueId: string, paymentId: string, signal?: AbortSignal): Promise<ApiCall<ReceiptReply>>;
 };
 
-export function createPosClient(_api: Api): PosClient {
-  throw new Error("POS3-4: createPosClient is not built yet");
+const signedIn = { auth: "required" } as const;
+
+export function createPosClient(api: Api): PosClient {
+  return {
+    menu: (venueId, signal) => api.get<MenuReply>(route`/venues/${venueId}/menu`, { ...signedIn, signal }),
+    addLine: (venueId, tabId, menuItemId, quantity) =>
+      api.post<TabLineReply>(route`/venues/${venueId}/tabs/${tabId}/lines`, quantity === undefined ? { menuItemId } : { menuItemId, quantity }, signedIn),
+    changeLine: (venueId, tabId, lineId, quantity) => api.patch<TabLineReply>(route`/venues/${venueId}/tabs/${tabId}/lines/${lineId}`, { quantity }, signedIn),
+    voidLine: (venueId, tabId, lineId, reason) => api.delete<TabLineReply>(route`/venues/${venueId}/tabs/${tabId}/lines/${lineId}`, { reason }, signedIn),
+    checkout: (venueId, tabId, body) => api.post<CheckoutAnswer>(route`/venues/${venueId}/tabs/${tabId}/checkout`, body, signedIn),
+    receipt: (venueId, paymentId, signal) => api.get<ReceiptReply>(route`/venues/${venueId}/payments/${paymentId}`, { ...signedIn, signal }),
+  };
 }
