@@ -43,10 +43,17 @@ export const ResultsBody = z.strictObject({
 export type LeaderboardRow = { rank: number; playerId: string; name: string; rating: number; games: number; provisional: boolean };
 export type LeaderboardReply = { rows: LeaderboardRow[]; scope: { venueId: string | null; gameType: GameType | null }; venueName: string | null };
 
+/**
+ * A player as a signed-in viewer may see them. Rankings are opt-in: someone off
+ * public rankings (and not one of the viewer's own records) is Hidden player
+ * with no id, so nothing in the reply can identify them.
+ */
+export type PlayerRef = { id: string | null; name: string };
+
 export type ProfileHistoryPoint = {
   matchId: string;
   at: number;
-  opponent: { id: string | null; name: string };
+  opponent: PlayerRef;
   won: boolean;
   before: number;
   after: number;
@@ -89,6 +96,10 @@ export type RatedMatchReply = {
   corrected: boolean;
 };
 
+/**
+ * One appeal. GET /api/v1/rankings/appeals (a venue's open ones, for its owner
+ * or a manager). `note` is the director's reason once it is decided.
+ */
 export type AppealReply = {
   id: string;
   matchId: string;
@@ -100,3 +111,21 @@ export type AppealReply = {
   note?: string;
   match?: RatedMatchReply;
 };
+
+/**
+ * A rated match as a player sees it on their own appeals: each side is a
+ * PlayerRef, and the winner is a side, not an id, so a hidden winner stays
+ * unidentified.
+ */
+export type PlayerMatchReply = Omit<RatedMatchReply, "a" | "b" | "winner"> & {
+  a: PlayerRef;
+  b: PlayerRef;
+  winnerSide: "a" | "b";
+};
+
+/**
+ * One of the signed-in player's own appeals: GET /api/v1/rankings/me/appeals,
+ * open or decided, newest first. Same as AppealReply but the match is the
+ * player's view of it (an opponent off public rankings is Hidden player, no id).
+ */
+export type MyAppealReply = Omit<AppealReply, "match"> & { match?: PlayerMatchReply };

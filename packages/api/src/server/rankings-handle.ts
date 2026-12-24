@@ -7,7 +7,8 @@
 //   - a signed-in player (the token's subject's player records in the
 //     accounts area's account_players; an account may hold several): hide or
 //     show themself (every linked record), see their own profile while
-//     hidden, appeal a match one of their records played within 14 days;
+//     hidden, appeal a match one of their records played within 14 days,
+//     and read their own appeals with each one's outcome and note;
 //   - a venue's owner or manager: correct or void a match played there, read
 //     and decide its appeals;
 //   - a venue's staff holding an event's director key: send the finished
@@ -42,7 +43,7 @@ import {
   type GameType,
   type RatedMatch,
 } from "@runout/domain/rating";
-import { StoreUnavailable, type RankingsStore, type RankingsTx, type RatedMatchRow } from "@runout/db/server";
+import { StoreUnavailable, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "@runout/db/server";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import {
   AppealBody,
@@ -52,6 +53,9 @@ import {
   ResultsBody,
   type AppealReply,
   type LeaderboardReply,
+  type MyAppealReply,
+  type PlayerMatchReply,
+  type PlayerRef,
   type ProfileReply,
   type RatedMatchReply,
 } from "../rankings-contract.ts";
@@ -81,6 +85,7 @@ type RouteName =
   | "POST /api/v1/rankings/matches/:matchId/corrections"
   | "POST /api/v1/rankings/matches/:matchId/appeals"
   | "GET /api/v1/rankings/appeals"
+  | "GET /api/v1/rankings/me/appeals"
   | "POST /api/v1/rankings/appeals/:appealId/decision"
   | "POST /api/v1/rankings/events/:eventId/results";
 
@@ -92,6 +97,7 @@ function route(method: string, path: string): Matched | null {
   let m: RegExpExecArray | null;
   if (p === "/leaderboard") return method === "GET" ? { name: "GET /api/v1/rankings/leaderboard" } : null;
   if (p === "/me") return method === "PATCH" ? { name: "PATCH /api/v1/rankings/me" } : null;
+  if (p === "/me/appeals") return method === "GET" ? { name: "GET /api/v1/rankings/me/appeals" } : null;
   if (p === "/appeals") return method === "GET" ? { name: "GET /api/v1/rankings/appeals" } : null;
   if ((m = /^\/players\/([^/]+)$/.exec(p))) return method === "GET" ? { name: "GET /api/v1/rankings/players/:playerId", id: m[1] } : null;
   if ((m = /^\/matches\/([^/]+)\/corrections$/.exec(p))) return method === "POST" ? { name: "POST /api/v1/rankings/matches/:matchId/corrections", id: m[1] } : null;
@@ -213,6 +219,16 @@ async function readLeaderboard(store: RankingsStore, url: URL): Promise<Leaderbo
   });
 }
 
+/**
+ * A player as this viewer may see them. Rankings are opt-in: unless the player
+ * chose public rankings or is one of the viewer's own records, they are Hidden
+ * player with no id. The profile's history and the player's own appeals both
+ * use this, so the two can't drift apart.
+ */
+function playerRefFor(p: RankingsPlayer | undefined, viewers: ReadonlySet<string>): PlayerRef {
+  return p && (p.public || viewers.has(p.id)) ? { id: p.id, name: p.name } : { id: null, name: HIDDEN_NAME };
+}
+
 async function readProfile(store: RankingsStore, rawId: string | undefined, viewer: string | null): Promise<ProfileReply> {
   const playerId = idOf(rawId);
   if (!playerId) return notFound("playerId", "There is no such player.");
@@ -230,11 +246,10 @@ async function readProfile(store: RankingsStore, rawId: string | undefined, view
     const history = stats.history.map((h) => {
       const o = opponents.get(h.opponent);
       const m = byId.get(h.matchId);
-      const shown = o && (o.public || viewers.has(o.id));
       return {
         matchId: h.matchId,
         at: h.at,
-        opponent: shown ? { id: o.id, name: o.name } : { id: null, name: HIDDEN_NAME },
+        opponent: playerRefFor(o, viewers),
         won: h.won,
         before: h.before,
         after: h.after,
@@ -333,6 +348,54 @@ async function listAppeals(store: RankingsStore, url: URL, userId: string): Prom
         openedAt: a.openedAt,
         player: { id: a.playerId, name: names.get(a.playerId) ?? "" },
         ...(m ? { match: await matchReply(tx, m) } : {}),
+      });
+    }
+    return { appeals: out };
+  });
+}
+
+/**
+ * The signed-in player's own appeals, open or decided, newest first, with the
+ * director's note on a decided one. Read-only. An opponent who stays off public
+ * rankings shows as Hidden player, as on the profile. The deciding account is
+ * never named.
+ */
+async function myAppeals(store: RankingsStore, userId: string): Promise<{ appeals: MyAppealReply[] }> {
+  return store.run(async (tx) => {
+    const mine = await tx.playersOfAccount(userId);
+    const viewers = new Set(mine);
+    const rows = await tx.appealsBy(mine);
+    const out: MyAppealReply[] = [];
+    for (const a of rows) {
+      const m = await tx.match(a.matchId);
+      let match: PlayerMatchReply | undefined;
+      if (m) {
+        // Built field by field: no player id leaves unless playerRefFor allows it
+        // (the winner goes as a side, not an id).
+        const people = new Map((await tx.players([m.a, m.b])).map((p) => [p.id, p]));
+        match = {
+          id: m.id,
+          playedAt: m.playedAt,
+          venueId: m.venueId,
+          gameType: isGameType(m.gameType) ? m.gameType : "other",
+          a: playerRefFor(people.get(m.a), viewers),
+          b: playerRefFor(people.get(m.b), viewers),
+          winnerSide: m.winner === m.a ? "a" : "b",
+          voided: m.voided,
+          corrected: m.corrected,
+        };
+      }
+      const [p] = await tx.players([a.playerId]);
+      out.push({
+        id: a.id,
+        matchId: a.matchId,
+        status: a.status,
+        reason: a.reason,
+        openedAt: a.openedAt,
+        player: { id: a.playerId, name: p?.name ?? "" },
+        ...(a.decidedAt === undefined ? {} : { decidedAt: a.decidedAt }),
+        ...(a.note === undefined ? {} : { note: a.note }),
+        ...(match ? { match } : {}),
       });
     }
     return { appeals: out };
@@ -491,6 +554,9 @@ export async function handleRankings(request: Request, deps: RankingsDeps): Prom
         }
         case "GET /api/v1/rankings/appeals":
           data = await listAppeals(store, url, userId);
+          break;
+        case "GET /api/v1/rankings/me/appeals":
+          data = await myAppeals(store, userId);
           break;
         case "POST /api/v1/rankings/appeals/:appealId/decision": {
           const input = await body(request, DecisionBody, "A decision is upheld or rejected, with a note, and a winner when the result changes.");

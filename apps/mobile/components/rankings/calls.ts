@@ -2,8 +2,10 @@
 // use a fake fetch; screens pass the app's own `api`.
 
 import type { GetAccountReply } from "@runout/api/account-contract";
-import type { AppealReply, LeaderboardReply, ProfileReply } from "@runout/api/rankings";
+import type { MyVenuesReply } from "@runout/api/contract";
+import type { AppealReply, LeaderboardReply, MyAppealReply, ProfileReply } from "@runout/api/rankings";
 import { route, type Api } from "../../lib/api.ts";
+import { decisionBody, type Fix } from "./appeals.ts";
 import { leaderboardPath, myPlayerId, reasonProblem, type BoardFilter } from "./model.ts";
 
 /** Public: never sends a sign-in, so the server's cached copy can answer. */
@@ -40,4 +42,24 @@ export async function findMyPlayer(api: Api, signal?: AbortSignal): Promise<MyPl
   if (!r.data.account) return { kind: "no-account" };
   const id = myPlayerId(r.data.account.players);
   return id ? { kind: "player", playerId: id } : { kind: "none" };
+}
+
+/** The signed-in player's own appeals, open or decided, newest first (journey R6). */
+export const loadMyAppeals = (api: Api, signal?: AbortSignal) => api.get<{ appeals: MyAppealReply[] }>("/rankings/me/appeals", { auth: "required", signal });
+
+/** The halls this account is on the staff of, with its role at each (the desk keeps owner and manager). */
+export const loadMyVenues = (api: Api, signal?: AbortSignal) => api.get<MyVenuesReply>("/venues", { auth: "required", signal });
+
+/** A hall's open appeals, oldest first, for its owner or a manager (journey R5). */
+export const loadVenueAppeals = (api: Api, venueId: string, signal?: AbortSignal) =>
+  api.get<{ appeals: AppealReply[] }>(`/rankings/appeals?venueId=${encodeURIComponent(venueId)}`, { auth: "required", signal });
+
+/**
+ * Upholds or rejects an appeal, after checking the choice and the note so a bad one isn't sent.
+ * A resend after no answer is safe: the server refuses a second decision on the same appeal.
+ */
+export async function decideAppeal(api: Api, appeal: AppealReply, decision: "upheld" | "rejected", fix: Fix | null, note: string) {
+  const out = decisionBody(decision, fix, note, appeal.match);
+  if (!out.ok) return { ok: false as const, code: "invalid" as const, message: out.problem, field: out.field, status: 0 };
+  return api.post<{ appeal: AppealReply }>(route`/rankings/appeals/${appeal.id}/decision`, out.body, { auth: "required" });
 }

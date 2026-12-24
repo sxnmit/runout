@@ -102,6 +102,10 @@ test("every rankings store call runs on real Postgres: casts on every parameter,
     assert.equal(appeal.status, "open");
     assert.equal((await store.run((tx) => tx.appealsOn(match.id))).length, 1);
     assert.equal((await store.run((tx) => tx.openAppeals(VENUE))).length, 1);
+    // A list goes as JSON: the player's own appeals across their records.
+    assert.deepEqual((await store.run((tx) => tx.appealsBy([ADA, BEN]))).map((x) => x.id), [appeal.id]);
+    assert.deepEqual(await store.run((tx) => tx.appealsBy([CY])), []);
+    assert.deepEqual(await store.run((tx) => tx.appealsBy([])), []);
     assert.equal((await store.run((tx) => tx.appeal(appeal.id, true)))?.id, appeal.id);
     const decided = await store.run((tx) => tx.decideAppeal(appeal.id, { status: "upheld", by: STAFF, note: "Checked the sheet", at: new Date() }));
     assert.equal(decided.status, "upheld");
