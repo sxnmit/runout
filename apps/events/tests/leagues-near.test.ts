@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { addPage, distanceText, hallText, nearPath, nearStatus, NEAR_PAGE, NEAR_RADII, seasonLine, seasonTag, type FoundLeague, type LeaguesNearReply } from "../lib/leagues/near.ts";
+import { addPage, distanceText, hallAddress, hallText, nearPath, nearStatus, NEAR_PAGE, NEAR_RADII, seasonNext, seasonStart, seasonTag, seasonTeams, seasonWhen, type FoundLeague, type LeaguesNearReply } from "../lib/leagues/near.ts";
 import { MAX_RADIUS_KM } from "@runout/domain/venue-finder";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -48,8 +48,16 @@ test("a league card reads its hall, distance and seasons in plain words", () => 
   assert.equal(distanceText({ distanceKm: 0.31 }), "310 m");
   assert.equal(hallText(l), "Shy Lounge, 123 Queen St W, Toronto");
   assert.equal(hallText(league("b", { hall: { ...l.hall, addressLine: " " } })), "Shy Lounge, Toronto");
-  assert.equal(seasonLine(l.seasons[0]), "8-ball · Tuesdays · 4 teams");
-  assert.equal(seasonLine({ gameType: "9-ball", weekday: 0, teams: 1 }), "9-ball · Sundays · 1 team");
+  assert.equal(hallAddress(l), "123 Queen St W, Toronto");
+  assert.equal(hallAddress(league("c", { hall: { ...l.hall, addressLine: "" } })), "Toronto");
+  assert.equal(seasonStart(l.seasons[0]), "Starts Tue, Jan 12");
+  assert.equal(seasonStart({ status: "running", startsOn: "2027-01-12" }), "Started Tue, Jan 12");
+  assert.equal(seasonWhen(l.seasons[0]), "Tuesday nights · 8-ball");
+  assert.equal(seasonWhen({ gameType: "9-ball", weekday: 0 }), "Sunday nights · 9-ball");
+  assert.equal(seasonTeams(l.seasons[0]), "4 teams so far · 3 to 6 players a team");
+  assert.equal(seasonTeams({ status: "open", teams: 0, rosterMin: 4, rosterMax: 4 }), "No teams yet · 4 players a team");
+  assert.equal(seasonTeams({ status: "open", teams: 1, rosterMin: 2, rosterMax: 5 }), "1 team so far · 2 to 5 players a team");
+  assert.equal(seasonTeams({ status: "running", teams: 6, rosterMin: 3, rosterMax: 6 }), "6 teams");
   assert.equal(seasonTag({ status: "open" }), "Taking teams");
   assert.equal(seasonTag({ status: "running" }), "In play");
 });
@@ -91,4 +99,23 @@ test("nothing found points to the venue finder; the section never reads a contac
   assert.match(src, /shown\.length === 0 && \([\s\S]{0,400}href="\/venues"[\s\S]{0,80}Find a place to play/);
   assert.doesNotMatch(src, /\.(phone|email)\b/);
   assert.doesNotMatch(src, /#[0-9a-f]{3,8}\b|rgba?\(/i, "colours only as theme tokens");
+});
+
+test("each season's next step: an open one opens its page with the team form, one in play opens its standings", () => {
+  assert.deepEqual(seasonNext("abc", { id: "s1", status: "open" }), { label: "Register a team", href: "/leagues/abc?season=s1&team=new", primary: true });
+  assert.deepEqual(seasonNext("abc", { id: "s1", status: "running" }), { label: "See standings", href: "/leagues/abc?season=s1", primary: false });
+  const src = read("app/leagues/leagues-near.tsx");
+  // The card: league name as a heading, hall, then per season its start, teams and the step.
+  assert.match(src, /<h3 className="lg-near-title">[\s\S]{0,120}\{l\.name\}/);
+  assert.match(src, /\{seasonStart\(s\)\}[\s\S]{0,400}\{seasonTeams\(s\)\}[\s\S]{0,300}href=\{next\.href\}/);
+  assert.ok(src.indexOf("{l.name}") < src.indexOf("{l.hall.name}") && src.indexOf("{l.hall.name}") < src.indexOf("{seasonStart(s)}"), "name, then hall, then the season");
+});
+
+test("the league page opens the season from ?season= and the captain's team form from ?team=new, only while it takes teams", () => {
+  const route = read("app/leagues/(public)/[leagueId]/page.tsx");
+  assert.match(route, /seasonId=\{one\(q\.season\)\?\.toLowerCase\(\)\} startTeam=\{one\(q\.team\) === "new"\}/);
+  const page = read("app/leagues/league-page.tsx");
+  assert.match(page, /useState<string \| null>\(seasonId \?\? null\)/);
+  assert.match(page, /startTeam=\{startTeam && season\.id === seasonId\}/);
+  assert.match(page, /const \[adding, setAdding\] = useState\(startTeam && season\.status === "open"\)/);
 });

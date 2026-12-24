@@ -226,3 +226,52 @@ test("without the database or the limits' secret the search answers use-legacy",
   const env2 = await setup({ limits: null });
   assert.equal((await env2.near(HERE)).body.error?.code, "use-legacy");
 });
+
+test("a city search leaves out a hidden hall, an archived league and a league with no open or running season", async () => {
+  const env = await setup();
+  const shown = await league(env, "Shown", await hall(env, 3, { name: "A Hall" }));
+  await league(env, "Hidden hall", await hall(env, 3, { name: "B Hall", hidden: true }));
+  const archived = await league(env, "Archived", await hall(env, 3, { name: "C Hall" }));
+  assert.equal((await env.call("PATCH", `/api/v1/leagues/${archived.id}`, { archived: true }, archived.key)).status, 200);
+  await league(env, "Draft only", await hall(env, 3, { name: "D Hall" }), "draft");
+  await league(env, "Finished", await hall(env, 3, { name: "E Hall" }), "done");
+  const r = await env.near({ city: "Toronto" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.data.results.map((l: { id: string }) => l.id), [shown.id]);
+  assert.doesNotMatch(JSON.stringify(r.body), /B Hall|Hidden hall|Archived|Draft only|Finished/);
+});
+
+for (const mode of ["near", "city"] as const) {
+  test(`a league's draft and finished seasons never show beside its open one (${mode} search)`, async () => {
+    const env = await setup();
+    const l = await league(env, "Two seasons", await hall(env, 2));
+    // A second season, left in draft, and a third marked done: neither may go out.
+    const draft = await env.call("POST", `/api/v1/leagues/${l.id}/seasons`, { name: "Spring draft", startsOn: "2027-04-06", weekday: 2, rosterMin: 2, rosterMax: 4 }, l.key);
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    const done = await env.call("POST", `/api/v1/leagues/${l.id}/seasons`, { name: "Fall done", startsOn: "2026-09-01", weekday: 2, rosterMin: 2, rosterMax: 4 }, l.key);
+    assert.equal(done.status, 201, JSON.stringify(done.body));
+    await env.pg.query("update league.seasons set status = 'done' where id = $1::uuid", [done.body.data.season.id]);
+    const r = await env.near(mode === "near" ? HERE : { city: "Toronto" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.data.results.length, 1);
+    assert.deepEqual(r.body.data.results[0].seasons.map((s: { id: string; status: string }) => [s.id, s.status]), [[l.seasonId, "open"]]);
+    assert.doesNotMatch(JSON.stringify(r.body), /Spring draft|Fall done/);
+  });
+}
+
+test("a withdrawn team is not counted in a season's teams", async () => {
+  const env = await setup();
+  const l = await league(env, "Counts", await hall(env, 2));
+  const S = `/api/v1/leagues/${l.id}/seasons/${l.seasonId}`;
+  const { rows } = await env.pg.query<{ id: string }>("select id::text as id from league.divisions where season_id = $1::uuid", [l.seasonId]);
+  for (const [name, phone] of [["Second", "4165550124"], ["Third", "4165550125"]]) {
+    const t = await env.call("POST", `${S}/teams`, { name, divisionId: rows[0].id, captain: { name: `Cap ${name}`, phone } });
+    assert.equal(t.status, 201, JSON.stringify(t.body));
+  }
+  const before = await env.near(HERE);
+  assert.equal(before.body.data.results[0].seasons[0].teams, 3);
+  await env.pg.query("update league.teams set withdrawn_at = now() where season_id = $1::uuid and name = 'Third'", [l.seasonId]);
+  const after = await env.near(HERE);
+  assert.equal(after.body.data.results[0].seasons[0].teams, 2, "the withdrawn team is left out of the count");
+  assert.equal((await env.near({ city: "Toronto" })).body.data.results[0].seasons[0].teams, 2);
+});

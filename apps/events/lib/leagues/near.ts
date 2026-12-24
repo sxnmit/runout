@@ -5,7 +5,7 @@
 // the venue finder does.
 
 import { DEFAULT_RADIUS_KM, formatDistance } from "@runout/domain/venue-finder";
-import { WEEKDAYS } from "./view.ts";
+import { WEEKDAYS, dayLabel } from "./view.ts";
 
 export { DEFAULT_RADIUS_KM };
 
@@ -62,11 +62,35 @@ export const distanceText = (league: Pick<FoundLeague, "distanceKm">): string | 
 export const hallText = (league: Pick<FoundLeague, "hall">): string =>
   [league.hall.name, league.hall.addressLine, league.hall.city].map((x) => x.trim()).filter(Boolean).join(", ");
 
-/** "8-ball · Tuesdays · 6 teams". */
-export function seasonLine(s: Pick<FoundSeason, "gameType" | "weekday" | "teams">): string {
-  const day = WEEKDAYS[s.weekday] ? `${WEEKDAYS[s.weekday]}s` : null;
-  const teams = s.teams === 1 ? "1 team" : `${s.teams} teams`;
-  return [s.gameType, day, teams].filter(Boolean).join(" · ");
+/** "123 Queen St W, Toronto": the hall's public address, under its name on a card. */
+export const hallAddress = (league: Pick<FoundLeague, "hall">): string =>
+  [league.hall.addressLine, league.hall.city].map((x) => x.trim()).filter(Boolean).join(", ");
+
+/** "Starts Tue, Jan 12" for a season taking teams; "Started Tue, Jan 12" once it is in play. */
+export const seasonStart = (s: Pick<FoundSeason, "status" | "startsOn">): string => `${s.status === "open" ? "Starts" : "Started"} ${dayLabel(s.startsOn)}`;
+
+/** "Tuesday nights · 8-ball": when and what the season plays. */
+export function seasonWhen(s: Pick<FoundSeason, "gameType" | "weekday">): string {
+  const day = WEEKDAYS[s.weekday] ? `${WEEKDAYS[s.weekday]} nights` : null;
+  return [day, s.gameType].filter(Boolean).join(" · ");
+}
+
+/** "4 teams so far · 2 to 4 players a team" while it takes teams; "6 teams" once in play. */
+export function seasonTeams(s: Pick<FoundSeason, "status" | "teams" | "rosterMin" | "rosterMax">): string {
+  const teams = s.teams === 0 ? "No teams yet" : s.teams === 1 ? "1 team" : `${s.teams} teams`;
+  if (s.status !== "open") return teams;
+  const roster = s.rosterMin === s.rosterMax ? `${s.rosterMin} players a team` : `${s.rosterMin} to ${s.rosterMax} players a team`;
+  return [s.teams > 0 ? `${teams} so far` : teams, roster].join(" · ");
+}
+
+/**
+ * The next step on a season: an open one goes to its page with the captain's
+ * team form open (league-page.tsx reads ?season= and ?team=new); one in play
+ * goes to its standings.
+ */
+export function seasonNext(leagueId: string, s: Pick<FoundSeason, "id" | "status">): { label: string; href: string; primary: boolean } {
+  const base = `/leagues/${encodeURIComponent(leagueId)}?season=${encodeURIComponent(s.id)}`;
+  return s.status === "open" ? { label: "Register a team", href: `${base}&team=new`, primary: true } : { label: "See standings", href: base, primary: false };
 }
 
 /** The tag on a season: open seasons take teams, running ones are in play. */

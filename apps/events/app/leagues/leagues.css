@@ -191,9 +191,10 @@
 }
 
 .lg-near-card {
-  gap: 6px;
+  gap: 4px;
 }
 
+/* League name, then its distance on the right. */
 .lg-near-head {
   display: flex;
   justify-content: space-between;
@@ -201,8 +202,14 @@
   gap: 10px;
 }
 
+.lg-near-title {
+  margin: 0;
+  min-width: 0;
+  font-size: 18px;
+  line-height: 1.25;
+}
+
 .lg-near-name {
-  font-size: 17px;
   font-weight: 700;
   color: var(--ink);
   text-decoration: none;
@@ -216,33 +223,75 @@
 
 .lg-near-km {
   flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
 
+/* The hall: its name as a link, its address quieter after it. */
 .lg-near-hall {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
+.lg-near-hall-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lg-near-seasons {
+  gap: 0;
+  margin-top: 6px;
+}
+
+/* One season: name and tag, when it starts, then teams and the next step. */
 .lg-near-season {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding-top: 6px;
+  display: grid;
+  gap: 4px;
+  padding: 10px 0 2px;
   border-top: 1px solid var(--line);
 }
 
-.lg-near-season > span:first-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.lg-near-season-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
 }
 
 .lg-near-season-name {
+  min-width: 0;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .lg-near-season .lg-tag {
   flex-shrink: 0;
+  font-weight: 600;
+}
+
+.lg-near-when {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.lg-near-start {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lg-near-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.lg-near-teams {
+  min-width: 0;
 }
 
 .lg-near-empty {

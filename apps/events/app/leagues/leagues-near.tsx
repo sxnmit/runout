@@ -10,7 +10,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { leagueCall } from "@/lib/leagues/api";
-import { DEFAULT_RADIUS_KM, NEAR_RADII, addPage, distanceText, hallText, nearPath, nearStatus, seasonLine, seasonTag, type FoundLeague, type LeaguesNearReply, type NearSearch } from "@/lib/leagues/near";
+import { DEFAULT_RADIUS_KM, NEAR_RADII, addPage, distanceText, hallAddress, nearPath, nearStatus, seasonNext, seasonStart, seasonTag, seasonTeams, seasonWhen, type FoundLeague, type LeaguesNearReply, type NearSearch } from "@/lib/leagues/near";
 
 type Busy = "near" | "city" | "more" | null;
 
@@ -167,24 +167,41 @@ export function LeaguesNear() {
           {shown.map((l) => (
             <li key={l.id} className="card stack lg-near-card">
               <div className="lg-near-head">
-                <Link className="lg-near-name" href={`/leagues/${l.id}`}>
-                  {l.name}
-                </Link>
-                {distanceText(l) && <span className="small muted lg-near-km">{distanceText(l)}</span>}
+                <h3 className="lg-near-title">
+                  <Link className="lg-near-name" href={`/leagues/${l.id}`}>
+                    {l.name}
+                  </Link>
+                </h3>
+                {distanceText(l) && <span className="lg-near-km">{distanceText(l)}</span>}
               </div>
-              <Link className="small muted lg-near-hall" href={`/venues/${l.hall.id}`}>
-                {hallText(l)}
-              </Link>
-              <ul className="lg-plain">
-                {l.seasons.map((s) => (
-                  <li key={s.id} className="lg-near-season">
-                    <span>
-                      <span className="lg-near-season-name">{s.name}</span>
-                      <span className="small muted"> · {seasonLine(s)}</span>
-                    </span>
-                    <span className={`lg-tag ${s.status === "open" ? "ok" : ""}`}>{seasonTag(s)}</span>
-                  </li>
-                ))}
+              <p className="lg-near-hall">
+                <Link className="lg-near-hall-name" href={`/venues/${l.hall.id}`}>
+                  {l.hall.name}
+                </Link>
+                {hallAddress(l) && <span className="small muted"> · {hallAddress(l)}</span>}
+              </p>
+              <ul className="lg-plain lg-near-seasons">
+                {l.seasons.map((s) => {
+                  const next = seasonNext(l.id, s);
+                  return (
+                    <li key={s.id} className="lg-near-season">
+                      <div className="lg-near-season-head">
+                        <span className="lg-near-season-name">{s.name}</span>
+                        <span className={`lg-tag ${s.status === "open" ? "ok" : ""}`}>{seasonTag(s)}</span>
+                      </div>
+                      <p className="lg-near-when">
+                        <span className="lg-near-start">{seasonStart(s)}</span>
+                        {seasonWhen(s) && <span className="muted"> · {seasonWhen(s)}</span>}
+                      </p>
+                      <div className="lg-near-foot">
+                        <span className="small muted lg-near-teams">{seasonTeams(s)}</span>
+                        <Link className={`btn small${next.primary ? " primary" : ""}`} href={next.href} aria-label={`${next.label}: ${l.name}, ${s.name}`}>
+                          {next.label}
+                        </Link>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             </li>
           ))}
