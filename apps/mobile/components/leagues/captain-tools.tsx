@@ -3,6 +3,9 @@
 // holds the team's captain code and the server took it (captain.ts, captainState). Each step
 // that can't be undone asks once more first. Every call goes through calls.ts. Each card shows
 // its own result right under the button that was pressed, so an error is never off screen.
+// After a change the server's answer goes to the page (onChanged) and on the screen at once,
+// so an old name, role, removed player or dead join link never shows while the page reads
+// again. A confirm step brings itself into view when it opens (Reveal).
 
 import { router, type Href } from "expo-router";
 import { useState } from "react";
@@ -13,9 +16,10 @@ import { Text } from "@/components/ui/text";
 import { LIMITS } from "@runout/domain/league";
 import { appLeagueDeps } from "./app-deps.ts";
 import { newJoinLink, removePlayer, renameTeam, setPlayerRole, withdrawTeam, type TeamRef } from "./calls.ts";
-import { rosterButtons, withdrawWords } from "./captain.ts";
+import { rosterButtons, withdrawWords, WITHDRAWN_HREF, type CaptainChange } from "./captain.ts";
 import { inviteLink } from "./invite.ts";
 import { Field, Said } from "./parts.tsx";
+import { Reveal } from "./reveal-view.tsx";
 import type { RosterEntry, SeasonStatus, TeamView } from "./types.ts";
 
 type Props = {
@@ -26,8 +30,8 @@ type Props = {
   joinCode: string | null;
   /** This phone's own place on the roster, if it has one. */
   myRosterId: string | null;
-  /** Read the page again after a change. */
-  onChanged(): void;
+  /** A change went through: show the server's answer now, and read the page again. */
+  onChanged(change: CaptainChange): void;
 };
 
 /** A card's result: what went wrong, or what just happened. */
@@ -66,7 +70,7 @@ export function CaptainTools({ teamRef, team, seasonStatus, joinCode, myRosterId
   );
 }
 
-type Part = { teamRef: TeamRef; onChanged(): void };
+type Part = { teamRef: TeamRef; onChanged(change: CaptainChange): void };
 
 /** The roster, with each player's role and Remove (asked once more) as the server allows them. */
 function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & { team: TeamView; seasonStatus: SeasonStatus; myRosterId: string | null }) {
@@ -86,7 +90,7 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
         ? { tone: "info", text: to === "captain" ? `${p.name} is now a captain. Send them the captain code so they can use these tools.` : `${p.name} is now a player.` }
         : { tone: "error", text: out.message },
     );
-    if (out.ok) onChanged();
+    if (out.ok) onChanged({ kind: "team", team: out.data });
   };
   const remove = async (p: RosterEntry) => {
     setBusy(p.id);
@@ -94,7 +98,7 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
     setBusy(null);
     setAsking(null);
     onNote(p.id, out.ok ? { tone: "info", text: `${p.name} is off the roster.` } : { tone: "error", text: out.message });
-    if (out.ok) onChanged();
+    if (out.ok) onChanged({ kind: "removed", rosterId: p.id });
   };
   return (
     <Card>
@@ -114,7 +118,7 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
               </View>
               {b.note ? <Text variant="caption">{b.note}</Text> : null}
               {asking === p.id ? (
-                <View className="gap-2">
+                <Reveal className="gap-2">
                   <Text variant="small">{me ? `Take yourself off ${team.name}? You keep the captain code on this phone.` : `Take ${p.name} off ${team.name}? To come back they need the join link again.`}</Text>
                   <View className="flex-row flex-wrap gap-2">
                     <Button variant="destructive" size="sm" onPress={() => remove(p)} disabled={busy === p.id} aria-busy={busy === p.id}>
@@ -124,7 +128,7 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
                       <Text>Keep</Text>
                     </Button>
                   </View>
-                </View>
+                </Reveal>
               ) : (
                 <View className="flex-row flex-wrap gap-2">
                   {b.role ? (
@@ -164,15 +168,20 @@ function JoinLink({ teamRef, teamName, joinCode, onChanged }: Part & { teamName:
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, onNote] = useState<Note>(null);
-  const link = joinCode ? inviteLink(joinCode) : null;
+  // The code this card just made: shown at once, before the page reads again, so the old
+  // (dead) link is never on screen to share.
+  const [made, setMade] = useState<string | null>(null);
+  const code = made ?? joinCode;
+  const link = code ? inviteLink(code) : null;
   const make = async () => {
     setBusy(true);
     const out = await newJoinLink(appLeagueDeps(), teamRef);
     setBusy(false);
     setAsking(false);
     if (!out.ok) return onNote({ tone: "error", text: out.message });
+    setMade(out.data.joinCode);
     onNote({ tone: "info", text: out.data.kept ? "New join link made. The old one no longer works." : `New join link made, but this phone couldn't save it. Copy it now: ${out.data.link}` });
-    onChanged();
+    onChanged({ kind: "join-code", joinCode: out.data.joinCode });
   };
   return (
     <Card>
@@ -191,7 +200,8 @@ function JoinLink({ teamRef, teamName, joinCode, onChanged }: Part & { teamName:
       ) : null}
       <CardFooter className="flex-wrap">
         {asking ? (
-          <View className="gap-2">
+          // w-full: in the footer's row the question must wrap at the card's width, not run off it.
+          <Reveal className="w-full gap-2">
             <Text variant="small">Make a new join link? The old link stops working at once, also for anyone you already sent it to.</Text>
             <View className="flex-row flex-wrap gap-2">
               <Button onPress={make} disabled={busy} aria-busy={busy}>
@@ -201,11 +211,12 @@ function JoinLink({ teamRef, teamName, joinCode, onChanged }: Part & { teamName:
                 <Text>Keep the old one</Text>
               </Button>
             </View>
-          </View>
+          </Reveal>
         ) : (
           <>
             {link ? (
               <Button
+                disabled={busy}
                 onPress={async () => {
                   if (!(await shareInvite(teamName, link))) onNote({ tone: "info", text: "Copy the link above to share it." });
                 }}
@@ -248,7 +259,7 @@ function Rename({ teamRef, name, onChanged }: Part & { name: string }) {
     }
     setError(null);
     onNote({ tone: "info", text: `The team is now ${out.data.name}.` });
-    onChanged();
+    onChanged({ kind: "team", team: out.data });
   };
   return (
     <Card>
@@ -281,9 +292,9 @@ function Withdraw({ teamRef, teamName, seasonStatus, onChanged }: Part & { teamN
     setBusy(false);
     setAsking(false);
     if (!out.ok) return onNote({ tone: "error", text: out.message });
-    if (out.data.removed) return router.replace("/leagues" as Href);
+    if (out.data.removed) return router.replace(WITHDRAWN_HREF as Href);
     onNote({ tone: "info", text: `${teamName} has withdrawn.` });
-    onChanged();
+    onChanged({ kind: "withdrawn" });
   };
   return (
     <Card>
@@ -293,14 +304,14 @@ function Withdraw({ teamRef, teamName, seasonStatus, onChanged }: Part & { teamN
       </CardHeader>
       <CardFooter className="flex-wrap">
         {asking ? (
-          <>
+          <Reveal className="flex-row flex-wrap gap-2">
             <Button variant="destructive" onPress={go} disabled={busy} aria-busy={busy}>
               <Text>{busy ? "Withdrawing" : words.button}</Text>
             </Button>
             <Button variant="ghost" onPress={() => setAsking(false)} disabled={busy}>
               <Text>Stay in</Text>
             </Button>
-          </>
+          </Reveal>
         ) : (
           <Button
             variant="outline"

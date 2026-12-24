@@ -65,3 +65,55 @@ export function withdrawWords(status: SeasonStatus, teamName: string): { ask: st
 
 /** Whether a season takes new teams (the server refuses a new team in any other state). */
 export const takesTeams = (status: SeasonStatus): boolean => status === "open" && addTeamRefusal(status) === null;
+
+/**
+ * What a captain's call just changed, from the server's own answer. The team page applies it
+ * to the screen at once (applyChange), so the old name, role or removed row never shows while
+ * the page reads the team again.
+ */
+export type CaptainChange =
+  /** A rename or a role change: the server answers the whole team as it is now. */
+  | { kind: "team"; team: TeamView }
+  /** A player taken off the roster. */
+  | { kind: "removed"; rosterId: string }
+  /** Withdrawn after the start: the team stays, marked withdrawn. */
+  | { kind: "withdrawn" }
+  /** A new join link: the team itself is unchanged (the join card shows the new link). */
+  | { kind: "join-code"; joinCode: string };
+
+/** The team as the screen should show it after a change. */
+export function applyChange(team: TeamView, change: CaptainChange): TeamView {
+  switch (change.kind) {
+    case "team":
+      return change.team;
+    case "removed":
+      return { ...team, roster: team.roster.filter((r) => r.id !== change.rosterId) };
+    case "withdrawn":
+      return { ...team, withdrawn: true };
+    case "join-code":
+      return team;
+  }
+}
+
+/**
+ * Changes made on this screen since the team was last read. They count only against the read
+ * they were made on: once a fresh read lands (a new object), it already holds them.
+ */
+export type Edits = { base: TeamView; team: TeamView } | null;
+
+/** The team to show: the last read, with this screen's changes since. */
+export const shownTeam = (loaded: TeamView, edits: Edits): TeamView => (edits && edits.base === loaded ? edits.team : loaded);
+
+/** The edits after one more change, made on top of what the screen shows now. */
+export const addEdit = (edits: Edits, loaded: TeamView, change: CaptainChange): Edits => ({ base: loaded, team: applyChange(shownTeam(loaded, edits), change) });
+
+/**
+ * Where a team withdrawn before the start lands: My leagues, which says so (leftWords). Only
+ * fixed words come from the address, so a link can't put text of its own on that screen.
+ */
+export const WITHDRAWN_HREF = "/leagues?said=withdrawn";
+
+/** What My leagues says for its `said` param, or null for none (or one it doesn't know). */
+export function leftWords(said: string | string[] | undefined): string | null {
+  return said === "withdrawn" ? "Your team was withdrawn. The season hadn't started, so the team and its roster are removed." : null;
+}

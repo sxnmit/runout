@@ -205,3 +205,11 @@ export function myLeaguesView(reply: MyLeaguesReply | null, saved: readonly Team
     }));
   return { current, past, onThisPhone };
 }
+
+/** A form's errors without the one for a field being typed in (the same object when it has none). */
+export function withoutError<K extends string>(errors: Partial<Record<K, string>>, key: K): Partial<Record<K, string>> {
+  if (!(key in errors)) return errors;
+  const rest = { ...errors };
+  delete rest[key];
+  return rest;
+}

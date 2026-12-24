@@ -55,6 +55,7 @@ export const Share = { share: async (m) => { ${W}.shared.push(m); } };`,
   "@/components/ui/text": `export function Text() { return null; }`,
   "./parts.tsx": `export function Field() { return null; }\nexport function Said() { return null; }`,
   "./app-deps.ts": `export const appLeagueDeps = () => "app-deps";`,
+  "./reveal-view.tsx": `export function Reveal() { return null; }`,
   "./calls.ts": ["newJoinLink", "removePlayer", "renameTeam", "setPlayerRole", "withdrawTeam"]
     .map((n) => `export async function ${n}(...args) { ${W}.calls.push({ name: "${n}", args }); const a = ${W}.answers["${n}"]; if (!a) throw new Error("no answer set for ${n}"); return a(args); }`)
     .join("\n"),
@@ -190,7 +191,7 @@ test("withdraw: before the start, a withdrawn team goes back to My leagues", asy
   await w.press("Withdraw the team");
   assert.match(words(w.render()), /team and its roster are removed/);
   await w.press("Withdraw Break Point");
-  assert.deepEqual(world.replaced, ["/leagues"]);
+  assert.deepEqual(world.replaced, ["/leagues?said=withdrawn"], "My leagues says the team was withdrawn");
 });
 
 test("withdraw: an offline failure shows in the Withdraw card, under its button", async () => {

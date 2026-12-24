@@ -16,9 +16,11 @@ import { captainState, type CaptainState } from "@/components/leagues/captain";
 import { CaptainTools } from "@/components/leagues/captain-tools";
 import type { TeamCode } from "@/components/leagues/codes";
 import { Field, Notice, Said } from "@/components/leagues/parts";
+import { Reveal } from "@/components/leagues/reveal-view";
 import { ResultForm } from "@/components/leagues/result-form";
 import { ScheduleList } from "@/components/leagues/schedule-list";
 import type { Fixture, ScheduleView } from "@/components/leagues/types";
+import { useCaptainEdits } from "@/components/leagues/use-captain-edits";
 import { useLoad } from "@/components/leagues/use-load";
 import { localToday, matchLine, resultActions, seasonPath, teamMatches, RESULT_WORDS } from "@/components/leagues/view";
 
@@ -35,6 +37,8 @@ export default function TeamScreen() {
     const team = held?.captainCode ? await leagueCalls(deps.api).team({ leagueId, seasonId, teamId }, held.captainCode) : null;
     return { ok: true, data: { schedule: schedule.data, held, captain: captainState(held, team) } };
   }, [leagueId, seasonId, teamId]);
+  // A captain's change shows at once from the server's answer; the page reads again behind it.
+  const edits = useCaptainEdits(load.state === "ready" && load.data.captain.kind === "tools" ? load.data.captain.team : null);
 
   if (load.state === "loading") return <Screen><Notice title="Loading the team" /></Screen>;
   if (load.state === "failed") {
@@ -46,7 +50,7 @@ export default function TeamScreen() {
     );
   }
   const { schedule, held, captain: tools } = load.data;
-  const roster = tools.kind === "tools" ? tools.team : null;
+  const roster = tools.kind === "tools" ? (edits.team ?? tools.team) : null;
   const mine = teamMatches(schedule.fixtures, teamId);
   const fromSchedule = mine.map((f) => (f.home.id === teamId ? f.home.name : f.away?.name)).find(Boolean);
   const name = roster?.name ?? fromSchedule ?? held?.teamName ?? "Team";
@@ -71,11 +75,14 @@ export default function TeamScreen() {
       {tools.kind === "tools" ? (
         <CaptainTools
           teamRef={ref}
-          team={tools.team}
+          team={edits.team ?? tools.team}
           seasonStatus={schedule.season.status}
           joinCode={held?.joinCode ?? null}
           myRosterId={held?.rosterId ?? null}
-          onChanged={again}
+          onChanged={(change) => {
+            edits.apply(change);
+            again();
+          }}
         />
       ) : null}
       {tools.kind === "broken" ? <BrokenCode teamId={teamId} message={tools.message} codeGone={tools.codeGone} onRetry={again} /> : null}
@@ -253,7 +260,7 @@ function Leave({ teamRef, name }: { teamRef: { leagueId: string; seasonId: strin
       ) : null}
       <CardFooter className="flex-wrap">
         {asking ? (
-          <>
+          <Reveal className="flex-row flex-wrap gap-2">
             <Button variant="destructive" onPress={leave} disabled={busy} aria-busy={busy}>
               <Text>{busy ? "Leaving" : `Leave ${name}`}</Text>
             </Button>
@@ -267,7 +274,7 @@ function Leave({ teamRef, name }: { teamRef: { leagueId: string; seasonId: strin
             >
               <Text>Stay</Text>
             </Button>
-          </>
+          </Reveal>
         ) : (
           <Button variant="outline" onPress={() => setAsking(true)}>
             <Text>Leave the team</Text>
