@@ -221,7 +221,8 @@ test("vercel.json deploys only dev and main, so pull request branches spend no d
   };
   assert.equal(config.ignoreCommand, "bash scripts/vercel-ignore.sh");
   // Vercel deploys a branch when any rule matching it is true, so the only true rules are the two exact names.
-  assert.deepEqual(config.git?.deploymentEnabled, { "**": false, dev: true, main: true });
+  // QA-only branch preview/qa-dev (QA host; drop this before it merges into dev) also deploys, to serve the phone web app at /app.
+  assert.deepEqual(config.git?.deploymentEnabled, { "**": false, dev: true, main: true, "preview/qa-dev": true });
 });
 
 // Paths, on dev.

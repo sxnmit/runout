@@ -88,6 +88,7 @@ const BOTH = [
   /^package-lock\.json$/,
   /^turbo\.json$/,
   /^apps\/[^/]+\/next\.config\.[cm]?[jt]s$/,
+  /^apps\/events\/scripts\/build-phone-qa\.sh$/, // QA host build command (preview/qa-dev only; goes before dev)
   /^apps\/[^/]+\/vercel\.json$/, // can set headers, redirects, rewrites and crons for the deployed app, like next.config
   /^apps\/[^/]+\/(middleware|proxy)\.[jt]s$/,
   /^apps\/[^/]+\/lib\//, // the director's local store and cloud saves, the sign-up calls
