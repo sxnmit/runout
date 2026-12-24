@@ -11,12 +11,12 @@ import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { shareSheet } from "@/components/director/export/share-sheet";
 import { RequestCard } from "@/components/director/team/request-card";
 import { useOpenTeamSignups } from "@/components/director/team/team-signups-context";
-import { shareTeamLink, teamLinks } from "@/components/director/team/team-view";
+import { shareTeamLink, shareTone, teamLinks } from "@/components/director/team/team-view";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
-import { TEAM_SIGNUP_WORDS, teamSignupsView, type TeamChange } from "@/lib/director/team-signups";
+import { TEAM_SIGNUP_WORDS, teamSignupsView, teamSignupsWaitLine, type TeamChange } from "@/lib/director/team-signups";
 import { cn } from "@/lib/utils";
 
 export default function TeamSignupsTab() {
@@ -36,6 +36,17 @@ export default function TeamSignupsTab() {
   const saved = event.saved;
   if (!saved) return null;
   const e = saved.t;
+
+  // A new event's first save hasn't landed: its key can't read team requests yet (never "wrong key").
+  if (!signups.ready) {
+    return (
+      <Screen className="pt-4">
+        <Text variant="muted" role="status" aria-live="polite">
+          {teamSignupsWaitLine(event.save)}
+        </Text>
+      </Screen>
+    );
+  }
 
   if (!state.admin) {
     return (
@@ -91,7 +102,7 @@ export default function TeamSignupsTab() {
       {said || state.problem ? (
         <View className="gap-1" role="status" aria-live="polite" accessibilityLiveRegion="polite">
           {state.problem ? <Text variant="muted">{state.problem}</Text> : null}
-          {said ? <Text className="text-small font-semibold text-status-caution">{said}</Text> : null}
+          {said ? <Text className={cn("text-small font-semibold", shareTone(said) === "ok" ? "text-status-ok" : "text-status-caution")}>{said}</Text> : null}
         </View>
       ) : null}
 

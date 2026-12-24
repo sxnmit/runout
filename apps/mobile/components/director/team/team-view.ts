@@ -448,6 +448,11 @@ export function teamLinks(id: string, key: string): { signup: string; director: 
 /** What the screen says when there was no share sheet, so the link went to the clipboard instead. */
 export const LINK_COPIED = "Link copied.";
 
+/** A share note's tone: a copied link is done, anything else (the share sheet failed) is a warning. */
+export function shareTone(note: string | null): "ok" | "warn" {
+  return note === LINK_COPIED ? "ok" : "warn";
+}
+
 /**
  * Hands a link to the share sheet as text. Null when it opened or was dismissed; export-view's
  * SHARE_FAILED when it couldn't open; LINK_COPIED when there was no share sheet (a browser without
