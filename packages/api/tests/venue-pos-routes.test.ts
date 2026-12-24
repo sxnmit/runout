@@ -185,16 +185,19 @@ test("the checkout body: JSON only (415), parsed (400), small (413), strict (400
   await refused(posCall(env, STAFF, "POST", path, ["cash"]), 400, "invalid", "not an object");
   for (const [what, body, field] of [
     ["a card (POS5)", { ...good, method: "card" }, "method"],
-    ["no method", { tipCents: 0, expectTotalCents: tab.totalCents, idempotencyKey: "body-check-1" }, "method"],
+    ["no method", { tipCents: 0, expectTotalCents: tab.totalCents, tenderedCents: tab.totalCents, idempotencyKey: "body-check-1" }, "method"],
     ["a negative tip", { ...good, tipCents: -1 }, "tipCents"],
     ["a fractional tip", { ...good, tipCents: 0.5 }, "tipCents"],
     ["a tip over $1,000", { ...good, tipCents: 100_001 }, "tipCents"],
     ["a tip as text", { ...good, tipCents: "0" }, "tipCents"],
-    ["no tip", { method: "cash", expectTotalCents: tab.totalCents, idempotencyKey: "body-check-1" }, "tipCents"],
-    ["no expected total", { method: "cash", tipCents: 0, idempotencyKey: "body-check-1" }, "expectTotalCents"],
+    ["no tip", { method: "cash", expectTotalCents: tab.totalCents, tenderedCents: tab.totalCents, idempotencyKey: "body-check-1" }, "tipCents"],
+    ["no expected total", { method: "cash", tipCents: 0, tenderedCents: tab.totalCents, idempotencyKey: "body-check-1" }, "expectTotalCents"],
     ["a negative expected total", { ...good, expectTotalCents: -339 }, "expectTotalCents"],
     ["dollars, not cents", { ...good, expectTotalCents: 3.39 }, "expectTotalCents"],
-    ["no key", { method: "cash", tipCents: 0, expectTotalCents: tab.totalCents }, "idempotencyKey"],
+    ["no tendered amount", { method: "cash", tipCents: 0, expectTotalCents: tab.totalCents, idempotencyKey: "body-check-1" }, "tenderedCents"],
+    ["less handed over than the total", { ...good, tenderedCents: tab.totalCents - 5 }, "tenderedCents"],
+    ["a fractional amount handed over", { ...good, tenderedCents: tab.totalCents + 0.5 }, "tenderedCents"],
+    ["no key", { method: "cash", tipCents: 0, expectTotalCents: tab.totalCents, tenderedCents: tab.totalCents }, "idempotencyKey"],
     ["a short key", { ...good, idempotencyKey: "abc" }, "idempotencyKey"],
     ["a long key", { ...good, idempotencyKey: "k".repeat(65) }, "idempotencyKey"],
     ["a key with a space", { ...good, idempotencyKey: "body check 1" }, "idempotencyKey"],
@@ -204,6 +207,8 @@ test("the checkout body: JSON only (415), parsed (400), small (413), strict (400
     ["a venue", { ...good, venueId: HALL }, ""],
     ["who took it", { ...good, createdBy: OWNER }, ""],
     ["a total", { ...good, totalCents: 1 }, ""],
+    ["the change", { ...good, changeCents: 0 }, ""],
+    ["a rounding", { ...good, roundingCents: 0 }, ""],
     ["a payment intent", { ...good, stripePaymentIntentId: "pi_123" }, ""],
   ] as const) {
     const s = await refused(checkout(env, STAFF, tab.tabId, body as Record<string, unknown>), 400, "invalid", what);

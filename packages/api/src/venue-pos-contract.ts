@@ -6,7 +6,7 @@
 // and packages/domain/tests/venue-pos.test.ts. Errors use contract.ts's codes
 // and shape. Signed in, venue staff only (owner, manager or staff, all alike):
 //
-//   POST /api/v1/venues/:venueId/tabs/:tabId/checkout   { method: "cash", tipCents, expectTotalCents, idempotencyKey } take cash and close the tab
+//   POST /api/v1/venues/:venueId/tabs/:tabId/checkout   { method: "cash", tipCents, expectTotalCents, tenderedCents, idempotencyKey } take cash and close the tab
 //   GET  /api/v1/venues/:venueId/payments/:paymentId    the receipt
 //
 // Cash only. No card code and no Stripe in this slice: method "card" is a 400
@@ -18,7 +18,8 @@
 //   NO_SUCH_VENUE); 400 invalid (strict bodies: an unknown key such as an
 //   amount, a currency, a venue or a who-took-it is refused; method other than
 //   "cash"; tipCents not a whole number from 0 to MAX_TIP_CENTS;
-//   expectTotalCents not a whole number of cents, 0 or more; idempotencyKey
+//   expectTotalCents not a whole number of cents, 0 or more; tenderedCents
+//   not a whole number of cents, or less than expectTotalCents; idempotencyKey
 //   not 8 to 64 of A-Z a-z 0-9 - _), naming the field; 415 with no JSON body;
 //   413 over 2 KB; 404 not-found with `fields[0].path` naming tabId or
 //   paymentId when the venue has no such row (a table time's id is not a tab;
@@ -38,6 +39,31 @@
 //     orderSubtotalCents: tax on table time plus items at the venue's
 //     tax_rate_bp, never on the tip, rounded once on the whole subtotal. The
 //     payment's amount is totalCents; nothing else is ever charged.
+//   - Cash rounding (decisions.md, Dec 24, medium, Sunny informed): a cash
+//     total is rounded once, on the final total with the tip in it, to the
+//     nearest 5 cents (cashRoundingCents: ends in 1 or 2 down, 3 or 4 up, 5
+//     none; 6 or 7 down, 8 or 9 up). The rounding is its own signed ledger
+//     row (kind rounding, -2 to +2) and roundingCents on the receipt, so the
+//     rows still add up to the payment. Card (POS5) stays exact. The screen
+//     shows and sends the rounded cash total as expectTotalCents; the exact
+//     total is stale for cash. It rounds whatever the venue's currency is
+//     (Q8 below).
+//   - Tendered and change (decisions.md, Dec 24, small): a cash checkout sends
+//     the cash handed over, tenderedCents, at least the expected total (400
+//     naming tenderedCents otherwise; the database refuses it too, with
+//     TENDERED_SHORT). The payment stores tendered_cents and change_cents
+//     (tendered less the cash total); the receipt shows both.
+//   - A $0 tab (decisions.md, Dec 24, small): a tab that comes to nothing
+//     before rounding (no table time billed, no lines, no tip) is closed with
+//     no payment and no ledger row: the checkout (expectTotalCents 0,
+//     tenderedCents 0) answers EmptyCloseReply (receipt null), and the close
+//     is logged in venue.empty_tab_closes with who, when and the key. Its key
+//     replays like a payment's. The tab is then closed for good (TAB_CLOSED to
+//     a later checkout or line). A tab whose cash total only rounds to $0 (a
+//     cent or two owed) is not a $0 tab: it is a payment of 0 with its rows.
+//   - The old close path (the venue app's direct update) keeps working
+//     exactly as today until the web moves to the server (decisions.md, Dec
+//     24, small); a tab it closed is TAB_CLOSED to checkout.
 //   - Stale screen: the server works the total out itself and refuses with 409
 //     STALE_TOTAL when expectTotalCents differs by even a cent. Nothing is
 //     paid or written for the payment; the phone reads GET .../tabs/:tabId
@@ -56,17 +82,19 @@
 //     payment: one gets it, the other TAB_PAID (or, with the same key, the
 //     same payment).
 //   - Idempotency (small decision, documented here): the key is the
-//     screen's, the same on every retry of one checkout. Unique per venue, so
-//     one venue's keys say nothing about another's. The same key again for
-//     the same tab, method, tip and expected total answers 200 with the first
-//     payment's receipt and replayed true, and writes nothing (no payment, no
-//     ledger row, the tab's close time unchanged). The same key with any of
-//     those different is 409 IDEMPOTENCY_KEY_USED. A refused checkout (stale,
-//     paid, closed) keeps no key, so the screen can retry with the same one.
+//     screen's, the same on every retry of one checkout. Unique per venue
+//     (across payments and $0 closes), so one venue's keys say nothing about
+//     another's. The same key again for the same tab, method, tip, expected
+//     total and tendered amount answers 200 with the first payment's receipt
+//     (or the first $0 close) and replayed true, and writes nothing (no
+//     payment, no ledger row, no log row, the tab's close time unchanged).
+//     The same key with any of those different is 409 IDEMPOTENCY_KEY_USED. A
+//     refused checkout (stale, paid, closed, short) keeps no key, so the
+//     screen can retry with the same one.
 //     The same key twice at once: both answer the one payment.
 //   - The ledger: one venue.ledger_entries row per kind with an amount,
-//     table_time, item, tax and tip (ledgerEntries; zeros left out), adding
-//     up to the payment's amount exactly, each in the venue's currency, each
+//     table_time, item, tax, tip and rounding (ledgerEntries; zeros left
+//     out), adding up to the payment's amount exactly, each in the venue's currency, each
 //     with its business day stored (businessDayOf on the venue's time zone
 //     and day_cutoff_hour at the payment's time, so 02:30 lands on the night
 //     before; a later change of the venue's cutoff moves nothing written).
@@ -92,7 +120,8 @@
 // Data (0223_venue_ledger.sql, server path only: nothing for anon,
 // authenticated or runout_server in the venue schema; everything through
 // public.server_checkout_begin, public.server_checkout_cash,
-// public.server_payment_by_key and public.server_payment_receipt, security
+// public.server_checkout_close_empty, public.server_payment_by_key and
+// public.server_payment_receipt, security
 // definer, search_path '', runout_server only, each checking the caller's role
 // with venue.server_require_role; 0223 replaces no 0221 or 0222 function):
 //   venue.payments        id, venue_id, tab_id ((tab_id, venue_id) -> a tab of
@@ -101,31 +130,44 @@
 //                         'cancelled'), amount_cents (0 or more), currency
 //                         (the venue's), tax_rate_bp (the venue's at checkout),
 //                         stripe_payment_intent_id (null, unique when set),
-//                         idempotency_key (unique per venue), created_by (null,
-//                         on delete set null), created_at (default now()),
-//                         succeeded_at (null until it succeeds). At most one
-//                         pending or succeeded payment per tab (partial unique
-//                         index).
+//                         idempotency_key (unique per venue), tendered_cents and
+//                         change_cents (cash: both set, tendered at least the
+//                         amount, change = tendered - amount; card: both null),
+//                         created_by (null, on delete set null), created_at
+//                         (default now()), succeeded_at (null until it
+//                         succeeds). At most one pending or succeeded payment
+//                         per tab (partial unique index).
 //   venue.ledger_entries  id, venue_id, payment_id ((payment_id, venue_id) -> a
 //                         payment of that venue), tab_id, business_day (date,
 //                         stored), kind (LEDGER_KINDS), amount_cents (signed:
 //                         a refund is negative), currency (the venue's),
-//                         created_at (default now()). Append only.
+//                         created_at (default now()). Append only. rounding
+//                         rows only on cash payments, -2 to +2.
+//   venue.empty_tab_closes  id, venue_id, tab_id (unique; (tab_id, venue_id)
+//                         -> a tab of that venue), idempotency_key (unique per
+//                         venue), closed_by (null, on delete set null),
+//                         closed_at (default now(), the tab's ended_at): the
+//                         log of $0 tabs closed with no payment.
 //   venue.business_day_of(timestamptz, text, integer) returns date: the
 //   business day an instant belongs to in a time zone with a cutoff hour,
 //   exactly as @runout/domain/venue's businessDayOf (owner only; called
 //   inside 0223's functions).
-//   Both tables: row level security on, no policy.
+//   All three tables: row level security on, no policy.
 //   The functions:
 //     server_checkout_begin(p_venue, p_user, p_tab)   any staff: lock the tab (for no key update), end its running table time, and answer it as checkout reads it (table time, lines, the venue's tax rate, currency and time zone, and its payment if paid); P0002 'No such tab at this venue.' for a tab the venue doesn't have
-//     server_checkout_cash(p_venue, p_user, p_tab, p_key, p_tip_cents, p_table_cents, p_items_cents, p_tax_cents, p_total_cents)
-//                                                     any staff: the payment, its ledger rows and the tab's close in one step; refuses (P0001, the domain's words) a paid tab (TAB_PAID), a closed one (TAB_CLOSED), a used key (IDEMPOTENCY_KEY_USED), and amounts that don't add up (items not the lines on the tab, tax not taxCents of the subtotal at the venue's rate, total not their sum, anything negative), and a tab with table time still running (its cents can't be in p_table_cents: begin comes first); answers the receipt
-//     server_payment_by_key(p_venue, p_user, p_key)   any staff: the payment this venue has under that key (id, tab, method, tip, total), or null
+//     server_checkout_cash(p_venue, p_user, p_tab, p_key, p_tip_cents, p_table_cents, p_items_cents, p_tax_cents, p_rounding_cents, p_total_cents, p_tendered_cents)
+//                                                     any staff: the payment, its ledger rows and the tab's close in one step; refuses (P0001, the domain's words) a paid tab (TAB_PAID), a closed one (TAB_CLOSED), a used key (IDEMPOTENCY_KEY_USED), tendered below the total (TENDERED_SHORT), amounts that don't add up (items not the lines on the tab, tax not taxCents of the subtotal at the venue's rate, rounding not the cash rounding of table + items + tax + tip, total not their sum, anything negative but the rounding), a tab that comes to $0 before rounding (that is server_checkout_close_empty's), and a tab with table time still running (its cents can't be in p_table_cents: begin comes first); answers the receipt
+//     server_checkout_close_empty(p_venue, p_user, p_tab, p_key)
+//                                                     any staff: close a $0 tab (no table time billed, no lines) with no payment, logged in venue.empty_tab_closes; refuses, in this order, a used key (IDEMPOTENCY_KEY_USED, a payment's or a close's), a paid tab (TAB_PAID), a closed one (TAB_CLOSED), running table time (begin comes first), then a tab with anything owed; answers { tabId, tabLabel, closedAt }
+//   Both checkout functions check in that order too: the key, the tab's state, then the amounts (so a paid tab is TAB_PAID whatever the amounts say).
+//     server_payment_by_key(p_venue, p_user, p_key)   any staff: what this venue did under that key: a payment (paymentId, tabId, method, tipCents, totalCents, tenderedCents), a $0 close (paymentId null, tabId, closedAt), or null
 //     server_payment_receipt(p_venue, p_user, p_payment)  any staff: the receipt, or null for a payment the venue doesn't have
 //   The store runs a checkout as: server_payment_by_key (a replay answers
 //   there); then, in one transaction, server_checkout_begin, the totals in
 //   TypeScript, and server_checkout_cash only when expectTotalCents matches
-//   (a stale answer commits the ended table time and nothing else).
+//   the cash total (a stale answer commits the ended table time and nothing
+//   else), or server_checkout_close_empty when the tab comes to $0 and
+//   expectTotalCents is 0.
 //   Lock order, as 0006 and 0222: venue > table > rate > tab > order line >
 //   menu item > table time. A checkout takes the tab (for no key update, so a
 //   line add, a void, an edit or a start on the tab waits, then is refused),
@@ -145,26 +187,24 @@
 //      the payment as stale. Otherwise a running clock moves the total every
 //      few seconds and the check could refuse every try. OK, or should the
 //      phone stop the clock itself (POS1's end route) before it shows a total?
-//   Q2 Cash rounding: Canada has no pennies, so cash totals are usually
-//      rounded to 5 cents. Round the cash total (which way, and is the
-//      rounding its own ledger row), or charge to the cent? Today the amount
-//      is totalCents to the cent.
-//   Q3 Change: should the checkout take the cash handed over and answer the
-//      change (and store either)? Today it stores only what the tab came to.
-//   Q4 Tips on cash: may a cash payment carry a tip at all (the body has
-//      tipCents, as the slice says), and is a cash tip in the drawer's total?
-//      How is a percentage tip worked out (10, 15, 20 percent of the subtotal
-//      before tax or after, rounded how)? No route test sends a tip until
-//      this is answered.
-//   Q5 A tab that comes to $0 (nothing played, nothing ordered): close it
-//      with a $0 cash payment and no ledger rows, refuse it, or close it
-//      without a payment?
-//   Q6 The old path still closes a tab with no payment (the venue app's
-//      direct update). Such a tab is TAB_CLOSED to checkout and can never be
-//      paid. Should the old close be refused once POS4 is in?
+//      Answered (decisions.md, Dec 24): keep this assumption, documented.
+//   Q2 Cash rounding: answered (Dec 24): nearest 5 cents, once, on the final
+//      cash total, its own ledger row; card exact. See the rules above.
+//   Q3 Change: answered (Dec 24): tenderedCents in, tendered and change
+//      stored and on the receipt.
+//   Q4 Tips: answered (Dec 24): a fixed amount only, never taxed; percentage
+//      presets later. A cash tip is in the cash total and its rounding.
+//   Q5 A $0 tab: answered (Dec 24): closed with no payment, logged.
+//   Q6 The old close path: answered (Dec 24): it keeps working as today
+//      until the web moves to the server.
 //   Q7 Refunds, discounts and comps, split bills (several payments for one
 //      tab), separate food and drink tax: not built (POS8, POS6, S-2); on the
 //      Waiting page.
+//   Q8 (new, for the lead) Cash rounding by currency: the rule rounds every
+//      cash total, so a USD venue's cash is rounded too, though the US still
+//      has pennies. Round only CAD (and other penniless currencies), or
+//      every venue? No test depends on it yet (Elsewhere's USD totals are
+//      already on 5 cents).
 
 import { z } from "zod";
 
@@ -172,15 +212,19 @@ import { z } from "zod";
 const INT_MAX = 2_147_483_647;
 
 /** POST .../tabs/:tabId/checkout: cash only in POS4. Strict: the amount is the server's, never the caller's. */
-export const CheckoutBody = z.strictObject({
-  method: z.literal("cash"),
-  /** MAX_TIP_CENTS in @runout/domain/venue-pos. */
-  tipCents: z.number().int().min(0).max(100_000),
-  /** The total the screen showed: refused with STALE_TOTAL unless it is the server's to the cent. */
-  expectTotalCents: z.number().int().min(0).max(INT_MAX),
-  /** IDEMPOTENCY_KEY in @runout/domain/venue-pos: the same on every retry of one checkout. */
-  idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
-});
+export const CheckoutBody = z
+  .strictObject({
+    method: z.literal("cash"),
+    /** MAX_TIP_CENTS in @runout/domain/venue-pos. A fixed amount, never taxed. */
+    tipCents: z.number().int().min(0).max(100_000),
+    /** The cash total the screen showed (rounded to 5 cents): refused with STALE_TOTAL unless it is the server's to the cent. */
+    expectTotalCents: z.number().int().min(0).max(INT_MAX),
+    /** The cash handed over: at least expectTotalCents (TENDERED_SHORT in @runout/domain/venue-pos). Required for cash. */
+    tenderedCents: z.number().int().min(0).max(INT_MAX),
+    /** IDEMPOTENCY_KEY in @runout/domain/venue-pos: the same on every retry of one checkout. */
+    idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  })
+  .refine((b) => b.tenderedCents >= b.expectTotalCents, { path: ["tenderedCents"], message: "The cash handed over is less than the total." });
 export type CheckoutBody = z.infer<typeof CheckoutBody>;
 
 /** One stretch of table time on a receipt, as it was billed. */
@@ -223,7 +267,7 @@ export type Receipt = {
   tableTimes: ReceiptTableTime[];
   /** The lines on the tab when it closed (not those taken off), oldest first. */
   lines: ReceiptLine[];
-  /** From the ledger rows: table_time, item, tax and tip (0 when there is no row). */
+  /** From the ledger rows: table_time, item, tax, tip and rounding (0 when there is no row). */
   tableCents: number;
   itemsCents: number;
   subtotalCents: number;
@@ -231,8 +275,14 @@ export type Receipt = {
   taxRateBp: number;
   taxCents: number;
   tipCents: number;
-  /** The payment's amount: the ledger rows add up to it. */
+  /** Cash only: -2 to +2, taking the total to the nearest 5 cents. */
+  roundingCents: number;
+  /** The payment's amount: subtotal + tax + tip + rounding; the ledger rows add up to it. */
   totalCents: number;
+  /** The cash handed over, as stored. */
+  tenderedCents: number;
+  /** tenderedCents - totalCents, as stored. */
+  changeCents: number;
   /** ISO instant from the database's clock. */
   paidAt: string;
   /** YYYY-MM-DD, as stored on its ledger rows. */
@@ -241,6 +291,20 @@ export type Receipt = {
 
 /** POST .../checkout. replayed: true when the same key returned the first payment and nothing was written. */
 export type CheckoutReply = { receipt: Receipt; replayed: boolean };
+
+/** A $0 tab closed with no payment (logged in venue.empty_tab_closes). */
+export type EmptyClose = {
+  tabId: string;
+  tabLabel: string;
+  /** ISO instant from the database's clock: the tab's close time. */
+  closedAt: string;
+};
+
+/** POST .../checkout for a tab that comes to $0: no receipt, no payment. replayed as for CheckoutReply. */
+export type EmptyCloseReply = { receipt: null; closed: EmptyClose; replayed: boolean };
+
+/** Everything POST .../checkout answers with 200. */
+export type CheckoutAnswer = CheckoutReply | EmptyCloseReply;
 
 /** GET .../payments/:paymentId. */
 export type ReceiptReply = { receipt: Receipt };

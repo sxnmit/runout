@@ -2,7 +2,8 @@
 // /tmp/team/pos-slices.md; issue #56 and #57 on the server path): who may take
 // a payment and read a receipt, what a tab comes to (only through
 // checkoutTotals in ./venue.ts: tax on table time plus items, never on the
-// tip, rounded once), how a payment splits into ledger entries, and the
+// tip, rounded once; then, for cash only, the final total rounded once to the
+// nearest 5 cents), how a payment splits into ledger entries, and the
 // answers staff see when a checkout is refused. Pure functions, no I/O. The
 // database (0223's server_checkout_* and server_payment_* functions) keeps
 // the same rules as its backstop and words its refusals with the constants
@@ -40,16 +41,32 @@ export const LEDGER_APPEND_ONLY = "The ledger is append only. Add a correcting e
 /** Any change to a payment that went through (amount, currency, tab, method, key, status back), or deleting one. */
 export const PAYMENT_LOCKED = "A payment that went through can't be changed or deleted.";
 
+/** Cash handed over (tenderedCents) that is less than the cash total. */
+export const TENDERED_SHORT = "The cash handed over is less than the total.";
+
 /** The most a tip can be, in cents ($1,000): a typo guard, like MAX_ITEM_CENTS. */
 export const MAX_TIP_CENTS = 100_000;
 
 /** A payment key: 8 to 64 letters, digits, - or _ (a UUID fits). Sent by the screen, the same on every retry of one checkout. */
 export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,64}$/;
 
-/** What a ledger entry is for. POS4 writes the first four; refund, comp and the entry fees are later slices' (POS8, POS10). */
-export type LedgerKind = "table_time" | "item" | "tax" | "tip" | "refund" | "comp" | "entry_fee_house" | "entry_fee_pot";
+/**
+ * What a ledger entry is for. POS4 writes the first five (rounding only on
+ * cash, signed: -2 to +2 cents); refund, comp and the entry fees are later
+ * slices' (POS8, POS10).
+ */
+export type LedgerKind = "table_time" | "item" | "tax" | "tip" | "rounding" | "refund" | "comp" | "entry_fee_house" | "entry_fee_pot";
 
-export const LEDGER_KINDS: readonly LedgerKind[] = ["table_time", "item", "tax", "tip", "refund", "comp", "entry_fee_house", "entry_fee_pot"];
+export const LEDGER_KINDS: readonly LedgerKind[] = ["table_time", "item", "tax", "tip", "rounding", "refund", "comp", "entry_fee_house", "entry_fee_pot"];
+
+/** How a tab is paid. POS4 takes cash; card is POS5's. */
+export type PaymentMethod = "cash" | "card";
+
+/**
+ * Cash is rounded to the nearest 5 cents (decisions.md, Dec 24: Canada has
+ * no pennies); card is charged to the cent.
+ */
+export const CASH_ROUNDING_STEP_CENTS = 5;
 
 export type LedgerEntry = { kind: LedgerKind; amountCents: number };
 
@@ -72,24 +89,46 @@ export function posRefusal(role: VenueRole | null, action: PosAction): PosRefusa
 export type CheckoutTab = { tableTimes: readonly TableTimeSnapshot[]; lines: readonly OrderLine[] };
 
 /**
+ * What a tab comes to, split the way the ledger and the receipt show it.
+ * roundingCents is 0 for card; for cash it is cashRoundingCents of the total
+ * before rounding, and totalCents already includes it.
+ */
+export type PosTotals = CheckoutTotals & { tableCents: number; itemsCents: number; roundingCents: number };
+
+/**
+ * The signed amount (-2 to +2 cents) that takes `totalCents` to the nearest
+ * multiple of CASH_ROUNDING_STEP_CENTS: ends in 1 or 6, -1; 2 or 7, -2; 3 or
+ * 8, +2; 4 or 9, +1; 0 or 5, 0. Refuses (throws) a negative or fractional
+ * amount.
+ */
+export function cashRoundingCents(totalCents: number): number {
+  void totalCents;
+  throw new Error("POS4: cashRoundingCents is not built yet");
+}
+
+/**
  * What a tab comes to: tabTableCents over its table time at `asOfMs` (all
  * ended at checkout, so asOfMs changes nothing then), orderSubtotalCents over
- * its lines, then checkoutTotals with the venue's tax rate and the tip. The
- * only way the server, the phone and the receipt get a total.
+ * its lines, then checkoutTotals with the venue's tax rate and the tip; for
+ * cash, then the final total (tip included) rounded once with
+ * cashRoundingCents. Card stays exact (roundingCents 0). The only way the
+ * server, the phone and the receipt get a total.
  */
-export function tabCheckoutTotals(input: { tab: CheckoutTab; taxRateBp: number; tipCents: number; asOfMs: number }): CheckoutTotals & { tableCents: number; itemsCents: number } {
+export function tabCheckoutTotals(input: { tab: CheckoutTab; taxRateBp: number; tipCents: number; asOfMs: number; method: PaymentMethod }): PosTotals {
   void input;
   throw new Error("POS4: tabCheckoutTotals is not built yet");
 }
 
 /**
  * How a payment of `totals` is written to the ledger: one entry for each of
- * table_time, item, tax and tip, in that order, each with its amount, leaving
- * out any that is zero. The entries add up to totals.totalCents exactly.
- * Refuses (throws) totals that don't add up (subtotal not table plus items,
- * total not subtotal plus tax plus tip) or a negative or fractional amount.
+ * table_time, item, tax, tip and rounding, in that order, each with its
+ * amount (rounding signed), leaving out any that is zero. The entries add up
+ * to totals.totalCents exactly. Refuses (throws) totals that don't add up
+ * (subtotal not table plus items, total not subtotal plus tax plus tip plus
+ * rounding), a rounding that is neither 0 nor cashRoundingCents of the total
+ * before rounding, or a negative (rounding aside) or fractional amount.
  */
-export function ledgerEntries(totals: CheckoutTotals & { tableCents: number; itemsCents: number }): LedgerEntry[] {
+export function ledgerEntries(totals: PosTotals): LedgerEntry[] {
   void totals;
   throw new Error("POS4: ledgerEntries is not built yet");
 }

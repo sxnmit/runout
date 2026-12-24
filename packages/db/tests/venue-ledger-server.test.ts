@@ -16,7 +16,13 @@
 //     lands on the previous business day (venue.business_day_of, the same as
 //     @runout/domain/venue's businessDayOf);
 //   - the amounts are checked again here (items are the lines on the tab, tax
-//     is taxCents of the subtotal at the venue's rate, the total is their sum);
+//     is taxCents of the subtotal at the venue's rate, the cash rounding is to
+//     the nearest 5 cents of table + items + tax + tip, the total is their
+//     sum, the cash handed over covers it);
+//   - cash rounding is its own signed ledger row, and tendered and change are
+//     stored on the payment (decisions.md, Dec 24);
+//   - a $0 tab closes with no payment and no ledger row, logged in
+//     venue.empty_tab_closes (decisions.md, Dec 24);
 //   - a paid tab is closed for good, and the ledger is append only, for the
 //     table's owner too; a payment that went through can't change;
 //   - one open payment per tab and the key unique per venue, as backstops;
@@ -30,7 +36,7 @@ import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
 import { businessDayOf, taxCents } from "@runout/domain/venue";
 import { TAB_CLOSED } from "@runout/domain/venue-menu";
-import { IDEMPOTENCY_KEY_USED, LEDGER_APPEND_ONLY, PAYMENT_LOCKED, TAB_PAID } from "@runout/domain/venue-pos";
+import { IDEMPOTENCY_KEY_USED, LEDGER_APPEND_ONLY, PAYMENT_LOCKED, TAB_PAID, TENDERED_SHORT } from "@runout/domain/venue-pos";
 import { freshDatabase, MIGRATION, migrationOrder } from "../src/local.ts";
 
 const LEDGER_SCRIPT = readFileSync(new URL("../supabase/migrations/0223_venue_ledger.sql", import.meta.url), "utf8");
@@ -39,7 +45,8 @@ const LEDGER_SCRIPT = readFileSync(new URL("../supabase/migrations/0223_venue_le
 const LEDGER_FUNCTIONS: Record<string, string> = {
   "public.server_checkout_begin": "p_venue uuid, p_user uuid, p_tab uuid",
   "public.server_checkout_cash":
-    "p_venue uuid, p_user uuid, p_tab uuid, p_key text, p_tip_cents integer, p_table_cents integer, p_items_cents integer, p_tax_cents integer, p_total_cents integer",
+    "p_venue uuid, p_user uuid, p_tab uuid, p_key text, p_tip_cents integer, p_table_cents integer, p_items_cents integer, p_tax_cents integer, p_rounding_cents integer, p_total_cents integer, p_tendered_cents integer",
+  "public.server_checkout_close_empty": "p_venue uuid, p_user uuid, p_tab uuid, p_key text",
   "public.server_payment_by_key": "p_venue uuid, p_user uuid, p_key text",
   "public.server_payment_receipt": "p_venue uuid, p_user uuid, p_payment uuid",
 };
@@ -50,6 +57,7 @@ const IS_LEDGER = (f: string) => NAMES.includes(f) || f === "venue.business_day_
 const COLUMNS: Record<string, string[]> = {
   payments: [
     "amount_cents",
+    "change_cents",
     "created_at",
     "created_by",
     "currency",
@@ -61,9 +69,11 @@ const COLUMNS: Record<string, string[]> = {
     "succeeded_at",
     "tab_id",
     "tax_rate_bp",
+    "tendered_cents",
     "venue_id",
   ],
   ledger_entries: ["amount_cents", "business_day", "created_at", "currency", "id", "kind", "payment_id", "tab_id", "venue_id"],
+  empty_tab_closes: ["closed_at", "closed_by", "id", "idempotency_key", "tab_id", "venue_id"],
 };
 /** The venue tables that were there before 0223. */
 const OLD_TABLES = ["venues", "staff", "invites", "tables", "rates", "sessions", "menu_items", "order_lines", "order_line_changes"];
@@ -195,17 +205,44 @@ async function oldCatalogue(db: PGlite) {
   };
 }
 
-const CASH = "select public.server_checkout_cash($1, $2, $3, $4, $5, $6, $7, $8, $9) as r";
+const CASH = "select public.server_checkout_cash($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) as r";
 const BEGIN = "select public.server_checkout_begin($1, $2, $3) as r";
-/** Tab A's amounts: no table time, two beers, 13% on $15.00 rounded once. */
-const A = { table: 0, items: 1500, tax: 195, tip: 0, total: 1695 };
+const CLOSE_EMPTY = "select public.server_checkout_close_empty($1, $2, $3, $4) as r";
+type Amounts = { table: number; items: number; tax: number; tip: number; rounding: number; total: number; tendered: number };
+/** Tab A's amounts: no table time, two beers, 13% on $15.00 rounded once: $16.95, already on 5 cents, so no cash rounding. */
+const A: Amounts = { table: 0, items: 1500, tax: 195, tip: 0, rounding: 0, total: 1695, tendered: 1695 };
+/** A cola's (tabs B and C): $3.00 + 13% is $3.39, $3.40 in cash (rounded up a cent). */
+const COLA_TAB: Amounts = { table: 0, items: 300, tax: 39, tip: 0, rounding: 1, total: 340, tendered: 340 };
+/** Elsewhere's tab: $2.50 USD, no tax, already on 5 cents. */
+const THEIR_TAB: Amounts = { table: 0, items: 250, tax: 0, tip: 0, rounding: 0, total: 250, tendered: 250 };
+/** The arguments server_checkout_cash takes after the venue, user, tab and key, in order. */
+const cashArgs = (a: Amounts) => [a.tip, a.table, a.items, a.tax, a.rounding, a.total, a.tendered];
+/** The tests' own reference for the cash rounding: to the nearest 5 cents. */
+const cashRound = (cents: number) => Math.round(cents / 5) * 5;
 /** begin then cash for `tab`, in one transaction as the store runs them. */
 const payCash = (db: PGlite, user: string, tab: string, key: string, a = A, venue = HALL) =>
   db.transaction(async (tx) => {
     await tx.query("set local role runout_server");
     await tx.query(BEGIN, [venue, user, tab]);
-    return (await tx.query<{ r: Record<string, unknown> }>(CASH, [venue, user, tab, key, a.tip, a.table, a.items, a.tax, a.total])).rows[0].r;
+    return (await tx.query<{ r: Record<string, unknown> }>(CASH, [venue, user, tab, key, ...cashArgs(a)])).rows[0].r;
   });
+/** begin then close_empty for a $0 `tab`, in one transaction as the store runs them. */
+const closeEmpty = (db: PGlite, user: string, tab: string, key: string, venue = HALL) =>
+  db.transaction(async (tx) => {
+    await tx.query("set local role runout_server");
+    await tx.query(BEGIN, [venue, user, tab]);
+    return (await tx.query<{ r: Record<string, unknown> }>(CLOSE_EMPTY, [venue, user, tab, key])).rows[0].r;
+  });
+const TAB_EMPTY = "14000000-0000-4000-8000-0000000000e0";
+const TAB_EMPTY_2 = "14000000-0000-4000-8000-0000000000e1";
+/** Opens $0 tabs at the hall (nothing on them), as its owner, the way SEED opens tabs. */
+async function emptyTabs(db: PGlite) {
+  await db.exec(`
+    select set_config('request.jwt.claim.sub', '${ANN}', false);
+    insert into venue.sessions (id, venue_id, label) values ('${TAB_EMPTY}', '${HALL}', 'Nobody played'), ('${TAB_EMPTY_2}', '${HALL}', 'Also nothing');
+    select set_config('request.jwt.claim.sub', '', false);
+  `);
+}
 
 // ---------------------------------------------------------------------------
 // Shape
@@ -337,7 +374,8 @@ test("0223 is one DO block with no transaction control of its own, and writes, d
 
 const calls = (user: string | null): [string, string, unknown[]][] => [
   ["public.server_checkout_begin", BEGIN, [HALL, user, TAB_A]],
-  ["public.server_checkout_cash", CASH, [HALL, user, TAB_A, "role-check-1", 0, 0, 1500, 195, 1695]],
+  ["public.server_checkout_cash", CASH, [HALL, user, TAB_A, "role-check-1", ...cashArgs(A)]],
+  ["public.server_checkout_close_empty", CLOSE_EMPTY, [HALL, user, TAB_A, "role-check-2"]],
   ["public.server_payment_by_key", "select public.server_payment_by_key($1, $2, $3) as r", [HALL, user, "role-check-1"]],
   ["public.server_payment_receipt", "select public.server_payment_receipt($1, $2, $3) as r", [HALL, user, MISSING]],
 ];
@@ -356,8 +394,8 @@ test("any staff role takes cash: staff, manager and owner each close a tab", asy
   const db = await ledgerDatabase();
   for (const [user, tab, key, a] of [
     [CAL, TAB_A, "staff-pays-1", A],
-    [DEE, TAB_B, "manager-pays-1", { table: 0, items: 300, tax: 39, tip: 0, total: 339 }],
-    [ANN, TAB_C, "owner-pays-1", { table: 0, items: 300, tax: 39, tip: 0, total: 339 }],
+    [DEE, TAB_B, "manager-pays-1", COLA_TAB],
+    [ANN, TAB_C, "owner-pays-1", COLA_TAB],
   ] as const) {
     const r = await payCash(db, user, tab, key, a);
     assert.match(String(r.paymentId), /^[0-9a-f-]{36}$/, `${user}'s payment`);
@@ -374,18 +412,32 @@ test("a cash payment: one succeeded payment, ledger rows per kind adding up to i
   const db = await ledgerDatabase();
   await server(db, "select public.server_floor_start($1, $2, $3, $4, 'Sam', $5)", [HALL, CAL, T1, R1, TAB_A]);
   // begin ends the running table time; it started in this same second, so it bills nothing and the amounts stay A's.
-  const r = await payCash(db, CAL, TAB_A, "checkout-a-1");
+  const r = await payCash(db, CAL, TAB_A, "checkout-a-1", { ...A, tendered: 2000 });
   const [p] = (
     await db.query<Record<string, unknown>>(
-      "select id::text, venue_id::text as venue, tab_id::text as tab, method, status, amount_cents, currency, tax_rate_bp, idempotency_key, created_by::text as by, succeeded_at is not null as done from venue.payments",
+      "select id::text, venue_id::text as venue, tab_id::text as tab, method, status, amount_cents, currency, tax_rate_bp, idempotency_key, created_by::text as by, succeeded_at is not null as done, tendered_cents, change_cents from venue.payments",
     )
   ).rows;
-  assert.deepEqual(p, { id: r.paymentId, venue: HALL, tab: TAB_A, method: "cash", status: "succeeded", amount_cents: 1695, currency: "CAD", tax_rate_bp: 1300, idempotency_key: "checkout-a-1", by: CAL, done: true });
+  assert.deepEqual(p, {
+    id: r.paymentId,
+    venue: HALL,
+    tab: TAB_A,
+    method: "cash",
+    status: "succeeded",
+    amount_cents: 1695,
+    currency: "CAD",
+    tax_rate_bp: 1300,
+    idempotency_key: "checkout-a-1",
+    by: CAL,
+    done: true,
+    tendered_cents: 2000,
+    change_cents: 305,
+  }, "tendered and change stored");
   const entries = (await db.query<{ kind: string; amount_cents: number; currency: string; tab: string }>(
-    "select kind, amount_cents, currency, tab_id::text as tab from venue.ledger_entries where payment_id = $1 order by array_position(array['table_time','item','tax','tip'], kind)",
+    "select kind, amount_cents, currency, tab_id::text as tab from venue.ledger_entries where payment_id = $1 order by array_position(array['table_time','item','tax','tip','rounding'], kind)",
     [r.paymentId],
   )).rows;
-  assert.deepEqual(entries.map((e) => [e.kind, e.amount_cents]), [["item", 1500], ["tax", 195]], "no zero rows: no table time billed, no tip");
+  assert.deepEqual(entries.map((e) => [e.kind, e.amount_cents]), [["item", 1500], ["tax", 195]], "no zero rows: no table time billed, no tip, no rounding ($16.95)");
   assert.equal(entries.reduce((s, e) => s + e.amount_cents, 0), 1695, "the entries add up to the payment");
   assert.ok(entries.every((e) => e.currency === "CAD" && e.tab === TAB_A), "venue's currency and the tab on every row");
   const tab = (await db.query<{ closed: boolean; running: number }>(
@@ -403,7 +455,7 @@ test("a second checkout of one tab is refused (TAB_PAID) and writes nothing; a t
   await rejectsSaying(() => payCash(db, DEE, TAB_A, "checkout-a-2"), TAB_PAID, "a new key on a paid tab");
   assert.deepEqual(await ledgerRows(db), before);
   await legacy(db, CAL, "update venue.sessions set ended_at = now() where id = $1::uuid", [TAB_B]);
-  await rejectsSaying(() => payCash(db, CAL, TAB_B, "checkout-b-1", { table: 0, items: 300, tax: 39, tip: 0, total: 339 }), TAB_CLOSED, "closed with no payment");
+  await rejectsSaying(() => payCash(db, CAL, TAB_B, "checkout-b-1", COLA_TAB), TAB_CLOSED, "closed with no payment");
   assert.deepEqual(await ledgerRows(db), before);
   await db.close();
 });
@@ -412,12 +464,13 @@ test("venue isolation: another venue's tab is not found (P0002), its payments an
   const db = await ledgerDatabase();
   const ours = await payCash(db, CAL, TAB_A, "shared-key-1");
   await rejectsSaying(() => server(db, BEGIN, [OTHER, EVE, TAB_A]), "No such tab at this venue.", "our tab through Elsewhere");
-  await rejectsSaying(() => server(db, CASH, [OTHER, EVE, TAB_B, "x-venue-key", 0, 0, 300, 0, 300]), "No such tab at this venue.", "our open tab through Elsewhere");
+  await rejectsSaying(() => server(db, CASH, [OTHER, EVE, TAB_B, "x-venue-key", ...cashArgs({ ...COLA_TAB, tax: 0, rounding: 0, total: 300, tendered: 300 })]), "No such tab at this venue.", "our open tab through Elsewhere");
+  await rejectsSaying(() => server(db, CLOSE_EMPTY, [OTHER, EVE, TAB_B, "x-venue-key"]), "No such tab at this venue.", "our tab through Elsewhere, to close");
   await rejectsSaying(() => server(db, BEGIN, [HALL, CAL, TAB_THEIRS]), "No such tab at this venue.", "their tab through ours");
   assert.deepEqual(await server(db, "select public.server_payment_receipt($1, $2, $3) as r", [OTHER, EVE, ours.paymentId]), [{ r: null }], "our receipt isn't theirs");
   assert.deepEqual(await server(db, "select public.server_payment_by_key($1, $2, $3) as r", [OTHER, EVE, "shared-key-1"]), [{ r: null }], "our key isn't theirs");
   // A key is unique per venue: Elsewhere may use the same one.
-  const theirs = await payCash(db, EVE, TAB_THEIRS, "shared-key-1", { table: 0, items: 250, tax: 0, tip: 0, total: 250 }, OTHER);
+  const theirs = await payCash(db, EVE, TAB_THEIRS, "shared-key-1", THEIR_TAB, OTHER);
   assert.notEqual(theirs.paymentId, ours.paymentId);
   const currencies = (await db.query<{ venue: string; c: string }>(
     `select venue_id::text as venue, string_agg(distinct currency, ',') as c from (
@@ -433,7 +486,8 @@ test("a table time's id, a missing id: not a tab (P0002)", async () => {
   const tableTime = String((started.r as { tableTimeId: string }).tableTimeId);
   for (const id of [tableTime, MISSING]) {
     await rejectsWith(() => server(db, BEGIN, [HALL, CAL, id]), "P0002", `begin ${id}`);
-    await rejectsWith(() => server(db, CASH, [HALL, CAL, id, "not-a-tab-1", 0, 0, 0, 0, 0]), "P0002", `cash ${id}`);
+    await rejectsWith(() => server(db, CASH, [HALL, CAL, id, "not-a-tab-1", 0, 0, 0, 0, 0, 0, 0]), "P0002", `cash ${id}`);
+    await rejectsWith(() => server(db, CLOSE_EMPTY, [HALL, CAL, id, "not-a-tab-2"]), "P0002", `close ${id}`);
   }
   assert.deepEqual((await db.query("select count(*)::int as n from venue.payments")).rows, [{ n: 0 }]);
   await db.close();
@@ -485,24 +539,76 @@ test("every ledger row stores the business day of its payment on the venue's clo
 // The amounts are checked again in the database
 // ---------------------------------------------------------------------------
 
-test("server_checkout_cash refuses amounts that don't add up, and writes nothing: items, tax, total, a negative tip or table time", async () => {
+test("server_checkout_cash refuses amounts that don't add up, and writes nothing: items, tax, rounding, total, a negative tip or table time, short cash", async () => {
   const db = await ledgerDatabase();
   const before = await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]);
-  for (const [what, a] of [
-    ["items not the lines on the tab", { ...A, items: 1499, total: 1694 }],
-    ["tax per line, not once (196)", { ...A, tax: 196, total: 1696 }],
-    ["tax off a cent", { ...A, tax: 194, total: 1694 }],
-    ["total not the sum", { ...A, total: 1696 }],
-    ["a negative tip", { ...A, tip: -100, total: 1595 }],
-    ["negative table time", { ...A, table: -100, total: 1595 }],
+  // Each case is wrong in the one way it names: the rounding and the total still follow from the other amounts, and the cash covers it.
+  const plenty = { tendered: 2000 };
+  for (const [what, tab, a] of [
+    ["items not the lines on the tab", TAB_A, { ...A, ...plenty, items: 1499, rounding: 1, total: 1695 }],
+    ["tax per line, not once (196)", TAB_A, { ...A, ...plenty, tax: 196, rounding: -1, total: 1695 }],
+    ["tax off a cent", TAB_A, { ...A, ...plenty, tax: 194, rounding: 1, total: 1695 }],
+    ["total not the sum", TAB_A, { ...A, ...plenty, total: 1700 }],
+    ["a negative tip", TAB_A, { ...A, ...plenty, tip: -100, total: 1595 }],
+    ["negative table time", TAB_A, { ...A, ...plenty, table: -100, total: 1595 }],
+    ["rounded though already on 5 cents", TAB_A, { ...A, ...plenty, rounding: -5, total: 1690 }],
+    ["a cola left unrounded in cash (339)", TAB_B, { ...COLA_TAB, ...plenty, rounding: 0, total: 339 }],
+    ["a cola rounded the wrong way (335)", TAB_B, { ...COLA_TAB, ...plenty, rounding: -4, total: 335 }],
+    ["a cola rounded too far (345)", TAB_B, { ...COLA_TAB, ...plenty, rounding: 6, total: 345 }],
+    ["rounded off the 5-cent step ($3.39 + a 1 cent tip is $3.40; rounding 1 makes $3.41)", TAB_B, { ...COLA_TAB, ...plenty, tip: 1, rounding: 1, total: 341 }],
+    ["a negative amount handed over", TAB_B, { ...COLA_TAB, tendered: -1 }],
   ] as const) {
-    await refusedByRule(() => payCash(db, CAL, TAB_A, `bad-${what.length}-amounts`, a), what);
+    await refusedByRule(() => payCash(db, CAL, tab, `bad-${what.length}-amounts`, a), what);
   }
-  assert.deepEqual(await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]), before, "nothing written, the tab still open");
-  // Tax is taxCents of the subtotal at the venue's rate, with the table time in it.
-  const a = { table: 2100, items: 1500, tax: taxCents(3600, 1300), tip: 0, total: 3600 + taxCents(3600, 1300) };
-  assert.equal(a.tax, 468);
+  await rejectsSaying(() => payCash(db, CAL, TAB_B, "short-cash-1", { ...COLA_TAB, tendered: 339 }), TENDERED_SHORT, "a cent short of $3.40");
+  await rejectsSaying(() => payCash(db, CAL, TAB_B, "short-cash-2", { ...COLA_TAB, tendered: 0 }), TENDERED_SHORT, "nothing handed over");
+  assert.deepEqual(await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]), before, "nothing written, the tabs still open");
+  // Tax is taxCents of the subtotal at the venue's rate, with the table time in it; the cash rounding is on the whole.
+  const tax = taxCents(3600, 1300);
+  const a = { table: 2100, items: 1500, tax, tip: 0, rounding: cashRound(3600 + tax) - (3600 + tax), total: cashRound(3600 + tax), tendered: 5000 };
+  assert.deepEqual([a.tax, a.rounding, a.total], [468, 2, 4070]);
   await payCash(db, CAL, TAB_A, "good-amounts-1", a);
+  await db.close();
+});
+
+test("cash rounding is its own signed ledger row: $3.39 is $3.40 (+1), $3.41 with a tip is $3.40 (-1), and the rows add up to the payment", async () => {
+  const db = await ledgerDatabase();
+  const up = await payCash(db, CAL, TAB_B, "round-up-1", COLA_TAB);
+  const down = await payCash(db, DEE, TAB_C, "round-down-1", { ...COLA_TAB, tip: 2, rounding: -1, total: 340, tendered: 500 });
+  const rows = async (payment: unknown) =>
+    (await db.query<{ kind: string; c: number }>(
+      "select kind, amount_cents as c from venue.ledger_entries where payment_id = $1 order by array_position(array['table_time','item','tax','tip','rounding'], kind)",
+      [payment],
+    )).rows.map((e) => [e.kind, e.c]);
+  assert.deepEqual(await rows(up.paymentId), [["item", 300], ["tax", 39], ["rounding", 1]]);
+  assert.deepEqual(await rows(down.paymentId), [["item", 300], ["tax", 39], ["tip", 2], ["rounding", -1]], "taxed before the tip; rounded down after it");
+  const pays = (await db.query<{ a: number; t: number; c: number }>(
+    "select amount_cents as a, tendered_cents as t, change_cents as c from venue.payments order by tendered_cents",
+  )).rows;
+  assert.deepEqual(pays, [{ a: 340, t: 340, c: 0 }, { a: 340, t: 500, c: 160 }]);
+  const [sum] = (await db.query<{ ok: boolean }>(
+    "select bool_and(p.amount_cents = (select sum(l.amount_cents) from venue.ledger_entries l where l.payment_id = p.id)) as ok from venue.payments p",
+  )).rows;
+  assert.equal(sum.ok, true, "every payment's rows add up to it");
+  // The backstop for the table's owner: a rounding row is -2 to +2.
+  await refusedByRule(
+    () => db.query("insert into venue.ledger_entries (venue_id, payment_id, tab_id, business_day, kind, amount_cents, currency) values ($1, $2, $3, current_date, 'rounding', 3, 'CAD')", [HALL, up.paymentId, TAB_B]),
+    "a rounding row of 3 cents",
+  );
+  await db.close();
+});
+
+test("cash tendered and change on the payment: the backstops hold for the table's owner too (change is tendered less the amount, tendered covers it)", async () => {
+  const db = await ledgerDatabase();
+  const insertCash = (tab: string, key: string, tendered: number | null, change: number | null) =>
+    db.query(
+      "insert into venue.payments (venue_id, tab_id, method, status, amount_cents, currency, tax_rate_bp, idempotency_key, tendered_cents, change_cents) values ($1, $2, 'cash', 'cancelled', 340, 'CAD', 1300, $3, $4, $5)",
+      [HALL, tab, key, tendered, change],
+    );
+  await refusedByRule(() => insertCash(TAB_B, "tendered-bs-1", 339, -1), "tendered below the amount");
+  await refusedByRule(() => insertCash(TAB_B, "tendered-bs-2", 500, 150), "change not tendered less the amount");
+  await refusedByRule(() => insertCash(TAB_B, "tendered-bs-3", null, null), "a cash payment with no tendered amount");
+  await insertCash(TAB_B, "tendered-bs-4", 500, 160);
   await db.close();
 });
 
@@ -510,7 +616,7 @@ test("server_checkout_cash refuses a tab with table time still running (begin co
   const db = await ledgerDatabase();
   await server(db, "select public.server_floor_start($1, $2, $3, $4, 'Sam', $5)", [HALL, CAL, T1, R1, TAB_A]);
   const before = await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]);
-  await refusedByRule(() => server(db, CASH, [HALL, CAL, TAB_A, "no-begin-1", 0, 0, 1500, 195, 1695]), "cash with the clock running");
+  await refusedByRule(() => server(db, CASH, [HALL, CAL, TAB_A, "no-begin-1", ...cashArgs(A)]), "cash with the clock running");
   assert.deepEqual(await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]), before);
   await db.close();
 });
@@ -537,11 +643,12 @@ test("a key is used once per venue: the same key on another tab is IDEMPOTENCY_K
   const db = await ledgerDatabase();
   const first = await payCash(db, CAL, TAB_A, "checkout-key-1");
   const before = await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]);
-  await rejectsSaying(() => payCash(db, CAL, TAB_B, "checkout-key-1", { table: 0, items: 300, tax: 39, tip: 0, total: 339 }), IDEMPOTENCY_KEY_USED, "another tab, same key");
+  await rejectsSaying(() => payCash(db, CAL, TAB_B, "checkout-key-1", COLA_TAB), IDEMPOTENCY_KEY_USED, "another tab, same key");
   assert.deepEqual(await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]), before);
   const [found] = await server(db, "select public.server_payment_by_key($1, $2, $3) as r", [HALL, DEE, "checkout-key-1"]);
   assert.equal((found.r as { paymentId: string }).paymentId, first.paymentId, "found by any staff of the venue");
   assert.equal((found.r as { tabId: string }).tabId, TAB_A);
+  assert.equal((found.r as { tenderedCents: number }).tenderedCents, 1695, "with the cash handed over, so a replay can compare it");
   assert.deepEqual(await server(db, "select public.server_payment_by_key($1, $2, $3) as r", [HALL, DEE, "never-used-1"]), [{ r: null }]);
   await db.close();
 });
@@ -551,7 +658,7 @@ test("backstops for the table's owner: one pending or succeeded payment per tab 
   const r = await payCash(db, CAL, TAB_A, "checkout-a-1");
   const insertPayment = (tab: string, key: string, status: string, currency = "CAD", venue = HALL) =>
     db.query(
-      "insert into venue.payments (venue_id, tab_id, method, status, amount_cents, currency, tax_rate_bp, idempotency_key) values ($1, $2, 'cash', $3, 100, $4, 1300, $5)",
+      "insert into venue.payments (venue_id, tab_id, method, status, amount_cents, currency, tax_rate_bp, idempotency_key, tendered_cents, change_cents) values ($1, $2, 'cash', $3, 100, $4, 1300, $5, 100, 0)",
       [venue, tab, status, currency, key],
     );
   // On an open tab: one pending payment may be written (POS5's card payments start so), a second may not.
@@ -605,6 +712,7 @@ test("a payment that went through can't be changed or deleted (PAYMENT_LOCKED), 
     ["key", "update venue.payments set idempotency_key = 'changed-key-1' where id = $1"],
     ["status back", "update venue.payments set status = 'pending' where id = $1"],
     ["tax rate", "update venue.payments set tax_rate_bp = 0 where id = $1"],
+    ["tendered", "update venue.payments set tendered_cents = 5000, change_cents = 3305 where id = $1"],
     ["delete", "delete from venue.payments where id = $1"],
   ] as const) {
     await rejectsSaying(() => db.query(sql, [r.paymentId]), PAYMENT_LOCKED, what);
@@ -643,6 +751,63 @@ test("server_payment_receipt answers the payment as written: its amount, the ven
   assert.deepEqual(await ledgerRows(db), before);
   const [again] = await server(db, "select public.server_payment_receipt($1, $2, $3) as r", [HALL, CAL, r.paymentId]);
   assert.deepEqual(again.r, got.r, "the same receipt after the price and tax changes");
+  await db.close();
+});
+
+// ---------------------------------------------------------------------------
+// A $0 tab: closed with no payment, logged (decisions.md, Dec 24)
+// ---------------------------------------------------------------------------
+
+test("server_checkout_close_empty closes a $0 tab with no payment and no ledger row, logged with who, when and the key; server_payment_by_key finds the close", async () => {
+  const db = await ledgerDatabase();
+  await emptyTabs(db);
+  const r = await closeEmpty(db, CAL, TAB_EMPTY, "empty-close-1");
+  assert.deepEqual([r.tabId, r.tabLabel], [TAB_EMPTY, "Nobody played"]);
+  assert.ok(Math.abs(Date.parse(String(r.closedAt)) - Date.now()) < 120_000, "the database's clock");
+  assert.deepEqual((await db.query("select count(*)::int as n from venue.payments")).rows, [{ n: 0 }], "no payment row");
+  assert.deepEqual((await db.query("select count(*)::int as n from venue.ledger_entries")).rows, [{ n: 0 }], "no ledger row");
+  const log = (await db.query<Record<string, unknown>>(
+    `select c.venue_id::text as venue, c.tab_id::text as tab, c.closed_by::text as by, c.idempotency_key as key, c.closed_at = s.ended_at as same
+       from venue.empty_tab_closes c join venue.sessions s on s.id = c.tab_id`,
+  )).rows;
+  assert.deepEqual(log, [{ venue: HALL, tab: TAB_EMPTY, by: CAL, key: "empty-close-1", same: true }], "the log: which tab, who, when (the tab's close) and the key");
+  const [found] = await server(db, "select public.server_payment_by_key($1, $2, $3) as r", [HALL, DEE, "empty-close-1"]);
+  assert.deepEqual([(found.r as { paymentId: unknown }).paymentId, (found.r as { tabId: string }).tabId], [null, TAB_EMPTY], "a $0 close under that key: no payment");
+  assert.equal(typeof (found.r as { closedAt: unknown }).closedAt, "string");
+  assert.deepEqual(await server(db, "select public.server_payment_by_key($1, $2, $3) as r", [OTHER, EVE, "empty-close-1"]), [{ r: null }], "not Elsewhere's");
+  await db.close();
+});
+
+test("server_checkout_close_empty refuses a tab with anything owed, a used key (either kind), a paid or closed tab; server_checkout_cash refuses a $0 tab; nothing is written", async () => {
+  const db = await ledgerDatabase();
+  await emptyTabs(db);
+  await payCash(db, CAL, TAB_A, "paid-key-1");
+  await closeEmpty(db, CAL, TAB_EMPTY, "empty-key-1");
+  const before = await rowsOf(db, ["sessions", "order_lines", ...Object.keys(COLUMNS)]);
+  await refusedByRule(() => closeEmpty(db, CAL, TAB_B, "owes-a-cola-1"), "a tab with a cola on it");
+  await rejectsSaying(() => closeEmpty(db, CAL, TAB_EMPTY_2, "paid-key-1"), IDEMPOTENCY_KEY_USED, "a payment's key");
+  await rejectsSaying(() => closeEmpty(db, CAL, TAB_EMPTY_2, "empty-key-1"), IDEMPOTENCY_KEY_USED, "another close's key");
+  await rejectsSaying(() => payCash(db, CAL, TAB_B, "empty-key-1", COLA_TAB), IDEMPOTENCY_KEY_USED, "a close's key for a payment");
+  await rejectsSaying(() => closeEmpty(db, DEE, TAB_A, "empty-key-2"), TAB_PAID, "a paid tab");
+  await rejectsSaying(() => closeEmpty(db, DEE, TAB_EMPTY, "empty-key-3"), TAB_CLOSED, "the closed $0 tab, a new key");
+  await refusedByRule(() => payCash(db, CAL, TAB_EMPTY_2, "zero-cash-1", { table: 0, items: 0, tax: 0, tip: 0, rounding: 0, total: 0, tendered: 0 }), "a $0 payment: that is close_empty's");
+  await rejectsSaying(() => server(db, "select public.server_tab_line_add($1, $2, $3, $4, 1)", [HALL, CAL, TAB_EMPTY, COLA]), TAB_CLOSED, "a line on the closed $0 tab");
+  assert.deepEqual(await rowsOf(db, ["sessions", "order_lines", ...Object.keys(COLUMNS)]), before);
+  await db.close();
+});
+
+test("server_checkout_close_empty refuses a tab with table time still running (begin comes first); a $0 tab whose lines were all voided closes", async () => {
+  const db = await ledgerDatabase();
+  await emptyTabs(db);
+  await server(db, "select public.server_floor_start($1, $2, $3, $4, 'Sam', $5)", [HALL, CAL, T1, R1, TAB_EMPTY]);
+  const before = await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]);
+  await refusedByRule(() => server(db, CLOSE_EMPTY, [HALL, CAL, TAB_EMPTY, "no-begin-2"]), "close with the clock running");
+  assert.deepEqual(await rowsOf(db, ["sessions", ...Object.keys(COLUMNS)]), before);
+  const [line] = (await db.query<{ id: string }>("select id::text from venue.order_lines where tab_id = $1", [TAB_C])).rows;
+  await server(db, "select public.server_tab_line_remove($1, $2, $3, $4, 'Changed mind')", [HALL, CAL, TAB_C, line.id]);
+  const r = await closeEmpty(db, ANN, TAB_C, "all-voided-1");
+  assert.equal(r.tabId, TAB_C);
+  assert.deepEqual((await db.query("select count(*)::int as n from venue.payments")).rows, [{ n: 0 }]);
   await db.close();
 });
 

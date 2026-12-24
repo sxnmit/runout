@@ -38,7 +38,7 @@ import type { TabLineReply } from "../src/venue-menu-contract.ts";
 import type { CheckoutReply } from "../src/venue-pos-contract.ts";
 import { HALL, ISSUER, JWKS, LIMITS_SECRET, MANAGER, OWNER, R_STD, SEED_SQL, send, STAFF, T1, T2, T5, T6, type Sent } from "./venue-floor-shared.ts";
 import { I_BEER, I_COLA } from "./venue-menu-shared.ts";
-import { POS_SEED_SQL } from "./venue-pos-shared.ts";
+import { cashRound, POS_SEED_SQL } from "./venue-pos-shared.ts";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real checkout races";
@@ -81,10 +81,10 @@ function arena(count: number) {
   const menu = <T>(caller: number, user: string, method: string, path: string, body?: unknown) => at<T>(handleVenueMenu)(caller, user, method, path, body);
   const floor = <T>(caller: number, user: string, method: string, path: string, body?: unknown) => at<T>(handleVenueFloor)(caller, user, method, path, body);
   const checkout = (caller: number, user: string, tabId: string, expectTotalCents: number, idempotencyKey: string) =>
-    pos<CheckoutReply>(caller, user, "POST", `${V}/tabs/${tabId}/checkout`, { method: "cash", tipCents: 0, expectTotalCents, idempotencyKey });
+    pos<CheckoutReply>(caller, user, "POST", `${V}/tabs/${tabId}/checkout`, { method: "cash", tipCents: 0, expectTotalCents, tenderedCents: expectTotalCents, idempotencyKey });
   const addLine = (caller: number, user: string, tabId: string, menuItemId: string) =>
     menu<TabLineReply>(caller, user, "POST", `${V}/tabs/${tabId}/lines`, { menuItemId });
-  /** A walk-up tab with `beers` beers on it (one line each); its total with no table time. */
+  /** A walk-up tab with `beers` beers on it (one line each); its cash total (to 5 cents) with no table time. */
   const beerTab = async (label: string, beers = 1, user = STAFF) => {
     const r = await floor<FloorTabReply>(0, user, "POST", `${V}/tabs`, { label });
     assert.equal(r.status, 200, JSON.stringify(r.error));
@@ -92,7 +92,7 @@ function arena(count: number) {
       const l = await addLine(0, user, r.data.tab.tabId, I_BEER);
       assert.equal(l.status, 200, JSON.stringify(l.error));
     }
-    return { tabId: r.data.tab.tabId, totalCents: checkoutTotals({ tableCents: 0, itemsCents: 750 * beers, taxRateBp: 1300, tipCents: 0 }).totalCents };
+    return { tabId: r.data.tab.tabId, totalCents: cashRound(checkoutTotals({ tableCents: 0, itemsCents: 750 * beers, taxRateBp: 1300, tipCents: 0 }).totalCents) };
   };
   /** Waits until `waiting` connections are blocked on a lock, or fails after 10 seconds. */
   const blocked = async (waiting: number) => {
@@ -119,8 +119,9 @@ function arena(count: number) {
       select id::text, amount_cents::int as amount, idempotency_key as key from venue.payments where tab_id = ${tabId}::uuid and status = 'succeeded'`;
   /** Every paid tab adds up: ledger rows sum to the payment, items are the lines on it, tax is on the subtotal, no clock runs, nothing after it. */
   const everyPaidTabAddsUp = async (what: string) => {
-    const rows = await admin<{ tab: string; amount: number; ledger: number; items: number; lines: number; running: number; late: number; per_tab: number }[]>`
-      select p.tab_id::text as tab, p.amount_cents::int as amount,
+    const rows = await admin<{ tab: string; amount: number; ledger: number; rounding: number; items: number; lines: number; running: number; late: number; per_tab: number; change: number }[]>`
+      select p.tab_id::text as tab, p.amount_cents::int as amount, (p.tendered_cents - p.amount_cents - p.change_cents)::int as change,
+             (select coalesce(sum(l.amount_cents), 0)::int from venue.ledger_entries l where l.payment_id = p.id and l.kind = 'rounding') as rounding,
              (select coalesce(sum(l.amount_cents), 0)::int from venue.ledger_entries l where l.payment_id = p.id) as ledger,
              (select coalesce(sum(l.amount_cents), 0)::int from venue.ledger_entries l where l.payment_id = p.id and l.kind = 'item') as items,
              (select coalesce(sum(o.quantity * o.unit_price_cents), 0)::int from venue.order_lines o where o.tab_id = p.tab_id and o.removed_at is null) as lines,
@@ -130,6 +131,8 @@ function arena(count: number) {
         from venue.payments p where p.status = 'succeeded'`;
     for (const r of rows) {
       assert.equal(r.ledger, r.amount, `${what}: tab ${r.tab}'s ledger adds up to its payment`);
+      assert.equal(r.amount, cashRound(r.amount - r.rounding), `${what}: tab ${r.tab}'s cash total is rounded once to 5 cents`);
+      assert.equal(r.change, 0, `${what}: tab ${r.tab}'s change is tendered less the total`);
       assert.equal(r.items, r.lines, `${what}: tab ${r.tab}'s items are its lines`);
       assert.equal(r.running, 0, `${what}: no clock runs on paid tab ${r.tab}`);
       assert.equal(r.late, 0, `${what}: no line went on or came off paid tab ${r.tab} after it was paid`);
@@ -280,7 +283,7 @@ test("checkouts, adds, voids, edits, starts on the tab, ends, moves and floor re
           assert.equal(ended.status, 200, `round ${round}: end ${JSON.stringify(ended.error)}`);
         }
         now = await a.floor<FloorTabReply>(0, user(1), "GET", `${V}/tabs/${tab.tabId}`);
-        const total = checkoutTotals({ tableCents: now.data.tab.tableCents, itemsCents: now.data.tab.itemsCents, taxRateBp: 1300, tipCents: 0 }).totalCents;
+        const total = cashRound(checkoutTotals({ tableCents: now.data.tab.tableCents, itemsCents: now.data.tab.itemsCents, taxRateBp: 1300, tipCents: 0 }).totalCents);
         const settle = await a.checkout(0, user(2), tab.tabId, total, `mixed-${round}-settle`);
         assert.equal(settle.status, 200, `round ${round}: settle ${JSON.stringify(settle.error)}`);
       }

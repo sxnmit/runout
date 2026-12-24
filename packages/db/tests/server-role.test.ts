@@ -102,10 +102,11 @@ const MENU_FUNCTIONS = [
   "public.server_tab_lines",
 ];
 
-/** 0223's checkout and ledger functions (POS4): cash checkout, payments by key and receipts, each checking the caller's venue role. */
+/** 0223's checkout and ledger functions (POS4): cash checkout, closing a $0 tab, payments by key and receipts, each checking the caller's venue role. */
 const LEDGER_FUNCTIONS = [
   "public.server_checkout_begin",
   "public.server_checkout_cash",
+  "public.server_checkout_close_empty",
   "public.server_payment_by_key",
   "public.server_payment_receipt",
 ];
