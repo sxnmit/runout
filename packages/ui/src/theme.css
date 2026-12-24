@@ -30,6 +30,35 @@
   --raised: #1d2330;
   --edge: #6b7587;
   --ball-ring: #9aa4b2;
+  /* The design kit (Dec 22, design audit D11, D16, D20-22, D27). Same in every mode; the phone app uses it now
+     (through @runout/ui/kit and @runout/ui/tailwind) and the web screens pick it up slice by slice.
+     Field edge: --edge above (3:1 or more on ground, card and raised). Status colours are for text, dots and
+     pill edges on the dark surfaces: live (happening now), ok (done, paid, saved), caution (needs a look),
+     danger (a real problem or a delete). */
+  --status-live: #7c97ff;
+  --status-ok: #6ce9a6;
+  --status-caution: #fdb022;
+  --status-danger: #ff8a7a;
+  /* Six type sizes with clear steps (D21): caption, small, body, subhead, title, display. Nothing under 13px. */
+  --type-caption: 13px;
+  --type-small: 15px;
+  --type-body: 17px;
+  --type-subhead: 20px;
+  --type-title: 28px;
+  --type-display: 40px;
+  --leading-body: 1.5;
+  --leading-heading: 1.15;
+  /* Spacing scale (D22). Every box pads 16px (--space-4) so text edges line up. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  /* Two corner sizes (D22): controls and boxes, plus round pills. */
+  --radius-control: 10px;
+  --radius-box: 16px;
+  --radius-pill: 999px;
   --display: "Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif;
   --text: "Inter Variable", Inter, system-ui, sans-serif;
   color-scheme: light;

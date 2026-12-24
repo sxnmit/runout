@@ -1,0 +1,135 @@
+// /rankings/players/<id>: one player's rankings page (journeys R2 to R4). Rating, record,
+// form, a chart of the rating and every rated match. The player themself, signed in, can
+// leave or rejoin public leaderboards and appeal a match within 14 days.
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useState } from "react";
+import { View } from "react-native";
+import { Screen } from "@/components/screen";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Text } from "@/components/ui/text";
+import { loadProfile, setPublic } from "@/components/rankings/calls";
+import { gameLabel, gamesText, pct, profileView, PROVISIONAL_NOTE, streakText } from "@/components/rankings/model";
+import { BackButton, FargoNote, FormRow, MatchRow, PrivacyCard, ProvisionalTag, RatingChart, StatTile, StateCard } from "@/components/rankings/parts";
+import { useCall } from "@/components/rankings/use-call";
+import { api } from "@/lib/api";
+
+/** The clock, once a minute: an appeal button goes when its 14 days run out. */
+function useNow() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+export default function PlayerScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const playerId = typeof id === "string" ? id : "";
+  // After a privacy change the page reads itself again (retry), keeping the old copy up meanwhile.
+  const { call, retry, busy } = useCall(playerId, (signal) => loadProfile(api, playerId, signal));
+  const view = profileView(call);
+  const now = useNow();
+  const [privacy, setPrivacy] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+
+  if (view.kind !== "ok") {
+    return (
+      <Screen>
+        <BackButton />
+        <Text variant="h1">{view.kind === "loading" ? "Player" : view.title}</Text>
+        {view.kind === "loading" ? (
+          <StateCard title="Loading this player" />
+        ) : view.kind === "missing" ? (
+          <StateCard title={view.title} message={view.message} />
+        ) : (
+          <StateCard title={view.title} message={view.message} onRetry={view.retry ? retry : undefined} busy={busy} />
+        )}
+        <FargoNote />
+      </Screen>
+    );
+  }
+
+  const p = view.profile;
+  const byGame = Object.entries(p.stats.byGameType);
+  return (
+    <Screen>
+      <BackButton />
+      <View className="gap-1">
+        <Text variant="caption">Player</Text>
+        <Text variant="h1">{p.player.name}</Text>
+      </View>
+
+      <Card aria-label={`Runout rating ${p.rating}, ${gamesText(p.games)}${p.provisional ? ", provisional" : ""}`}>
+        <CardHeader>
+          <Text variant="caption">Runout rating</Text>
+          <Text variant="display">{p.rating}</Text>
+          <View className="flex-row items-center gap-2">
+            <Text variant="muted">{gamesText(p.games)}</Text>
+            {p.provisional && <ProvisionalTag />}
+          </View>
+          {p.provisional && <CardDescription>{PROVISIONAL_NOTE}</CardDescription>}
+        </CardHeader>
+      </Card>
+
+      {p.mine && (
+        <PrivacyCard
+          isPublic={p.public}
+          busy={privacy.busy || busy}
+          error={privacy.error}
+          onToggle={async () => {
+            setPrivacy({ busy: true, error: null });
+            const r = await setPublic(api, !p.public);
+            setPrivacy({ busy: false, error: r.ok ? null : r.message });
+            if (r.ok) retry();
+          }}
+        />
+      )}
+
+      <View className="flex-row flex-wrap gap-2" aria-label="Record">
+        <StatTile label="Played" value={p.stats.played} />
+        <StatTile label="Won - lost" value={`${p.stats.won} - ${p.stats.lost}`} />
+        <StatTile label="Win rate" value={pct(p.stats.winRate)} />
+        <StatTile label="Best rating" value={p.stats.bestRating} />
+        <StatTile label="Streak" value={streakText(p.stats.streak)} />
+      </View>
+
+      {p.stats.recent.length > 0 && (
+        <View className="gap-2">
+          <Text variant="h2">Last {p.stats.recent.length}, newest first</Text>
+          <FormRow recent={p.stats.recent} />
+        </View>
+      )}
+
+      {byGame.length > 1 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>By game</CardTitle>
+          </CardHeader>
+          <CardContent className="gap-1">
+            {byGame.map(([g, s]) => (
+              <Text key={g} variant="small">
+                {gameLabel(g)}: {s.won} won, {s.lost} lost
+              </Text>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {p.history.length > 1 && <RatingChart history={p.history} />}
+
+      <View className="gap-2">
+        <Text variant="h2">Rated matches</Text>
+        {p.history.length === 0 ? (
+          <StateCard title="No rated matches yet" message="Matches show up here once a hall sends in an event's results." />
+        ) : (
+          <Card className="gap-0 py-0" role="list" aria-label="Rated matches, newest first">
+            {p.history.map((h, i) => (
+              <MatchRow key={h.matchId} h={h} mine={p.mine} now={now} last={i === p.history.length - 1} />
+            ))}
+          </Card>
+        )}
+      </View>
+      <FargoNote />
+    </Screen>
+  );
+}

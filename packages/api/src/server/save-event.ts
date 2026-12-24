@@ -4,7 +4,7 @@
 
 import { createHash } from "node:crypto";
 import type { DirectorKey } from "@runout/domain/access";
-import { checkSnapshot, decideSave, refuseBeforeLock } from "@runout/domain/save";
+import { checkSave, decideSave, refuseBeforeLock } from "@runout/domain/save";
 import type { Store } from "@runout/db/server";
 import type { ErrorCode, SaveEventBody } from "../contract.ts";
 import { OverLimit, type Limit, type RateLimited } from "./limits.ts";
@@ -52,7 +52,7 @@ export const DELETED = "This event was deleted. It no longer exists.";
 export const SAVE_ID_REUSED = "This change was already sent once with different contents. Nothing was saved. Your next change will save again.";
 
 export async function saveEvent(store: Store, input: SaveInput): Promise<SaveOutcome> {
-  const checked = checkSnapshot(input.id, input.body.event);
+  const checked = checkSave(input.id, input.body.event);
   if (!checked.ok) return { ok: false, code: "invalid", message: checked.message, field: checked.field };
   const presented = { keyHash: hashKey(input.key), baseRev: input.body.baseRev, saveId: input.saveId, bodyHash: input.bodyHash };
   const copies = { state: checked.publicCopy, priv: checked.event, saveId: input.saveId, saveHash: input.bodyHash };

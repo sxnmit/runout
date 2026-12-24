@@ -125,31 +125,6 @@ export const ALLOWLIST = [
   { file: "apps/events/app/globals.css", kind: "raw-colour", text: "repeating-linear-gradient(45deg, rgb(255 255 255 / 0.16) 0 1px, transparent 1px 9px)," },
   { file: "apps/events/app/globals.css", kind: "raw-colour", text: "repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.16) 0 1px, transparent 1px 9px);" },
   { file: "apps/events/app/globals.css", kind: "raw-colour", text: "box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 0 4px rgb(255 255 255 / 0.35);" },
-  // The Expo app picks light or dark by the phone's setting. Slice 7 keeps dark only.
-  { file: "apps/mobile/App.tsx", kind: "light-variant", text: 'const theme = useColorScheme() === "dark" ? dark : light;' },
-  // The Expo app's copy of the theme (React Native can't read CSS variables), with a light set. Slice 7 keeps
-  // only the dark set and adds a test that it matches theme.css; until then these lines stay as they are.
-  ...[
-    "export const light: Theme = {",
-    'ground: "#f6f7f9",',
-    'card: "#ffffff",',
-    'line: "#e3e6eb",',
-    'ink: "#0e1116",',
-    'muted: "#5b6472",',
-    'accent: "#2f5bff",',
-    'accentInk: "#ffffff",',
-    'ok: "#067647",',
-    'balls: ["#f2b705", "#2f5bff", "#d92d20", "#6941c6", "#e8590c"],',
-    'ground: "#0c0e12",',
-    'card: "#151922",',
-    'line: "#272d38",',
-    'ink: "#eef1f6",',
-    'muted: "#9aa4b2",',
-    'accent: "#7c97ff",',
-    'accentInk: "#0c0e12",',
-    'ok: "#6ce9a6",',
-    'balls: ["#f2b705", "#7c97ff", "#f97066", "#a78bfa", "#e8590c"],',
-  ].map((text) => ({ file: "apps/mobile/lib/theme.ts", kind: text.startsWith("export const light") ? "light-variant" : "raw-colour", text })),
 ];
 
 const key = (f) => `${f.file}|${f.kind}|${f.text}`;
