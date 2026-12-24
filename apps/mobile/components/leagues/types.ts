@@ -53,3 +53,16 @@ export type MyLeagueRow = {
   league: { id: string; name: string; archived: boolean };
 };
 export type MyLeaguesReply = { players: { id: string; name: string }[]; rows: MyLeagueRow[] };
+
+/** One playoff match as GET .../playoffs answers it: the winner once the result counts. */
+export type PlayoffMatch = {
+  id: string;
+  slot: number;
+  home: { id: string; name: string } | null;
+  away: { id: string; name: string } | null;
+  winner: { id: string; name: string } | null;
+  playDate: string;
+};
+export type PlayoffRound = { week: number; matches: PlayoffMatch[] };
+export type PlayoffDivision = { id: string; name: string; rounds: PlayoffRound[]; champion: { id: string; name: string } | null };
+export type PlayoffsView = { season: Season; divisions: PlayoffDivision[] };
