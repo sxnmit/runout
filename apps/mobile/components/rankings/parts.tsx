@@ -6,7 +6,8 @@ import { cssInterop } from "nativewind";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import Svg, { Line, Polyline, Text as SvgText, type LineProps, type PolylineProps, type TextProps as SvgTextProps } from "react-native-svg";
-import type { LeaderboardRow, ProfileHistoryPoint } from "@runout/api/rankings";
+import type { AppealReply, LeaderboardRow, ProfileHistoryPoint } from "@runout/api/rankings";
+import { Badge } from "@/components/finder/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
@@ -15,6 +16,7 @@ import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { sendAppeal } from "./calls";
+import { STATUS_LABEL, STATUS_TONE } from "./appeals";
 import { APPEAL_SENT, canAppeal, chartOf, MAX_REASON, matchLine, NOT_FARGO, privacyText } from "./model";
 
 // Kit colours reach the drawing by class (stroke-primary), as text takes them, so no colour
@@ -172,7 +174,22 @@ export function RatingChart({ history }: { history: ProfileHistoryPoint[] }) {
   );
 }
 
-export function MatchRow({ h, mine, now, last }: { h: ProfileHistoryPoint; mine: boolean; now: number; last: boolean }) {
+export function MatchRow({
+  h,
+  mine,
+  now,
+  last,
+  appeal,
+  onAppealed,
+}: {
+  h: ProfileHistoryPoint;
+  mine: boolean;
+  now: number;
+  last: boolean;
+  /** The player's own appeal on this match, if they made one: shown instead of the appeal link. */
+  appeal?: AppealReply;
+  onAppealed?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const line = matchLine(h);
   return (
@@ -201,19 +218,25 @@ export function MatchRow({ h, mine, now, last }: { h: ProfileHistoryPoint; mine:
         </View>
         <Text className={cn("font-semibold", line.up ? "text-status-ok" : "text-destructive")}>{line.change}</Text>
       </View>
-      {canAppeal(h, mine, now) &&
+      {mine && appeal ? (
+        <Badge variant={STATUS_TONE[appeal.status]} aria-label={`Your appeal: ${STATUS_LABEL[appeal.status].toLowerCase()}`}>
+          <Text>Appeal {STATUS_LABEL[appeal.status].toLowerCase()}</Text>
+        </Badge>
+      ) : (
+        canAppeal(h, mine, now) &&
         (open ? (
-          <AppealForm matchId={h.matchId} onClose={() => setOpen(false)} />
+          <AppealForm matchId={h.matchId} onClose={() => setOpen(false)} onSent={onAppealed} />
         ) : (
           <Button variant="link" size="sm" className="self-start px-0" onPress={() => setOpen(true)}>
             <Text>Something wrong with this result?</Text>
           </Button>
-        ))}
+        ))
+      )}
     </View>
   );
 }
 
-function AppealForm({ matchId, onClose }: { matchId: string; onClose: () => void }) {
+function AppealForm({ matchId, onClose, onSent }: { matchId: string; onClose: () => void; onSent?: () => void }) {
   const [reason, setReason] = useState("");
   const [state, setState] = useState<{ busy: boolean; error: string | null; done: boolean }>({ busy: false, error: null, done: false });
   const errorId = `appeal-${matchId}`;
@@ -253,6 +276,7 @@ function AppealForm({ matchId, onClose }: { matchId: string; onClose: () => void
             setState({ busy: true, error: null, done: false });
             const r = await sendAppeal(api, matchId, reason);
             setState({ busy: false, error: r.ok ? null : r.message, done: r.ok });
+            if (r.ok) onSent?.();
           }}
         >
           <Text>{state.busy ? "Sending" : "Send appeal"}</Text>

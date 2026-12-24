@@ -1,17 +1,20 @@
 // /rankings/players/<id>: one player's rankings page (journeys R2 to R4). Rating, record,
 // form, a chart of the rating and every rated match. The player themself, signed in, can
-// leave or rejoin public leaderboards and appeal a match within 14 days.
+// leave or rejoin public leaderboards and appeal a match within 14 days, and sees each of
+// their appeals as open, upheld or rejected with the hall's note (R6).
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Screen } from "@/components/screen";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
-import { loadProfile, setPublic } from "@/components/rankings/calls";
+import { MyAppealsCard } from "@/components/rankings/appeal-parts";
+import { appealsByMatch, myAppealsView } from "@/components/rankings/appeals";
+import { loadMyAppeals, loadProfile, setPublic } from "@/components/rankings/calls";
 import { gameLabel, gamesText, pct, profileView, PROVISIONAL_NOTE, streakText } from "@/components/rankings/model";
 import { BackButton, FargoNote, FormRow, MatchRow, PrivacyCard, ProvisionalTag, RatingChart, StatTile, StateCard } from "@/components/rankings/parts";
 import { useCall } from "@/components/rankings/use-call";
-import { api } from "@/lib/api";
+import { api, type ApiCall } from "@/lib/api";
 
 /** The clock, once a minute: an appeal button goes when its 14 days run out. */
 function useNow() {
@@ -23,6 +26,8 @@ function useNow() {
   return now;
 }
 
+const NO_APPEALS: ApiCall<{ appeals: never[] }> = { ok: true, data: { appeals: [] }, status: 200 };
+
 export default function PlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const playerId = typeof id === "string" ? id : "";
@@ -31,6 +36,11 @@ export default function PlayerScreen() {
   const view = profileView(call);
   const now = useNow();
   const [privacy, setPrivacy] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  // R6: the player's own appeals, read only once the page says it is theirs.
+  const mine = view.kind === "ok" && view.profile.mine;
+  const appeals = useCall(mine ? `appeals|${playerId}` : "not-mine", (signal) => (mine ? loadMyAppeals(api, signal) : Promise.resolve(NO_APPEALS)));
+  const appealsNow = myAppealsView(appeals.call);
+  const byMatch = appealsByMatch(appealsNow.kind === "list" ? appealsNow.appeals : null);
 
   if (view.kind !== "ok") {
     return (
@@ -85,6 +95,8 @@ export default function PlayerScreen() {
         />
       )}
 
+      {p.mine && <MyAppealsCard view={appealsNow} onRetry={appeals.retry} busy={appeals.busy} />}
+
       <View className="flex-row flex-wrap gap-2" aria-label="Record">
         <StatTile label="Played" value={p.stats.played} />
         <StatTile label="Won - lost" value={`${p.stats.won} - ${p.stats.lost}`} />
@@ -124,7 +136,7 @@ export default function PlayerScreen() {
         ) : (
           <Card className="gap-0 py-0" role="list" aria-label="Rated matches, newest first">
             {p.history.map((h, i) => (
-              <MatchRow key={h.matchId} h={h} mine={p.mine} now={now} last={i === p.history.length - 1} />
+              <MatchRow key={h.matchId} h={h} mine={p.mine} now={now} last={i === p.history.length - 1} appeal={byMatch.get(h.matchId)} onAppealed={appeals.retry} />
             ))}
           </Card>
         )}
