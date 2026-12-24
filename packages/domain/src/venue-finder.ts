@@ -414,7 +414,7 @@ export const MAX_UPCOMING_EVENTS = 50;
 // Who may do what
 // ---------------------------------------------------------------------------
 
-export type VenueAction = "create" | "edit" | "hide" | "delete" | "post-event";
+export type VenueAction = "create" | "edit" | "hide" | "delete" | "post-event" | "link-account";
 
 /** Whether the caller is an admin: admins moderate every venue. */
 export const isAdmin = (roles: readonly Role[]): boolean => roles.includes("admin");
@@ -433,6 +433,53 @@ export function mayDo(roles: readonly Role[], action: VenueAction, isOwner: bool
 
 /** A listed venue is shown to everyone; a hidden one only to its owner and admins. */
 export const mayView = (roles: readonly Role[], hidden: boolean, isOwner: boolean): boolean => !hidden || isOwner || isAdmin(roles);
+
+/**
+ * The role on a venue account (venue staff, 0005) that controls its link to a
+ * hall page: owner only, the role 0005's keep_an_owner always keeps at least
+ * one of. Managers and plain staff can't (decision 0036, D-L02).
+ */
+export const LINK_ACCOUNT_ROLES = ["owner"] as const;
+
+const ownsAccount = (role: string | null): boolean => (LINK_ACCOUNT_ROLES as readonly string[]).includes(role ?? "");
+
+/** Why a link change is refused: "hall" (may not change the hall page), "account" (doesn't own the new account), "held" (the hall page is linked to an account the caller doesn't own). */
+export type LinkRefusal = "hall" | "account" | "held";
+
+/**
+ * Whether the caller may set, change or clear a hall page's link to a venue
+ * account (#344). The link belongs to the venue account, not to whoever set
+ * it:
+ *   - linking (`next` set) needs the hall page (`mayChangeHall`: mayDo
+ *     "link-account", its owner or an admin) and owner on `next`; if the page
+ *     is linked to another account, owner on that one too;
+ *   - clearing (`next` null) needs owner on the linked account, so a link
+ *     set by someone who later left the account is always its owners' to
+ *     undo, on a hall page they don't own; or the hall page itself: its owner
+ *     (`ownsHall`, venue staff role or not, since clearing only takes
+ *     someone else's plans off their own page) or an admin (`mayChangeHall`).
+ *     0193 logs those two clears to the audit log.
+ * Null when allowed. The database function asks again under locks.
+ */
+export function linkRefusal(input: {
+  mayChangeHall: boolean;
+  /** The caller owns the hall page (with or without the venue staff role). */
+  ownsHall: boolean;
+  current: string | null;
+  currentRole: string | null;
+  next: string | null;
+  nextRole: string | null;
+}): LinkRefusal | null {
+  const { mayChangeHall, ownsHall, current, currentRole, next, nextRole } = input;
+  if (next === null) {
+    if (current === null) return mayChangeHall || ownsHall ? null : "hall";
+    return ownsAccount(currentRole) || ownsHall || mayChangeHall ? null : "held";
+  }
+  if (!mayChangeHall) return "hall";
+  if (!ownsAccount(nextRole)) return "account";
+  if (current !== null && current !== next && !ownsAccount(currentRole)) return "held";
+  return null;
+}
 
 /** How many venues one account may own (a guard against spam listings). */
 export const MAX_OWNED_VENUES = 10;

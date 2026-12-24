@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { VenueGate } from "@/components/venue/venue-gate";
 import { canAct, freshnessLine } from "@/lib/venue/actions";
+import { closedLine } from "@/lib/venue/closed";
 import { floorView, freeTables, type FloorView, type TableRow } from "@/lib/venue/floor-view";
 import { rateText } from "@/lib/venue/format";
 import { phoneUses12Hours, useFloor, useNowMs, type UseFloor } from "@/lib/venue/use-floor";
@@ -181,7 +182,9 @@ function Floor({ venueId }: { venueId: string }) {
   const hour12 = phoneUses12Hours();
   const line = freshnessLine(snapshot, hour12);
   const enabled = canAct(snapshot, action.busy);
-  const shown = snapshot.load === "ready" || snapshot.load === "error" ? snapshot.received : null;
+  // An archived venue (or one that took this account off its staff) shows as closed.
+  const closed = closedLine(snapshot);
+  const shown = !closed && (snapshot.load === "ready" || snapshot.load === "error") ? snapshot.received : null;
   const view = shown ? floorView(shown, nowMs, hour12) : null;
 
   return (
@@ -198,9 +201,9 @@ function Floor({ venueId }: { venueId: string }) {
       {!view && (
         <Card>
           <CardHeader>
-            <CardDescription>{snapshot.load === "loading" ? (snapshot.online ? "Loading the floor" : "") : (snapshot.message ?? "")}</CardDescription>
+            <CardDescription>{closed ?? (snapshot.load === "loading" ? (snapshot.online ? "Loading the floor" : "") : (snapshot.message ?? ""))}</CardDescription>
           </CardHeader>
-          {(snapshot.load === "error" || snapshot.load === "unavailable" || !snapshot.online) && (
+          {!closed && (snapshot.load === "error" || snapshot.load === "unavailable" || !snapshot.online) && (
             <Button variant="outline" className="mx-4" onPress={() => void floor.refresh()}>
               <Text>Try again</Text>
             </Button>

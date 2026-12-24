@@ -8,6 +8,7 @@
     "./local": "./src/local.ts",
     "./server": "./src/server.ts",
     "./cluster": "./src/cluster.ts",
+    "./push": "./src/push-store.ts",
     "./league": "./src/league/store.ts",
     "./league/teams": "./src/league/teams.ts",
     "./league/schedule": "./src/league/schedule.ts",

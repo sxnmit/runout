@@ -16,8 +16,15 @@
 //   DELETE /api/v1/venue-profiles/:id                            { confirm: <its name> } (owner or admin)
 //   POST   /api/v1/venue-profiles/:id/events                     post an upcoming event (owner or admin)
 //   DELETE /api/v1/venue-profiles/:id/events/:eventId            remove one (owner or admin)
+//   PUT    /api/v1/venue-profiles/:id/account                    { venueAccountId } link the hall to the venue account
+//                                                                that owns its membership plans, or null to unlink
+//                                                                (linking: the hall's owner or admin who also owns
+//                                                                that venue account; unlinking: an owner of the
+//                                                                linked venue account, the hall's owner or an admin;
+//                                                                admins also have DELETE /api/v1/admin/venue-profiles/:id/account)
 
 import { z } from "zod";
+import { Uuid } from "./contract.ts";
 import type { DayHours, TableSize } from "@runout/domain/venue-finder";
 
 const any = z.unknown().optional();
@@ -48,6 +55,9 @@ export type HiddenBody = z.infer<typeof HiddenBody>;
 export const DeleteVenueBody = z.strictObject({ confirm: z.string().max(200) });
 export type DeleteVenueBody = z.infer<typeof DeleteVenueBody>;
 
+export const VenueAccountBody = z.strictObject({ venueAccountId: Uuid.nullable() });
+export type VenueAccountBody = z.infer<typeof VenueAccountBody>;
+
 export const VenueEventBody = z.strictObject({ title: any, startsAt: any, endsAt: any, eventId: any, note: any });
 export type VenueEventBody = z.infer<typeof VenueEventBody>;
 
@@ -73,6 +83,12 @@ export type VenueProfile = {
   /** Only ever true for its owner or an admin: the public never sees a hidden venue. */
   hidden: boolean;
   updatedAt: string;
+  /**
+   * The venue account that runs this hall and owns its membership plans
+   * (GET /api/v1/memberships/venues/:venueAccountId/plans), or null when its
+   * staff haven't linked one.
+   */
+  venueAccountId: string | null;
 };
 
 export type VenueEvent = { id: string; title: string; startsAt: string; endsAt: string | null; eventId: string | null; note: string };
@@ -103,3 +119,4 @@ export type VenueChangedReply = { id: string; hidden: boolean };
 export type DeletedVenueReply = { id: string; deleted: true };
 export type AddedEventReply = { id: string };
 export type DeletedEventReply = { id: string; deleted: true };
+export type VenueAccountReply = { id: string; venueAccountId: string | null };

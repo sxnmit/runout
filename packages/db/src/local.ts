@@ -27,13 +27,13 @@ export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017"];
 /**
  * Blocks of numbers handed to teams building in parallel (wave 11: 0100
  * Accounts, 0120 Leagues, 0140 Rankings, 0160 Drills, 0180 Memberships, 0190
- * Venue finder: the second half of 0180's block, built apart; then 0221
- * Venue point of sale, up to 0239, after the phone app's 0200 block on open
- * pull requests: decisions.md, Dec 23). The
+ * Venue finder: the second half of 0180's block, built apart; then 0200 Phone
+ * app, up to 0219; then 0221 Venue point of sale, up to 0239: decisions.md,
+ * Dec 23). The
  * first file of a block may follow any lower number, so a block lands before
  * or after the others; inside a block the numbers run on with no gaps.
  */
-export const BLOCK_STARTS = [100, 120, 140, 160, 180, 190, 221];
+export const BLOCK_STARTS = [100, 120, 140, 160, 180, 190, 200, 221];
 const BLOCK_END = 240;
 
 /**

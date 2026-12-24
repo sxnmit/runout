@@ -55,10 +55,15 @@ async function token(
 
 type Sent = { status: number; headers: Headers; body: { data?: unknown; error?: ApiError } };
 
-async function setup(opts: { store?: (pg: PGlite) => Store | null; auth?: StaffAuthConfig | null; limits?: VenueDeps["limits"] } = {}) {
+/**
+ * `start` sets the routes' clock (START by default). A test that also calls the old SQL
+ * functions passes the real time: those read the database's own now(), so a fixed date
+ * would leave a seven-day invite expired for them a week after it.
+ */
+async function setup(opts: { store?: (pg: PGlite) => Store | null; auth?: StaffAuthConfig | null; limits?: VenueDeps["limits"]; start?: number } = {}) {
   const pg = await freshDatabase();
   await pg.query(`insert into auth.users (id) values ${[ANN, BOB, CAL, DEE, EVE].map((u) => `('${u}')`).join(", ")}`);
-  let clock = START;
+  let clock = opts.start ?? START;
   const logs: VenueRequestLog[] = [];
   const reports: VenueErrorReport[] = [];
   const deps: VenueDeps = {
@@ -455,7 +460,8 @@ test("invites: owners only, the token shown once and stored as its hash, working
 });
 
 test("the old functions and the routes accept each other's invites", async () => {
-  const env = await setup();
+  // The routes and the old functions on one clock: the real one, which is all SQL's now() knows.
+  const env = await setup({ start: Date.now() });
   const id = await hall(env);
   const asUser = async <T>(user: string, run: () => Promise<T>) => {
     await env.pg.query("select set_config('request.jwt.claim.sub', $1, false)", [user]);

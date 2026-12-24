@@ -8,6 +8,8 @@ import { accountStore, type AccountStore } from "./accounts-store.ts";
 import { setActor, venueStaffStore, type VenueStaffStore } from "./venue-staff-store.ts";
 import { venueFinderStore, type VenueFinderStore } from "./venue-finder-store.ts";
 import { venueFloorStore, type VenueFloorStore } from "./venue-floor-store.ts";
+import { venueMenuStore, type VenueMenuStore } from "./venue-menu-store.ts";
+import { venuePosStore, type VenuePosStore } from "./venue-pos-store.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -299,6 +301,10 @@ export interface Store {
   venues?: VenueFinderStore;
   /** The floor: tables, rates, table time and tabs (migration 0221, venue-floor-store.ts). Optional like accounts. */
   floor?: VenueFloorStore;
+  /** The menu and the lines on a tab (migration 0222, venue-menu-store.ts). Optional like floor. */
+  menu?: VenueMenuStore;
+  /** The cash checkout, the ledger and receipts (migration 0223, venue-pos-store.ts). Optional like floor. */
+  pos?: VenuePosStore;
   /**
    * A director's load. Reads the key hash first (null when the event row has
    * no key row) and asks `mayRead`; only when it says yes are both copies and
@@ -336,6 +342,12 @@ export interface Store {
   limit(check: LimitCheck): Promise<LimitState>;
   /** The public summary of one event's sign-ups (signup_info's read), or null when it takes no sign-ups. Takes no lock. */
   readSignupSummary(id: string): Promise<SignupSummaryRow | null>;
+  /**
+   * readSignupSummary for several events in one transaction and one round trip (the same read
+   * for each, so each answer matches /signup's), in the order given. Optional, so test doubles
+   * need not have it; a caller without it reads them one by one.
+   */
+  readSignupSummaries?(ids: string[]): Promise<(SignupSummaryRow | null)[]>;
   /**
    * A sign-up in one transaction. `beforeLock` runs first and is handed the
    * limit check of `limit` inside this transaction, so a sign-up refused by
@@ -1134,6 +1146,8 @@ export function storeOver(connection: Connection): Store {
     venueStaff: venueStaffStore((fn) => guarded(connection, fn)),
     venues: venueFinderStore((fn) => guarded(connection, fn)),
     floor: venueFloorStore((fn) => guarded(connection, fn)),
+    menu: venueMenuStore((fn) => guarded(connection, fn)),
+    pos: venuePosStore((fn) => guarded(connection, fn)),
     loadEvent(id, mayRead) {
       return guarded(connection, async (sql) => {
         const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);
@@ -1157,6 +1171,16 @@ export function storeOver(connection: Connection): Store {
     },
     readSignupSummary(id) {
       return guarded(connection, (sql) => readSummary(sql, id));
+    },
+    readSignupSummaries(ids) {
+      if (ids.length === 0) return Promise.resolve([]);
+      return guarded(connection, async (sql) => {
+        const results = await send(
+          sql,
+          ids.map((id) => ({ text: READ_SIGNUP_SUMMARY, params: [id] })),
+        );
+        return results.map((r) => summaryOf(r.rows[0] as SummaryReadRow | undefined));
+      });
     },
     withSignupLocked(id, phoneKey, fn, beforeLock) {
       return guarded(connection, async (sql) => {

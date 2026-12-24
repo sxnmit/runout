@@ -98,7 +98,14 @@ export function useNowMs(everyMs = 1000): number {
   return nowMs;
 }
 
-export type UseFloor = { snapshot: FloorSnapshot; action: ActionState; actions: FloorActions; refresh: () => Promise<void> };
+export type UseFloor = {
+  snapshot: FloorSnapshot;
+  action: ActionState;
+  actions: FloorActions;
+  refresh: () => Promise<void>;
+  /** The shared poller itself, for actions that read the latest snapshot when they run (POS3's order actions). */
+  poller: FloorPoller;
+};
 
 export function useFloor(venueId: string): UseFloor {
   const floor = useMemo(() => floorFor(venueId), [venueId]);
@@ -108,5 +115,5 @@ export function useFloor(venueId: string): UseFloor {
   }, [floor]);
   const snapshot = useSyncExternalStore(floor.subscribe, floor.poller.snapshot);
   const action = useSyncExternalStore(floor.subscribe, floor.actions.state);
-  return { snapshot, action, actions: floor.actions, refresh: floor.poller.refresh };
+  return { snapshot, action, actions: floor.actions, refresh: floor.poller.refresh, poller: floor.poller };
 }

@@ -37,6 +37,14 @@ export const TABLE_IN_USE = "That table is already in use.";
 /** The answer for someone not on the venue's staff, or a venue that does not exist: the same, so nothing leaks. */
 export const NO_SUCH_VENUE = "There is no such venue.";
 
+/**
+ * 0224's words (venue.refuse_archived, venue.keep_archived_venue) when a step
+ * is tried on a venue archived because it had money records. A step that
+ * races the archive gets them from the database; the server answers them as
+ * 409 conflict, and the phone shows the venue as closed.
+ */
+export const VENUE_ARCHIVED = "This venue is archived. Nothing can be added to it or changed.";
+
 /** A role that may read but not change tables or rates. */
 export const MANAGERS_ONLY = "Only an owner or a manager of this venue can change its tables and rates.";
 
@@ -72,6 +80,9 @@ const TIDY = /^\ufeff?[\t\n\v\f\r \u0085\u2000-\u2006\u2008-\u200a\u2028\u2029\u
 /** 0006's limit on a name, in characters. */
 const MAX_LABEL = 60;
 
+/** Text as venue.tidy_label leaves it: TIDY's characters off both ends (an empty result is ""). */
+export const tidyLabel = (raw: string): string => raw.replace(TIDY, "");
+
 export type LabelCheck = { ok: true; label: string | null } | { ok: false; message: string };
 
 /**
@@ -81,7 +92,7 @@ export type LabelCheck = { ok: true; label: string | null } | { ok: false; messa
  * them (code points, not UTF-16 units). A tab needs a name; table time doesn't.
  */
 export function checkFloorLabel(label: string | null | undefined, kind: "tab" | "table-time"): LabelCheck {
-  const tidy = typeof label === "string" ? label.replace(TIDY, "") : "";
+  const tidy = typeof label === "string" ? tidyLabel(label) : "";
   if (tidy === "") {
     return kind === "tab" ? { ok: false, message: "Give the tab a name." } : { ok: true, label: null };
   }

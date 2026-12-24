@@ -278,3 +278,29 @@ export function checkoutTotals(input: {
   const tax = taxCents(subtotalCents, taxRateBp);
   return { subtotalCents, taxCents: tax, tipCents, totalCents: subtotalCents + tax + tipCents };
 }
+
+/** One line of food or drink on a tab (POS3): how many, at the price copied when it was added. */
+export type OrderLine = { quantity: number; unitPriceCents: number };
+
+/**
+ * What a tab's food and drink come to, in cents: each line's quantity times
+ * its unit price, added exactly. Pass only the lines still on the tab (not
+ * the ones taken off). No rounding here: every amount is already whole cents,
+ * and tax is checkoutTotals' job, charged once on the whole subtotal. A line
+ * with a quantity under 1, a price under 0, or anything not a whole number is
+ * refused with a plain-language error rather than counted.
+ */
+export function orderSubtotalCents(lines: readonly OrderLine[]): number {
+  let sum = 0;
+  for (const line of lines) {
+    if (!Number.isInteger(line.quantity) || line.quantity < 1) {
+      throw new Error(`A line's quantity must be a whole number of at least 1 (got ${line.quantity}).`);
+    }
+    if (!Number.isInteger(line.unitPriceCents) || line.unitPriceCents < 0) {
+      throw new Error(`A line's price must be a whole number of cents, 0 or more (got ${line.unitPriceCents}).`);
+    }
+    sum += line.quantity * line.unitPriceCents;
+  }
+  if (!Number.isSafeInteger(sum)) throw new Error("The lines add up to more than can be counted exactly.");
+  return sum;
+}

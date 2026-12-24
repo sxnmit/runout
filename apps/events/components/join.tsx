@@ -380,7 +380,15 @@ function SignUp({
             // Not the form yet: a phone that holds a sign-up shows that instead.
             <p className="empty">Loading</p>
           ) : closedReason ? (
-            <p className="empty">{closedReason}</p>
+            <p className="empty">
+              {closedReason}
+              {info.started && (
+                <>
+                  {" "}
+                  <Link href={`/live/${id}`}>Watch it live</Link>
+                </>
+              )}
+            </p>
           ) : (
             <form className="card" onSubmit={submit} noValidate>
               <span className="label">{left === 0 ? "Join the waiting list" : "Sign up"}</span>

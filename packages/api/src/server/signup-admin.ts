@@ -33,7 +33,11 @@ export async function loadSignups(store: Store, input: { id: string; key: Direct
   return { ok: true, reply: list };
 }
 
-export type SettingsOutcome = { ok: true; reply: SignupSettingsReply } | WrongKey | { ok: false; code: "refused"; message: string };
+/**
+ * `promoted` is the sign-ups let off the waiting list by this change (the ids
+ * given to `write.finish`), for the push after it (PH8). Never in the reply.
+ */
+export type SettingsOutcome = { ok: true; reply: SignupSettingsReply; promoted: string[] } | WrongKey | { ok: false; code: "refused"; message: string };
 
 /**
  * Opens or closes sign-ups and sets the cap (set_signup), then lets people
@@ -47,14 +51,16 @@ export async function setSignupSettings(store: Store, input: { id: string; key: 
     if (refusal) return { ok: false, code: "refused", message: refusal };
     const { confirmed, waiting } = await write.putSettings(open, cap);
     // Lets people off the waiting list while spots are free (promote_waitlist), and commits.
-    const summary = await write.finish(toPromote(cap, confirmed, waiting), { summary: true });
+    const promoted = toPromote(cap, confirmed, waiting);
+    const summary = await write.finish(promoted, { summary: true });
     if (!summary) throw new Error("the sign-up settings row is missing after it was written");
-    return { ok: true, reply: summaryOf(summary) };
+    return { ok: true, reply: summaryOf(summary), promoted };
   });
   return outcome === null || outcome === "refused" ? wrongKey : outcome;
 }
 
-export type StatusOutcome = { ok: true } | WrongKey | { ok: false; code: "not-found" | "refused"; message: string };
+/** `promoted`: as for SettingsOutcome. */
+export type StatusOutcome = { ok: true; promoted: string[] } | WrongKey | { ok: false; code: "not-found" | "refused"; message: string };
 
 /**
  * Confirms, waitlists or removes one sign-up (set_registration_status), then
@@ -77,8 +83,9 @@ export async function setRegistrationStatus(
       if (!changed) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
       // Lets people off the waiting list while spots are free (promote_waitlist), and commits.
       // An event that never took sign-ups has no cap to fill: promote_waitlist did nothing then.
-      await write.finish(settings ? toPromote(settings.cap, line.confirmed, line.waiting) : []);
-      return { ok: true };
+      const promoted = settings ? toPromote(settings.cap, line.confirmed, line.waiting) : [];
+      await write.finish(promoted);
+      return { ok: true, promoted };
     });
   } catch (e) {
     // Putting a withdrawn sign-up back on the list of a cancelled event: 0010's

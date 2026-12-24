@@ -33,6 +33,7 @@
 
 import { z } from "zod";
 import { Uuid } from "./contract.ts";
+import type { TabLine } from "./venue-menu-contract.ts";
 
 /** The longest text any field takes before it is cleaned (the body itself is capped at 2 KB). */
 const TEXT = z.string().max(2_000);
@@ -147,6 +148,10 @@ export type FloorTab = {
   tableTimes: FloorTableTime[];
   /** tabTableCents over tableTimes at the reply's asOf. */
   tableCents: number;
+  /** POS3: the food and drink on the tab (not the lines taken off), oldest first. */
+  lines: TabLine[];
+  /** POS3: orderSubtotalCents over lines. */
+  itemsCents: number;
 };
 
 /** GET /floor. */
