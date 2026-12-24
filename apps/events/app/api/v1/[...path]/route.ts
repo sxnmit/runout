@@ -28,11 +28,13 @@ import {
   handlePractice,
   handlePushToken,
   handleVenue,
+  handleUpcoming,
   handleVenueFinder,
   isAccountPath,
   isLeaguePath,
   isMembershipsPath,
   isPracticePath,
+  isUpcomingPath,
   isPushTokenPath,
   isVenueFinderPath,
   isVenuePath,
@@ -46,6 +48,7 @@ import {
   type LeagueDeps,
   type MembershipsDeps,
   type PracticeDeps,
+  type UpcomingDeps,
   type PushTokenDeps,
   type VenueDeps,
 } from "@runout/api/server";
@@ -148,8 +151,12 @@ const pushDeps: PushTokenDeps = {
 
 // The venue finder routes (/api/v1/finder, /api/v1/venue-profiles): public
 // reads work without the sign-in keys; changes need them.
+// Upcoming events across halls (/api/v1/events/upcoming) is asked first: the
+// events routes would read "upcoming" as an event id.
+const upcomingDeps: UpcomingDeps = { store: deps.store, limits: deps.limits, log: accountDeps.log, report: accountDeps.report };
 const route = (request: Request) => {
   const path = new URL(request.url).pathname;
+  if (isUpcomingPath(path)) return handleUpcoming(request, upcomingDeps);
   if (isMembershipsPath(path)) return handleMemberships(request, membershipDeps);
   if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
   if (isAccountPath(path)) return handleAccount(request, accountDeps);

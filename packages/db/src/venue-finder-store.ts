@@ -70,6 +70,12 @@ export interface VenueFinderStore {
   delete(userId: string, venueId: string): Promise<boolean>;
   addEvent(userId: string, venueId: string, doc: VenueEventWrite, now: Date, max: number): Promise<string | "no-venue" | "too-many">;
   deleteEvent(userId: string, venueId: string, eventId: string): Promise<boolean>;
+  /**
+   * The upcoming events at `now` of each listed venue among `venueIds`, in one statement
+   * (GET /api/v1/events/upcoming). A hidden venue, or one that no longer exists, has no entry,
+   * so a venue hidden after the finder read never shows. At most 50 events per venue, as `get`.
+   */
+  upcomingEvents(venueIds: string[], now: Date): Promise<Map<string, VenueEventRow[]>>;
   /** The caller's role at a venue account (owner, manager, staff), or null when they aren't on its staff. */
   accountRole(accountId: string, userId: string): Promise<string | null>;
   /** Links the hall page `venueId` to the venue account `accountId` (moving it from another hall page), or clears the link (null). */
@@ -180,6 +186,26 @@ export function venueFinderStore(run: Run): VenueFinderStore {
           ]),
         );
         return r.status === "added" ? String(r.id) : (r.status as "no-venue" | "too-many");
+      }),
+    upcomingEvents: (venueIds, now) =>
+      run(async (sql) => {
+        const out = new Map<string, VenueEventRow[]>();
+        if (venueIds.length === 0) return out;
+        // The ids as one text parameter (the deployed connection sends parameters as text, and
+        // postgres.js would send a list as a Postgres array). 0190's server_venue_profile_get
+        // reads each one, so the events are exactly the ones a venue's own page shows.
+        const rows = json<{ venueId: string; events: unknown }[]>(
+          await one(
+            sql,
+            `select coalesce(jsonb_agg(jsonb_build_object('venueId', x.id, 'events', x.p -> 'events') order by x.id), '[]'::jsonb) as r
+               from (select v.id, public.server_venue_profile_get(v.id, $2::timestamptz) as p
+                       from unnest(string_to_array($1::text, ',')::uuid[]) as v(id)) x
+              where x.p is not null and not coalesce((x.p ->> 'hidden')::boolean, false)`,
+            [venueIds.join(","), now.toISOString()],
+          ),
+        );
+        for (const row of rows ?? []) out.set(String(row.venueId), (json<Record<string, unknown>[]>(row.events) ?? []).map(eventOf));
+        return out;
       }),
     deleteEvent: (userId, venueId, eventId) =>
       run((sql) => one<boolean>(sql, "select public.server_venue_event_delete($1::uuid, $2::uuid, $3::uuid) as r", [userId, venueId, eventId])),
