@@ -106,7 +106,7 @@ test("a token saved while the same sign-up is cancelled never stays behind (run 
         headers: { "content-type": "application/json", "x-real-ip": `192.0.2.${run + 1}` },
         body: JSON.stringify({ code: me.code, token }),
       }),
-      { store, push, limits: { secret: LIMITS_SECRET } },
+      { store, push, tokensOn: true, limits: { secret: LIMITS_SECRET } },
     );
     const cancel = a.asAnon((tx) => tx`select public.cancel_signup(${"pushrace1"}, ${me.code})`);
     if (release) {

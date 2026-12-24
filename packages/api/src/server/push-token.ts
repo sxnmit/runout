@@ -8,7 +8,10 @@
 //   1. the route (404 for any other method);
 //   2. the server path is on (503 use-legacy without the database, the
 //      limits' secret, or the push store, which route.ts builds only when
-//      RUNOUT_PUSH is "on");
+//      RUNOUT_PUSH is "on"); a POST also needs the token switch
+//      (PUSH_TOKENS_ENABLED=true, tokensOn below), or it is 503 use-legacy
+//      too and nothing is read or stored. DELETE never needs it: forgetting
+//      a token is always allowed;
 //   3. the event id from the address (400);
 //   4. the body: JSON (415), size (413), shape (400);
 //   5. the caller's request limits (429);
@@ -37,6 +40,13 @@ export type PushTokenDeps = {
   /** Null when push is off (RUNOUT_PUSH unset) or the database has no 0200: 503 use-legacy. */
   push: PushStore | null;
   limits: LimitsConfig | null;
+  /**
+   * Whether a POST may store a token (PUSH_TOKENS_ENABLED is "true", pushTokensOn in
+   * push-send.ts). Off unless set: Sunny hasn't said yet how long a phone's token may be
+   * kept (Waiting page F-3), so by default the route stores nothing and answers 503
+   * use-legacy, which the phone reads as "not available yet". DELETE works either way.
+   */
+  tokensOn?: boolean;
   now?: () => number;
   log?: (line: RequestLog) => void;
   report?: (error: ErrorReport) => void;
@@ -125,11 +135,13 @@ export async function handlePushToken(request: Request, deps: PushTokenDeps): Pr
   try {
     if (!name) refuse({ code: "not-found" });
     if (!deps.store || !deps.limits || !deps.push) refuse({ code: "use-legacy" });
+    const saving = name === "POST /api/v1/events/:id/signups/push-token";
+    // The token switch: before the body is read or any limit counted, so an off server stores nothing and writes nothing.
+    if (saving && deps.tokensOn !== true) refuse({ code: "use-legacy" });
     const { store, limits, push } = deps;
     const id = EventId.safeParse(rawId);
     if (!id.success) refuse({ code: "invalid", message: "That is not an event id.", fields: [{ path: "id", message: "6 to 16 lower-case letters and digits" }] });
     const eventId = id.data;
-    const saving = name === "POST /api/v1/events/:id/signups/push-token";
     const input = saving ? await bodyOf(request, PushTokenBody) : { ...(await bodyOf(request, PushTokenDeleteBody)), token: null };
 
     // Counted after the shape, before the database: a malformed call costs no write, a guess at a code does.

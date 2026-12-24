@@ -13,7 +13,12 @@
 // that puts a match on a table, and a sign-up change that lets people off the
 // waiting list, notify the players' phones after the answer is sent (after()),
 // and the phone's push-token route is open. Off, that route answers
-// use-legacy and nothing is sent.
+// use-legacy and nothing is sent. A second switch, PUSH_TOKENS_ENABLED, must
+// be "true" too before the route stores a phone's token or anything is sent
+// (off by default everywhere, until Sunny answers how long a token may be
+// kept: Waiting page F-3). With RUNOUT_PUSH on and that switch off, saving a
+// token answers use-legacy, forgetting one still works, an ended event's
+// tokens are still deleted and no phone is called.
 
 import * as Sentry from "@sentry/nextjs";
 import { after } from "next/server";
@@ -40,6 +45,7 @@ import {
   isVenuePath,
   limitsFromEnv,
   pushOn,
+  pushTokensOn,
   senderFromEnv,
   staffAuthFromEnv,
   STRIPE_WEBHOOK_SECRET_VARIABLE,
@@ -144,6 +150,7 @@ if (pushStore && sender) {
 const pushDeps: PushTokenDeps = {
   store: deps.store,
   push: pushStore,
+  tokensOn: pushTokensOn(),
   limits: deps.limits,
   log: deps.log,
   report: deps.report,

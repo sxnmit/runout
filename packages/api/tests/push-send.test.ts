@@ -142,7 +142,7 @@ test("push is on only when RUNOUT_PUSH is exactly 'on'; senderFromEnv is null ot
     assert.equal(senderFromEnv(env), null, String(value));
   }
   assert.equal(pushOn({ RUNOUT_PUSH: "on" }), true);
-  assert.ok(senderFromEnv({ RUNOUT_PUSH: "on" }));
+  assert.ok(senderFromEnv({ RUNOUT_PUSH: "on", PUSH_TOKENS_ENABLED: "true" }));
 });
 
 test("senderFromEnv sends the access token from EXPO_ACCESS_TOKEN when set", async () => {
@@ -150,11 +150,27 @@ test("senderFromEnv sends the access token from EXPO_ACCESS_TOKEN when set", asy
   const realFetch = globalThis.fetch;
   globalThis.fetch = fetch;
   try {
-    await senderFromEnv({ RUNOUT_PUSH: "on", EXPO_ACCESS_TOKEN: "from-env" })!.send([msg(0)]);
-    await senderFromEnv({ RUNOUT_PUSH: "on" })!.send([msg(0)]);
+    await senderFromEnv({ RUNOUT_PUSH: "on", PUSH_TOKENS_ENABLED: "true", EXPO_ACCESS_TOKEN: "from-env" })!.send([msg(0)]);
+    await senderFromEnv({ RUNOUT_PUSH: "on", PUSH_TOKENS_ENABLED: "true" })!.send([msg(0)]);
   } finally {
     globalThis.fetch = realFetch;
   }
   assert.equal((calls[0].init.headers as Record<string, string>).authorization, "Bearer from-env");
   assert.equal("authorization" in (calls[1].init.headers as Record<string, string>), false);
+});
+
+test("with RUNOUT_PUSH on but PUSH_TOKENS_ENABLED not 'true', senderFromEnv sends nothing to Expo", async () => {
+  const { fetch, calls } = fakeFetch(ok);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = fetch;
+  try {
+    for (const value of [undefined, "", "false", "on"]) {
+      const sender = senderFromEnv({ RUNOUT_PUSH: "on", PUSH_TOKENS_ENABLED: value, EXPO_ACCESS_TOKEN: "x" });
+      assert.ok(sender);
+      assert.deepEqual(await sender.send([msg(0), msg(1)]), { sent: 0, failed: 0, deadTokens: [] });
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(calls.length, 0);
 });

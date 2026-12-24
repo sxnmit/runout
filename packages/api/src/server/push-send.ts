@@ -1,5 +1,8 @@
 // Sends push notifications through Expo's push service (PH8). Off unless
-// RUNOUT_PUSH is "on". Never throws and never logs: a failed, slow or refused
+// RUNOUT_PUSH is "on" AND PUSH_TOKENS_ENABLED is "true": with push on and the
+// token switch off, senderFromEnv gives the quiet sender, which sends nothing,
+// so the notifier still forgets an ended event's tokens and its claims still
+// run the database's small purge, but no phone is ever called. Never throws and never logs: a failed, slow or refused
 // batch is counted, so a caller after a save can't be changed by it. Only the
 // tickets Expo answers at once are read; the later receipts are not (a known
 // gap, in the PR body). A token is never put in an error, a log or a report.
@@ -7,6 +10,11 @@
 import { PUSH_CHANNEL_ID, type PushData } from "../push-contract.ts";
 
 export const PUSH_SWITCH_VARIABLE = "RUNOUT_PUSH"; // "on" turns push on; anything else: off
+/**
+ * "true" lets the push-token route store phone tokens and lets pushes go out; anything else:
+ * off. Off by default everywhere until Sunny answers how long a token may be kept (F-3).
+ */
+export const PUSH_TOKENS_VARIABLE = "PUSH_TOKENS_ENABLED";
 export const EXPO_TOKEN_VARIABLE = "EXPO_ACCESS_TOKEN"; // optional; sent as Bearer when set
 export const EXPO_SEND_URL = "https://exp.host/--/api/v2/push/send";
 
@@ -90,12 +98,25 @@ export function expoSender(opts: { accessToken: string | null; fetch?: typeof fe
   };
 }
 
+/** Sends nothing and calls nothing: what push uses while the token switch is off. */
+export const quietSender: PushSender = {
+  async send() {
+    return { sent: 0, failed: 0, deadTokens: [] };
+  },
+};
+
 export function pushOn(env: Record<string, string | undefined> = process.env): boolean {
   return env[PUSH_SWITCH_VARIABLE] === "on";
 }
 
-/** Null unless RUNOUT_PUSH is "on". */
+/** Whether phone tokens may be stored and pushes sent: PUSH_TOKENS_ENABLED is exactly "true". */
+export function pushTokensOn(env: Record<string, string | undefined> = process.env): boolean {
+  return env[PUSH_TOKENS_VARIABLE] === "true";
+}
+
+/** Null unless RUNOUT_PUSH is "on"; the quiet sender unless PUSH_TOKENS_ENABLED is "true" too. */
 export function senderFromEnv(env: Record<string, string | undefined> = process.env): PushSender | null {
   if (!pushOn(env)) return null;
+  if (!pushTokensOn(env)) return quietSender;
   return expoSender({ accessToken: env[EXPO_TOKEN_VARIABLE] || null });
 }
