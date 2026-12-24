@@ -53,6 +53,9 @@ export default function PlayersTab() {
   // Remove asks first in its own row (QA F3); the note after says who went.
   const [removing, setRemoving] = useState<string | null>(null);
   const [removed, setRemoved] = useState<{ id: string; name: string } | null>(null);
+  // The add form folds to one "Add a player" row once someone is on the list, so the list sits
+  // above the fold. null: not chosen yet (open only while the list is empty).
+  const [formOpen, setFormOpen] = useState<boolean | null>(null);
 
   const t = event.saved?.t;
   if (!t) return null;
@@ -79,6 +82,7 @@ export default function PlayersTab() {
     const check = addPlayerStep({ name, rating, unrated, lives, paid, note: same.needsNote ? nameNote : "" });
     if (!check.ok) return setProblem(check.message);
     if (!(await run(check.step))) return;
+    setFormOpen(true);
     setName("");
     setNameNote("");
     setRating("");
@@ -100,10 +104,16 @@ export default function PlayersTab() {
 
   const livesNum = Number(lives);
   const ready = t.players.length >= 2;
+  const startShown = t.status === "setup" && t.cancelled == null;
+  // One yellow per screen: Start once it can be pressed, else Add player is the next step.
+  const addMain = !(startShown && ready);
+  const showForm = formOpen ?? rows.length === 0;
+  // The stepper's middle is as wide as the most balls on the list, so every minus lines up.
+  const livesWidth = livesColumn(rows);
 
   return (
     <Screen className="pt-4">
-      {t.status === "setup" && t.cancelled == null ? (
+      {startShown ? (
         <View className="gap-2">
           {/* The screen's one yellow once two players are in; raised and quiet before that. */}
           <Button
@@ -119,11 +129,38 @@ export default function PlayersTab() {
         </View>
       ) : null}
 
-      {editable ? (
+      {editable && !showForm ? (
+        <ListCard>
+          <Pressable
+            role="button"
+            aria-label={addTitle(t)}
+            aria-expanded={false}
+            onPress={() => setFormOpen(true)}
+            className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-raised"
+          >
+            <View className="h-9 w-9 items-center justify-center rounded-full bg-raised">
+              <Icon as={Plus} size={18} className="text-foreground" />
+            </View>
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text className="font-semibold text-body">{addTitle(t)}</Text>
+              {note ? <Text variant="muted">{note}</Text> : null}
+            </View>
+          </Pressable>
+        </ListCard>
+      ) : null}
+
+      {editable && showForm ? (
         <Card>
-          <CardHeader>
-            <CardTitle>{addTitle(t)}</CardTitle>
-            {note ? <Text variant="muted">{note}</Text> : null}
+          <CardHeader className="flex-row items-start justify-between gap-3">
+            <View className="min-w-0 flex-1 gap-1.5">
+              <CardTitle>{addTitle(t)}</CardTitle>
+              {note ? <Text variant="muted">{note}</Text> : null}
+            </View>
+            {rows.length > 0 ? (
+              <Button variant="ghost" size="sm" className="-mr-3 -mt-2" aria-expanded onPress={() => setFormOpen(false)}>
+                <Text className="text-muted-foreground">Done</Text>
+              </Button>
+            ) : null}
           </CardHeader>
           <CardContent className="gap-4">
             <View className="gap-1.5">
@@ -233,12 +270,14 @@ export default function PlayersTab() {
               </Text>
             ) : null}
 
-            <Button onPress={add} disabled={busy}>
+            <Button variant={addMain ? "default" : "secondary"} onPress={add} disabled={busy}>
               <Text>Add player</Text>
             </Button>
           </CardContent>
         </Card>
-      ) : problem ? (
+      ) : null}
+
+      {!(editable && showForm) && problem ? (
         <Text className="text-destructive" role="alert" aria-live="assertive">
           {problem}
         </Text>
@@ -274,7 +313,9 @@ export default function PlayersTab() {
                     // Lives as balls between a minus and a plus, in one raised stepper.
                     <View className="flex-row items-center rounded-control bg-raised">
                       <StepButton icon={Minus} label={`Remove a life from ${p.name}`} disabled={busy} onPress={() => run(livesStep(p.id, -1))} />
-                      {p.out ? <Text className="min-w-12 text-center text-small text-muted-foreground">Out</Text> : <BallLives lives={p.lives} className="px-1" />}
+                      <View className="flex-row items-center justify-end px-1" style={{ width: livesWidth }}>
+                        {p.out ? <Text className="flex-1 text-center text-small text-muted-foreground">Out</Text> : <BallLives lives={p.lives} />}
+                      </View>
                       <StepButton icon={Plus} label={`Add a life to ${p.name}`} disabled={busy} onPress={() => run(livesStep(p.id, 1))} />
                     </View>
                   ) : p.out ? (
@@ -315,6 +356,15 @@ export default function PlayersTab() {
       )}
     </Screen>
   );
+}
+
+/**
+ * The stepper's middle width in points: the most balls any row shows (BallLives draws at most six,
+ * one for more than six), 16 pt each with a 4 pt gap, the 20 pt count and 4 pt each side.
+ */
+function livesColumn(rows: { lives: number; out: boolean }[]): number {
+  const most = Math.max(1, ...rows.filter((p) => !p.out).map((p) => (p.lives > 6 ? 1 : Math.min(p.lives, 6))));
+  return most * 20 + 20 + 8;
 }
 
 /** One end of the lives stepper: a 40 pt square in the stepper's raised track, reaching 44 pt with its slop. */

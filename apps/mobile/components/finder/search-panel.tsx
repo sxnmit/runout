@@ -1,6 +1,6 @@
 // Where to look, for the Events tab and the hall finder: a city, or near me within a distance.
 // The location is read only on a tap of "Near me" (lib/location.ts) and used for that search only.
-import { LocateFixed, Search as SearchIcon } from "lucide-react-native";
+import { ChevronDown, ChevronUp, LocateFixed, Search as SearchIcon } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Button } from "@/components/ui/button";
@@ -58,10 +58,32 @@ export function Choices<T extends string | number>({
   );
 }
 
-export function SearchPanel({ busy, onSearch, onProblem, initialCity = "" }: { busy: boolean; onSearch: (s: Search) => void; onProblem: (message: string) => void; initialCity?: string }) {
+/**
+ * Where to look. Under the city row, Near me sits beside one summary pill ("Within 25 km · 30
+ * days") that opens the distance choices and any the screen adds (`children`, like the Events
+ * tab's days), so results start near the top (review 3). The privacy line stays in view.
+ */
+export function SearchPanel({
+  busy,
+  onSearch,
+  onProblem,
+  initialCity = "",
+  summary,
+  children,
+}: {
+  busy: boolean;
+  onSearch: (s: Search) => void;
+  onProblem: (message: string) => void;
+  initialCity?: string;
+  /** What the screen's own choices are set to, added to the pill ("30 days"). */
+  summary?: string;
+  /** The screen's own choices, shown with the distance when the pill is open. */
+  children?: React.ReactNode;
+}) {
   const [city, setCity] = useState(initialCity);
   const [radiusKm, setRadiusKm] = useState<number>(25);
   const [finding, setFinding] = useState(false);
+  const [open, setOpen] = useState(false);
 
   const byCity = () => {
     if (!city.trim()) return onProblem("Type a city, or tap Near me.");
@@ -74,6 +96,8 @@ export function SearchPanel({ busy, onSearch, onProblem, initialCity = "" }: { b
     if (!found.ok) return onProblem(nearMeProblem(found));
     onSearch({ kind: "near", latitude: found.latitude, longitude: found.longitude, radiusKm });
   };
+
+  const pill = [`Within ${radiusKm} km`, summary].filter(Boolean).join(" · ");
 
   return (
     <View className="gap-3" role="form" aria-label="Where to look">
@@ -99,15 +123,34 @@ export function SearchPanel({ busy, onSearch, onProblem, initialCity = "" }: { b
           <Icon as={LocateFixed} size={18} />
           <Text>{finding ? "Finding you" : "Near me"}</Text>
         </Button>
-        <Text variant="muted">within</Text>
+        <Pressable
+          role="button"
+          aria-expanded={open}
+          accessibilityLabel={`${pill}. ${open ? "Hide" : "Change"} search options`}
+          onPress={() => setOpen((x) => !x)}
+          className="min-h-11 shrink flex-row items-center gap-1.5 rounded-full bg-raised px-4 active:bg-card"
+        >
+          <Text className="shrink text-small font-semibold text-foreground" numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>
+            {pill}
+          </Text>
+          <Icon as={open ? ChevronUp : ChevronDown} size={16} className="text-muted-foreground" />
+        </Pressable>
       </View>
-      <Choices
-        label="Distance for Near me"
-        options={RADIUS_CHOICES.map((km) => ({ value: km, label: `${km} km` }))}
-        value={radiusKm}
-        onChange={setRadiusKm}
-        disabled={busy || finding}
-      />
+      {open ? (
+        <View className="gap-3">
+          <View className="gap-1">
+            <Text className="text-caption font-bold uppercase tracking-widest text-muted-foreground">Distance for Near me</Text>
+            <Choices
+              label="Distance for Near me"
+              options={RADIUS_CHOICES.map((km) => ({ value: km, label: `${km} km` }))}
+              value={radiusKm}
+              onChange={setRadiusKm}
+              disabled={busy || finding}
+            />
+          </View>
+          {children}
+        </View>
+      ) : null}
       <Text variant="caption">Your location is only read when you tap Near me, rounded to about a kilometre, and not saved.</Text>
     </View>
   );

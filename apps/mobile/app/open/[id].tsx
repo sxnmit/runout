@@ -3,8 +3,9 @@
 // deleted event or an id that never existed. Never opens anything outside Runout.
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { View } from "react-native";
 import { NotFoundView } from "@/components/links/not-found";
+import { LoadingScreen } from "@/components/pool/bits";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -73,9 +74,9 @@ export default function OpenEvent() {
     );
   }
   return (
-    <Screen className="flex-grow items-center justify-center">
-      <ActivityIndicator accessibilityLabel="Opening the event" />
-      <Text variant="muted">Opening the event</Text>
+    // Grey shapes of the event screen while it's looked up, as the hall page does (review 3).
+    <Screen>
+      <LoadingScreen label="Opening the event" />
     </Screen>
   );
 }

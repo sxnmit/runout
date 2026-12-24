@@ -243,7 +243,7 @@ export type StandingRow = {
   lives: number;
   /** "1st" and so on for a placed player, null for one still in with no place yet. */
   place: string | null;
-  /** The rank gutter's label: the place, or while play is on a rank by lives ("T1", "5th"). */
+  /** The rank gutter's label as a plain number, as the director's standings: the place, or while play is on a rank by lives ("T1", "5"). */
   rank: string | null;
   /** "Winner", "Split", "2nd" or "Out", or null. Same words as the web's standings list. */
   note: string | null;
@@ -256,7 +256,7 @@ export function standingRows(t: PublicTournament): StandingRow[] {
   const ranks = gutterRanks(
     list.map(({ player, place }) => ({ lives: player.lives, place: t.status === "setup" ? null : place })),
     running,
-    ordinal,
+    String,
   );
   return list.map(({ player, place }, i) => ({
     id: player.id,

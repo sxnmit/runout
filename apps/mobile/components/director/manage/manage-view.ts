@@ -23,13 +23,28 @@ export type MenuItem = {
   id: "reopen" | "finish" | "end" | "cancel" | "remove" | "delete";
   label: string;
   href: string | null;
-  /** Drawn as a danger button (Delete the event, as the web). */
+  /** One quiet line under the label on what it does; the full question still comes before anything happens. */
+  detail?: string;
+  /** Drawn in danger text (Delete the event, as the web). */
   danger: boolean;
+};
+
+/** The line under a menu row (the team event's menu uses the same words). */
+export const menuDetail = (id: MenuItem["id"]): string => DETAIL[id];
+
+/** The line under each menu row. Plain copy: the question each row opens has the full words. */
+const DETAIL: Record<MenuItem["id"], string> = {
+  reopen: "Back on for players, as it was before you cancelled.",
+  finish: "Name the winner and close it out.",
+  end: "Stop now. The players still in share first.",
+  cancel: "Players see it's cancelled. Nothing is deleted.",
+  remove: "Takes it off this phone. The next step says what stays online.",
+  delete: "Gone for everyone, sign-ups too. Can't be undone.",
 };
 
 /** The web's menu: Reopen when cancelled; else Finish and End early while running, Cancel unless done. Then Remove and Delete. */
 export function manageMenu(t: Tournament): MenuItem[] {
-  const item = (id: MenuItem["id"], label: string, href: string | null = null, danger = false): MenuItem => ({ id, label, href, danger });
+  const item = (id: MenuItem["id"], label: string, href: string | null = null, danger = false): MenuItem => ({ id, label, detail: DETAIL[id], href, danger });
   const menu: MenuItem[] = [];
   if (t.cancelled) menu.push(item("reopen", "Reopen the event"));
   else {

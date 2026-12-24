@@ -68,7 +68,7 @@ test("live standings fill the gutter while play is on and keep places for the po
   const rows = standingRows(toPublic(t));
   assert.ok(rows.every((r) => r.rank !== null), "no empty gutter");
   assert.deepEqual(rows.slice(0, 5).map((r) => r.rank), ["T1", "T1", "T1", "T1", "T1"]);
-  assert.equal(rows[5].rank, "6th");
+  assert.equal(rows[5].rank, "6", "a plain number, as the director's standings (review 3)");
   assert.ok(rows.every((r) => r.place === null), "nobody is placed mid-event");
 });
 

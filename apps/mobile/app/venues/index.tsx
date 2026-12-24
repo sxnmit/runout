@@ -8,7 +8,7 @@ import { HallRow } from "@/components/finder/hall-row";
 import { openingCity, rememberCity } from "@/components/finder/last-city";
 import { SearchPanel } from "@/components/finder/search-panel";
 import { Empty, Loading, Problem } from "@/components/finder/states";
-import { ListCard } from "@/components/pool/bits";
+import { ListCard, Overline } from "@/components/pool/bits";
 import { Screen } from "@/components/screen";
 import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
@@ -56,7 +56,7 @@ export default function HallsScreen() {
   return (
     <Screen>
       <View className="gap-1">
-        <Text variant="caption">Halls</Text>
+        <Overline>Halls</Overline>
         <Text variant="h1">Find a place to play</Text>
       </View>
       {startCity !== null ? <SearchPanel key={startCity} initialCity={startCity} busy={load.kind === "loading"} onSearch={(s) => void run(s)} onProblem={setNotice} /> : null}

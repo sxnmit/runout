@@ -141,3 +141,13 @@
   border-color: currentColor;
   color: var(--warn);
 }
+
+/* The rankings pages' frame (components/rankings/common.tsx Page): the site's one page width,
+   home's, and room under the top bar before the overline (review 3). */
+.app.wide.rk-app {
+  max-width: 1120px;
+}
+
+.rk-app > .content {
+  padding-top: var(--space-6);
+}

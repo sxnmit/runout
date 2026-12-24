@@ -10,10 +10,10 @@ import type { Saved } from "@runout/domain/director/save-state";
 import type { Tournament } from "@runout/domain/engine";
 import { cancelEvent, confirmsDelete, reopenEvent } from "@runout/domain/lifecycle";
 import { money, type TeamEvent } from "@runout/domain/teams";
-import { cancelQuestion, removeQuestion, type CancelQuestion, type DeleteQuestion, type MenuItem, type RemoveQuestion } from "../manage/manage-view.ts";
+import { cancelQuestion, menuDetail, removeQuestion, type CancelQuestion, type DeleteQuestion, type MenuItem, type RemoveQuestion } from "../manage/manage-view.ts";
 import type { TeamStep } from "./team-view.ts";
 
-const item = (id: MenuItem["id"], label: string, danger = false): MenuItem => ({ id, label, href: null, danger });
+const item = (id: MenuItem["id"], label: string, danger = false): MenuItem => ({ id, label, detail: menuDetail(id), href: null, danger });
 
 /** Cancelled: Reopen the event. Otherwise Cancel the event. Then Remove from this phone and Delete the event (danger). */
 export function teamManageMenu(e: TeamEvent): MenuItem[] {

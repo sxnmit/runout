@@ -2,7 +2,7 @@
 // Dec 22, 2026), changed only to fit the design kit and the v1 look (/tmp/team/design/v1-look.md, "Status pills"):
 // pills are round, text is caption size, and the variants are the kit's status pills, not stock colours.
 // LIVE is yellow on accent-soft with a dot, Up next an outline, ok (Paid) green text with no fill,
-// waiting muted, caution ("Last life") an orange outline. This is the app's one status pill.
+// waiting muted, caution ("Full, 2 waiting") orange text with no outline, like ok (review 3). This is the app's one status pill.
 import { cva, type VariantProps } from "class-variance-authority";
 import { View, type ViewProps } from "react-native";
 import { TextClassContext } from "@/components/ui/text";
@@ -15,7 +15,7 @@ const badgeVariants = cva("shrink-0 flex-row items-center gap-1.5 self-start rou
       outline: "border-input bg-transparent",
       ok: "border-transparent bg-transparent",
       muted: "bg-raised border-transparent",
-      caution: "border-status-caution bg-transparent",
+      caution: "border-transparent bg-transparent",
     },
   },
   defaultVariants: { variant: "outline" },

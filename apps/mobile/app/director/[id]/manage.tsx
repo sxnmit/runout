@@ -9,10 +9,12 @@
 import type { Tournament } from "@runout/domain/engine";
 import { Link, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
+import { Share2 } from "lucide-react-native";
 import { View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { exportFile, exportView, loadFargoIds, needsFargoIds, SHARE_FAILED, shareExport, type FargoIds } from "@/components/director/export/export-view";
 import { shareSheet } from "@/components/director/export/share-sheet";
+import { ActionRow } from "@/components/director/manage/action-row";
 import { sayOnList } from "@/components/director/manage/left-line";
 import {
   MENU_LABEL,
@@ -30,12 +32,14 @@ import {
   type MenuItem,
   type Question,
 } from "@/components/director/manage/manage-view";
+import { ListCard, Overline } from "@/components/pool/bits";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { deleteEverywhere } from "@/lib/director/delete";
+import { cn } from "@/lib/utils";
 import { deleteRpc, director, readSignups } from "@/lib/director/device";
 
 export default function ManageScreen() {
@@ -132,32 +136,33 @@ function Warning({ text }: { text: string }) {
 function Menu({ items, onOpen, onReopen, busy }: { items: MenuItem[]; onOpen: (q: Question) => void; onReopen: () => void; busy: boolean }) {
   return (
     <View className="gap-2" aria-label={MENU_LABEL}>
-      <Text variant="label" className="text-muted-foreground">
-        {MENU_LABEL}
-      </Text>
-      {items.map((item) => {
-        const label = <Text className={item.danger ? "text-destructive" : undefined}>{item.label}</Text>;
-        if (item.href) {
+      <Overline>{MENU_LABEL}</Overline>
+      {/* One list card, a row each with what it does under it. Delete is last, in danger text;
+          it fills red only inside its confirm card below. */}
+      <ListCard>
+        {items.map((item, i) => {
+          const last = i === items.length - 1;
+          if (item.href) {
+            return (
+              <Link key={item.id} href={item.href as never} asChild>
+                <ActionRow label={item.label} detail={item.detail} last={last} role="link" />
+              </Link>
+            );
+          }
+          const press = () => (item.id === "reopen" ? onReopen() : onOpen(item.id as Question));
           return (
-            <Link key={item.id} href={item.href as never} asChild>
-              <Button variant="outline">{label}</Button>
-            </Link>
+            <ActionRow
+              key={item.id}
+              label={item.label}
+              detail={item.detail}
+              danger={item.danger}
+              last={last}
+              disabled={busy && item.id === "reopen"}
+              onPress={press}
+            />
           );
-        }
-        const press = () => (item.id === "reopen" ? onReopen() : onOpen(item.id as Question));
-        return (
-          // Delete is an outline in danger red here; it fills red only inside its confirm card below.
-          <Button
-            key={item.id}
-            variant="outline"
-            className={item.danger ? "border-destructive" : undefined}
-            disabled={busy && item.id === "reopen"}
-            onPress={press}
-          >
-            {label}
-          </Button>
-        );
-      })}
+        })}
+      </ListCard>
     </View>
   );
 }
@@ -302,8 +307,14 @@ function DeleteCard({
         </View>
         {problem ? <Alert text={problem} /> : null}
         <View className="flex-row flex-wrap gap-2">
-          <Button variant="destructive" disabled={!q.ready || busy} onPress={onConfirm}>
-            <Text>{busy ? q.busyButton : q.button}</Text>
+          {/* Raised with muted text until the name matches, never a dimmed red. */}
+          <Button
+            variant={q.ready ? "destructive" : "secondary"}
+            disabled={!q.ready || busy}
+            className={cn(!q.ready && "opacity-100")}
+            onPress={onConfirm}
+          >
+            <Text className={cn(!q.ready && "text-muted-foreground")}>{busy ? q.busyButton : q.button}</Text>
           </Button>
           <Button variant="outline" disabled={busy} onPress={onKeep}>
             <Text>{q.keep}</Text>
@@ -341,31 +352,25 @@ function Results({ t, directorKey }: { t: Tournament; directorKey: string }) {
   const share = async (what: Parameters<typeof shareExport>[1]) => setSaid(await shareExport(shareSheet, what));
 
   return (
-    <Card aria-label={view.title}>
-      <CardHeader>
-        <CardTitle>{view.title}</CardTitle>
-        <CardDescription>{view.note}</CardDescription>
-      </CardHeader>
-      <CardContent className="gap-3">
-        <Button variant="outline" disabled={!view.gamesReady} onPress={() => void share(exportFile(t, "games", fargo.ids))}>
-          <Text>{view.gamesButton}</Text>
-        </Button>
-        <Text variant="caption">{view.playedLine}</Text>
-        <Button variant="outline" onPress={() => void share(exportFile(t, "standings", fargo.ids))}>
-          <Text>{view.standingsButton}</Text>
-        </Button>
-        <Button variant="outline" onPress={() => void share({ summary: view.summary })}>
-          <Text>{view.summaryButton}</Text>
-        </Button>
-        <Text variant="small" aria-label="Summary to share">
-          {view.summary}
+    <View className="gap-2" aria-label={view.title}>
+      <Overline>{view.title}</Overline>
+      <ListCard>
+        <ActionRow
+          label={view.gamesButton}
+          detail={view.playedLine}
+          trail={Share2}
+          disabled={!view.gamesReady}
+          onPress={() => void share(exportFile(t, "games", fargo.ids))}
+        />
+        <ActionRow label={view.standingsButton} trail={Share2} onPress={() => void share(exportFile(t, "standings", fargo.ids))} />
+        <ActionRow label={view.summaryButton} detail={view.summary} trail={Share2} last onPress={() => void share({ summary: view.summary })} />
+      </ListCard>
+      <Text className="text-small text-muted-foreground">{view.note}</Text>
+      {said === SHARE_FAILED ? <Alert text={said} /> : said ? (
+        <Text role="status" aria-live="polite" className="text-small">
+          {said}
         </Text>
-        {said === SHARE_FAILED ? <Alert text={said} /> : said ? (
-          <Text role="status" aria-live="polite" className="text-small">
-            {said}
-          </Text>
-        ) : null}
-      </CardContent>
-    </Card>
+      ) : null}
+    </View>
   );
 }

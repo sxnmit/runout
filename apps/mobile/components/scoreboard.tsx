@@ -125,7 +125,8 @@ export function StandingLine({
   const out = lives === 0;
   return (
     <View className={cn("min-h-12 flex-row items-center gap-3 px-4", !last && "border-b border-border")}>
-      <Num className={cn("w-10 text-small", top ? RANK_TONE[top - 1] : "text-muted-foreground")}>{rank ?? ""}</Num>
+      {/* The font's own figures, not tabular: a lone tabular 1 gets a flag and a foot (review 3). */}
+      <Text className={cn("w-10 text-small font-bold", top ? RANK_TONE[top - 1] : "text-muted-foreground")}>{rank ?? ""}</Text>
       <Text className={cn("shrink flex-1 text-body", out ? "text-muted-foreground" : "font-semibold text-foreground")} numberOfLines={1}>
         {name}
       </Text>

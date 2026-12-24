@@ -1,6 +1,7 @@
 /* The site header (components/site-nav.tsx): one row, wordmark left and the areas as pills on
    the right. The bar runs the full window width whatever the page's column (a 480 px phone
-   column on a laptop too), with its row held to the widest page (1200 px). */
+   column on a laptop too), with its row held to the site's page width (1120 px, home's), so the
+   wordmark lines up with the pages' content (review 3). */
 .site-top {
   width: 100vw;
   max-width: none;
@@ -21,7 +22,7 @@ html:has(.site-top) {
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  max-width: 1200px;
+  max-width: 1120px;
   height: 100%;
   margin: 0 auto;
   padding: 0 var(--space-4);

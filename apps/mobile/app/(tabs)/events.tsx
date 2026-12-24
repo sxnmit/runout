@@ -122,18 +122,29 @@ export default function Events() {
     <View className="gap-4 pb-2">
       <Text variant="h1">Events</Text>
       {startCity !== null ? (
-        <SearchPanel key={startCity} initialCity={startCity} busy={busy} onSearch={(s) => void run(s, days)} onProblem={setNotice} />
+        <SearchPanel
+          key={startCity}
+          initialCity={startCity}
+          busy={busy}
+          onSearch={(s) => void run(s, days)}
+          onProblem={setNotice}
+          summary={WINDOWS.find((w) => w.days === days)?.label ?? `${days} days`}
+        >
+          <View className="gap-1">
+            <Text className="text-caption font-bold uppercase tracking-widest text-muted-foreground">How far ahead</Text>
+            <Choices
+              label="How far ahead"
+              options={WINDOWS.map((w) => ({ value: w.days, label: w.label }))}
+              value={days}
+              onChange={(d) => {
+                setDays(d);
+                if (search) void run(search, d);
+              }}
+              disabled={busy}
+            />
+          </View>
+        </SearchPanel>
       ) : null}
-      <Choices
-        label="How far ahead"
-        options={WINDOWS.map((w) => ({ value: w.days, label: w.label }))}
-        value={days}
-        onChange={(d) => {
-          setDays(d);
-          if (search) void run(search, d);
-        }}
-        disabled={busy}
-      />
       {notice ? (
         <Text role="alert" className="text-destructive">
           {notice}

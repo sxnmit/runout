@@ -31,6 +31,12 @@ type TextVariant = NonNullable<TextVariantProps["variant"]>;
 const ROLE: Partial<Record<TextVariant, Role>> = { display: "heading", h1: "heading", h2: "heading", h3: "heading" };
 const ARIA_LEVEL: Partial<Record<TextVariant, number>> = { display: 1, h1: 1, h2: 2, h3: 3 };
 
+/**
+ * The quiet variants keep their grey inside a parent that hands down a text colour (a Card hands
+ * down card-foreground), so "muted" is never drawn in ink just because it sits in a card.
+ */
+const QUIET: Partial<Record<TextVariant, string>> = { lead: "text-muted-foreground", muted: "text-muted-foreground", caption: "text-muted-foreground" };
+
 /** The class a parent (a Button, a Card) hands to the Text inside it. */
 const TextClassContext = React.createContext<string | undefined>(undefined);
 
@@ -44,7 +50,7 @@ function Text({
   const Component = asChild ? Slot : RNText;
   return (
     <Component
-      className={cn(textVariants({ variant }), textClass, className)}
+      className={cn(textVariants({ variant }), textClass, variant ? QUIET[variant] : undefined, className)}
       role={variant ? ROLE[variant] : undefined}
       aria-level={variant ? ARIA_LEVEL[variant] : undefined}
       {...props}

@@ -10,14 +10,17 @@ import type { TeamEvent } from "@runout/domain/teams";
 import { router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
+import { ActionRow } from "@/components/director/manage/action-row";
 import { sayOnList } from "@/components/director/manage/left-line";
 import { MENU_LABEL, removeHere, type MenuItem } from "@/components/director/manage/manage-view";
+import { ListCard, Overline } from "@/components/pool/bits";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { deleteEverywhere } from "@/lib/director/delete";
 import { deleteRpc, director } from "@/lib/director/device";
+import { cn } from "@/lib/utils";
 import { teamCancelQuestion, teamCancelStep, teamDeleteQuestion, teamManageMenu, teamRemoveQuestion, teamReopenStep } from "./team-manage";
 import { LINKS, type TeamStep } from "./team-view";
 
@@ -183,8 +186,14 @@ export function TeamThisEvent({
           </View>
           {problem ? <Alert text={problem} /> : null}
           <View className="flex-row flex-wrap gap-2">
-            <Button variant="destructive" disabled={!q.ready || busy} onPress={() => void deleteIt()}>
-              <Text>{busy ? q.busyButton : q.button}</Text>
+            {/* Raised with muted text until the name matches, never a dimmed red. */}
+            <Button
+              variant={q.ready ? "destructive" : "secondary"}
+              disabled={!q.ready || busy}
+              className={cn(!q.ready && "opacity-100")}
+              onPress={() => void deleteIt()}
+            >
+              <Text className={cn(!q.ready && "text-muted-foreground")}>{busy ? q.busyButton : q.button}</Text>
             </Button>
             <Button variant="outline" disabled={busy} onPress={keep}>
               <Text>{q.keep}</Text>
@@ -195,17 +204,26 @@ export function TeamThisEvent({
     );
   }
 
+  const menu = teamManageMenu(e);
   const press = (m: MenuItem) => (m.id === "reopen" ? void change(teamReopenStep()) : open(m.id as Question));
   return (
     <View className="gap-2" aria-label={MENU_LABEL}>
-      <Text variant="label" className="text-muted-foreground">
-        {MENU_LABEL}
-      </Text>
-      {teamManageMenu(e).map((m) => (
-        <Button key={m.id} variant={m.danger ? "destructive" : "outline"} disabled={busy && m.id === "reopen"} onPress={() => press(m)}>
-          <Text>{m.label}</Text>
-        </Button>
-      ))}
+      <Overline>{MENU_LABEL}</Overline>
+      {/* One list card, as the lives event's manage screen; Delete is last in danger text and
+          fills red only inside its confirm. */}
+      <ListCard>
+        {menu.map((m, i) => (
+          <ActionRow
+            key={m.id}
+            label={m.label}
+            detail={m.detail}
+            danger={m.danger}
+            last={i === menu.length - 1}
+            disabled={busy && m.id === "reopen"}
+            onPress={() => press(m)}
+          />
+        ))}
+      </ListCard>
       {problem ? <Alert text={problem} /> : null}
     </View>
   );

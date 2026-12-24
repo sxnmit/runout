@@ -159,7 +159,8 @@
    beside tables, hours and where. One column on a phone, two from 960px. The shadcn/ui cards
    (components/shadcn) carry their own look; these rules only lay the page out. */
 .hall-app {
-  max-width: 1040px;
+  /* The site's one page width, the same as home and rankings (review 3). */
+  max-width: 1120px;
 }
 
 .hall {

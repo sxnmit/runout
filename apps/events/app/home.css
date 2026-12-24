@@ -4,6 +4,8 @@
    shadcn/ui pieces and Tailwind's kit classes carry the look. Kept out of globals.css so branches
    merge cleanly. */
 .home-app {
+  /* The site's one page width: the hall page and rankings use it too, and the top bar's row
+     matches it, so the wordmark and every page's content share one left edge (review 3). */
   max-width: 1120px;
 }
 

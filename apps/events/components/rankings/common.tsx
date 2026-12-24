@@ -32,7 +32,7 @@ export const NOT_FARGO = "Runout ratings use the Fargo scale (100 points means 2
  */
 export function Page({ eyebrow, title, back = true, children }: { eyebrow: string; title: string; back?: boolean; children: React.ReactNode }) {
   return (
-    <main className="app wide">
+    <main className="app wide rk-app">
       <SiteHeader />
       <div className="content">
         {back && (

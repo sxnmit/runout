@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 export type Segment<T> = { value: T; label: string };
 
 /** The fade's steps, light to solid, left to right. */
-const FADE = [0.12, 0.25, 0.4, 0.55, 0.7, 0.82, 0.92, 1];
+const FADE = [0.15, 0.35, 0.55, 0.72, 0.86, 0.95, 1, 1];
 
 export function Segmented<T>({
   segments,
@@ -58,15 +58,16 @@ export function Segmented<T>({
           aria-label={label}
           aria-labelledby={labelledBy}
           className="grow-0"
-          contentContainerClassName="gap-1 py-1 pl-1 pr-12"
+          contentContainerClassName="gap-1 py-1 pl-1 pr-16"
         >
           {items}
         </ScrollView>
-        {/* The fade: eight steps of the track's own colour over the last 48 px, read by sight only.
-            Review 2 found three steps over 24 px too short to read as a fade. */}
+        {/* The fade: eight steps of the track's own colour over the last 64 px, read by sight only,
+            solid for the last 16 px so a cut letter is hidden, not clipped. Review 2 found three
+            steps over 24 px too short; review 3 still read 48 px as "Straight poo". */}
         <View className="absolute bottom-0 right-0 top-0 flex-row" pointerEvents="none" aria-hidden>
-          {FADE.map((o) => (
-            <View key={o} className="w-1.5 bg-raised" style={{ opacity: o }} />
+          {FADE.map((o, i) => (
+            <View key={i} className="w-2 bg-raised" style={{ opacity: o }} />
           ))}
         </View>
       </View>

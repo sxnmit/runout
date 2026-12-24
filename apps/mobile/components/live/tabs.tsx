@@ -3,8 +3,8 @@
 import type { PublicTournament } from "@runout/domain/engine";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { Block, ListCard, ListRow, Num, Overline } from "@/components/pool/bits";
-import { PlayerLine, QueueRow, ReceiptLine, ResultRow, StandingLine, TableTile } from "@/components/scoreboard";
+import { Block, ListCard, ListRow, Num, Overline, TABULAR } from "@/components/pool/bits";
+import { PlayerLine, QueueRow, ResultRow, StandingLine, TableTile } from "@/components/scoreboard";
 import { Badge } from "@/components/ui/badge";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
@@ -227,14 +227,13 @@ export function PayoutsTab({ t, price }: { t: PublicTournament; price: { cents: 
           </View>
         )}
       </View>
-      <Block title="How it adds up">
-        <ListCard>
-          <ReceiptLine label="Entry" amount={p.entry} last={false} />
-          <ReceiptLine label="Players" amount={String(p.entrants)} last={false} />
-          <ReceiptLine label="Pot" amount={p.pot} tone="strong" last={!p.member} />
-          {p.member && <ReceiptLine label="Your entry" amount={p.member} tone="ok" last />}
-        </ListCard>
-      </Block>
+      {/* "How it adds up" is gone (review 3): it only repeated the line under the pot. The member
+          price is the one thing it held that isn't said above, so it keeps its own green line. */}
+      {p.member ? (
+        <Text className="text-small font-semibold text-status-ok" style={TABULAR}>
+          {p.member}
+        </Text>
+      ) : null}
       <Text variant="muted">{p.note}</Text>
     </View>
   );

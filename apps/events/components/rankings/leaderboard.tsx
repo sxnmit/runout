@@ -142,8 +142,8 @@ export default function Leaderboard() {
                   href={`/rankings/players/${r.playerId}`}
                   aria-label={`Rank ${r.rank}, ${r.name}, rating ${r.rating}, ${r.games} ${r.games === 1 ? "game" : "games"}${r.provisional ? ", provisional" : ""}`}
                 >
-                  {/* Proportional figures: Space Grotesk's tabular 1 has a flag and a base that look odd alone (review 2). */}
-                  <span className={`text-right font-display font-bold ${RANK_TONE[r.rank - 1] ?? "text-body font-normal text-muted-foreground"}`}>
+                  {/* Ranks in the body face (Inter): Space Grotesk's 1 has a flag and a foot and its 3 a flat top, odd alone at this size (reviews 2 and 3). */}
+                  <span className={`text-right font-bold ${RANK_TONE[r.rank - 1] ?? "text-body font-normal text-muted-foreground"}`}>
                     {r.rank}
                   </span>
                   <span className="flex min-w-0 flex-col gap-0.5">

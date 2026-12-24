@@ -142,9 +142,10 @@ export function LeaderRowItem({ row, last }: { row: LeaderboardRow; last: boolea
       onPress={() => router.push(`/rankings/players/${encodeURIComponent(row.playerId)}`)}
       className={cn("min-h-14 flex-row items-center gap-3 px-4 py-2.5 active:bg-raised", !last && "border-b border-border")}
     >
-      <Num className={cn(COL.rank, "text-right", RANK_TONE[row.rank - 1] ?? RANK_REST)} numberOfLines={1}>
+      {/* The font's own figures, not tabular: a lone tabular 1 gets a flag and a foot (review 3). */}
+      <Text className={cn(COL.rank, "text-right font-bold", RANK_TONE[row.rank - 1] ?? RANK_REST)} numberOfLines={1}>
         {row.rank}
-      </Num>
+      </Text>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="font-semibold text-body" numberOfLines={1}>
           {row.name}

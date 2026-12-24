@@ -277,8 +277,8 @@ function RankingsTeaser({ top }: { top: Loaded<LeaderboardRow[]> }) {
           {top.data.map((r, i) => (
             <li key={r.playerId} className="flex flex-col">
               <Link className={rowLink} href={`/rankings/players/${encodeURIComponent(r.playerId)}`}>
-                {/* Proportional figures: Space Grotesk's tabular 1 has a flag and a base that look odd alone (review 2). */}
-                <span className={`w-8 shrink-0 font-display text-subhead font-bold ${tone[i] ?? "text-muted-foreground"}`}>{r.rank}</span>
+                {/* Ranks in the body face (Inter): Space Grotesk's 1 has a flag and a foot and its 3 a flat top, odd alone at this size (reviews 2 and 3). */}
+                <span className={`w-8 shrink-0 text-subhead font-bold ${tone[i] ?? "text-muted-foreground"}`}>{r.rank}</span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <strong className="truncate text-body font-semibold">{r.name}</strong>
                   <span className="text-small tabular-nums text-muted-foreground">
