@@ -10,6 +10,7 @@ import type { SignupsReader } from "../../components/director/export/export-view
 import { apiBaseFromEnv } from "../api.ts";
 import { authClient } from "../auth.ts";
 import { deviceStore } from "../device-store.ts";
+import { newSaveId } from "../random.ts";
 import type { DeleteRpc } from "./delete.ts";
 import { createDirectorServer, type DirectorServer } from "./server.ts";
 import { createSignupServer } from "./signup-server.ts";
@@ -50,19 +51,6 @@ function fileCopies(): CopyStore {
       if (file.exists) file.delete();
     },
   };
-}
-
-/** A save id: an Idempotency-Key, unique but not a secret. */
-export function newSaveId(): string {
-  const c = globalThis.crypto;
-  if (c && typeof c.randomUUID === "function") return c.randomUUID();
-  const bytes = new Uint8Array(16);
-  if (c && typeof c.getRandomValues === "function") c.getRandomValues(bytes);
-  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 type Director = { store: DirectorStore; sync: DirectorSync; server: DirectorServer };
