@@ -1,7 +1,8 @@
 // From React Native Reusables (MIT, github.com/founded-labs/react-native-reusables, registry/nativewind/components/ui,
 // Dec 22, 2026), changed only to fit the design kit and the v1 look (/tmp/team/design/v1-look.md, "Status pills"):
 // pills are round, text is caption size, and the variants are the kit's status pills, not stock colours.
-// LIVE is yellow on accent-soft with a dot, Up next an outline, ok green text, waiting muted.
+// LIVE is yellow on accent-soft with a dot, Up next an outline, ok (Paid) green text with no fill,
+// waiting muted, caution ("Last life") an orange outline. This is the app's one status pill.
 import { cva, type VariantProps } from "class-variance-authority";
 import { View, type ViewProps } from "react-native";
 import { TextClassContext } from "@/components/ui/text";
@@ -12,8 +13,9 @@ const badgeVariants = cva("shrink-0 flex-row items-center gap-1.5 self-start rou
     variant: {
       live: "bg-accent border-transparent",
       outline: "border-input bg-transparent",
-      ok: "bg-raised border-transparent",
+      ok: "border-transparent bg-transparent",
       muted: "bg-raised border-transparent",
+      caution: "border-status-caution bg-transparent",
     },
   },
   defaultVariants: { variant: "outline" },
@@ -26,6 +28,7 @@ const badgeTextVariants = cva("text-caption font-bold uppercase tracking-wider",
       outline: "text-foreground",
       ok: "text-status-ok",
       muted: "text-muted-foreground",
+      caution: "text-status-caution",
     },
   },
   defaultVariants: { variant: "outline" },

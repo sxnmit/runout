@@ -22,7 +22,9 @@ import {
   type MatchRow,
   type Side,
 } from "@/components/director/round/round-view";
-import { BallLives, Block, EmptyState, ListRow, Num, Overline, Pill, QueueRow, ResultRow, RowList, StandingLine } from "@/components/scoreboard";
+import { Block, EmptyState, ListCard, ListRow, Num, Overline } from "@/components/pool/bits";
+import { BallLives, QueueRow, ResultRow, StandingLine } from "@/components/scoreboard";
+import { Badge } from "@/components/ui/badge";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -73,7 +75,7 @@ export default function RoundTab() {
         </Text>
       ) : null}
 
-      {v.phase === "cancelled" ? <EmptyState title="This event is cancelled" hint="Nothing on the tables can change until it is reopened." /> : null}
+      {v.phase === "cancelled" ? <EmptyState title="This event is cancelled" message="Nothing on the tables can change until it is reopened." /> : null}
 
       {v.phase === "setup" ? (
         <View className="gap-4 rounded-box border border-border bg-card p-4">
@@ -133,7 +135,7 @@ export default function RoundTab() {
         <View className="gap-3">
           <View className="gap-1">
             <View className="flex-row items-center gap-2">
-              <Pill tone="live">Live</Pill>
+              <Badge variant="live"><Text>Live</Text></Badge>
               <Overline>{`${v.tables.filter((c) => c.match).length} of ${v.tables.length} tables playing`}</Overline>
             </View>
             <Text variant="h1">Round {v.round}</Text>
@@ -170,9 +172,9 @@ export default function RoundTab() {
 
       {v.phase === "running" ? (
         <Block title="Waiting for a table" aside={v.waiting.length > 0 ? `${v.waiting.length} waiting` : null}>
-          <RowList>
+          <ListCard>
             {v.waiting.length === 0 ? (
-              <ListRow last={!v.bye}>
+              <ListRow last={!v.bye} dense>
                 <Text variant="muted" className="shrink">
                   {v.waitingNote}
                 </Text>
@@ -181,31 +183,31 @@ export default function RoundTab() {
               v.waiting.map((m, i) => <QueueRow key={m.id} place={i + 1} a={m.a.name} b={m.b.name} last={i === v.waiting.length - 1 && !v.bye} />)
             )}
             {v.bye ? (
-              <ListRow last>
-                <Pill tone="wait">Bye</Pill>
+              <ListRow last dense>
+                <Badge variant="muted"><Text>Bye</Text></Badge>
                 <Text className="shrink">
                   <Text className="font-semibold">{v.bye}</Text> has the bye this round.
                 </Text>
               </ListRow>
             ) : null}
-          </RowList>
+          </ListCard>
         </Block>
       ) : null}
 
       {v.played.length > 0 ? (
         <Block title={`Results, round ${v.round}`} aside={`${v.played.length} done`}>
-          <RowList>
+          <ListCard>
             {v.played.map((r, i) => (
               <ResultRow key={r.id} winner={r.winner} loser={r.loser} last={i === v.played.length - 1} />
             ))}
-          </RowList>
+          </ListCard>
         </Block>
       ) : null}
 
       {v.draw ? (
         <Block title={`How round ${v.draw.round} was drawn`}>
-          <RowList>
-            <ListRow last={false}>
+          <ListCard>
+            <ListRow last={false} dense>
               <Text variant="muted" className="shrink">
                 Shuffled from the event&apos;s fixed seed, then paired from the top.
               </Text>
@@ -221,17 +223,17 @@ export default function RoundTab() {
               </ListRow>
             ))}
             {v.draw.bye ? (
-              <ListRow last className="min-h-11">
+              <ListRow last dense className="min-h-11">
                 <Text variant="muted">Bye: {v.draw.bye}</Text>
               </ListRow>
             ) : null}
-          </RowList>
+          </ListCard>
         </Block>
       ) : null}
 
       {v.phase !== "setup" ? (
         <Block title="Standings">
-          <RowList>
+          <ListCard>
             {v.standings.map((s, i) => (
               <StandingLine
                 key={s.id}
@@ -243,7 +245,7 @@ export default function RoundTab() {
                 note={s.lives === 0 ? <Text variant="muted">Out</Text> : null}
               />
             ))}
-          </RowList>
+          </ListCard>
         </Block>
       ) : null}
     </Screen>

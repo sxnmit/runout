@@ -4,7 +4,8 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { View } from "react-native";
 import { Button } from "@/components/ui/button";
-import { Overline, Pill } from "@/components/scoreboard";
+import { Overline } from "@/components/pool/bits";
+import { Badge } from "@/components/ui/badge";
 import { Text } from "@/components/ui/text";
 import { deviceStore } from "@/lib/device-store";
 import { createSignupCodes, type SignupCode } from "@/lib/signup-codes";
@@ -43,7 +44,7 @@ export function InfoHeader({ id, info, hall, member }: { id: string; info: Info;
       <View className="gap-1.5">
         {info.stage === "running" || (info.title && info.name) ? (
           <View className="flex-row flex-wrap items-center gap-2">
-            {info.stage === "running" ? <Pill tone="live">Live</Pill> : null}
+            {info.stage === "running" ? <Badge variant="live"><Text>Live</Text></Badge> : null}
             {info.title && info.name ? <Overline className={info.stage === "running" ? "text-primary" : undefined}>{info.title}</Overline> : null}
           </View>
         ) : null}

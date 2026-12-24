@@ -9,9 +9,8 @@ import { router, useLocalSearchParams } from "expo-router";
 import { ChevronLeft, ChevronRight, ExternalLink, Globe, Mail, Phone } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Image, Linking, Pressable, ScrollView, View } from "react-native";
-import Svg, { Circle, Rect } from "react-native-svg";
-import kit from "@runout/ui/kit.json";
-import { Badge } from "@/components/finder/badge";
+import { Badge } from "@/components/ui/badge";
+import { TableOutline } from "@/components/pool/table-outline";
 import { fetchHall } from "@/components/finder/data";
 import { eventDay, eventTime, eventWhen, hoursText, safeWebsite, telHref, venueErrorView, weekdayIndexIn } from "@/components/finder/format";
 import { Loading, Problem } from "@/components/finder/states";
@@ -109,7 +108,7 @@ export default function HallScreen() {
       {/* The hero: the hall on felt, its name the one big thing (v1 look, "the hall at night"). */}
       <View className="overflow-hidden rounded-box bg-felt px-4 py-8">
         <View className="absolute -right-8 -top-4 opacity-15" pointerEvents="none">
-          <TableOutline width={200} />
+          <TableOutline width={200} tone="ink" />
         </View>
         <View className="gap-2">
           <Text variant="caption" className="font-bold uppercase tracking-[1px] text-foreground opacity-80">
@@ -308,26 +307,3 @@ export default function HallScreen() {
     </Screen>
   );
 }
-
-/** A pool table seen from above (rails and six pockets) in ink, faint behind the hall's name. Decoration only. */
-function TableOutline({ width }: { width: number }) {
-  return (
-    <Svg viewBox="0 0 220 120" width={width} height={(width * 120) / 220} fill="none" stroke={kit.color.ink} strokeWidth={3} aria-hidden>
-      <Rect x={10} y={10} width={200} height={100} rx={10} />
-      <Rect x={22} y={22} width={176} height={76} rx={2} />
-      {POCKETS.map(([cx, cy]) => (
-        <Circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={6} fill={kit.color.ink} />
-      ))}
-      <Circle cx={160} cy={60} r={5} />
-    </Svg>
-  );
-}
-
-const POCKETS = [
-  [16, 16],
-  [110, 13],
-  [204, 16],
-  [16, 104],
-  [110, 107],
-  [204, 104],
-] as const;

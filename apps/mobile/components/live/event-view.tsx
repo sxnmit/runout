@@ -3,13 +3,12 @@
 import { router } from "expo-router";
 import { useState } from "react";
 import { Linking, View } from "react-native";
-import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { apiBaseFromEnv } from "@/lib/api";
 import { FollowPlayer } from "./follow-card";
 import { InfoHeader } from "./info-header";
 import { defaultTab, eventBanners, info, memberLine, noCopy, offlineBanner, TABS, type Tab } from "./model";
-import { EmptyState, SkeletonRows } from "@/components/scoreboard";
+import { EmptyState, LoadingScreen } from "@/components/pool/bits";
 import { Banner, Empty, TabBar } from "./parts";
 import { DrawTab, PayoutsTab, StandingsTab, TablesTab } from "./tabs";
 import { canReadEvents, useEventPrice, useLiveEvent } from "./use-live-event";
@@ -24,7 +23,7 @@ export function EventView({ id }: { id: string }) {
 
   if (!canReadEvents) return <Empty text="Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in apps/mobile/.env." />;
   if (snap.load === "deleted") {
-    return <EmptyState title="This event no longer exists" hint="The host deleted it. If you were expecting to play, check with them." />;
+    return <EmptyState title="This event no longer exists" message="The host deleted it. If you were expecting to play, check with them." />;
   }
   if (snap.event?.kind === "team") return <TeamEvent id={id} name={snap.event.name} />;
 
@@ -48,7 +47,7 @@ export function EventView({ id }: { id: string }) {
     const state = noCopy(snap);
     if (state === "not-found") return <NotFound />;
     // Loading shows grey shapes of the real layout, not the word Loading.
-    if (state === "loading") return <SkeletonRows label="Loading the event" />;
+    if (state === "loading") return <LoadingScreen label="Loading the event" />;
     return state === "error" ? (
       <Empty text="Couldn't reach Runout" hint="Trying again." />
     ) : state === "unreadable" ? (
@@ -81,12 +80,8 @@ function NotFound() {
   return (
     <EmptyState
       title="We can't find this event"
-      hint="The link may be wrong, or the director hasn't saved the event yet. Ask them for a new link, or scan the QR code at the hall."
-      action={
-        <Button size="lg" className="self-stretch" onPress={() => router.replace("/")}>
-          <Text>Go to Home</Text>
-        </Button>
-      }
+      message="The link may be wrong, or the director hasn't saved the event yet. Ask them for a new link, or scan the QR code at the hall."
+      action={{ label: "Go to Home", onPress: () => router.replace("/"), main: true }}
     />
   );
 }
@@ -98,14 +93,8 @@ function TeamEvent({ id, name }: { id: string; name: string }) {
       {name ? <Text variant="h1">{name}</Text> : null}
       <EmptyState
         title="This is a team event"
-        hint="Open it in a browser for now."
-        action={
-          webBase ? (
-            <Button variant="outline" className="self-stretch" onPress={() => void Linking.openURL(`${webBase}/live/${encodeURIComponent(id)}`)}>
-              <Text>Open in a browser</Text>
-            </Button>
-          ) : null
-        }
+        message="Open it in a browser for now."
+        action={webBase ? { label: "Open in a browser", onPress: () => void Linking.openURL(`${webBase}/live/${encodeURIComponent(id)}`) } : null}
       />
     </View>
   );

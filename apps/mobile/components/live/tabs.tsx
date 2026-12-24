@@ -3,7 +3,9 @@
 import type { PublicTournament } from "@runout/domain/engine";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { Block, ListRow, Num, Overline, Pill, PlayerLine, QueueRow, ReceiptLine, ResultRow, RowList, StandingLine, TableTile } from "@/components/scoreboard";
+import { Block, ListCard, ListRow, Num, Overline } from "@/components/pool/bits";
+import { PlayerLine, QueueRow, ReceiptLine, ResultRow, StandingLine, TableTile } from "@/components/scoreboard";
+import { Badge } from "@/components/ui/badge";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { clockTime } from "./format";
@@ -92,7 +94,7 @@ export function StandingsTab({ t }: { t: PublicTournament }) {
   }
   return (
     <Block title={t.status === "setup" ? "Signed up" : "Standings"} aside={fieldLine(t)}>
-      <RowList>
+      <ListCard>
         {rows.map((row, i) => (
           <StandingLine
             key={row.id}
@@ -103,14 +105,14 @@ export function StandingsTab({ t }: { t: PublicTournament }) {
             last={i === rows.length - 1}
             note={
               row.note === "Winner" || row.note === "Split" ? (
-                <Pill tone="live">{row.note}</Pill>
+                <Badge variant="live"><Text>{row.note}</Text></Badge>
               ) : row.note ? (
                 <Text variant="muted">{row.note}</Text>
               ) : null
             }
           />
         ))}
-      </RowList>
+      </ListCard>
     </Block>
   );
 }
@@ -124,13 +126,13 @@ export function TablesTab({ t }: { t: PublicTournament }) {
     <View className="gap-6">
       <Block title={`On the tables · Round ${v.round}`} aside={v.playing.length > 0 ? `${v.playing.length} playing` : null}>
         {v.playing.length === 0 ? (
-          <RowList>
-            <ListRow last>
+          <ListCard>
+            <ListRow last dense>
               <Text variant="muted">No match is on a table right now.</Text>
             </ListRow>
-          </RowList>
+          </ListCard>
         ) : (
-          <RowList>
+          <ListCard>
             {v.playing.map((m, i) => (
               <View
                 key={m.id}
@@ -140,18 +142,18 @@ export function TablesTab({ t }: { t: PublicTournament }) {
                 <TableTile table={m.table} />
                 <View className="shrink flex-1 justify-center">
                   {m.sides.map((s) => (
-                    <PlayerLine key={s.id} name={s.name} lives={s.lives} note={s.lives === 1 ? <Pill tone="caution">Last life</Pill> : null} />
+                    <PlayerLine key={s.id} name={s.name} lives={s.lives} note={s.lives === 1 ? <Badge variant="caution"><Text>Last life</Text></Badge> : null} />
                   ))}
                 </View>
               </View>
             ))}
-          </RowList>
+          </ListCard>
         )}
       </Block>
       <Block title="Up next">
-        <RowList>
+        <ListCard>
           {v.next.length === 0 ? (
-            <ListRow last={!v.bye}>
+            <ListRow last={!v.bye} dense>
               <Text variant="muted" className="shrink">
                 Everyone in round {v.round} has been called. Round {v.round + 1} is drawn when these matches finish.
               </Text>
@@ -160,20 +162,20 @@ export function TablesTab({ t }: { t: PublicTournament }) {
             v.next.map((m, i) => <QueueRow key={m.id} place={i + 1} a={m.sides[0].name} b={m.sides[1].name} last={i === v.next.length - 1 && !v.bye} />)
           )}
           {v.bye && (
-            <ListRow last>
-              <Pill tone="wait">Bye</Pill>
+            <ListRow last dense>
+              <Badge variant="muted"><Text>Bye</Text></Badge>
               <Text className="shrink font-semibold">{v.bye}</Text>
             </ListRow>
           )}
-        </RowList>
+        </ListCard>
       </Block>
       {v.played.length > 0 && (
         <Block title="Played this round" aside={`${v.played.length} done`}>
-          <RowList>
+          <ListCard>
             {v.played.map((m, i) => (
               <ResultRow key={m.id} winner={m.winner} loser={m.loser} last={i === v.played.length - 1} />
             ))}
-          </RowList>
+          </ListCard>
         </Block>
       )}
     </View>
@@ -194,35 +196,35 @@ export function PayoutsTab({ t, price }: { t: PublicTournament; price: { cents: 
         </Text>
       </View>
       <Block title="How it adds up">
-        <RowList>
+        <ListCard>
           <ReceiptLine label="Entry" amount={p.entry} last={false} />
           <ReceiptLine label="Players" amount={String(p.entrants)} last={false} />
           <ReceiptLine label="Pot" amount={p.pot} tone="total" last={!p.member} />
           {p.member && <ReceiptLine label="Your entry" amount={p.member} tone="ok" last />}
-        </RowList>
+        </ListCard>
       </Block>
       {p.result && (
         <Block title={p.result.kind === "split" ? "Prize split" : "Paid places"}>
-          <RowList>
+          <ListCard>
             {p.result.kind === "split" ? (
-              <ListRow last>
+              <ListRow last dense>
                 <Text className="shrink">{namesList(p.result.names)} split the prize.</Text>
               </ListRow>
             ) : (
               <>
-                <ListRow last={!p.result.runnerUp}>
+                <ListRow last={!p.result.runnerUp} dense>
                   <Num className="w-12 text-subhead text-primary">1st</Num>
                   <Text className="shrink flex-1 text-body font-semibold">{p.result.winner}</Text>
                 </ListRow>
                 {p.result.runnerUp && (
-                  <ListRow last>
+                  <ListRow last dense>
                     <Num className="w-12 text-subhead text-foreground">2nd</Num>
                     <Text className="shrink flex-1 text-body font-semibold">{p.result.runnerUp}</Text>
                   </ListRow>
                 )}
               </>
             )}
-          </RowList>
+          </ListCard>
         </Block>
       )}
       <Text variant="muted">{p.note}</Text>

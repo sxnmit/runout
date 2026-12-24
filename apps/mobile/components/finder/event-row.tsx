@@ -8,7 +8,7 @@ import { ChevronRight } from "lucide-react-native";
 import { Pressable, View } from "react-native";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { Badge } from "./badge";
+import { Badge } from "@/components/ui/badge";
 import { awayText, eventTime, feeText, rowTarget, spotsText, type Spots } from "./format.ts";
 
 export function EventRow({ event, spots }: { event: UpcomingEvent; spots?: Spots | null }) {

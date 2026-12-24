@@ -2,7 +2,8 @@
 // The look itself (balls, tiles, empty states) is components/scoreboard.tsx, shared with the
 // director's screens so the player and the director see one product.
 import { Pressable, View } from "react-native";
-import { BallLives, Block, EmptyState, RowList } from "@/components/scoreboard";
+import { Block, EmptyState, ListCard } from "@/components/pool/bits";
+import { BallLives } from "@/components/scoreboard";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import type { Banner as BannerData, Tab } from "./model";
@@ -21,14 +22,14 @@ export function Row({ last, children, className }: { last: boolean; children: Re
 export function Section({ title, aside, children }: { title: string; aside?: string | null; children: React.ReactNode }) {
   return (
     <Block title={title} aside={aside}>
-      <RowList className="px-4 py-1">{children}</RowList>
+      <ListCard className="px-4 py-1">{children}</ListCard>
     </Block>
   );
 }
 
 /** Nothing to show yet: the table drawing, what's missing, and what happens next. */
 export function Empty({ text, hint }: { text: string; hint?: string | null }) {
-  return <EmptyState title={text} hint={hint} />;
+  return <EmptyState title={text} message={hint} />;
 }
 
 const BANNER_TONE: Record<BannerData["kind"], string> = {

@@ -23,7 +23,8 @@ import {
   settingChange,
   type SettingField,
 } from "@/components/director/payouts/payouts-view";
-import { Block, ListRow, Meter, Num, Overline, ReceiptLine, RowList } from "@/components/scoreboard";
+import { Block, ListCard, ListRow, Num, Overline } from "@/components/pool/bits";
+import { Meter, ReceiptLine } from "@/components/scoreboard";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -85,14 +86,14 @@ export default function PayoutsTab() {
       </View>
 
       <Block title="Money in">
-        <RowList>
+        <ListCard>
           {view.lines.map((line, i) => (
             <ReceiptLine key={line.label} label={line.label} amount={`$${line.amount}`} last={i === view.lines.length - 1} />
           ))}
           <View className="px-4 pb-4 pt-1">
             <Meter share={view.payouts.entrants > 0 ? view.payouts.paidCount / view.payouts.entrants : 0} label={collected.label} />
           </View>
-        </RowList>
+        </ListCard>
       </Block>
       {view.otherFeeNote ? <Text variant="muted">{view.otherFeeNote}</Text> : null}
       {view.owingNote ? <Text className="text-small font-semibold text-status-caution">{view.owingNote}</Text> : null}
@@ -199,7 +200,7 @@ function PaidList({ t, apply }: { t: Tournament; apply: Apply }) {
   if (rows.length === 0) return null;
   return (
     <Block title="Who has paid" aside="Only you see this">
-      <RowList>
+      <ListCard>
         {rows.map((row, i) => (
           <Pressable
             key={row.id}
@@ -209,7 +210,7 @@ function PaidList({ t, apply }: { t: Tournament; apply: Apply }) {
             onPress={() => void apply(paidStep(row.id, !row.paid), PAID_OPTS)}
             className="active:bg-raised"
           >
-            <ListRow last={i === rows.length - 1}>
+            <ListRow last={i === rows.length - 1} dense>
               <Text className="flex-1 text-body" numberOfLines={1}>
                 {row.name}
               </Text>
@@ -223,7 +224,7 @@ function PaidList({ t, apply }: { t: Tournament; apply: Apply }) {
             </ListRow>
           </Pressable>
         ))}
-      </RowList>
+      </ListCard>
       <Text variant="caption">A note of entries taken at the door. Tap a name to mark it.</Text>
     </Block>
   );
