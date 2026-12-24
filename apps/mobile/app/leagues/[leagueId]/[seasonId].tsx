@@ -1,21 +1,25 @@
 // /leagues/<league>/<season>: a season's schedule, standings and playoff bracket, all public
 // reads. PL8 (tests/pl8-contract.md, lines 5, 7). The Playoffs tab reads its bracket when opened.
-import { useLocalSearchParams } from "expo-router";
+// While the season takes teams, "Register a team" opens the register screen with it filled.
+import { router, useLocalSearchParams, type Href } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
 import { Screen } from "@/components/screen";
+import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls } from "@/components/leagues/calls";
 import { Choice, Notice } from "@/components/leagues/parts";
+import { openingTab } from "@/components/leagues/bracket-layout";
 import { PlayoffsTab } from "@/components/leagues/playoffs-tab";
 import { ScheduleList } from "@/components/leagues/schedule-list";
+import { registerTeamPath, seasonTakesTeams } from "@/components/leagues/season-register";
 import { StandingsTable } from "@/components/leagues/standings-table";
 import type { PublicLeague, ScheduleView, StandingsView } from "@/components/leagues/types";
 import { useLoad } from "@/components/leagues/use-load";
 import { localToday, STATUS_WORDS } from "@/components/leagues/view";
 
-type Tab = "schedule" | "standings" | "playoffs";
+type Tab = ReturnType<typeof openingTab> | "standings";
 const TABS = [
   { key: "schedule", label: "Schedule" },
   { key: "standings", label: "Standings" },
@@ -49,8 +53,8 @@ export default function SeasonScreen() {
   const { league, schedule, standings } = load.data;
   const season = schedule.season;
   const divisions = standings.divisions;
-  // Playoffs and finished seasons open on the bracket; the rest on the schedule.
-  const shown: Tab = tab ?? (season.status === "playoffs" || (season.status === "done" && schedule.fixtures.some((f) => f.stage === "playoff")) ? "playoffs" : "schedule");
+  // Playoffs and finished seasons with a bracket open on it; the rest on the schedule.
+  const shown: Tab = tab ?? openingTab(season, schedule.fixtures);
   const divisionId = picked && divisions.some((d) => d.id === picked) ? picked : (divisions[0]?.id ?? "");
   return (
     <Screen>
@@ -58,6 +62,11 @@ export default function SeasonScreen() {
         <Text variant="h1">{league?.name ?? "League"}</Text>
         <Text variant="muted">{`${season.name} · ${season.gameType} · ${STATUS_WORDS[season.status]}`}</Text>
       </View>
+      {seasonTakesTeams(league, season, schedule.divisions) ? (
+        <Button onPress={() => router.push(registerTeamPath(leagueId, seasonId) as Href)}>
+          <Text>Register a team</Text>
+        </Button>
+      ) : null}
       <Choice<Tab> label="Season view" options={TABS} value={shown} onChange={setTab} />
       {shown === "schedule" ? (
         <ScheduleList fixtures={schedule.fixtures} today={localToday()} />

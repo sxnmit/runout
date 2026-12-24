@@ -4,11 +4,12 @@
 // in bracket-layout.ts (Node-tested); this only draws it.
 
 import { Trophy } from "lucide-react-native";
+import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import { bracketHeadline, type BracketDivision, type BracketMatch, type BracketSide } from "./bracket-layout.ts";
+import { bracketHeadline, needsSwipe, type BracketDivision, type BracketMatch, type BracketSide } from "./bracket-layout.ts";
 
 /** A round's column width: two team names and their games fit on the narrowest phones. */
 const COLUMN = "w-52";
@@ -23,7 +24,7 @@ function SideRow({ s, bye }: { s: BracketSide; bye?: boolean }) {
       >
         {s.name}
       </Text>
-      {s.mine ? <View className="size-2 rounded-pill bg-primary" aria-hidden /> : null}
+      {s.mine ? <View className="size-2 rounded-full bg-primary" aria-hidden /> : null}
       {s.games ? <Text className={cn("w-6 text-right text-small", s.won ? "font-semibold text-foreground" : "text-muted-foreground")}>{s.games}</Text> : null}
     </View>
   );
@@ -65,10 +66,19 @@ function Champion({ name, mine }: { name: string; mine: boolean }) {
 
 export function Bracket({ division, finished }: { division: BracketDivision; finished: boolean }) {
   const headline = bracketHeadline(division, finished);
+  // The swipe hint and scroll bar show only when the rounds run past the screen.
+  const [view, setView] = useState(0);
+  const [content, setContent] = useState(0);
+  const swipe = needsSwipe(content, view);
   return (
     <View className="gap-3">
       {division.champion ? <Champion name={division.champion.name} mine={division.champion.mine} /> : headline ? <Text variant="muted">{headline}</Text> : null}
-      <ScrollView horizontal showsHorizontalScrollIndicator={division.rounds.length > 1} aria-label={`Playoff bracket, ${division.name}`} contentContainerClassName="gap-3 pb-2">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={swipe}
+        onLayout={(e) => setView(e.nativeEvent.layout.width)}
+        onContentSizeChange={(w) => setContent(w)}
+        aria-label={`Playoff bracket, ${division.name}`} contentContainerClassName="gap-3 pb-2">
         {division.rounds.map((r) => (
           <View key={r.key} className={cn(COLUMN, "gap-2")}>
             <View className="gap-0.5">
@@ -85,7 +95,7 @@ export function Bracket({ division, finished }: { division: BracketDivision; fin
           </View>
         ))}
       </ScrollView>
-      {division.rounds.length > 1 ? <Text variant="caption">Swipe sideways to see every round.</Text> : null}
+      {swipe ? <Text variant="caption">Swipe sideways to see every round.</Text> : null}
     </View>
   );
 }

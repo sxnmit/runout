@@ -185,10 +185,17 @@ const bracket = view([division([[match("s0", 0, 1, 4), match("s1", 1, 2, 3)]])])
 
 test("the tab reads the bracket as a public read and marks the team held on this phone", async () => {
   const held: TeamCode = { leagueId: L, seasonId: S, teamId: "team-3", teamName: "Team 3", role: "player", at: "2027-01-10T20:00:00.000Z" };
-  const d = await deps(() => json(200, { data: bracket }), null, [held]);
+  const d = await deps((req) => (req.url.endsWith("/schedule") ? json(200, { data: { season: season(), divisions: [], fixtures: [] } }) : json(200, { data: bracket })), null, [held]);
   const out = await readPlayoffs(d, { leagueId: L, seasonId: S }, [], TODAY);
   assert.equal(out.ok, true);
-  assert.deepEqual(d.sent, [{ method: "GET", url: `${BASE}/api/v1/leagues/${L}/seasons/${S}/playoffs`, auth: null }], "signed out: one public read, no token");
+  assert.deepEqual(
+    d.sent,
+    [
+      { method: "GET", url: `${BASE}/api/v1/leagues/${L}/seasons/${S}/playoffs`, auth: null },
+      { method: "GET", url: `${BASE}/api/v1/leagues/${L}/seasons/${S}/schedule`, auth: null },
+    ],
+    "signed out: the bracket and the schedule, both public reads, no token",
+  );
   if (out.ok) assert.deepEqual(out.data.divisions[0].rounds[0].matches.map((m) => m.mine), [false, true]);
 });
 
@@ -224,19 +231,19 @@ test("the season screen has a Playoffs tab drawn by PlayoffsTab, opening on it d
   const s = src("app/leagues/[leagueId]/[seasonId].tsx");
   assert.match(s, /\{ key: "playoffs", label: "Playoffs" \}/);
   assert.match(s, /<PlayoffsTab leagueId=\{leagueId\} seasonId=\{seasonId\} fixtures=\{schedule\.fixtures\} \/>/);
-  assert.match(s, /season\.status === "playoffs"/);
+  assert.match(s, /tab \?\? openingTab\(season, schedule\.fixtures\)/);
 });
 
 test("the tab handles loading, offline with Try again and no bracket, and the bracket scrolls sideways", () => {
   const tab = src("components/leagues/playoffs-tab.tsx");
   assert.match(tab, /readPlayoffs\(appLeagueDeps\(\)/);
   assert.match(tab, /Loading the playoffs/);
-  assert.match(tab, /"offline"/);
+  assert.match(tab, /playoffsFailTitle\(load\.code\)/);
   assert.match(tab, /onRetry=\{again\}/);
   assert.match(tab, /if \(empty\) return <Notice/);
   const b = src("components/leagues/bracket.tsx");
   assert.match(b, /export function Bracket\(/);
-  assert.match(b, /<ScrollView horizontal/);
+  assert.match(b, /<ScrollView\s+horizontal/);
   assert.match(b, /aria-label=\{m\.label\}/);
   assert.match(b, /Your team/);
   for (const [name, text] of [["playoffs-tab.tsx", tab], ["bracket.tsx", b]] as const) {

@@ -1,12 +1,14 @@
 // The season screen's Playoffs tab: reads GET .../playoffs (a public read) when the tab opens,
-// marks this phone's teams, and draws one division's bracket at a time. Loading, a failed or
-// offline read (with Try again) and a season with no bracket each get their own card.
+// with the season's schedule again for the latest scores (so Try again picks up a result
+// counted since the page loaded), marks this phone's teams, and draws one division's bracket
+// at a time. Loading, a failed or offline read (with Try again) and a season with no bracket
+// each get their own card.
 
 import { useState } from "react";
 import { View } from "react-native";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { Bracket } from "@/components/leagues/bracket";
-import type { BracketLayout } from "@/components/leagues/bracket-layout";
+import { playoffsFailTitle, type BracketLayout } from "@/components/leagues/bracket-layout";
 import { readPlayoffs } from "@/components/leagues/calls";
 import { Choice, Notice } from "@/components/leagues/parts";
 import type { Fixture } from "@/components/leagues/types";
@@ -19,7 +21,7 @@ export function PlayoffsTab({ leagueId, seasonId, fixtures }: { leagueId: string
 
   if (load.state === "loading") return <Notice title="Loading the playoffs" />;
   if (load.state === "failed") {
-    return <Notice title={load.code === "offline" || load.code === "timeout" ? "You're offline" : "Couldn't load the playoffs"} text={load.message} onRetry={again} />;
+    return <Notice title={playoffsFailTitle(load.code)} text={load.message} onRetry={again} />;
   }
   const { divisions, empty, finished } = load.data;
   if (empty) return <Notice title={empty.title} text={empty.text} />;

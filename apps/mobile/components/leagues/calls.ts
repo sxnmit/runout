@@ -147,9 +147,11 @@ export async function leaveTeam(deps: LeagueDeps, ref: TeamRef): Promise<Outcome
 }
 
 /**
- * The Playoffs tab's read: the season's bracket (a public read) and which teams are this
- * phone's, from the codes held here and the signed-in person's leagues. Only the bracket read
- * can fail it: your-team marks are a nicety, so a store or sign-in problem only drops them.
+ * The Playoffs tab's read: the season's bracket and its schedule again (both public reads), and
+ * which teams are this phone's, from the codes held here and the signed-in person's leagues.
+ * Scores come from the fresh schedule, so a retry shows a result counted since the page loaded;
+ * if that read fails, the page's `fixtures` stand in. Only the bracket read can fail it:
+ * your-team marks are a nicety, so a store or sign-in problem only drops them.
  */
 export async function readPlayoffs(
   deps: LeagueDeps,
@@ -158,12 +160,14 @@ export async function readPlayoffs(
   today: string,
 ): Promise<Outcome<BracketLayout>> {
   const calls = leagueCalls(deps.api);
-  const [playoffs, saved, mine] = await Promise.all([
+  const [playoffs, schedule, saved, mine] = await Promise.all([
     calls.playoffs(ref.leagueId, ref.seasonId),
+    calls.schedule(ref.leagueId, ref.seasonId).catch(() => null),
     deps.codes.list().catch(() => []),
     calls.mine().catch(() => null),
   ]);
   if (!playoffs.ok) return failed(playoffs);
   const ids = myTeamIds(ref.seasonId, saved, mine?.ok ? mine.data : null);
-  return { ok: true, data: bracketLayout(playoffs.data, fixtures, ids, today) };
+  const scores = schedule?.ok && Array.isArray(schedule.data?.fixtures) ? schedule.data.fixtures : fixtures;
+  return { ok: true, data: bracketLayout(playoffs.data, scores, ids, today) };
 }

@@ -181,6 +181,28 @@ export function bracketLayout(view: PlayoffsView, fixtures: readonly Fixture[], 
 export function bracketHeadline(d: BracketDivision, finished: boolean): string {
   if (d.champion) return `Champion: ${d.champion.name}${d.champion.mine ? " (your team)" : ""}`;
   if (finished) return "The season finished before this bracket did.";
-  const current = [...d.rounds].reverse().find((r) => !r.later);
-  return current ? `${current.title} in play` : "";
+  let at = d.rounds.length - 1;
+  while (at >= 0 && d.rounds[at].later) at--;
+  if (at < 0) return "";
+  const current = d.rounds[at];
+  const next = d.rounds[at + 1];
+  // Every match of the round decided and the league hasn't made the next one yet.
+  if (next && current.matches.every((m) => m.state === "won" || m.state === "bye")) return `${next.title} next`;
+  return `${current.title} in play`;
+}
+
+/** The tab a season page opens on: the bracket during playoffs or once a finished season had one, else the schedule. */
+export function openingTab(season: Pick<Season, "status">, fixtures: readonly Pick<Fixture, "stage">[]): "playoffs" | "schedule" {
+  if (season.status === "playoffs") return "playoffs";
+  return season.status === "done" && fixtures.some((f) => f.stage === "playoff") ? "playoffs" : "schedule";
+}
+
+/** The title of the card when the bracket read fails. */
+export function playoffsFailTitle(code: string): string {
+  return code === "offline" || code === "timeout" ? "You're offline" : "Couldn't load the playoffs";
+}
+
+/** Whether the rounds run past the screen, so the bracket needs a sideways swipe (widths in points). */
+export function needsSwipe(contentWidth: number, viewWidth: number): boolean {
+  return viewWidth > 0 && contentWidth > viewWidth + 1;
 }
