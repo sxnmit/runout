@@ -153,6 +153,13 @@ export function checkInStep(row: CheckInRowView, registrations: Registration[]):
   return (t) => (row.here ? undoCheckIn(t, registration.id) : checkIn(t, registration));
 }
 
+/**
+ * The Paid / Not paid button's tone, in the design kit's words: "ok" (the success colour) once paid,
+ * "neutral" before. Not paid isn't a problem at the door, so it never takes the danger colour, and
+ * both looks are the same size so the row doesn't move when it flips (DMS8 QA minor 1).
+ */
+export const paidTone = (paid: boolean): "ok" | "neutral" => (paid ? "ok" : "neutral");
+
 /** The Paid / Not paid button's step: setPaid to the other value. The screen applies it with { undoable: false }, as the web. */
 export function paidStep(playerId: string, paid: boolean): (t: Tournament) => Tournament {
   return (t) => setPaid(t, playerId, !paid);
@@ -165,6 +172,12 @@ export const START_CHECK_MS = 4000;
 
 /** The Start button's words while the list is read. */
 export const CHECKING = "Checking sign-ups";
+
+/** What "Add a walk-in" (or "Add a late player") adds to the Players tab's address, so its Name box takes the focus. */
+export const WALK_IN_QUERY = "add=walk-in";
+
+/** Whether the Players tab was opened from check-in's walk-in button, so Name takes the focus. */
+export const opensForWalkIn = (add: string | string[] | undefined) => (Array.isArray(add) ? add.includes("walk-in") : add === "walk-in");
 
 /** Where "Back to check-in" goes: the Sign-ups tab with check-in open. */
 export function checkInPath(id: string): string {
