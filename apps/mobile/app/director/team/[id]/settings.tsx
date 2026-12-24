@@ -21,6 +21,7 @@ import {
   numberChange,
   savedTextProblem,
   shareTeamLink,
+  shareTone,
   teamLinks,
   textChange,
   type TeamNumberField,
@@ -107,7 +108,10 @@ export default function TeamSettingsTab() {
         <Text variant="caption">{LINKS.directorNote}</Text>
         <Text variant="muted">{LINKS.privacyNote}</Text>
         {said ? (
-          <Text role="alert" className="text-small font-semibold text-status-caution">
+          <Text
+            role={shareTone(said) === "ok" ? "status" : "alert"}
+            className={shareTone(said) === "ok" ? "text-small font-semibold text-status-ok" : "text-small font-semibold text-status-caution"}
+          >
             {said}
           </Text>
         ) : null}
