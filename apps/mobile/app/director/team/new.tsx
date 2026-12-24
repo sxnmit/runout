@@ -4,7 +4,6 @@
 // unsent, and the team screens it opens send the first save, so it is made online from there
 // (or waits as "Saved offline").
 // Contract: apps/mobile/tests/dms7-contract.md.
-import { newKey, secureRandom } from "@runout/domain/random";
 import { router } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
@@ -14,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { director } from "@/lib/director/device";
+import { newKey, secureRandom } from "@/lib/random";
 
 /** Today as YYYY-MM-DD on this phone's clock, as the web's create starts the date field. */
 const today = () => {
