@@ -60,11 +60,13 @@ async function setup(opts: { e?: TeamEvent; open?: boolean } = {}) {
   return { p, db, server, tab, apply, requestId, e: () => held(p) };
 }
 
+// UI QA on PR 363: "open" says "Tap to close" like the phone's lives tab (minor 7), and the
+// noneWaiting and saving words are new (minor 6, M1). The rest are the web's words.
 test("B1: the web's words, and a 6 s poll", () => {
   assert.equal(TEAM_SIGNUPS_POLL_MS, 6000);
   assert.deepEqual(TEAM_SIGNUP_WORDS, {
     label: "Team sign-up",
-    open: "Sign-ups are open",
+    open: "Sign-ups are open. Tap to close",
     closed: "Sign-ups are closed. Tap to open",
     share: "Share the sign-up page",
     openHelp: "Captains register from the sign-up page with each player's name and SL. A team you add here waits on its deposit like any other.",
@@ -72,6 +74,7 @@ test("B1: the web's words, and a 6 s poll", () => {
     privateNote: "Only you see a captain's phone and email.",
     cancelled: "This event is cancelled, so the sign-up page takes no new teams and none can be added or restored here. Reopen the event to add teams again.",
     none: "No team has asked yet.",
+    noneWaiting: "No team is waiting.",
     declinedNote: "The captain of a declined team can ask again from the sign-up page. Restore puts a team back in line where it was.",
     add: "Add team",
     decline: "Decline",
@@ -80,6 +83,9 @@ test("B1: the web's words, and a 6 s poll", () => {
     restore: "Restore",
     waitlist: "Waiting list",
     loading: "Loading sign-ups",
+    saving: "Saving the event...",
+    savingHelp: "Team sign-ups show here as soon as it's saved.",
+    notSavedHelp: "Team sign-ups show here once the event is saved.",
     sharedWhileClosed: "Sign-ups are closed, so players who open that link can't register yet. Open them in the Sign-ups tab.",
   });
   assert.equal(declineQuestion("Cue Crew"), "Decline Cue Crew? The captain can ask again, and you can restore it from the declined list.");

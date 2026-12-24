@@ -8,6 +8,7 @@
 import { CANCELLED } from "@runout/domain/lifecycle";
 import { isOnTeamList, requestToTeam, type TeamRequest, type TeamRequestStatus } from "@runout/domain/team-signup";
 import { addTeam, teamSl, type TeamEvent } from "@runout/domain/teams";
+import type { SaveState } from "@runout/domain/director/save-state";
 import { NO_SUCH_REQUEST, type TeamCallResult, type TeamSignupAdmin, type TeamSignupServer } from "../team-signup-server.ts";
 
 /** The web's POLL_MS for team requests. */
@@ -16,7 +17,8 @@ export const TEAM_SIGNUPS_POLL_MS = 6000;
 /** The web's words (apps/events/components/team-signups.tsx and team-director.tsx). */
 export const TEAM_SIGNUP_WORDS = {
   label: "Team sign-up",
-  open: "Sign-ups are open",
+  // The phone's lives Sign-ups tab says how to close them too (web: "Sign-ups are open").
+  open: "Sign-ups are open. Tap to close",
   closed: "Sign-ups are closed. Tap to open",
   share: "Share the sign-up page",
   openHelp: "Captains register from the sign-up page with each player's name and SL. A team you add here waits on its deposit like any other.",
@@ -25,6 +27,8 @@ export const TEAM_SIGNUP_WORDS = {
   cancelled:
     "This event is cancelled, so the sign-up page takes no new teams and none can be added or restored here. Reopen the event to add teams again.",
   none: "No team has asked yet.",
+  /** Teams asked and every one was added or declined. */
+  noneWaiting: "No team is waiting.",
   declinedNote: "The captain of a declined team can ask again from the sign-up page. Restore puts a team back in line where it was.",
   add: "Add team",
   decline: "Decline",
@@ -33,6 +37,10 @@ export const TEAM_SIGNUP_WORDS = {
   restore: "Restore",
   waitlist: "Waiting list",
   loading: "Loading sign-ups",
+  /** A new event whose first save hasn't reached the server: its key can't read team requests yet. */
+  saving: "Saving the event...",
+  savingHelp: "Team sign-ups show here as soon as it's saved.",
+  notSavedHelp: "Team sign-ups show here once the event is saved.",
   sharedWhileClosed: "Sign-ups are closed, so players who open that link can't register yet. Open them in the Sign-ups tab.",
 } as const;
 
@@ -130,7 +138,7 @@ export function teamSignupsView(e: TeamEvent, admin: TeamSignupAdmin): TeamSignu
         canAdd: !cancelled,
       };
     }),
-    empty: fresh.length === 0 ? TEAM_SIGNUP_WORDS.none : null,
+    empty: fresh.length === 0 ? (admin.requests.length > 0 ? TEAM_SIGNUP_WORDS.noneWaiting : TEAM_SIGNUP_WORDS.none) : null,
     addedLine: added.length > 0 ? `${added.length} added to your teams` : null,
     declinedHeading: declined.length > 0 ? `Declined (${declined.length})` : null,
     declined: declined.map((r) => ({
@@ -141,6 +149,28 @@ export function teamSignupsView(e: TeamEvent, admin: TeamSignupAdmin): TeamSignu
       canRestore: !cancelled,
     })),
   };
+}
+
+/**
+ * The key that reads team requests, or null while the server has never stored the event (rev 0 or
+ * missing). The save route makes the key's row with the first save, so a read before it is answered
+ * "wrong key", and a wrong key stops the reads for good (UI QA on PR 363, M1).
+ */
+export function teamSignupsKey(saved: { key: string; rev?: number }): string | null {
+  return (saved.rev ?? 0) > 0 ? saved.key : null;
+}
+
+/** What the Sign-ups tab says until the event's first save lands, by the save chip's state. */
+export function teamSignupsWaitLine(save: SaveState): string {
+  switch (save.status) {
+    case "saving":
+    case "saved":
+    case "offline":
+      return `${TEAM_SIGNUP_WORDS.saving} ${TEAM_SIGNUP_WORDS.savingHelp}`;
+    default:
+      // Refused, deleted or a conflict: the save chip says why.
+      return TEAM_SIGNUP_WORDS.notSavedHelp;
+  }
 }
 
 /** DMS1's apply for the open team event. */
