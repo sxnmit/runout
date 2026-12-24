@@ -68,9 +68,9 @@ Rules: `docs/legal/retention.md`, enforced in code.
 - Sign-in (email, password hash, sessions): removed when you delete your account.
 - Event sign-ups: kept with the event for its director's records. [Retention period after the event: open question.]
 - Team sign-up requests (declined ones too, so the director can restore them): kept with the event and deleted with it. [Retention period after the event: proposed, waiting on Sunny; open question 1.]
-- League teams, rosters and results: with the league; deleting is possible only before play starts, after that a league is archived. [Retention period after a season ends: proposed, waiting on Sunny; open question 10.]
-- League captain and player phone and email: [no removal today; proposed, waiting on Sunny; open question 10.]
-- Rated matches, corrections and appeals: [no removal today except with the venue; proposed, waiting on Sunny; open question 11.] Turning public leaderboards off hides you at once.
+- League teams, rosters and results: with the league. The operator can delete a season before it starts, or cancel a running season and then delete it, which removes its rosters, results and their history. A finished season can't be deleted, and a league with one is archived instead. A removed contact leaves the roster row with the typed name. [Retention period after a season ends: proposed, waiting on Sunny; open question 10.]
+- League captain and player phone and email: [no rule removes them today; proposed, waiting on Sunny; open question 10.]
+- Rated matches, corrections and appeals: [no retention rule today; they go when the venue is deleted, and a director sending an event's results again deletes that event's matches no longer in its results unless corrected or appealed; proposed, waiting on Sunny; open question 11.] Turning public leaderboards off hides you at once.
 - Practice: until you delete it or your account.
 - Memberships: while they run; deleting your account cancels any subscription first. [Retention period after a membership ends: proposed, waiting on Sunny; open question 12.]
 - Phone push tokens: until the sign-up is withdrawn, the event ends, or [at most 30 days: proposed, waiting on Sunny; open question 13].
@@ -113,7 +113,7 @@ You can also write to the person in charge of personal information. We answer wi
 7. Whether 2 years is right for the audit log, and 1 hour for request counters.
 8. Terms of use: a separate draft is needed (the app's `/terms` page is a placeholder).
 9. Team sign-ups: a captain gives other people's names and skill levels without asking them, and those people get no notice. Whether the captain must confirm they have their teammates' consent, what the form should say, and how a teammate can ask to be removed.
-10. Leagues: how long rosters of former players and result history are kept after a season ends, and when a league captain's or player's phone and email are removed (nothing removes them today; suggested 90 days after their last season ends). Proposed, waiting on Sunny.
+10. Leagues: how long rosters of former players and result history are kept after a season ends, and when a league captain's or player's phone and email are removed (no rule removes them today; suggested 90 days after their last season ends). Proposed, waiting on Sunny.
 11. Rankings: how long rated matches and the reasons in corrections and appeals are kept (suggested 5 years for matches, 2 years after the decision for reasons), and whether account deletion should remove a player's rated matches or only unlink them. Proposed, waiting on Sunny.
 12. Memberships: how long an ended membership and its history are kept (suggested 12 months after it ends), and whether account deletion should also delete the customer Stripe made at Checkout. Proposed, waiting on Sunny.
 13. Phone push tokens: whether 30 days is the right limit (F-3, decision 0035). Proposed, waiting on Sunny.
