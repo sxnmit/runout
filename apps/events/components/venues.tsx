@@ -403,7 +403,7 @@ function Hall({ data, statuses, onChanged }: { data: VenueDetailReply; statuses:
                         {day}
                         {i === today && <span className="sr-only"> (today)</span>}
                       </dt>
-                      <dd className="tabular-nums">{hoursText(v.hours[i] ?? null)}</dd>
+                      <dd className="tabular-nums">{hoursText(v.hours[i] ?? null, v.timezone)}</dd>
                     </div>
                   ))}
                 </dl>

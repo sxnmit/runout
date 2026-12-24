@@ -142,7 +142,12 @@ export function TablesTab({ t }: { t: PublicTournament }) {
                 <TableTile table={m.table} />
                 <View className="shrink flex-1 justify-center">
                   {m.sides.map((s) => (
-                    <PlayerLine key={s.id} name={s.name} lives={s.lives} note={s.lives === 1 ? <Badge variant="caution"><Text>Last life</Text></Badge> : null} />
+                    <PlayerLine
+                      key={s.id}
+                      name={s.name}
+                      lives={s.lives}
+                      note={s.lives === 1 ? <Text className="text-caption font-bold uppercase tracking-wider text-status-caution">Last life</Text> : null}
+                    />
                   ))}
                 </View>
               </View>
@@ -186,47 +191,46 @@ export function TablesTab({ t }: { t: PublicTournament }) {
 
 export function PayoutsTab({ t, price }: { t: PublicTournament; price: { cents: number; member: boolean; venueName: string | null } | null }) {
   const p = payouts(t, price);
+  const placed = p.result?.kind === "placed" ? p.result : null;
+  // The prize ladder leads (v1 look, "Money"). The public copy carries who placed, not the host's
+  // house share or split, so each place shows its player, or that it is still being played for.
+  const pending = t.cancelled ? "No prize" : "Still being played for";
   return (
     <View className="gap-6">
-      <View className="items-start gap-1 rounded-box bg-card px-4 py-6">
-        <Overline>The pot</Overline>
-        <Num className="text-display tracking-tight text-primary">{p.pot}</Num>
-        <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>
-          {p.entrants} {p.entrants === 1 ? "player" : "players"} · {p.entry === "No entry fee" ? p.entry : `${p.entry} entry`}
-        </Text>
+      <View className="gap-4 rounded-box bg-card px-4 py-5">
+        <Overline style={{ fontVariant: ["tabular-nums"] }}>
+          Pot {p.pot} · {p.entrants} × {p.entry === "No entry fee" ? "$0" : p.entry}
+        </Overline>
+        {p.result?.kind === "split" ? (
+          <View className="gap-1">
+            <Num className="text-display tracking-tight text-primary">Split</Num>
+            <Text className="text-body font-semibold">{namesList(p.result.names)} split the prize.</Text>
+          </View>
+        ) : (
+          <>
+            <View className="flex-row items-baseline gap-4" accessible aria-label={`1st: ${placed?.winner ?? pending}`}>
+              <Num className="w-24 text-display tracking-tight text-primary">1st</Num>
+              <Text className={cn("shrink flex-1 text-subhead font-semibold", !placed && "text-muted-foreground")} numberOfLines={2}>
+                {placed?.winner ?? pending}
+              </Text>
+            </View>
+            <View className="flex-row items-baseline gap-4" accessible aria-label={`2nd: ${placed?.runnerUp ?? pending}`}>
+              <Num className="w-24 text-title tracking-tight text-foreground">2nd</Num>
+              <Text className={cn("shrink flex-1 text-body font-semibold", !placed?.runnerUp && "text-muted-foreground")} numberOfLines={2}>
+                {placed?.runnerUp ?? pending}
+              </Text>
+            </View>
+          </>
+        )}
       </View>
       <Block title="How it adds up">
         <ListCard>
           <ReceiptLine label="Entry" amount={p.entry} last={false} />
           <ReceiptLine label="Players" amount={String(p.entrants)} last={false} />
-          <ReceiptLine label="Pot" amount={p.pot} tone="total" last={!p.member} />
+          <ReceiptLine label="Pot" amount={p.pot} tone="strong" last={!p.member} />
           {p.member && <ReceiptLine label="Your entry" amount={p.member} tone="ok" last />}
         </ListCard>
       </Block>
-      {p.result && (
-        <Block title={p.result.kind === "split" ? "Prize split" : "Paid places"}>
-          <ListCard>
-            {p.result.kind === "split" ? (
-              <ListRow last dense>
-                <Text className="shrink">{namesList(p.result.names)} split the prize.</Text>
-              </ListRow>
-            ) : (
-              <>
-                <ListRow last={!p.result.runnerUp} dense>
-                  <Num className="w-12 text-subhead text-primary">1st</Num>
-                  <Text className="shrink flex-1 text-body font-semibold">{p.result.winner}</Text>
-                </ListRow>
-                {p.result.runnerUp && (
-                  <ListRow last dense>
-                    <Num className="w-12 text-subhead text-foreground">2nd</Num>
-                    <Text className="shrink flex-1 text-body font-semibold">{p.result.runnerUp}</Text>
-                  </ListRow>
-                )}
-              </>
-            )}
-          </ListCard>
-        </Block>
-      )}
       <Text variant="muted">{p.note}</Text>
     </View>
   );

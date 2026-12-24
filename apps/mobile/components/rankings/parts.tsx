@@ -84,8 +84,8 @@ export function Chip({ label, selected, onPress, kind = "radio" }: { label: stri
       className={cn("rounded-full", selected ? "border-foreground bg-raised" : "border-border bg-transparent")}
     >
       {kind === "checkbox" ? (
-        <View className={cn("h-5 w-5 items-center justify-center rounded-full border", selected ? "border-primary bg-primary" : "border-input")}>
-          {selected ? <Icon as={Check} size={14} className="text-primary-foreground" /> : null}
+        <View className={cn("h-5 w-5 items-center justify-center rounded-full border", selected ? "border-foreground bg-foreground" : "border-input")}>
+          {selected ? <Icon as={Check} size={14} className="text-background" /> : null}
         </View>
       ) : null}
       <Text className={selected ? "text-foreground" : "text-muted-foreground"}>{label}</Text>
@@ -101,17 +101,35 @@ export function ProvisionalTag() {
   );
 }
 
-/** Rank 1 yellow, 2 ink, 3 muted bold; the rest muted. */
-const RANK_TONE = ["text-primary font-bold", "text-foreground font-bold", "text-muted-foreground font-bold"];
+/**
+ * Rank 1 yellow, 2 ink, 3 muted, all at subhead size and bold, so the podium stands apart from
+ * the rest (body size, muted, regular weight).
+ */
+const RANK_TONE = ["text-subhead text-primary", "text-subhead text-foreground", "text-subhead text-muted-foreground"];
+const RANK_REST = "text-body font-normal text-muted-foreground";
+
+/**
+ * Column widths that fit a 390 px phone with room to spare: rank 32, games 56, rating 72 (its
+ * head "RATING" in caps never wraps), the name takes what is left.
+ */
+const COL = { rank: "w-8", games: "w-14", rating: "w-[72px]" };
 
 /** The standings table's column heads, read by sight only (each row speaks for itself). */
 export function LeaderHead() {
   return (
     <View aria-hidden className="flex-row items-center gap-3 border-b border-border px-4 pb-2 pt-3">
-      <Overline className="w-8 text-right">#</Overline>
-      <Overline className="flex-1">Player</Overline>
-      <Overline className="w-14 text-right">Games</Overline>
-      <Overline className="w-14 text-right">Rating</Overline>
+      <Overline className={cn(COL.rank, "text-right")} numberOfLines={1}>
+        #
+      </Overline>
+      <Overline className="min-w-0 flex-1" numberOfLines={1}>
+        Player
+      </Overline>
+      <Overline className={cn(COL.games, "text-right")} numberOfLines={1}>
+        Games
+      </Overline>
+      <Overline className={cn(COL.rating, "text-right")} numberOfLines={1}>
+        Rating
+      </Overline>
     </View>
   );
 }
@@ -125,37 +143,66 @@ export function LeaderRowItem({ row, last }: { row: LeaderboardRow; last: boolea
       onPress={() => router.push(`/rankings/players/${encodeURIComponent(row.playerId)}`)}
       className={cn("min-h-12 flex-row items-center gap-3 px-4 py-2 active:bg-raised", !last && "border-b border-border")}
     >
-      <Num className={cn("w-8 text-right text-body", RANK_TONE[row.rank - 1] ?? "font-semibold text-muted-foreground")}>{row.rank}</Num>
+      <Num className={cn(COL.rank, "text-right", RANK_TONE[row.rank - 1] ?? RANK_REST)} numberOfLines={1}>
+        {row.rank}
+      </Num>
       <View className="min-w-0 flex-1">
         <Text className="font-semibold text-body" numberOfLines={2}>
           {row.name}
         </Text>
         {row.provisional ? <Text variant="caption">Provisional</Text> : null}
       </View>
-      <Num className="w-14 text-right text-small font-semibold text-muted-foreground">{row.games}</Num>
-      <Num className="w-14 text-right text-subhead text-foreground">{row.rating}</Num>
+      <Num className={cn(COL.games, "text-right text-small font-semibold text-muted-foreground")} numberOfLines={1}>
+        {row.games}
+      </Num>
+      <Num className={cn(COL.rating, "text-right text-subhead text-foreground")} numberOfLines={1}>
+        {row.rating}
+      </Num>
     </Pressable>
   );
 }
 
-/** The player page's hero: initials on felt, the name, and the rating in display numerals with its last move. */
-export function ProfileHero({ name, rating, games, provisional, history }: { name: string; rating: number; games: number; provisional: boolean; history: ProfileHistoryPoint[] }) {
+/**
+ * The player page's hero: initials on felt and the name, then the rank as the one big thing
+ * ("#1" in display numerals, yellow) with the Runout rating beside it in ink, and the rating's
+ * last move. Without a rank (provisional, or past the board's top 100) the rating leads instead.
+ */
+export function ProfileHero({
+  name,
+  rating,
+  games,
+  provisional,
+  history,
+  rank,
+}: {
+  name: string;
+  rating: number;
+  games: number;
+  provisional: boolean;
+  history: ProfileHistoryPoint[];
+  rank: number | null;
+}) {
   const move = lastChange(history);
   return (
-    <Card className="gap-5 py-5" aria-label={`Runout rating ${rating}, ${gamesText(games)}${provisional ? ", provisional" : ""}`}>
+    <Card className="gap-5 py-5" aria-label={`${rank ? `Rank ${rank}, ` : ""}Runout rating ${rating}, ${gamesText(games)}${provisional ? ", provisional" : ""}`}>
       <View className="flex-row items-center gap-4 px-4">
         <Avatar initials={initials(name)} size={64} />
-        <View className="min-w-0 flex-1 gap-1">
-          <Overline>Player</Overline>
-          <Text variant="h1" numberOfLines={2}>
-            {name}
-          </Text>
-        </View>
+        <Text variant="h1" className="min-w-0 flex-1" numberOfLines={2}>
+          {name}
+        </Text>
       </View>
       <View className="flex-row items-end justify-between gap-3 px-4">
-        <View className="gap-0.5">
-          <Overline>Runout rating</Overline>
-          <Num className="tracking-tight text-display text-foreground">{rating}</Num>
+        <View className="flex-row items-end gap-5">
+          {rank ? (
+            <View className="gap-0.5">
+              <Overline>Rank</Overline>
+              <Num className="tracking-tight text-display text-primary">#{rank}</Num>
+            </View>
+          ) : null}
+          <View className="gap-0.5">
+            <Overline>Runout rating</Overline>
+            <Num className={cn("tracking-tight text-foreground", rank ? "pb-1 text-title" : "text-display")}>{rating}</Num>
+          </View>
         </View>
         {move ? (
           <View className="items-end gap-0.5 pb-1.5" aria-label={`${move.text} in the last match`}>
@@ -188,13 +235,13 @@ export function StatTile({ label, value }: { label: string; value: string | numb
   );
 }
 
-/** Wins and losses as W and L blocks, newest first: a win outlined in yellow, a loss grey. */
+/** Wins and losses as W and L blocks, newest first: W in green, L muted, both on raised (Sofascore form). */
 export function FormRow({ recent }: { recent: ("W" | "L")[] }) {
   return (
     <View className="flex-row flex-wrap gap-1.5" role="list" aria-label={`Recent results, newest first: ${recent.map((r) => (r === "W" ? "won" : "lost")).join(", ")}`}>
       {recent.map((r, i) => (
-        <View key={i} role="listitem" className={cn("h-9 w-9 items-center justify-center rounded-control border", r === "W" ? "border-primary bg-accent" : "border-transparent bg-raised")}>
-          <Text className={cn("font-bold text-small", r === "W" ? "text-primary" : "text-muted-foreground")}>{r}</Text>
+        <View key={i} role="listitem" className="h-9 w-9 items-center justify-center rounded-control bg-raised">
+          <Text className={cn("font-bold text-small", r === "W" ? "text-status-ok" : "text-muted-foreground")}>{r}</Text>
         </View>
       ))}
     </View>
@@ -239,8 +286,8 @@ export function MatchRow({ h, mine, now, last }: { h: ProfileHistoryPoint; mine:
   return (
     <View className={cn("gap-2 px-4 py-3", !last && "border-b border-border")} role="listitem">
       <View className="flex-row items-center gap-3" aria-label={line.spoken}>
-        <View aria-hidden className={cn("h-9 w-9 items-center justify-center rounded-control border", h.won ? "border-primary bg-accent" : "border-transparent bg-raised")}>
-          <Text className={cn("font-bold text-small", h.won ? "text-primary" : "text-muted-foreground")}>{h.won ? "W" : "L"}</Text>
+        <View aria-hidden className="h-9 w-9 items-center justify-center rounded-control bg-raised">
+          <Text className={cn("font-bold text-small", h.won ? "text-status-ok" : "text-muted-foreground")}>{h.won ? "W" : "L"}</Text>
         </View>
         <View className="min-w-0 flex-1 gap-0.5">
           <View className="flex-row flex-wrap items-center gap-1">
@@ -248,7 +295,7 @@ export function MatchRow({ h, mine, now, last }: { h: ProfileHistoryPoint; mine:
             <Text className="text-muted-foreground">vs</Text>
             {line.opponentId ? (
               <Pressable role="link" hitSlop={10} onPress={() => router.push(`/rankings/players/${encodeURIComponent(line.opponentId!)}`)}>
-                <Text className="font-semibold text-foreground underline">
+                <Text className="font-semibold text-foreground no-underline">
                   {line.opponent}
                 </Text>
               </Pressable>

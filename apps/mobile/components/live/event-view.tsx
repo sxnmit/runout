@@ -5,7 +5,8 @@ import { useState } from "react";
 import { Linking, View } from "react-native";
 import { Text } from "@/components/ui/text";
 import { apiBaseFromEnv } from "@/lib/api";
-import { FollowPlayer } from "./follow-card";
+import { FollowPlayer, FollowStar } from "./follow-card";
+import { when } from "./format";
 import { InfoHeader } from "./info-header";
 import { defaultTab, eventBanners, info, memberLine, noCopy, offlineBanner, TABS, type Tab } from "./model";
 import { EmptyState, LoadingScreen } from "@/components/pool/bits";
@@ -18,6 +19,7 @@ const webBase = apiBaseFromEnv();
 export function EventView({ id }: { id: string }) {
   const snap = useLiveEvent(id);
   const [chosen, setChosen] = useState<Tab | null>(null);
+  const [picking, setPicking] = useState(false);
   const t = snap.event?.kind === "lives" ? snap.event.t : null;
   const price = useEventPrice(id, t?.entryFee ?? snap.summary?.entryFee ?? null);
 
@@ -37,12 +39,7 @@ export function EventView({ id }: { id: string }) {
   if (!t) {
     if (snap.summary) {
       // Not published yet, but taking sign-ups: what someone needs to decide (H3).
-      return (
-        <View className="gap-4">
-          {offline && <Banner banner={offline} />}
-          <InfoHeader id={id} info={header} hall={price?.venueName ?? null} member={member} />
-        </View>
-      );
+      return <InfoHeader id={id} info={header} hall={price?.venueName ?? null} member={member} notice={offline?.title ?? null} />;
     }
     const state = noCopy(snap);
     if (state === "not-found") return <NotFound />;
@@ -58,14 +55,25 @@ export function EventView({ id }: { id: string }) {
   }
 
   const tab = chosen ?? defaultTab(t);
-  const banners = [...(offline ? [offline] : []), ...eventBanners(t, now)];
+  // How the event ended stays a card; "may not be up to date" and offline are one caution line
+  // under the facts (FotMob keeps the match header to two lines).
+  const all = eventBanners(t, now);
+  const banners = all.filter((b) => b.kind !== "quiet");
+  const notice = offline ? offline.title : all.some((b) => b.kind === "quiet") ? `Last result ${when(t.updatedAt, now)}. May not be up to date.` : null;
   return (
     <View className="gap-5">
       {banners.map((b) => (
         <Banner key={b.kind} banner={b} />
       ))}
-      <InfoHeader id={id} info={header} hall={price?.venueName ?? null} member={member} />
-      <FollowPlayer t={t} />
+      <InfoHeader
+        id={id}
+        info={header}
+        hall={price?.venueName ?? null}
+        member={member}
+        notice={notice}
+        action={t.players.length > 0 ? <FollowStar onPress={() => setPicking(true)} /> : null}
+      />
+      <FollowPlayer t={t} picking={picking} setPicking={setPicking} />
       <TabBar tabs={TABS} value={tab} onChange={setChosen} />
       {tab === "draw" && <DrawTab t={t} />}
       {tab === "standings" && <StandingsTab t={t} />}

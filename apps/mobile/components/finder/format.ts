@@ -3,34 +3,29 @@
 // hoursText, eventWhen, tablesText, venueErrorView), copied here because the phone app can't
 // import the web app; tests/finder.test.ts checks the two agree on the same values.
 
+import { hallDay, hallHour, hallTime, hallWhen } from "@runout/domain/hall-time";
 import { TABLE_SIZES, type DayHours, type TableSize } from "@runout/domain/venue-finder";
 import type { UpcomingEvent, UpcomingRunout } from "@runout/api/upcoming-contract";
 
-/** "6:00 PM to 2:00 AM", or "Closed" (the web venue page's hoursText). */
-export function hoursText(d: DayHours, locale = "en-CA"): string {
+/** "6:00 PM to 2:00 AM", or "Closed", the hall's city's way (the web venue page's hoursText). */
+export function hoursText(d: DayHours, timezone?: string | null): string {
   if (!d) return "Closed";
-  const t = (hhmm: string) =>
-    new Date(Date.UTC(2000, 0, 1, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5)))).toLocaleTimeString(locale, {
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone: "UTC",
-    });
-  return `${t(d.open)} to ${t(d.close)}`;
+  return `${hallHour(d.open, timezone)} to ${hallHour(d.close, timezone)}`;
 }
 
-/** An event's date and time in the hall's own time zone (the web venue page's eventWhen). */
-export function eventWhen(startsAt: string, timezone: string, locale = "en-CA"): string {
-  return new Date(startsAt).toLocaleString(locale, { timeZone: timezone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** "Sat, Dec 27, 7:30 PM": an event's day and time on the hall's own clock (the web venue page's eventWhen). */
+export function eventWhen(startsAt: string, timezone: string): string {
+  return hallWhen(startsAt, timezone);
 }
 
-/** "7:00 p.m." in the hall's time zone, for a row under a day heading. */
-export function eventTime(startsAt: string, timezone: string, locale = "en-CA"): string {
-  return new Date(startsAt).toLocaleTimeString(locale, { timeZone: timezone, hour: "numeric", minute: "2-digit" });
+/** "7:30 PM" on the hall's clock, for a row under a day heading. Never the phone's zone. */
+export function eventTime(startsAt: string, timezone: string): string {
+  return hallTime(startsAt, timezone);
 }
 
-/** "Sat, Dec 27" in the hall's time zone: the day above the time on the hall page (the web's eventWhenParts). */
-export function eventDay(startsAt: string, timezone: string, locale = "en-CA"): string {
-  return new Date(startsAt).toLocaleDateString(locale, { timeZone: timezone, weekday: "short", month: "short", day: "numeric" });
+/** "Sat, Dec 27" on the hall's calendar: the day above the time on the hall page (the web's eventWhenParts). */
+export function eventDay(startsAt: string, timezone: string): string {
+  return hallDay(startsAt, timezone);
 }
 
 /** Which weekday (Monday first, 0 to 6) it is now at the hall (the web's weekdayIndexIn). */

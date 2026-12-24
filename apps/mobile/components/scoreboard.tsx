@@ -141,15 +141,17 @@ export function ReceiptLine({
 }: {
   label: string;
   amount: string;
-  tone?: "plain" | "total" | "ok";
+  /** "total" is the screen's yellow money total; "strong" the same weight in ink, where yellow is already used. */
+  tone?: "plain" | "total" | "strong" | "ok";
   last: boolean;
 }) {
+  const heavy = tone === "total" || tone === "strong";
   return (
     <View className={cn("min-h-11 flex-row items-center justify-between gap-3 px-4 py-2", !last && "border-b border-border")}>
-      <Text className={cn("shrink flex-1", tone === "total" ? "text-body font-semibold text-foreground" : "text-small text-muted-foreground")}>{label}</Text>
+      <Text className={cn("shrink flex-1", heavy ? "text-body font-semibold text-foreground" : "text-small text-muted-foreground")}>{label}</Text>
       <Num
         numberOfLines={1}
-        className={cn(tone === "total" ? "text-subhead text-primary" : tone === "ok" ? "text-body text-status-ok" : "text-body text-foreground")}
+        className={cn(tone === "total" ? "text-subhead text-primary" : tone === "strong" ? "text-subhead text-foreground" : tone === "ok" ? "text-body text-status-ok" : "text-body text-foreground")}
       >
         {amount}
       </Num>

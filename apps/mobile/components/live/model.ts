@@ -188,10 +188,11 @@ export function offlineBanner(lastGood: number | null, failures: number, now: nu
 // ---------------------------------------------------------------- tabs
 
 export type Tab = "draw" | "standings" | "tables" | "payouts";
+/** Tables first: it is where the screen opens while play is on (v1 look, live event). */
 export const TABS: { id: Tab; label: string }[] = [
-  { id: "draw", label: "Draw" },
-  { id: "standings", label: "Standings" },
   { id: "tables", label: "Tables" },
+  { id: "standings", label: "Standings" },
+  { id: "draw", label: "Draw" },
   { id: "payouts", label: "Payouts" },
 ];
 

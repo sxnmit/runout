@@ -3,11 +3,12 @@
 // The api is passed in so tests run these against a stand-in server.
 
 import type { SignupSummary } from "@runout/api/contract";
-import type { FinderReply, VenueDetailReply } from "@runout/api/venue-finder-contract";
+import type { FinderReply, FinderResult, VenueDetailReply } from "@runout/api/venue-finder-contract";
 import { route, type Api, type ApiCall } from "../../lib/api.ts";
 import type { SignupCode } from "../../lib/signup-codes.ts";
 import {
   localDay,
+  nearHalls,
   nearYou,
   nextMatches,
   nextUp,
@@ -45,7 +46,8 @@ export async function loadNextUp(api: Api, codes: SignupCode[], now: Date, signa
 /** Where Near you looks: the phone's position (rounded before it's sent) or a typed city. */
 export type Place = { kind: "near"; latitude: number; longitude: number } | { kind: "city"; city: string };
 
-export type NearYouData = { items: NearYouItem[]; venues: number };
+/** `halls` (the nearest few, from the same finder answer) is left out when the finder found none. */
+export type NearYouData = { items: NearYouItem[]; venues: number; halls?: FinderResult[] };
 
 /** Near you: the finder's nearest halls with events, then each one's event list. */
 export async function loadNearYou(api: Api, place: Place, now: Date, signal?: AbortSignal): Promise<CardOutcome<NearYouData>> {
@@ -66,7 +68,8 @@ export async function loadNearYou(api: Api, place: Place, now: Date, signal?: Ab
     const first = details.get(venues[0].id);
     return { ok: false, message: first && !first.ok ? first.message : "Couldn't load events near you." };
   }
-  return { ok: true, data: { items: nearYou(venues, details, now), venues: found.data.results.length } };
+  const halls = nearHalls(found.data.results);
+  return { ok: true, data: { items: nearYou(venues, details, now), venues: found.data.results.length, ...(halls.length ? { halls } : {}) } };
 }
 
 /**

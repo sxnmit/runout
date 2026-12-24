@@ -1,7 +1,7 @@
 // The top of the event screen: what someone needs before signing up (hall, date, entry, pot,
 // spots left, who's in) and the Sign up button, or the line that says why there is none.
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { Button } from "@/components/ui/button";
 import { Overline } from "@/components/pool/bits";
@@ -34,7 +34,25 @@ function useSavedSignup(id: string): SignupCode | null {
   return saved;
 }
 
-export function InfoHeader({ id, info, hall, member }: { id: string; info: Info; hall: string | null; member: string | null }) {
+/**
+ * `action` sits at the right of the title row (the follow star); `notice` is a one-line caution
+ * under the facts ("Last result 9:42 PM. May not be up to date."), never a card above the title.
+ */
+export function InfoHeader({
+  id,
+  info,
+  hall,
+  member,
+  action,
+  notice,
+}: {
+  id: string;
+  info: Info;
+  hall: string | null;
+  member: string | null;
+  action?: ReactNode;
+  notice?: string | null;
+}) {
   const facts = [hall, info.date, info.entry, info.pot, info.spots].filter((x): x is string => Boolean(x));
   const before = info.stage === null || info.stage === "setup";
   const more = info.signedUp.length - NAMES_SHOWN;
@@ -45,13 +63,26 @@ export function InfoHeader({ id, info, hall, member }: { id: string; info: Info;
         {info.stage === "running" || (info.title && info.name) ? (
           <View className="flex-row flex-wrap items-center gap-2">
             {info.stage === "running" ? <Badge variant="live"><Text>Live</Text></Badge> : null}
-            {info.title && info.name ? <Overline className={info.stage === "running" ? "text-primary" : undefined}>{info.title}</Overline> : null}
+            {info.title && info.name ? <Overline className={info.stage === "running" ? "text-foreground" : undefined}>{info.title}</Overline> : null}
           </View>
         ) : null}
-        <Text variant="h1">{info.name || info.title || "Event"}</Text>
+        <View className="flex-row items-start gap-2">
+          <Text variant="h1" className="min-w-0 flex-1">
+            {info.name || info.title || "Event"}
+          </Text>
+          {action}
+        </View>
         <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>
           {facts.join(" · ")}
         </Text>
+        {notice ? (
+          <View className="flex-row items-center gap-2" role="status" accessibilityLiveRegion="polite">
+            <View className="h-1.5 w-1.5 rounded-full bg-status-caution" aria-hidden />
+            <Text className="shrink text-caption font-semibold text-status-caution" style={{ fontVariant: ["tabular-nums"] }}>
+              {notice}
+            </Text>
+          </View>
+        ) : null}
         {member && <Text className="text-small font-semibold text-status-ok">{member}</Text>}
       </View>
       {before && info.signup.kind !== "none" && (
@@ -93,7 +124,8 @@ export function InfoHeader({ id, info, hall, member }: { id: string; info: Info;
         </View>
       )}
       {before && info.signup.kind === "none" && <Text variant="muted">{NO_SIGNUPS}</Text>}
-      {!before && info.signup.kind === "closed" && info.stage !== "cancelled" && info.stage !== "done" && (
+      {/* While play is on, the LIVE pill already says it has started: no extra line. */}
+      {!before && info.signup.kind === "closed" && info.stage !== "cancelled" && info.stage !== "done" && info.stage !== "running" && (
         <Text variant="muted" className="font-semibold">
           {info.signup.text}
         </Text>

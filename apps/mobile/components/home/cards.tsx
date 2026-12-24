@@ -2,17 +2,20 @@
 // states, and sits in a CardBoundary, so one card failing never blanks the others.
 // Other screens are opened by path only (router.push("/event/" + id)), never imported.
 // v1 look (Dec 24, /tmp/team/design/v1-look.md "Phone home"): each part is a section head over
-// one card of hairline rows; Next up leads as a hero on the hall's felt with the screen's one
-// yellow button; times sit in a tabular column; loading shows grey rows, empty the table drawing.
+// one card of hairline rows. Home opens on what's happening (design review 1, fix 1): Next up
+// leads as a hero on felt when the phone holds a sign-up, otherwise the soonest event near the
+// person does, with the screen's one yellow button. Every event time is the hall's own clock.
+// Loading shows grey shapes, empty the table drawing. The welcome is the first-launch sheet only.
 import { router, type Href } from "expo-router";
 import { LocateFixed, ScanLine } from "lucide-react-native";
-import { Component, useCallback, useMemo, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { EmptyState, ListCard, ListRow, LoadingRows, Num, Overline, SectionHead } from "@/components/pool/bits";
 import { TableOutline } from "@/components/pool/table-outline";
+import { loadLeaderboard } from "@/components/rankings/calls";
+import { LeaderRowItem } from "@/components/rankings/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,9 +23,11 @@ import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import type { RecentEvent } from "@/lib/recent-events";
 import type { SignupCode } from "@/lib/signup-codes";
-import { loadLeagues, loadNearYou, loadNextUp, type Place } from "./load.ts";
+import { loadLeagues, loadNearYou, loadNextUp, type CardOutcome, type NearYouData, type Place } from "./load.ts";
 import { canLocate, locate } from "../../lib/location.ts";
-import { dayLabel, daysUntil, distanceLabel, localDay, recentShown, recentTitle, STATE_WORDS, timeParts, whenLabel, type NearYouItem, type NextUpItem } from "./model.ts";
+import type { FinderResult } from "@runout/api/venue-finder-contract";
+import type { LeaderboardRow } from "@runout/api/rankings";
+import { dayLabel, daysUntil, DEFAULT_CITY, distanceLabel, hallStartLabel, localDay, recentShown, recentTitle, STATE_WORDS, timeParts, type NearYouItem, type NextUpItem } from "./model.ts";
 import { useCardLoad, type CardLoad } from "./use-home.ts";
 
 const open = (path: string) => router.push(path as Href);
@@ -61,9 +66,9 @@ function CardError({ message, onRetry }: { message: string; onRetry: () => void 
   return <EmptyState drawing={false} alert title="Couldn't load this" message={message} action={{ label: "Try again", onPress: onRetry }} />;
 }
 
-/** The time column of a list row: the clock time in tabular figures, the day under it. */
-function TimeBlock({ iso, now }: { iso: string; now: Date }) {
-  const parts = timeParts(iso, now);
+/** The time column of a list row: the clock time on the hall's clock in tabular figures, the day under it. */
+function TimeBlock({ iso, now, zone }: { iso: string; now: Date; zone: string }) {
+  const parts = timeParts(iso, now, undefined, zone);
   if (!parts) return <View className="w-20" />;
   return (
     <View className="w-20 gap-0.5">
@@ -79,34 +84,6 @@ function TimeBlock({ iso, now }: { iso: string; now: Date }) {
 
 const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ") || null;
 
-// ---- Welcome --------------------------------------------------------------------------
-
-export function WelcomeCard() {
-  return (
-    <Card className="items-center gap-4 px-4 py-8">
-      <TableOutline width={140} />
-      <View className="items-center gap-2">
-        <Text role="heading" aria-level={2} className="text-center font-bold tracking-tight text-title">
-          Welcome to Runout
-        </Text>
-        <Text className="text-center text-body text-muted-foreground">Follow a tournament live, sign up for one, and find events at halls near you.</Text>
-      </View>
-      <Text variant="muted" className="text-center">
-        Got a link or a QR code from a tournament director? Open it, or scan the code at the hall.
-      </Text>
-      <View className="w-full gap-2">
-        <Button size="lg" onPress={() => open("/scan")}>
-          <Icon as={ScanLine} size={20} className="text-primary-foreground" />
-          <Text>Scan a code</Text>
-        </Button>
-        <Button variant="outline" size="lg" onPress={() => router.navigate("/events")}>
-          <Text>Find an event</Text>
-        </Button>
-      </View>
-    </Card>
-  );
-}
-
 // ---- Next up --------------------------------------------------------------------------
 
 const STATE_BADGE: Record<NextUpItem["state"], "live" | "outline" | "ok" | "muted"> = {
@@ -116,10 +93,16 @@ const STATE_BADGE: Record<NextUpItem["state"], "live" | "outline" | "ok" | "mute
   unknown: "muted",
 };
 
-export function NextUpCard({ codes }: { codes: SignupCode[] }) {
+/**
+ * The phone's sign-ups still to come, the soonest as the hero. `onShows` hears whether the card
+ * leads Home (loading or showing events), so Near you takes the hero only when it doesn't.
+ */
+export function NextUpCard({ codes, onShows }: { codes: SignupCode[]; onShows?: (shows: boolean) => void }) {
   const key = codes.length ? codes.map((c) => c.eventId).join(",") : null;
   const load = useCallback((signal: AbortSignal) => loadNextUp(api, codes, new Date(), signal), [codes]);
   const { load: state, retry } = useCardLoad(key, load);
+  const shows = state.status === "loading" || (state.status === "ready" && state.data.length > 0);
+  useEffect(() => onShows?.(shows), [shows, onShows]);
   // Nothing saved, or nothing still to come: the card hides itself.
   if (state.status === "idle" || (state.status === "ready" && state.data.length === 0)) return null;
   const today = localDay(new Date());
@@ -260,16 +243,18 @@ const LOCATE_WORDS = {
   unavailable: "Couldn't find where you are. Type your city instead.",
 } as const;
 
-export function NearYouCard({ city, onCity }: { city: string | null; onCity: (raw: string) => Promise<string | null> }) {
+export function NearYouCard({ city, onCity, hero }: { city: string | null; onCity: (raw: string) => Promise<string | null>; hero: boolean }) {
   // A position from Use my location lives only here, for this visit; a typed city is saved.
+  // With neither, Near you looks at Runout's home city, so Home opens on real events.
   const [position, setPosition] = useState<{ latitude: number; longitude: number } | null>(null);
   const [changing, setChanging] = useState(false);
   const [typed, setTyped] = useState("");
   const [finding, setFinding] = useState<Finding>({ status: "idle" });
+  const shownCity = city ?? DEFAULT_CITY;
 
   const place: Place | null = useMemo(
-    () => (changing ? null : position ? { kind: "near", ...position } : city ? { kind: "city", city } : null),
-    [changing, position, city],
+    () => (changing ? null : position ? { kind: "near", ...position } : { kind: "city", city: shownCity }),
+    [changing, position, shownCity],
   );
   const key = place ? (place.kind === "near" ? `near:${place.latitude},${place.longitude}` : `city:${place.city}`) : null;
   const load = useCallback((signal: AbortSignal) => (place ? loadNearYou(api, place, new Date(), signal) : Promise.resolve({ ok: true as const, data: { items: [], venues: 0 } })), [place]);
@@ -298,32 +283,143 @@ export function NearYouCard({ city, onCity }: { city: string | null; onCity: (ra
   };
 
   const where = place?.kind === "near" ? "you" : place?.kind === "city" ? place.city : null;
+  // The hero is the soonest event; the list below it carries on from the next one.
+  const items = state.status === "ready" ? state.data.items : [];
+  const lead = hero && place && state.status !== "error" ? (state.status === "ready" ? (items[0] ?? null) : "loading") : undefined;
+  const listed: CardLoad<NearYouData> = state.status === "ready" && hero && items.length > 0 ? { status: "ready", data: { ...state.data, items: items.slice(1) } } : state;
+  const halls = state.status === "ready" ? (state.data.halls ?? []) : [];
   return (
-    <Section
-      title={where ? `Near ${where}` : "Near you"}
-      action={
-        place
-          ? {
-              label: "Change",
-              spoken: "Change place",
-              onPress: () => {
-                setTyped(city ?? "");
-                setChanging(true);
-              },
-            }
-          : undefined
-      }
-    >
+    <>
+      {lead === "loading" ? <HeroLoading /> : lead ? <NearHero item={lead} /> : lead === null ? <QuietHero where={where as string} /> : null}
+      <Section
+        title={where ? `Near ${where}` : "Near you"}
+        action={
+          place
+            ? {
+                label: "Change",
+                spoken: "Change place",
+                onPress: () => {
+                  setTyped(city ?? "");
+                  setChanging(true);
+                },
+              }
+            : undefined
+        }
+      >
+        <ListCard>
+          {!place ? <PlacePrompt typed={typed} onType={setTyped} finding={finding} onLocate={locateMe} onSearch={searchCity} onCancel={() => setChanging(false)} /> : null}
+          {place ? <NearYouList state={listed} where={where as string} onRetry={retry} afterHero={lead === null ? "quiet" : hero && items.length > 0 ? "after" : null} /> : null}
+        </ListCard>
+      </Section>
+      {place && halls.length > 0 ? <HallsNear halls={halls} /> : null}
+    </>
+  );
+}
+
+/** The soonest event near the person, as Home's hero: on felt, its one yellow button under it. */
+function NearHero({ item }: { item: NearYouItem }) {
+  const now = new Date();
+  const started = Date.parse(item.startsAt) <= now.getTime();
+  const when = hallStartLabel(item.startsAt, now, item.timezone);
+  const open = item.eventId ? () => router.push(`/event/${encodeURIComponent(item.eventId as string)}` as Href) : () => router.push(`/venues/${encodeURIComponent(item.venueId)}` as Href);
+  return (
+    <ListCard>
+      <View className="gap-3 bg-felt px-4 pb-6 pt-5">
+        <View className="flex-row flex-wrap items-center gap-2">
+          <Badge variant={started ? "live" : "outline"} className={started ? undefined : "border-foreground"}>
+            <Text>{started ? "On now" : "Up next"}</Text>
+          </Badge>
+          {when ? (
+            <Num className="text-small text-foreground" numberOfLines={1}>
+              {when}
+            </Num>
+          ) : null}
+        </View>
+        <Text role="heading" aria-level={2} className="font-bold tracking-tight text-title" numberOfLines={3}>
+          {item.title}
+        </Text>
+        <Text className="text-small text-foreground opacity-80" numberOfLines={2}>
+          {joined(item.venueName, distanceLabel(item.distanceKm) ?? item.city)}
+        </Text>
+      </View>
+      <View className="px-4 py-4">
+        <Button size="lg" onPress={open} accessibilityLabel={`${item.title} at ${item.venueName}, ${item.eventId ? "open the event" : "open the hall"}`}>
+          <Text>{item.eventId ? (started ? "Follow it live" : "See the event") : "See the hall"}</Text>
+        </Button>
+      </View>
+    </ListCard>
+  );
+}
+
+/** Nothing posted near the person yet: the hero still leads, with scanning a code as the next step. */
+function QuietHero({ where }: { where: string }) {
+  return (
+    <ListCard>
+      <View className="gap-3 overflow-hidden bg-felt px-4 pb-6 pt-5">
+        <View className="absolute -right-6 -top-2 opacity-15" pointerEvents="none">
+          <TableOutline width={170} tone="ink" />
+        </View>
+        <Overline className="text-foreground">Tonight</Overline>
+        <Text role="heading" aria-level={2} className="font-bold tracking-tight text-title">
+          Nothing posted near {where} yet
+        </Text>
+        <Text className="text-small text-foreground opacity-80">Got a QR code or a link from a tournament director? Scan it to follow the event live.</Text>
+      </View>
+      <View className="px-4 py-4">
+        <Button size="lg" onPress={() => open("/scan")}>
+          <Icon as={ScanLine} size={20} className="text-primary-foreground" />
+          <Text>Scan a code</Text>
+        </Button>
+      </View>
+    </ListCard>
+  );
+}
+
+function HeroLoading() {
+  return (
+    <ListCard aria-busy aria-label="Loading what's on near you" role="progressbar">
+      <View className="gap-3 bg-felt px-4 pb-6 pt-5">
+        <Skeleton className="h-5 w-24 rounded-full" />
+        <Skeleton className="h-7 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </View>
+      <View className="px-4 py-4">
+        <Skeleton className="h-12 w-full" />
+      </View>
+    </ListCard>
+  );
+}
+
+/** The nearest halls from the same finder answer: name, distance or city, open now. */
+function HallsNear({ halls }: { halls: FinderResult[] }) {
+  return (
+    <Section title="Halls near you" action={{ label: "See all", spoken: "See all halls", onPress: () => router.navigate("/venues" as Href) }}>
       <ListCard>
-        {!place ? <PlacePrompt typed={typed} onType={setTyped} finding={finding} onLocate={locateMe} onSearch={searchCity} /> : null}
-        {place ? <NearYouList state={state} where={where as string} onRetry={retry} /> : null}
+        {halls.map((h, i) => {
+          const detail = joined(distanceLabel(h.distanceKm) ?? h.city, h.upcomingEvents > 0 ? (h.upcomingEvents === 1 ? "1 event coming up" : `${h.upcomingEvents} events coming up`) : null);
+          return (
+            <ListRow
+              key={h.id}
+              title={h.name}
+              detail={detail}
+              trail={
+                <Text className={h.openNow ? "text-small font-semibold text-status-ok" : "text-small text-muted-foreground"} numberOfLines={1}>
+                  {h.openNow ? "Open" : "Closed"}
+                </Text>
+              }
+              label={`${h.name}, ${detail ?? ""}, ${h.openNow ? "open now" : "closed now"}, open the hall`}
+              onPress={() => open(`/venues/${encodeURIComponent(h.id)}`)}
+              last={i === halls.length - 1}
+            />
+          );
+        })}
       </ListCard>
     </Section>
   );
 }
 
-function PlacePrompt(props: { typed: string; onType: (s: string) => void; finding: Finding; onLocate: () => void; onSearch: () => void }) {
-  const { typed, onType, finding, onLocate, onSearch } = props;
+function PlacePrompt(props: { typed: string; onType: (s: string) => void; finding: Finding; onLocate: () => void; onSearch: () => void; onCancel: () => void }) {
+  const { typed, onType, finding, onLocate, onSearch, onCancel } = props;
   return (
     <View className="gap-3 px-4 py-4">
       <Text variant="muted">See the next events at pool halls near you.</Text>
@@ -354,14 +450,30 @@ function PlacePrompt(props: { typed: string; onType: (s: string) => void; findin
           <Text>Search</Text>
         </Button>
       </View>
+      <Button variant="ghost" size="sm" className="-ml-3 self-start" onPress={onCancel}>
+        <Text className="text-muted-foreground">Cancel</Text>
+      </Button>
     </View>
   );
 }
 
-function NearYouList({ state, where, onRetry }: { state: CardLoad<{ items: NearYouItem[]; venues: number }>; where: string; onRetry: () => void }) {
+/** `afterHero`: "after" when the hero above shows the first event, "quiet" when it says nothing is posted. */
+function NearYouList({ state, where, onRetry, afterHero }: { state: CardLoad<NearYouData>; where: string; onRetry: () => void; afterHero: "after" | "quiet" | null }) {
   if (state.status === "idle" || state.status === "loading") return <LoadingRows label="Loading events near you" lead />;
   if (state.status === "error") return <CardError message={state.message} onRetry={onRetry} />;
   const now = new Date();
+  if (state.data.items.length === 0 && afterHero === "quiet") {
+    return <ListRow title="Browse every event" detail="Events at halls in other cities, and ones you can follow." label="Browse every event" onPress={() => router.navigate("/events")} last />;
+  }
+  if (state.data.items.length === 0 && afterHero === "after") {
+    return (
+      <ListRow last dense>
+        <Text variant="muted" className="shrink">
+          That&apos;s the only event posted near {where} for now.
+        </Text>
+      </ListRow>
+    );
+  }
   if (state.data.items.length === 0) {
     return (
       <EmptyState
@@ -377,15 +489,48 @@ function NearYouList({ state, where, onRetry }: { state: CardLoad<{ items: NearY
       {items.map((item, i) => (
         <ListRow
           key={item.key}
-          lead={<TimeBlock iso={item.startsAt} now={now} />}
+          lead={<TimeBlock iso={item.startsAt} now={now} zone={item.timezone} />}
           title={item.title}
           detail={joined(item.venueName, distanceLabel(item.distanceKm) ?? item.city)}
-          label={`${item.title} at ${item.venueName}, ${whenLabel(item.startsAt, now) ?? ""}, open the event`}
+          label={`${item.title} at ${item.venueName}, ${hallStartLabel(item.startsAt, now, item.timezone) ?? ""}, open the event`}
           onPress={item.eventId ? () => open(`/event/${encodeURIComponent(item.eventId as string)}`) : undefined}
           last={i === items.length - 1}
         />
       ))}
     </>
+  );
+}
+
+// ---- Rankings -------------------------------------------------------------------------
+
+/** The overall board's top three: the same public, cached read the Rankings screen makes. */
+const RANKINGS_TOP = 3;
+const loadTop = async (signal: AbortSignal): Promise<CardOutcome<LeaderboardRow[]>> => {
+  const r = await loadLeaderboard(api, { gameType: null, venueId: null, provisional: false }, signal);
+  if (r.ok) return { ok: true, data: r.data.rows.slice(0, RANKINGS_TOP) };
+  // Rankings not switched on, or no server: nothing to show, not an error.
+  if (r.code === "use-legacy" || r.code === "no-server" || r.code === "not-found") return { ok: true, data: [] };
+  return { ok: false, message: r.message };
+};
+
+export function RankingsCard() {
+  const { load: state, retry } = useCardLoad("rankings", loadTop);
+  // Nobody ranked yet: the card hides itself.
+  if (state.status === "idle" || (state.status === "ready" && state.data.length === 0)) return null;
+  return (
+    <Section title="Rankings" action={{ label: "See all", spoken: "See all rankings", onPress: () => open("/rankings") }}>
+      <ListCard>
+        {state.status === "loading" ? <LoadingRows label="Loading the rankings" rows={3} lead /> : null}
+        {state.status === "error" ? <CardError message={state.message} onRetry={retry} /> : null}
+        {state.status === "ready"
+          ? state.data.map((row, i) => (
+              <View key={row.playerId} role="listitem">
+                <LeaderRowItem row={row} last={i === state.data.length - 1} />
+              </View>
+            ))
+          : null}
+      </ListCard>
+    </Section>
   );
 }
 

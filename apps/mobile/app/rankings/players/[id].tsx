@@ -1,8 +1,8 @@
 // /rankings/players/<id>: one player's rankings page (journeys R2 to R4). Rating, record,
 // form, a chart of the rating and every rated match. The player themself, signed in, can
 // leave or rejoin public leaderboards and appeal a match within 14 days.
-// v1 look (Dec 24): a hero with initials on felt and the rating in display numerals with its
-// last move, then segmented tabs: Results (form and rated matches) and Stats (the record as a
+// v1 look (Dec 24): a hero with initials on felt, the rank in display numerals (from the same
+// public, cached overall leaderboard the Rankings screen reads) and the rating with its last move, then segmented tabs: Results (form and rated matches) and Stats (the record as a
 // scoreboard, by game, and the rating chart).
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
@@ -13,7 +13,7 @@ import { Card } from "@/components/ui/card";
 import { Segmented } from "@/components/ui/segmented";
 import { Separator } from "@/components/ui/separator";
 import { Text } from "@/components/ui/text";
-import { loadProfile, setPublic } from "@/components/rankings/calls";
+import { loadLeaderboard, loadProfile, setPublic } from "@/components/rankings/calls";
 import { gameLabel, pct, profileView, streakText } from "@/components/rankings/model";
 import { BackButton, FargoNote, FormRow, LoadingCard, MatchRow, PrivacyCard, ProfileHero, RatingChart, StatTile, StateCard } from "@/components/rankings/parts";
 import { useCall } from "@/components/rankings/use-call";
@@ -41,6 +41,9 @@ export default function PlayerScreen() {
   // After a privacy change the page reads itself again (retry), keeping the old copy up meanwhile.
   const { call, retry, busy } = useCall(playerId, (signal) => loadProfile(api, playerId, signal));
   const view = profileView(call);
+  // The player's place on the overall board, when they are on it (not provisional, top 100).
+  const board = useCall(`rank:${playerId}`, (signal) => loadLeaderboard(api, { gameType: null, venueId: null, provisional: false }, signal));
+  const rank = board.call?.ok ? (board.call.data.rows.find((r) => r.playerId === playerId)?.rank ?? null) : null;
   const now = useNow();
   const [privacy, setPrivacy] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [tab, setTab] = useState<"results" | "stats">("results");
@@ -67,7 +70,7 @@ export default function PlayerScreen() {
   return (
     <Screen>
       <BackButton />
-      <ProfileHero name={p.player.name} rating={p.rating} games={p.games} provisional={p.provisional} history={p.history} />
+      <ProfileHero name={p.player.name} rating={p.rating} games={p.games} provisional={p.provisional} history={p.history} rank={rank} />
 
       {p.mine && (
         <PrivacyCard

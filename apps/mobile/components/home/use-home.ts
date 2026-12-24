@@ -7,7 +7,8 @@ import { deviceStore } from "@/lib/device-store";
 import { createRecentEvents, type RecentEvent } from "@/lib/recent-events";
 import { createSignupCodes, type SignupCode } from "@/lib/signup-codes";
 import type { CardOutcome } from "./load.ts";
-import { createHomePlace } from "./place.ts";
+import { lastCity } from "../finder/last-city.ts";
+import { cleanCity, createHomePlace } from "./place.ts";
 
 const same = <T,>(before: T[], after: T[]): T[] => (JSON.stringify(before) === JSON.stringify(after) ? before : after);
 
@@ -15,13 +16,16 @@ const same = <T,>(before: T[], after: T[]): T[] => (JSON.stringify(before) === J
 export function useStores() {
   return useMemo(() => {
     const store = deviceStore();
-    return { codes: createSignupCodes(store), recent: createRecentEvents(store), place: createHomePlace(store) };
+    return { store, codes: createSignupCodes(store), recent: createRecentEvents(store), place: createHomePlace(store) };
   }, []);
 }
 
 export type Local = { loaded: boolean; codes: SignupCode[]; recent: RecentEvent[]; city: string | null; failed: boolean };
 
-/** The sign-up codes, recent events and saved city, read again each time Home comes into view. */
+/**
+ * The sign-up codes, recent events and city, read again each time Home comes into view. The
+ * city is the one typed on Home, else the last one searched on the Events tab or hall finder.
+ */
 export function useLocal() {
   const stores = useStores();
   const [state, setState] = useState<Local>({ loaded: false, codes: [], recent: [], city: null, failed: false });
@@ -29,7 +33,8 @@ export function useLocal() {
 
   const reload = useCallback(async () => {
     try {
-      const [codes, recent, city] = await Promise.all([stores.codes.list(), stores.recent.list(), stores.place.city()]);
+      const [codes, recent, homeCity, searched] = await Promise.all([stores.codes.list(), stores.recent.list(), stores.place.city(), lastCity(stores.store)]);
+      const city = homeCity ?? cleanCity(searched);
       // Unchanged lists keep their old arrays, so a card keyed on them doesn't load twice.
       if (live.current) setState((s) => ({ loaded: true, codes: same(s.codes, codes), recent: same(s.recent, recent), city, failed: false }));
     } catch {

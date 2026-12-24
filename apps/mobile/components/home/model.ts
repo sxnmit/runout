@@ -4,6 +4,7 @@
 
 import type { SignupSummary } from "@runout/api/contract";
 import type { FinderResult, VenueDetailReply } from "@runout/api/venue-finder-contract";
+import { hallDay, hallDayKey, hallParts, hallTime, HOME_ZONE } from "@runout/domain/hall-time";
 import { isUpcoming } from "@runout/domain/venue-finder";
 import type { ApiCall } from "../../lib/api.ts";
 import type { RecentEvent } from "../../lib/recent-events.ts";
@@ -61,12 +62,20 @@ export function whenLabel(iso: string, now: Date, locale?: string): string | nul
 
 /**
  * A start time split for a list's time column: the clock time big, the day small under it
- * ("Today", "Fri"), in the phone's 12 or 24 hour clock. Null when the time isn't one.
+ * ("Today", "Fri"). Given the hall's time zone (always, for an event at a hall), both are read
+ * on the hall's clock and written the hall's city's way ("7:30 PM"), never the phone's zone.
+ * Without one, the phone's own clock and 12 or 24 hours. Null when the time isn't one.
  */
-export function timeParts(iso: string, now: Date, locale?: string): { time: string; day: string | null } | null {
+export function timeParts(iso: string, now: Date, locale?: string, timeZone?: string | null): { time: string; day: string | null } | null {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return null;
   const at = new Date(t);
+  if (timeZone) {
+    const n = daysUntil(hallDayKey(at, timeZone), hallDayKey(now, timeZone));
+    const label = hallDay(at, timeZone); // "Sat, Dec 27"
+    const day = n === 0 ? "Today" : n === 1 ? "Tomorrow" : n !== null && n > 1 && n < 7 ? label.slice(0, 3) : label.slice(5);
+    return { time: hallTime(at, timeZone), day };
+  }
   const n = daysUntil(localDay(at), localDay(now));
   const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
   const day =
@@ -78,6 +87,15 @@ export function timeParts(iso: string, now: Date, locale?: string): { time: stri
           ? new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at)
           : new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(at);
   return { time, day };
+}
+
+/** "Tonight, 7:30 PM", "Sat, 7:30 PM": when an event at a hall starts, on the hall's clock. */
+export function hallStartLabel(iso: string, now: Date, timeZone: string | null | undefined): string | null {
+  const p = timeParts(iso, now, undefined, timeZone ?? HOME_ZONE);
+  if (!p) return null;
+  const evening = (hallParts(iso, timeZone)?.hour ?? 0) >= 17;
+  const day = p.day === "Today" && evening ? "Tonight" : p.day;
+  return day ? `${day}, ${p.time}` : p.time;
 }
 
 // ---- Welcome --------------------------------------------------------------------------
@@ -172,9 +190,21 @@ export type NearYouItem = {
   venueName: string;
   city: string;
   distanceKm: number | null;
+  /** The hall's time zone: every time on Home is read on the hall's clock. */
+  timezone: string;
   /** The Runout event it is, when the venue linked one: the app opens /event/<id>. */
   eventId: string | null;
 };
+
+/**
+ * Where Near you looks when the person has saved no city and shared no position: Runout's home
+ * city, so Home opens on real events instead of a city box. Change still picks another.
+ */
+export const DEFAULT_CITY = "Toronto";
+
+/** Halls listed under "Halls near you", from the same finder answer (no extra request). */
+export const NEAR_HALLS = 2;
+export const nearHalls = (results: FinderResult[]): FinderResult[] => results.slice(0, NEAR_HALLS);
 
 /** Venues looked up for their event list, nearest first. Each costs one request. */
 export const NEAR_VENUES = 4;
@@ -199,6 +229,7 @@ export function nearYou(venues: FinderResult[], details: Map<string, ApiCall<Ven
         venueName: reply.data.venue.name,
         city: reply.data.venue.city,
         distanceKm: v.distanceKm,
+        timezone: reply.data.venue.timezone,
         eventId: e.eventId,
       });
     }

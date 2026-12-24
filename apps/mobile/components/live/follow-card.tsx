@@ -1,11 +1,15 @@
 // Follow one player: pinned above the tabs, it says where they are now ("On table 3 vs Sam,
-// now"), and lists their results. The choice stays on this phone (./follow-store).
+// now"), and lists their results. The choice stays on this phone (./follow-store). Picking
+// starts from the star at the right of the event's title (FollowStar); the screen holds
+// whether the picker is open, so the star and this card share it.
 import { calledTo, followCard, followChoices, followState, type FollowState } from "@runout/domain/follow";
 import type { PublicTournament } from "@runout/domain/engine";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
+import { Star } from "lucide-react-native";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { deviceStore } from "@/lib/device-store";
@@ -17,11 +21,19 @@ import { Lives, Row } from "./parts";
 /** Results listed under the card; older ones are in the standings. */
 const RESULTS_SHOWN = 5;
 
-export function FollowPlayer({ t }: { t: PublicTournament }) {
+/** The 44 px star beside the event's title that opens the player picker. */
+export function FollowStar({ onPress }: { onPress: () => void }) {
+  return (
+    <Button variant="ghost" size="icon" className="-mr-2" onPress={onPress} accessibilityLabel="Follow a player">
+      <Icon as={Star} size={22} className="text-foreground" />
+    </Button>
+  );
+}
+
+export function FollowPlayer({ t, picking, setPicking }: { t: PublicTournament; picking: boolean; setPicking: (open: boolean) => void }) {
   const store = useMemo(() => followStore(deviceStore()), []);
   // undefined while the saved choice is read.
   const [followed, setFollowed] = useState<string | null | undefined>(undefined);
-  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -56,13 +68,8 @@ export function FollowPlayer({ t }: { t: PublicTournament }) {
 
   if (followed === undefined || t.players.length === 0) return null;
   if (picking) return <Picker t={t} onPick={pick} onCancel={() => setPicking(false)} />;
-  if (!followed) {
-    return (
-      <Button variant="outline" onPress={() => setPicking(true)}>
-        <Text>Follow a player</Text>
-      </Button>
-    );
-  }
+  // Not following anyone: the star beside the title is the way in, so nothing shows here.
+  if (!followed) return null;
 
   const card = followCard(t, followed);
   const isCalled = state?.kind === "playing" && called === state.matchId;

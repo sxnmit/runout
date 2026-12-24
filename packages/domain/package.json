@@ -27,6 +27,7 @@
     "./rating": "./src/rating.ts",
     "./membership": "./src/membership.ts",
     "./venue-finder": "./src/venue-finder.ts",
+    "./hall-time": "./src/hall-time.ts",
     "./director/adopt": "./src/director/adopt.ts",
     "./director/refusal": "./src/director/refusal.ts",
     "./director/save-state": "./src/director/save-state.ts",
