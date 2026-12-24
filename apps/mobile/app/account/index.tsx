@@ -6,23 +6,32 @@ import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
+import type { AccountReply } from "@runout/api/account-contract";
 import { DELETE_CONFIRMATION } from "@runout/domain/accounts";
 import {
   ACCOUNT_SECTIONS,
   accountFacts,
   canDelete,
+  canRename,
   deleteMyAccount,
   downloadMyData,
   finishProfile,
   ME_ROUTES,
   meView,
+  renameAccount,
+  setMarketing,
+  unlinkPlayer,
+  unlinkQuestion,
+  wantsMarketing,
   type AccountSection,
+  type EditResult,
   type FormProblem,
   type Saver,
 } from "@/lib/account";
 import { accountPageUrl } from "@/lib/account-auth";
 import { signOut } from "@/lib/auth-steps";
 import { accountDeps, useAccount } from "@/lib/use-account";
+import { forgetUnlinked } from "@/lib/use-link-signups";
 
 type Note = { ok: boolean; message: string } | null;
 
@@ -42,11 +51,12 @@ const saveExport: Saver = async (fileName, json) => {
   return r.action === Share.sharedAction ? "shared" : "cancelled";
 };
 
-// /account (PH7): what Runout holds (the same as the web account page), Download my data,
+// /account (PH7): change your name, unlink a player record (with a confirm step), marketing
+// emails on or off, what Runout holds (the same as the web account page), Download my data,
 // Sign out, Sign out on every device, and Delete my account with the typed confirm words.
 // Two taps from Me (Apple 5.1.1(v)). A signed-in person with no account yet finishes it here.
 export default function AccountScreen() {
-  const { state, reload } = useAccount();
+  const { state, reload, replace } = useAccount();
   const deps = useMemo(() => accountDeps(), []);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
@@ -119,7 +129,15 @@ export default function AccountScreen() {
   }
 
   const { account, email } = state;
+  /** After an edit: the new account on success; a sign-out the server saw takes the screen back to signed out. */
+  const after = (r: EditResult) => {
+    if (r.ok) replace(r.account);
+    else if (r.code === "not-signed-in" || r.code === "not-found") void reload();
+  };
   const sections: Record<AccountSection, React.ReactNode> = {
+    name: <NameCard key="name" account={account} onDone={after} />,
+    players: <PlayersCard key="players" account={account} onDone={after} />,
+    emails: <EmailsCard key="emails" account={account} onDone={after} />,
     facts: (
       <Card key="facts">
         <CardHeader>
@@ -271,6 +289,138 @@ function FinishProfile({ email, onDone }: { email: string; onDone: () => void })
           <Text>{busy ? "Saving" : "Finish my account"}</Text>
         </Button>
         <StatusLine step={problem && problem.field === null ? { ok: false, message: problem.message } : null} />
+      </CardContent>
+    </Card>
+  );
+}
+
+type EditProps = { account: AccountReply; onDone: (r: EditResult) => void };
+
+/** One edit at a time per card, with its own status line. */
+function useEdit(onDone: (r: EditResult) => void) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<EditResult | null>(null);
+  const edit = async (fn: () => Promise<EditResult>) => {
+    if (busy) return null;
+    setBusy(true);
+    setResult(null);
+    let r: EditResult;
+    try {
+      r = await fn();
+    } catch {
+      r = { ok: false, message: "Something went wrong, so nothing changed. Try again in a moment.", field: null, code: "bad-reply" };
+    }
+    setBusy(false);
+    setResult(r);
+    onDone(r);
+    return r;
+  };
+  return { busy, result, edit, clear: () => setResult(null) };
+}
+
+/** Your name: the name directors and other players see. */
+function NameCard({ account, onDone }: EditProps) {
+  const deps = useMemo(() => accountDeps(), []);
+  const [name, setName] = useState(account.displayName);
+  const { busy, result, edit, clear } = useEdit(onDone);
+  const problem = result && !result.ok && result.field === "displayName" ? result.message : null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Your name</CardTitle>
+        <CardDescription>The name directors and other players see on your account.</CardDescription>
+      </CardHeader>
+      <CardContent className="gap-3">
+        <Field
+          label="Name"
+          value={name}
+          onChangeText={(v) => {
+            setName(v);
+            clear();
+          }}
+          problem={problem}
+          autoComplete="name"
+          autoCapitalize="words"
+          editable={!busy}
+        />
+        <Button disabled={busy || !canRename(account.displayName, name)} onPress={() => void edit(() => renameAccount(deps.api, account.displayName, name))}>
+          <Text>{busy ? "Saving" : "Save name"}</Text>
+        </Button>
+        <StatusLine step={result && !problem ? { ok: result.ok, message: result.message } : null} />
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The player records linked to the account, each with Unlink and a confirm step. */
+function PlayersCard({ account, onDone }: EditProps) {
+  const deps = useMemo(() => accountDeps(), []);
+  const [asking, setAsking] = useState<string | null>(null);
+  const { busy, result, edit } = useEdit(onDone);
+  const unlink = async (player: AccountReply["players"][number]) => {
+    const r = await edit(() => unlinkPlayer(deps.api, player));
+    if (!r) return;
+    setAsking(null);
+    if (r.ok) await forgetUnlinked(account.userId, player.playerId);
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Your player records</CardTitle>
+        <CardDescription>
+          {account.players.length === 0
+            ? "None linked yet. Sign-ups you made on this phone can be linked from My sign-ups."
+            : "Sign-ups linked to your account, so your results follow you."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="gap-3">
+        {account.players.map((p) => {
+          const q = unlinkQuestion(p);
+          return asking === p.playerId ? (
+            <View key={p.playerId} className="gap-2 rounded-control border border-destructive p-3" role="alert">
+              <Text variant="h3">{q.title}</Text>
+              <Text variant="muted">{q.detail}</Text>
+              <View className="flex-row gap-2">
+                <Button variant="destructive" className="flex-1" disabled={busy} onPress={() => void unlink(p)}>
+                  <Text>{busy ? "Unlinking" : q.confirm}</Text>
+                </Button>
+                <Button variant="outline" className="flex-1" disabled={busy} onPress={() => setAsking(null)}>
+                  <Text>Keep it</Text>
+                </Button>
+              </View>
+            </View>
+          ) : (
+            <View key={p.playerId} className="min-h-11 flex-row items-center justify-between gap-3">
+              <Text className="flex-1">{p.name}</Text>
+              <Button variant="outline" size="sm" disabled={busy || asking !== null} onPress={() => setAsking(p.playerId)} accessibilityLabel={`Unlink ${p.name}`}>
+                <Text>Unlink</Text>
+              </Button>
+            </View>
+          );
+        })}
+        <StatusLine step={result ? { ok: result.ok, message: result.message } : null} />
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Marketing emails on or off, showing what the account has now. Only records the choice. */
+function EmailsCard({ account, onDone }: EditProps) {
+  const deps = useMemo(() => accountDeps(), []);
+  const on = wantsMarketing(account);
+  const { busy, result, edit } = useEdit(onDone);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Emails from Runout</CardTitle>
+        <CardDescription>Sign-in and account emails always come. This is only for news.</CardDescription>
+      </CardHeader>
+      <CardContent className="gap-3">
+        <CheckRow checked={on} disabled={busy} onChange={(v) => void edit(() => setMarketing(deps.api, v))}>
+          <Text>Email me about new events and features</Text>
+          <Text variant="caption">{busy ? "Saving" : on ? "On" : "Off"}</Text>
+        </CheckRow>
+        <StatusLine step={result ? { ok: result.ok, message: result.message } : null} />
       </CardContent>
     </Card>
   );

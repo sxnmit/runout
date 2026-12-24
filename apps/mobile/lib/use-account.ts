@@ -3,6 +3,7 @@
 // keeps the account's state current as the person signs in and out.
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
+import type { AccountReply } from "@runout/api/account-contract";
 import type { AccountAuthApi } from "./account-auth.ts";
 import { createPendingProfiles, loadAccount, type AccountDeps, type AccountState } from "./account.ts";
 import { api } from "./api.ts";
@@ -20,7 +21,7 @@ export function accountDeps(): AccountDeps {
 }
 
 /** The account's state, read when the screen comes into view and whenever the sign-in changes. */
-export function useAccount(): { state: AccountState; reload: () => Promise<void> } {
+export function useAccount(): { state: AccountState; reload: () => Promise<void>; replace: (account: AccountReply) => void } {
   const [state, setState] = useState<AccountState>(() => (authClient() ? { kind: "loading" } : { kind: "off" }));
   const reload = useCallback(async () => {
     setState(await loadAccount(accountDeps()));
@@ -42,5 +43,10 @@ export function useAccount(): { state: AccountState; reload: () => Promise<void>
     return () => data.subscription.unsubscribe();
   }, [reload]);
 
-  return { state, reload };
+  /** The account as an edit's reply has it, so the screen shows the change without another read. */
+  const replace = useCallback((account: AccountReply) => {
+    setState((s) => (s.kind === "ready" ? { ...s, account } : s));
+  }, []);
+
+  return { state, reload, replace };
 }

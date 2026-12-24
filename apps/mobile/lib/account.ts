@@ -16,7 +16,7 @@ import {
   SIGNUP_SENT,
 } from "@runout/domain/accounts";
 import { accountPageUrl, CONFIRM_LINK, LINK_ORIGIN, type AccountAuthApi } from "./account-auth.ts";
-import type { Api } from "./api.ts";
+import type { Api, ApiCall } from "./api.ts";
 import type { KeyStore } from "./session-store.ts";
 
 export const ME_ROUTES = {
@@ -49,9 +49,9 @@ export type AccountState =
 
 export type MeView = { heading: string; detail: string | null; signedIn: boolean; links: { label: string; href: string }[] };
 export type AccountFact = { label: string; value: string };
-export type AccountSection = "facts" | "download" | "sign-out" | "sign-out-everywhere" | "delete";
+export type AccountSection = "name" | "players" | "emails" | "facts" | "download" | "sign-out" | "sign-out-everywhere" | "delete";
 /** The Account screen's sections, top to bottom. Delete is on it, so it is two taps from Me (Apple 5.1.1(v)). */
-export const ACCOUNT_SECTIONS: readonly AccountSection[] = ["facts", "download", "sign-out", "sign-out-everywhere", "delete"];
+export const ACCOUNT_SECTIONS: readonly AccountSection[] = ["name", "players", "emails", "facts", "download", "sign-out", "sign-out-everywhere", "delete"];
 
 export const EXPORT_FILE_NAME = "runout-my-data.json";
 export type SaveOutcome = "saved" | "shared" | "cancelled";
@@ -383,4 +383,77 @@ export function settingsRows(version: string, origin: string = LINK_ORIGIN): Set
     { key: "terms", label: "Terms of use", url: accountPageUrl("terms", origin), value: null },
     { key: "version", label: "App version", url: null, value: version },
   ];
+}
+
+// ---------------------------------------------------------------------------
+// Editing the account: the name, marketing emails and linked player records
+// ---------------------------------------------------------------------------
+
+/** What an edit sends back: the account as the server now has it, or why it didn't change. */
+export type EditResult =
+  | { ok: true; account: AccountReply; message: string }
+  | { ok: false; message: string; field: "displayName" | null; code: string };
+
+type EditApi = Pick<Api, "patch" | "put" | "delete">;
+
+/** The app's own failures, in words that say the change didn't happen. */
+const NOT_SAVED: Record<string, string> = {
+  offline: "Couldn't reach Runout, so nothing changed. Check your connection and try again.",
+  timeout: "Runout took too long to answer, so the change may not have saved. Try again in a moment.",
+  "not-signed-in": "You're signed out. Sign in again to change your account.",
+};
+
+function edited(reply: ApiCall<GetAccountReply>, done: string): EditResult {
+  if (!reply.ok) {
+    const field = reply.field === "displayName" ? "displayName" : null;
+    return { ok: false, message: NOT_SAVED[reply.code] ?? reply.message, field, code: reply.code };
+  }
+  const account = reply.data?.account;
+  if (!account) return { ok: false, message: authErrorMessage(null), field: null, code: "bad-reply" };
+  return { ok: true, account, message: done };
+}
+
+/** Save name is pressable only for a different name that passes the web app's name rule. */
+export function canRename(current: string, typed: string): boolean {
+  const name = checkDisplayName(typed);
+  return name.ok && name.name !== current;
+}
+
+export const NAME_SAVED = "Name saved.";
+
+/** Change the display name (PATCH /api/v1/account). Checks the name first and sends nothing on a problem. */
+export async function renameAccount(api: EditApi, current: string, typed: string): Promise<EditResult> {
+  const name = checkDisplayName(typed);
+  if (!name.ok) return { ok: false, message: name.message, field: "displayName", code: "invalid" };
+  if (name.name === current) return { ok: false, message: "That's already your name.", field: "displayName", code: "invalid" };
+  return edited(await api.patch<GetAccountReply>("/account", { displayName: name.name }, { auth: "required" }), NAME_SAVED);
+}
+
+/** Whether the person said yes to marketing emails: the newest record, off when there is none. */
+export function wantsMarketing(account: AccountReply): boolean {
+  return account.consents.find((c) => c.kind === "marketing")?.granted === true;
+}
+
+export const MARKETING_ON = "You'll get emails about new events and features. You can turn them off here at any time.";
+export const MARKETING_OFF = "You won't get emails about new events and features.";
+
+/** Marketing emails on or off (PUT /api/v1/account/consents/marketing). Records the choice only; sends no email. */
+export async function setMarketing(api: EditApi, granted: boolean): Promise<EditResult> {
+  return edited(await api.put<GetAccountReply>("/account/consents/marketing", { granted }, { auth: "required" }), granted ? MARKETING_ON : MARKETING_OFF);
+}
+
+/** The confirm step's words before a player record is unlinked. */
+export function unlinkQuestion(player: { name: string }): { title: string; detail: string; confirm: string } {
+  return {
+    title: `Unlink ${player.name}?`,
+    detail:
+      "Their results stay with their events, but your account stops showing them. You can link this player again later from the private link of that sign-up.",
+    confirm: "Unlink",
+  };
+}
+
+/** Unlink one player record from the account (DELETE /api/v1/account/players/:playerId). */
+export async function unlinkPlayer(api: EditApi, player: { playerId: string; name: string }): Promise<EditResult> {
+  const reply = await api.delete<GetAccountReply>(`/account/players/${encodeURIComponent(player.playerId)}`, undefined, { auth: "required" });
+  return edited(reply, `${player.name} is no longer linked to your account.`);
 }
