@@ -172,3 +172,85 @@
   justify-content: space-between;
   gap: 8px;
 }
+
+/* Leagues near you (leagues-near.tsx): the search, then one card per league,
+   no bullets and no box around the cards, like the venue finder's results. */
+.lg-near-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.lg-near-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.lg-near-card {
+  gap: 6px;
+}
+
+.lg-near-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.lg-near-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.lg-near-name:hover,
+.lg-near-name:focus-visible {
+  text-decoration: underline;
+}
+
+.lg-near-km {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-near-hall {
+  overflow-wrap: anywhere;
+}
+
+.lg-near-season {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.lg-near-season > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lg-near-season-name {
+  font-weight: 600;
+}
+
+.lg-near-season .lg-tag {
+  flex-shrink: 0;
+}
+
+.lg-near-empty {
+  text-align: center;
+  align-items: center;
+}
+
+.lg-near-empty-head {
+  margin: 0;
+  font-weight: 600;
+}
