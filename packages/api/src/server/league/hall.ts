@@ -20,7 +20,7 @@ import type { LeagueRoute } from "./handle.ts";
 
 const HallBody = z.object({ venueId: Uuid.nullable() }).strict();
 
-const P = "/api/v1/leagues/:leagueId/hall";
+const L = "/api/v1/leagues";
 
 export const NOT_YOUR_HALL = "You can only pick a hall you own or work at. Nothing was changed.";
 export const NOT_HALL_OWNER = "Only the hall's owner or a Runout admin can take a league off this hall. Nothing was changed.";
@@ -29,7 +29,7 @@ const SIGN_IN_FIRST = "Sign in to pick the league's hall: it can only be a hall 
 export const HALL_ROUTES: LeagueRoute[] = [
   {
     method: "GET",
-    pattern: "/api/v1/leagues/me/halls",
+    pattern: `${L}/me/halls`,
     access: "account",
     async run(ctx) {
       return { data: { halls: await hallChoices(ctx.tx, ctx.userId as string) } };
@@ -37,7 +37,7 @@ export const HALL_ROUTES: LeagueRoute[] = [
   },
   {
     method: "GET",
-    pattern: P,
+    pattern: `${L}/:leagueId/hall`,
     access: "operator",
     async run(ctx) {
       const hall = await leagueHall(ctx.tx, ctx.params.leagueId);
@@ -47,7 +47,7 @@ export const HALL_ROUTES: LeagueRoute[] = [
   },
   {
     method: "POST",
-    pattern: P,
+    pattern: `${L}/:leagueId/hall`,
     access: "operator",
     signIn: "optional",
     async run(ctx) {
@@ -77,7 +77,7 @@ export const HALL_ROUTES: LeagueRoute[] = [
   },
   {
     method: "DELETE",
-    pattern: P,
+    pattern: `${L}/:leagueId/hall`,
     access: "account",
     async run(ctx) {
       const status = await clearLeagueHall(ctx.tx, ctx.userId, ctx.params.leagueId, false);
