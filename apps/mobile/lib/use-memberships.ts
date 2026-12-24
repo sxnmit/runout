@@ -24,8 +24,9 @@ export function useMemberships(): UseMemberships {
     const client = authClient();
     if (!client) return;
     const { data } = client.auth.onAuthStateChange((event) => {
-      // Token refreshes change nothing on the list.
-      if (event === "SIGNED_IN" || event === "SIGNED_OUT") void act.load();
+      // Token refreshes change nothing on the list. A sign-in or out may be another person, so
+      // the old rows go before the reread.
+      if (event === "SIGNED_IN" || event === "SIGNED_OUT") void act.reset();
     });
     return () => data.subscription.unsubscribe();
   }, [act]);

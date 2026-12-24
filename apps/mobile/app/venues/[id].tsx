@@ -12,6 +12,7 @@ import { Badge } from "@/components/finder/badge";
 import { fetchHall } from "@/components/finder/data";
 import { eventWhen, hoursText, safeWebsite, telHref, venueErrorView } from "@/components/finder/format";
 import { Loading, Problem } from "@/components/finder/states";
+import { HallMemberships } from "@/components/memberships/hall-memberships";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -235,29 +236,7 @@ export default function HallScreen() {
         </Card>
       ) : null}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Memberships</CardTitle>
-        </CardHeader>
-        <CardContent className="gap-3">
-          <Text variant="muted">
-            {v.venueAccountId
-              ? "Joining a plan is on the Runout website for now. The memberships you have are in the app."
-              : "This hall has no membership plans on Runout yet. The memberships you have elsewhere are in the app."}
-          </Text>
-          <View className="flex-row flex-wrap gap-2">
-            <Button variant="outline" onPress={() => router.push("/me/memberships" as never)}>
-              <Text>My memberships</Text>
-            </Button>
-            {v.venueAccountId ? (
-              <Button variant="outline" onPress={() => openWeb(`/memberships/venue/${encodeURIComponent(v.venueAccountId!)}`)}>
-                <Icon as={ExternalLink} size={18} />
-                <Text>Plans on the web</Text>
-              </Button>
-            ) : null}
-          </View>
-        </CardContent>
-      </Card>
+      <HallMemberships venueAccountId={v.venueAccountId} openWeb={openWeb} />
     </Screen>
   );
 }

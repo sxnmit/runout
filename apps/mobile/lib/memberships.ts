@@ -35,14 +35,40 @@ export const STATUS_WORDS: Record<MembershipStatus, string> = {
 
 const TONES: Record<MembershipStatus, Tone> = { pending: "wait", active: "good", cancelling: "wait", past_due: "bad", cancelled: "muted" };
 
+// TODO(hall-time): these dates use the phone's own time zone, as the web page does. Once
+// @runout/domain/hall-time (only on preview/v1-look today) is in dev and GET /memberships/me
+// carries each venue's zone, write them on the hall's clock with it instead.
+
 /** A date as the phone shows it: "Jan 24, 2027". */
 export const dayText = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" });
+
+const DAY_MS = 86_400_000;
+const midnight = (ms: number) => {
+  const d = new Date(ms);
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+};
+
+/** How far off a date still to come is, in calendar days: "today", "tomorrow", "in 12 days". Null once it's past. */
+export function soonText(at: number, now: number): string | null {
+  if (at < now) return null;
+  const days = Math.round((midnight(at) - midnight(now)) / DAY_MS);
+  return days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
+}
+
+/** The card's date block: what the date means, the date, and for one still to come how far off it is. */
+export type DateLine = { label: "Renews" | "Ends" | "Paid through" | "Ended"; text: string; at: number; soon: string | null };
 
 export type RowView = {
   label: string;
   tone: Tone;
-  /** The plan and the date line: when it renews, ends or ended. */
+  /** The plan and the date line in one sentence: when it renews, ends or ended (the card's spoken summary). */
   detail: string;
+  /** The plan's name. */
+  plan: string;
+  /** The date that matters for this row, shown big on the card. Null while the first payment is unfinished. */
+  date: DateLine | null;
+  /** One line under the date when there's more to know (won't renew, a payment failed). */
+  note: string | null;
   /** Still a member now (member prices apply). */
   live: boolean;
   /** "atPeriodEnd": stops when the paid period ends. "now": a failed renewal past its period ends at once. null: no cancel. */
@@ -58,19 +84,42 @@ export function rowView(m: MyMembership, now: number): RowView {
   const status: MembershipStatus = live || overdue || m.status === "pending" ? m.status : "cancelled";
   const cancel = overdue ? "now" : live && m.status !== "cancelling" ? "atPeriodEnd" : null;
   const end = m.periodEnd;
+  const plan = m.planName || "Membership";
   let when = "";
-  if (m.status === "pending") when = "Payment not finished, nothing charged";
-  else if (end !== null) {
-    if (live && m.status === "cancelling") when = `Ends ${dayText(m.cancelAt ?? end)}, won't renew`;
-    else if (live && m.status === "past_due") when = `Paid through ${dayText(end)}, Stripe is retrying the renewal`;
-    else if (live) when = `Renews ${dayText(end)}`;
-    else if (overdue) when = `Paid through ${dayText(end)}, the renewal payment failed`;
-    else when = `Ended ${dayText(m.cancelAt !== null && m.cancelAt < end ? m.cancelAt : end)}`;
+  let date: DateLine | null = null;
+  let note: string | null = null;
+  const line = (label: DateLine["label"], at: number): DateLine => ({ label, text: dayText(at), at, soon: label === "Ended" ? null : soonText(at, now) });
+  if (m.status === "pending") {
+    when = "Payment not finished, nothing charged";
+    note = "The first payment wasn't finished, so nothing was charged and it hasn't started.";
+  } else if (end !== null) {
+    if (live && m.status === "cancelling") {
+      date = line("Ends", m.cancelAt ?? end);
+      when = `Ends ${date.text}, won't renew`;
+      note = "Cancelled: it won't renew and nothing more is charged. Member prices apply until it ends.";
+    } else if (live && m.status === "past_due") {
+      date = line("Paid through", end);
+      when = `Paid through ${date.text}, Stripe is retrying the renewal`;
+      note = "The renewal payment failed. Stripe is trying it again; you're still a member until this date.";
+    } else if (live) {
+      date = line("Renews", end);
+      when = `Renews ${date.text}`;
+    } else if (overdue) {
+      date = line("Paid through", end);
+      when = `Paid through ${date.text}, the renewal payment failed`;
+      note = "The renewal payment failed and the paid time is over. Stripe keeps retrying until you end it.";
+    } else {
+      date = line("Ended", m.cancelAt !== null && m.cancelAt < end ? m.cancelAt : end);
+      when = `Ended ${date.text}`;
+    }
   }
   return {
     label: STATUS_WORDS[status],
     tone: TONES[status],
-    detail: when ? `${m.planName || "Membership"} · ${when}` : m.planName || "Membership",
+    detail: when ? `${plan} · ${when}` : plan,
+    plan,
+    date,
+    note,
     live,
     cancel,
     resume: live && m.status === "cancelling",
@@ -82,6 +131,12 @@ export function rowView(m: MyMembership, now: number): RowView {
 export function ordered(rows: MyMembership[], now: number): MyMembership[] {
   const rank = (m: MyMembership) => (isMember(m, now) || cancelsNow(m, now) ? 0 : m.status === "pending" ? 1 : 2);
   return [...rows].sort((a, b) => rank(a) - rank(b) || (b.periodEnd ?? 0) - (a.periodEnd ?? 0) || a.venueName.localeCompare(b.venueName));
+}
+
+/** The list in two parts: Current (running, overdue or waiting for payment) and Past (ended). Keeps the order given. */
+export function split(rows: MyMembership[], now: number): { current: MyMembership[]; past: MyMembership[] } {
+  const over = (m: MyMembership) => !isMember(m, now) && !cancelsNow(m, now) && m.status !== "pending";
+  return { current: rows.filter((m) => !over(m)), past: rows.filter(over) };
 }
 
 // ---- the list's state ---------------------------------------------------------------------
@@ -139,16 +194,20 @@ export function sheetWords(ask: Ask, m: MyMembership, now: number): SheetWords {
   if (cancelsNow(m, now)) {
     return {
       title: "End this membership now?",
-      body: `The renewal payment for ${where} failed and its paid time is over. It ends now and Stripe stops retrying the payment.`,
+      body:
+        m.periodEnd !== null
+          ? `The renewal payment for ${where} failed and the paid time ended ${dayText(m.periodEnd)}. It ends now: Stripe stops retrying the payment and nothing more is charged.`
+          : `The renewal payment for ${where} failed and its paid time is over. It ends now: Stripe stops retrying the payment and nothing more is charged.`,
       confirm: "End membership",
       busy: "Ending",
       keep: "Keep it",
     };
   }
   const until = m.periodEnd !== null ? dayText(m.periodEnd) : "the end of the paid period";
+  const soon = m.periodEnd !== null ? soonText(m.periodEnd, now) : null;
   return {
     title: "Cancel your membership?",
-    body: `You stay a member at ${where} until ${until}, so member prices still apply until then. It won't renew and nothing more is charged. You can resume it before then.`,
+    body: `You stay a member at ${where} until ${until}${soon ? ` (${soon})` : ""}, so member prices still apply until then. On that day it stops: it won't renew and nothing more is charged. You can keep it any time before then.`,
     confirm: "Cancel membership",
     busy: "Cancelling",
     keep: "Keep my membership",
@@ -213,6 +272,8 @@ export type MembershipsDeps = {
 export function createMemberships(deps: MembershipsDeps, emit: (s: ScreenState) => void, first: ScreenState = START) {
   let state: ScreenState = deps.signInOn ? { ...first, now: deps.now() } : { ...first, list: { kind: "off", message: OFF_WORDS }, now: deps.now() };
   let reading = false;
+  // Bumped when the account changes, so a read sent for the last account never lands.
+  let gen = 0;
   const set = (patch: Partial<ScreenState>) => {
     state = { ...state, ...patch };
     emit(state);
@@ -225,9 +286,23 @@ export function createMemberships(deps: MembershipsDeps, emit: (s: ScreenState) 
     reading = true;
     if (pull) set({ refreshing: true });
     else if (state.list.kind !== "ready") set({ list: { kind: "loading" } });
+    const g = gen;
     const reply = await deps.api.get<{ memberships: MyMembership[] }>(MEMBERSHIP_PATHS.mine, { auth: "required" });
+    if (g !== gen) return;
     reading = false;
     set({ list: listFrom(reply, state.list), refreshing: false, now: deps.now() });
+  }
+
+  /**
+   * Someone signed in or out: drop what's on screen before reading again, so one person's
+   * memberships never show to the next on a shared phone, even when the reread gets no answer.
+   */
+  async function reset(): Promise<void> {
+    if (!deps.signInOn) return;
+    gen += 1;
+    reading = false;
+    set({ list: { kind: "loading" }, ask: null, error: null, said: null, refreshing: false });
+    await load();
   }
 
   /** Opens the confirm sheet. Sends nothing. */
@@ -270,7 +345,7 @@ export function createMemberships(deps: MembershipsDeps, emit: (s: ScreenState) 
     await run("resume", id);
   }
 
-  return { load, ask, close, confirm, resume, state: () => state };
+  return { load, reset, ask, close, confirm, resume, state: () => state };
 }
 
 export type MembershipsController = ReturnType<typeof createMemberships>;

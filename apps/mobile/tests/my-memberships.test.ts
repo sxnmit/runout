@@ -14,8 +14,9 @@ import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { meView } from "../lib/account.ts";
 import { createApi } from "../lib/api.ts";
-import { createMemberships, MEMBERSHIP_PATHS, ordered, rowView, sheetWords, type MyMembership, type ScreenState } from "../lib/memberships.ts";
+import { createMemberships, MEMBERSHIP_PATHS, ordered, rowView, sheetWords, soonText, split, type MyMembership, type ScreenState } from "../lib/memberships.ts";
 
 const BASE = "https://runout-dev.example";
 const DAY = 86_400_000;
@@ -140,6 +141,9 @@ test("J1: rows show status and renewal or end date; running ones come first", ()
     label: "Active",
     tone: "good",
     detail: "Monthly · Renews Jan 24, 2027",
+    plan: "Monthly",
+    date: { label: "Renews", text: "Jan 24, 2027", at: END, soon: "in 31 days" },
+    note: null,
     live: true,
     cancel: "atPeriodEnd",
     resume: false,
@@ -334,7 +338,7 @@ const real = (file: string) => pathToFileURL(join(here, file)).href;
 const STUBS: Record<string, string> = {
   react: `export function use() { return true; }`,
   "react/jsx-runtime": `export const Fragment = "Fragment"; export function jsx(type, props) { return { type, props }; } export const jsxs = jsx;`,
-  "react-native": `export const View = "View"; export const ScrollView = "ScrollView"; export const ActivityIndicator = "ActivityIndicator"; export const RefreshControl = "RefreshControl";`,
+  "react-native": `export const View = "View"; export const ScrollView = "ScrollView"; export const ActivityIndicator = "ActivityIndicator"; export const RefreshControl = "RefreshControl"; export const Modal = "Modal"; export const Pressable = "Pressable";`,
   "react-native-safe-area-context": `export function useSafeAreaInsets() { return { top: 0, bottom: 0, left: 0, right: 0 }; }`,
   "expo-router": `export function useRouter() { return { push: (p) => ${W}.pushed.push(p) }; }`,
   "expo-router/react-navigation": `export const HeaderShownContext = {};`,
@@ -343,6 +347,9 @@ const STUBS: Record<string, string> = {
   "@/components/ui/text": named(["Text"]),
   "@/components/signups/confirm-sheet": named(["ConfirmSheet"]),
   "@/components/memberships/membership-card": named(["MembershipCard"]),
+  "@/components/finder/badge": named(["Badge"]),
+  "@/components/ui/icon": named(["Icon"]),
+  "lucide-react-native": named(["ExternalLink"]),
   "@/lib/account": `export const ME_ROUTES = { signIn: "/account/sign-in", signUp: "/account/sign-up" };`,
   "@/lib/utils": `export const cn = (...c) => c.filter(Boolean).join(" ");`,
   "@/lib/use-memberships": `const rec = (name) => (...args) => { ${W}.calls.push({ name, args }); };
@@ -353,19 +360,21 @@ const REALS: Record<string, string> = { "@/lib/memberships": real("lib/membershi
 const dir = mkdtempSync(join(tmpdir(), "my-memberships-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 let n = 0;
-async function load<T>(file: string): Promise<T> {
+async function load<T>(file: string, extra: { stubs?: Record<string, string>; reals?: Record<string, string> } = {}): Promise<T> {
+  const stubs = { ...STUBS, ...extra.stubs };
+  const reals = { ...REALS, ...extra.reals };
   const out = ts.transpileModule(readFileSync(join(here, file), "utf8"), {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const unknown: string[] = [];
   const code = out.replace(/from\s+["']([^"']+)["']/g, (_m, spec: string) => {
-    if (REALS[spec]) return `from ${JSON.stringify(REALS[spec])}`;
-    if (STUBS[spec] === undefined) {
+    if (reals[spec]) return `from ${JSON.stringify(reals[spec])}`;
+    if (stubs[spec] === undefined) {
       unknown.push(spec);
       return `from ${JSON.stringify(spec)}`;
     }
     const stub = join(dir, `stub-${n++}.mjs`);
-    writeFileSync(stub, STUBS[spec]);
+    writeFileSync(stub, stubs[spec]);
     return `from ${JSON.stringify(pathToFileURL(stub).href)}`;
   });
   assert.deepEqual(unknown, [], `${file} imports something this test doesn't know`);
@@ -374,17 +383,27 @@ async function load<T>(file: string): Promise<T> {
   return (await import(pathToFileURL(compiled).href)) as T;
 }
 const isEl = (v: unknown): v is El => typeof v === "object" && v !== null && "props" in v && "type" in v;
+/** A file's own small components (StatusPill, Notice) draw here; the stubs draw nothing, so they stay as they are. */
+const drawn = (e: El): unknown => (typeof e.type === "function" ? (e.type as (p: unknown) => unknown)(e.props) : null);
 function all(node: unknown, out: El[] = []): El[] {
   if (Array.isArray(node)) node.forEach((x) => all(x, out));
   else if (isEl(node)) {
     out.push(node);
     for (const v of Object.values(node.props)) if (v && typeof v === "object") all(v, out);
+    const inner = drawn(node);
+    if (inner) all(inner, out);
   }
   return out;
 }
 const kind = (e: El) => (typeof e.type === "function" ? e.type.name : String(e.type));
 const textOf = (node: unknown): string =>
-  typeof node === "string" ? node : Array.isArray(node) ? node.map(textOf).join("") : isEl(node) ? textOf(node.props.children) : "";
+  typeof node === "string"
+    ? node
+    : Array.isArray(node)
+      ? node.map(textOf).join("")
+      : isEl(node)
+        ? textOf(node.props.children) + textOf(drawn(node))
+        : "";
 const buttons = (tree: unknown) => all(tree).filter((e) => kind(e) === "Button");
 const button = (tree: unknown, label: string) => {
   const found = buttons(tree).filter((b) => textOf(b.props.children) === label);
@@ -425,8 +444,13 @@ test("J5: each card button hands its own id to the right step, and waits while a
     for (const b of bs) assert.equal(b.props.disabled, true, textOf(b.props.children));
     for (const b of buttons(MembershipCard(props(m, false)))) assert.equal(b.props.disabled, false, textOf(b.props.children));
   }
+  const pill = (tree: unknown) => all(tree).find((e) => kind(e) === "StatusPill")?.props;
+  assert.deepEqual(pill(active), { tone: "good", label: "Active" });
+  assert.deepEqual(pill(ending), { tone: "wait", label: "Ends soon" });
+  assert.deepEqual(pill(ended), { tone: "muted", label: "Ended" });
+  assert.deepEqual(pill(overdue), { tone: "bad", label: "Payment failed" });
   const shown = textOf(active);
-  assert.ok(shown.includes("Shy Lounge") && shown.includes("Active") && shown.includes("Renews Jan 24, 2027"), shown);
+  assert.ok(shown.includes("Shy Lounge") && shown.includes("Active") && shown.includes("Renews") && shown.includes("Jan 24, 2027"), shown);
 });
 
 test("J5: the screen wires the card, the sheet, Sign in and Try again to the right steps", async () => {
@@ -503,16 +527,290 @@ test("J5: the screen wires the card, the sheet, Sign in and Try again to the rig
   reset({ ...ready(), list: { kind: "off", message: "No sign-in here." } });
   assert.ok(textOf(Screen()).includes("No sign-in here."));
 
+  // The sheet's own words: what the confirm button says while it runs, and the way back.
+  const sheetOf = (s: ScreenState) => {
+    reset(s);
+    return all(Screen()).find((e) => kind(e) === "ConfirmSheet")!.props;
+  };
+  const cancelSheet = sheetOf(ready({ ask: { kind: "cancel", id: "a" } }));
+  assert.deepEqual([cancelSheet.confirm, cancelSheet.busyLabel, cancelSheet.keep], ["Cancel membership", "Cancelling", "Keep my membership"]);
+  const removeSheet = sheetOf(ready({ ask: { kind: "remove", id: "b" } }));
+  assert.deepEqual([removeSheet.title, removeSheet.confirm, removeSheet.busyLabel, removeSheet.keep], ["Remove from your list?", "Remove", "Removing", "Keep it"]);
+  const overdueRows = { kind: "ready" as const, rows: [mem({ id: "d", status: "past_due", periodEnd: PAST })], stale: null };
+  const endSheet = sheetOf(ready({ list: overdueRows, ask: { kind: "cancel", id: "d" } }));
+  assert.deepEqual([endSheet.title, endSheet.confirm, endSheet.busyLabel], ["End this membership now?", "End membership", "Ending"]);
+  assert.match(String(endSheet.body), /ended Dec 1, 2026/);
+
+  // What happened and a stale list both show above the list.
+  reset(ready({ said: "Cancelled. You stay a member until Jan 24, 2027." }));
+  assert.ok(textOf(Screen()).includes("Cancelled. You stay a member until Jan 24, 2027."));
+  reset(ready({ list: { kind: "ready", rows: [mem({ id: "a" })], stale: "Couldn't reach Runout, so this is what was loaded before." } }));
+  assert.ok(textOf(Screen()).includes("Couldn't reach Runout, so this is what was loaded before."), "the stale notice shows");
+  reset(ready());
+  assert.ok(!textOf(Screen()).includes("loaded before"), "no stale notice on a fresh list");
+
+  // Current first, then Past, each with its own heading.
+  reset(ready());
+  const shownText = textOf(Screen());
+  assert.ok(shownText.indexOf("Current") >= 0 && shownText.indexOf("Current") < shownText.indexOf("Past"), shownText);
+  reset(ready({ list: { kind: "ready", rows: [mem({ id: "a" })], stale: null } }));
+  assert.ok(!textOf(Screen()).includes("Past"), "no Past heading without ended rows");
+
+  // The empty list points to the hall finder.
+  reset({ ...ready(), list: { kind: "ready", rows: [], stale: null } });
+  assert.match(textOf(Screen()), /Find a hall near you/);
+
   reset(ready());
   const scroll = all(Screen()).find((e) => kind(e) === "ScrollView")!;
   ((scroll.props.refreshControl as El).props.onRefresh as () => void)();
   assert.deepEqual(world.calls, [{ name: "load", args: [true] }], "pull to refresh rereads");
 });
 
+// ---- J7 more of the rules the first round left unpinned -------------------------------------
+
+test("J1: the date block: a cancel's own end date, how far off it is, and the notes", () => {
+  const ending = rowView(mem({ status: "cancelling", cancelAt: Date.UTC(2027, 0, 10, 12) }), NOW);
+  assert.deepEqual(ending.date, { label: "Ends", text: "Jan 10, 2027", at: Date.UTC(2027, 0, 10, 12), soon: "in 17 days" }, "Ends uses cancelAt, not the period end");
+  assert.match(ending.note ?? "", /won't renew and nothing more is charged/);
+  assert.equal(rowView(mem({ status: "cancelling", cancelAt: null }), NOW).date?.text, "Jan 24, 2027", "no cancelAt: the period end");
+  const retry = rowView(mem({ status: "past_due" }), NOW);
+  assert.deepEqual([retry.date?.label, retry.date?.text], ["Paid through", "Jan 24, 2027"]);
+  assert.match(retry.note ?? "", /Stripe is trying it again/);
+  const overdue = rowView(mem({ status: "past_due", periodEnd: PAST }), NOW);
+  assert.deepEqual([overdue.date?.label, overdue.date?.soon], ["Paid through", null]);
+  assert.match(overdue.note ?? "", /keeps retrying until you end it/);
+  const ended = rowView(mem({ status: "cancelled", periodEnd: END, cancelAt: PAST }), NOW);
+  assert.deepEqual([ended.date?.label, ended.date?.text, ended.date?.soon, ended.note], ["Ended", "Dec 1, 2026", null, null], "an early end shows its own date");
+  const pending = rowView(mem({ status: "pending", periodEnd: null }), NOW);
+  assert.equal(pending.date, null);
+  assert.match(pending.note ?? "", /nothing was charged/);
+  assert.equal(rowView(mem({ planName: "" }), NOW).plan, "Membership");
+
+  assert.equal(soonText(NOW + 60_000, NOW), "today");
+  assert.equal(soonText(NOW + DAY, NOW), "tomorrow");
+  assert.equal(soonText(NOW + 5 * DAY, NOW), "in 5 days");
+  assert.equal(soonText(NOW - DAY, NOW), null);
+
+  const rows = [mem({ id: "run" }), mem({ id: "wait", status: "pending", periodEnd: null }), mem({ id: "late", status: "past_due", periodEnd: PAST }), mem({ id: "old", status: "cancelled", periodEnd: PAST })];
+  const parts = split(rows, NOW);
+  assert.deepEqual([parts.current.map((m) => m.id), parts.past.map((m) => m.id)], [["run", "wait", "late"], ["old"]]);
+});
+
+test("J2: the cancel sheet says the day it stops and how far off that is", () => {
+  const w = sheetWords({ kind: "cancel", id: "m-1" }, mem(), NOW);
+  assert.equal(
+    w.body,
+    "You stay a member at Shy Lounge until Jan 24, 2027 (in 31 days), so member prices still apply until then. On that day it stops: it won't renew and nothing more is charged. You can keep it any time before then.",
+  );
+  assert.deepEqual([w.busy, w.keep], ["Cancelling", "Keep my membership"]);
+  const end = sheetWords({ kind: "cancel", id: "m-1" }, mem({ status: "past_due", periodEnd: PAST }), NOW);
+  assert.deepEqual([end.busy, end.keep], ["Ending", "Keep it"]);
+  assert.match(end.body, /paid time ended Dec 1, 2026\. It ends now: Stripe stops retrying the payment and nothing more is charged/);
+});
+
+test("J1: a server error on pull to refresh keeps the list and shows the error as stale", async () => {
+  const { c, seen } = screen([ok({ memberships: [mem()] }), fail(500, "internal", "Runout had a problem. Try again.")]);
+  await c.load();
+  await c.load(true);
+  assert.equal(seen.length, 2);
+  const l = c.state().list;
+  assert.deepEqual(l, { kind: "ready", rows: [mem()], stale: "Runout had a problem. Try again." });
+  assert.equal(c.state().refreshing, false);
+});
+
+test("J2-J3: Keep my membership while a sheet is open sends nothing; Keep it while a call runs keeps the sheet", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const rows = [mem({ id: "a" }), mem({ id: "b", status: "cancelling", cancelAt: END })];
+  const { c, seen } = screen([
+    ok({ memberships: rows }),
+    async () => {
+      await gate;
+      return ok({ membership: { ...rows[0], status: "cancelling", cancelAt: END } });
+    },
+    ok({ memberships: rows }),
+  ]);
+  await c.load();
+  c.ask("cancel", "a");
+  const stray = c.resume("b");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(seen.length, 1, "a resume behind an open sheet sends nothing");
+  await stray;
+  assert.deepEqual(c.state().ask, { kind: "cancel", id: "a" });
+  const running = c.confirm();
+  c.close();
+  assert.deepEqual(c.state().ask, { kind: "cancel", id: "a" }, "the sheet stays while its call runs");
+  c.ask("remove", "b");
+  assert.deepEqual(c.state().ask, { kind: "cancel", id: "a" }, "no other sheet opens while a call runs");
+  release();
+  await running;
+  assert.equal(c.state().ask, null);
+  assert.deepEqual(sent(seen).slice(1), ["POST /api/v1/memberships/me/a/cancel", "GET /api/v1/memberships/me"]);
+});
+
+test("J1: a new sign-in drops the last person's rows before rereading, and a read sent for them never lands", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const { c, states } = screen([
+    ok({ memberships: [mem({ id: "theirs" })] }),
+    async () => {
+      await gate;
+      return ok({ memberships: [mem({ id: "theirs-late" })] });
+    },
+    "offline",
+  ]);
+  await c.load();
+  const before = c.load(true);
+  const mark = states.length;
+  await c.reset();
+  assert.deepEqual(states[mark].list, { kind: "loading" }, "the rows go before the reread");
+  assert.equal(c.state().list.kind, "offline", "offline after a sign-in shows no one's rows");
+  release();
+  await before;
+  assert.equal(c.state().list.kind, "offline", "the read sent before the sign-in is dropped");
+  assert.ok(!JSON.stringify(c.state()).includes("theirs"));
+
+  const off = screen([], { signInOn: false });
+  await off.c.reset();
+  assert.equal(off.seen.length, 0);
+});
+
+type HookWorld = {
+  api: unknown;
+  client: unknown;
+  focus: (() => void)[];
+  effects: (() => (() => void) | void)[];
+  listeners: ((event: string) => void)[];
+  unsubscribed: number;
+  states: ScreenState[];
+};
+const H: HookWorld = { api: null, client: null, focus: [], effects: [], listeners: [], unsubscribed: 0, states: [] };
+(globalThis as unknown as { __mymemhook: HookWorld }).__mymemhook = H;
+const HW = "globalThis.__mymemhook";
+const HOOK_STUBS: Record<string, string> = {
+  react: `export function useState(init) { const v = typeof init === "function" ? init() : init; return [v, (x) => ${HW}.states.push(x)]; }
+export function useCallback(fn) { return fn; }
+export function useEffect(fn) { ${HW}.effects.push(fn); }`,
+  "expo-router": `export function useFocusEffect(cb) { ${HW}.focus.push(cb); }`,
+  "./api.ts": `export const api = ${HW}.api;`,
+  "./auth.ts": `export function authClient() { return ${HW}.client; }`,
+};
+const fakeClient = () => ({
+  auth: {
+    onAuthStateChange(cb: (event: string) => void) {
+      H.listeners.push(cb);
+      return { data: { subscription: { unsubscribe: () => (H.unsubscribed += 1) } } };
+    },
+  },
+});
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+};
+type HookMod = { useMemberships: () => { state: ScreenState; act: Record<string, unknown> } };
+const loadHook = () => load<HookMod>("lib/use-memberships.ts", { stubs: HOOK_STUBS, reals: { "./memberships.ts": real("lib/memberships.ts") } });
+const freshHook = (api: unknown, client: unknown) => Object.assign(H, { api, client, focus: [], effects: [], listeners: [], unsubscribed: 0, states: [] });
+
+test("J7: the screen's hook reads when the screen comes into view and again on sign-in or sign-out, not on a token refresh", async () => {
+  const s = server([ok({ memberships: [mem({ id: "first" })] }), "offline"]);
+  freshHook(s.api, fakeClient());
+  const { useMemberships } = await loadHook();
+  useMemberships();
+  assert.equal(s.seen.length, 0, "nothing is read before the screen is in view");
+  assert.equal(H.focus.length, 1);
+  H.focus[0]();
+  await settle();
+  assert.deepEqual(sent(s.seen), ["GET /api/v1/memberships/me"], "coming into view reads the list");
+  assert.deepEqual(rowsOf(H.states.at(-1)!)?.map((m) => m.id), ["first"]);
+
+  assert.equal(H.effects.length, 1);
+  const cleanup = H.effects[0]();
+  assert.equal(H.listeners.length, 1, "it listens for sign-in changes");
+  H.listeners[0]("TOKEN_REFRESHED");
+  H.listeners[0]("USER_UPDATED");
+  await settle();
+  assert.equal(s.seen.length, 1, "a token refresh rereads nothing");
+
+  const mark = H.states.length;
+  H.listeners[0]("SIGNED_IN");
+  await settle();
+  assert.equal(s.seen.length, 2, "a sign-in rereads");
+  assert.deepEqual(H.states[mark].list, { kind: "loading" }, "and drops the last person's rows first");
+  assert.equal(H.states.at(-1)!.list.kind, "offline");
+
+  s.box.token = null;
+  H.listeners[0]("SIGNED_OUT");
+  await settle();
+  assert.equal(H.states.at(-1)!.list.kind, "signed-out", "a sign-out rereads and asks to sign in");
+  assert.equal(s.seen.length, 2, "signed out, the reread sends nothing");
+
+  (cleanup as () => void)();
+  assert.equal(H.unsubscribed, 1, "leaving the screen stops listening");
+});
+
+test("J7: a build with no sign-in never reads and never listens", async () => {
+  const s = server([ok({ memberships: [mem()] })]);
+  freshHook(s.api, null);
+  const { useMemberships } = await loadHook();
+  useMemberships();
+  H.focus[0]();
+  await settle();
+  assert.equal(s.seen.length, 0);
+  assert.equal(H.states.at(-1)?.list.kind, "off");
+  assert.equal(H.effects[0](), undefined);
+  assert.equal(H.listeners.length, 0);
+});
+
+test("J7: Me links to My memberships when signed in, finished or not", () => {
+  const link = { label: "My memberships", href: "/me/memberships" };
+  const ready = meView({ kind: "ready", email: "a@b.c", account: { displayName: "Sam" } as never });
+  assert.ok(ready.links.some((l) => l.label === link.label && l.href === link.href), JSON.stringify(ready.links));
+  assert.ok(meView({ kind: "new", email: "a@b.c" }).links.some((l) => l.href === link.href));
+  assert.ok(!meView({ kind: "signed-out" }).links.some((l) => l.href === link.href));
+});
+
+type HallMod = { HallMemberships: (p: { venueAccountId: string | null; openWeb: (path: string) => void }) => unknown };
+
+test("J7: a hall's Memberships card opens My memberships, and the hall's plans on the web only when it has them", async () => {
+  const { HallMemberships } = await load<HallMod>("components/memberships/hall-memberships.tsx", { reals: { "@/lib/account": real("lib/account.ts") } });
+  world.pushed = [];
+  const opened: string[] = [];
+  const tree = HallMemberships({ venueAccountId: "acct/1", openWeb: (p) => opened.push(p) });
+  press(button(tree, "My memberships"));
+  press(button(tree, "Plans on the web"));
+  assert.deepEqual(world.pushed, ["/me/memberships"]);
+  assert.deepEqual(opened, ["/memberships/venue/acct%2F1"]);
+  const none = HallMemberships({ venueAccountId: null, openWeb: (p) => opened.push(p) });
+  assert.deepEqual(buttons(none).map((b) => textOf(b.props.children)), ["My memberships"]);
+  assert.match(textOf(none), /no membership plans on Runout yet/);
+  const hall = readFileSync(join(here, "app/venues/[id].tsx"), "utf8");
+  assert.ok(hall.includes("<HallMemberships venueAccountId={v.venueAccountId} openWeb={openWeb} />"), "the hall page draws the card with its own venue account");
+});
+
+type SheetMod = { ConfirmSheet: (p: Record<string, unknown>) => unknown };
+
+test("J7: the confirm sheet shows the busy words and the way back it's given, and can't close while its call runs", async () => {
+  const { ConfirmSheet } = await load<SheetMod>("components/signups/confirm-sheet.tsx");
+  let closed = 0;
+  let confirmed = 0;
+  const base = { open: true, title: "Remove from your list?", body: "It comes off your list.", confirm: "Remove", error: null, onConfirm: () => (confirmed += 1), onClose: () => (closed += 1) };
+  const labels = (t: unknown) => buttons(t).map((b) => textOf(b.props.children));
+  let tree = ConfirmSheet({ ...base, busy: false, busyLabel: "Removing", keep: "Keep my membership" });
+  assert.deepEqual(labels(tree), ["Remove", "Keep my membership"]);
+  press(button(tree, "Remove"));
+  press(button(tree, "Keep my membership"));
+  assert.deepEqual([confirmed, closed], [1, 1]);
+  tree = ConfirmSheet({ ...base, busy: true, busyLabel: "Removing", keep: "Keep my membership" });
+  assert.deepEqual(labels(tree), ["Removing", "Keep my membership"]);
+  assert.ok(buttons(tree).every((b) => b.props.disabled === true));
+  press(button(tree, "Keep my membership"));
+  assert.equal(closed, 1, "Keep can't close the sheet while the call runs");
+  assert.deepEqual(labels(ConfirmSheet({ ...base, busy: true })), ["Cancelling", "Keep it"], "the sign-ups screen keeps its words");
+});
+
 // ---- J6 nothing charges --------------------------------------------------------------------
 
 test("J6: the memberships files never join a plan, open a checkout or name a card", () => {
-  for (const f of ["lib/memberships.ts", "lib/use-memberships.ts", "app/me/memberships.tsx", "components/memberships/membership-card.tsx"]) {
+  for (const f of ["lib/memberships.ts", "lib/use-memberships.ts", "app/me/memberships.tsx", "components/memberships/membership-card.tsx", "components/memberships/hall-memberships.tsx"]) {
     const src = readFileSync(join(here, f), "utf8").replace(/^\s*\/\/.*$/gm, "");
     assert.doesNotMatch(src, /\/join\b|checkout|paymentIntent|card ?number|applePay|googlePay|\/plans/i, f);
     assert.doesNotMatch(src, /\bfetch\(/, `${f} calls the server only through lib/api.ts`);
