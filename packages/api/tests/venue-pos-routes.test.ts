@@ -90,7 +90,7 @@ test("unknown checkout addresses and methods are 404, and no payment is ever cha
     ["PATCH", `${V}/payments/${id}`],
     ["DELETE", `${V}/payments/${id}`],
   ]) {
-    await refused(posCall(env, OWNER, method, path, { amountCents: 0 }), 404, "not-found", `${method} ${path}`);
+    await refused(posCall(env, OWNER, method, path, method === "GET" ? undefined : { amountCents: 0 }), 404, "not-found", `${method} ${path}`);
   }
   assert.equal(await posRows(env), rows);
   await env.close();
@@ -253,9 +253,9 @@ test("every signed-in checkout or receipt request adds one to the user's floor c
   const env = await posEnv();
   env.setNow(START + 1_000);
   const tab = await colaTab(env, "Count", MANAGER); // two floor and menu requests by the manager
-  const paid = await ok(checkout(env, OWNER, tab.tabId, cash(tab.totalCents, "count-1")), "pay");
+  const paid = await ok(checkout(env, OWNER, tab.tabId, cash(tab.totalCents, "count-01")), "pay");
   await ok(receiptOf(env, OWNER, paid.receipt.paymentId), "read");
-  await refused(checkout(env, OWNER, tab.tabId, cash(tab.totalCents, "count-2")), 409, "conflict", "a refused request counts too");
+  await refused(checkout(env, OWNER, tab.tabId, cash(tab.totalCents, "count-02")), 409, "conflict", "a refused request counts too");
   const rows = await env.admin("select bucket, count from public.api_limits where bucket like 'floor:%' or bucket like 'staff:%' order by count");
   assert.ok(rows.every((r) => String(r.bucket).startsWith("floor:")), `only floor buckets: ${JSON.stringify(rows.map((r) => r.bucket))}`);
   assert.deepEqual(rows.map((r) => Number(r.count)), [2, 3], "the manager's tab and line; the owner's checkout, receipt and refused checkout");

@@ -400,7 +400,7 @@ export const POS_CASES: PosCase[] = [
       }
       await refused(checkout(env, OTHER_OWNER, tab.tabId, cash(tab.totalCents, "wrong-venue-1"), ELSEWHERE), 404, "not-found", "Hall's tab at Elsewhere", undefined, "tabId");
       assert.equal(await paymentCount(env), 0);
-      const paid = await ok(checkout(env, STAFF, tab.tabId, cash(tab.totalCents, "found-1")), "pay");
+      const paid = await ok(checkout(env, STAFF, tab.tabId, cash(tab.totalCents, "found-01")), "pay");
       for (const [what, id] of [["missing", MISSING], ["the tab's id", tab.tabId], ["not a UUID", "pay-1"]]) {
         await refused(receiptOf(env, STAFF, id), 404, "not-found", what, undefined, "paymentId");
       }
