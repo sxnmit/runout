@@ -18,7 +18,7 @@
 
 import { randomUUID } from "node:crypto";
 import { StoreUnavailable, type Store } from "@runout/db/server";
-import { DeleteVenueBody, HiddenBody, VenueEventBody, VenueProfileBody } from "../venue-finder-contract.ts";
+import { DeleteVenueBody, HiddenBody, VenueAccountBody, VenueEventBody, VenueProfileBody } from "../venue-finder-contract.ts";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, windowAt, type Limit, type LimitsConfig } from "./limits.ts";
@@ -29,6 +29,7 @@ import {
   deleteVenue,
   deleteVenueEvent,
   findVenues,
+  linkVenueAccount,
   myVenues,
   setVenueHidden,
   updateVenue,
@@ -59,13 +60,14 @@ export type VenueFinderRouteName =
   | "POST /api/v1/venue-profiles"
   | "PUT /api/v1/venue-profiles/:id"
   | "PUT /api/v1/venue-profiles/:id/hidden"
+  | "PUT /api/v1/venue-profiles/:id/account"
   | "DELETE /api/v1/venue-profiles/:id"
   | "POST /api/v1/venue-profiles/:id/events"
   | "DELETE /api/v1/venue-profiles/:id/events/:eventId";
 
 type Matched = { name: VenueFinderRouteName; a?: string; b?: string; open: boolean };
 
-const PROFILE_PATH = /^\/api\/v1\/venue-profiles(?:\/([^/]+)(?:\/(hidden|events)(?:\/([^/]+))?)?)?$/;
+const PROFILE_PATH = /^\/api\/v1\/venue-profiles(?:\/([^/]+)(?:\/(hidden|account|events)(?:\/([^/]+))?)?)?$/;
 
 /** Whether a path belongs to these routes (the app's catch-all sends those here). */
 export const isVenueFinderPath = (path: string): boolean => /^\/api\/v1\/(finder|venue-profiles)(\/|$)/.test(path.replace(/\/+$/, ""));
@@ -84,6 +86,7 @@ function route(method: string, path: string): Matched | null {
     return null;
   }
   if (kind === "hidden") return item === undefined && method === "PUT" ? { name: "PUT /api/v1/venue-profiles/:id/hidden", a: id, open: false } : null;
+  if (kind === "account") return item === undefined && method === "PUT" ? { name: "PUT /api/v1/venue-profiles/:id/account", a: id, open: false } : null;
   if (item === undefined) return method === "POST" ? { name: "POST /api/v1/venue-profiles/:id/events", a: id, open: false } : null;
   return method === "DELETE" ? { name: "DELETE /api/v1/venue-profiles/:id/events/:eventId", a: id, b: item, open: false } : null;
 }
@@ -202,6 +205,11 @@ export async function handleVenueFinder(request: Request, deps: VenueFinderDeps)
       case "PUT /api/v1/venue-profiles/:id/hidden": {
         const { hidden } = await body(request, HiddenBody, "Hiding a venue is { hidden: true } or { hidden: false }.");
         data = settle(await setVenueHidden(venues, accounts, { userId: userId!, venueId: idOf(found.a), hidden, now }));
+        break;
+      }
+      case "PUT /api/v1/venue-profiles/:id/account": {
+        const { venueAccountId } = await body(request, VenueAccountBody, "Linking a venue account is { venueAccountId: <its id> }, or { venueAccountId: null } to unlink.");
+        data = settle(await linkVenueAccount(venues, accounts, { userId: userId!, venueId: idOf(found.a), venueAccountId, now }));
         break;
       }
       case "DELETE /api/v1/venue-profiles/:id": {

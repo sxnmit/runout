@@ -52,6 +52,7 @@ export type {
   VenueFinderStore,
   VenueFoundRow,
   VenueProfileRow,
+  VenueLinkStatus,
   VenueProfileWrite,
 } from "./venue-finder-store.ts";
 export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";

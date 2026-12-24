@@ -12,11 +12,19 @@
       "web"
     ],
     "ios": {
+      "bundleIdentifier": "com.runout.app",
       "associatedDomains": [
         "applinks:runout-dev.vercel.app"
-      ]
+      ],
+      "infoPlist": {
+        "NSCameraUsageDescription": "Runout uses the camera only to scan an event's QR code."
+      }
     },
     "android": {
+      "package": "com.runout.app",
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
       "intentFilters": [
         {
           "action": "VIEW",
@@ -36,6 +44,11 @@
               "scheme": "https",
               "host": "runout-dev.vercel.app",
               "pathPrefix": "/leagues/team/join"
+            },
+            {
+              "scheme": "https",
+              "host": "runout-dev.vercel.app",
+              "pathPrefix": "/account/reset"
             }
           ],
           "category": [
@@ -69,7 +82,17 @@
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": false
         }
-      ]
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Runout uses the camera only to scan an event's QR code.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": false

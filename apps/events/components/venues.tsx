@@ -4,11 +4,14 @@
 //   /venues              find pool halls by city, or near you when you ask
 //                        (the browser's location is only read after a tap)
 //   /venues/[id]         a venue's public page: address, hours, open now,
-//                        tables, photos, contact, upcoming events
+//                        tables, photos, contact, upcoming events, and its
+//                        membership plans when its staff linked the venue
+//                        account that owns them (#344)
 //   /venues/manage       venue staff: your venues, list a new one
 //   /venues/manage/new   the form for a new venue
-//   /venues/manage/[id]  edit it, post and remove events, hide or show it,
-//                        delete it (type its name)
+//   /venues/manage/[id]  edit it, post and remove events, link the venue
+//                        account behind its membership plans, hide or show
+//                        it, delete it (type its name)
 // Rules are the server's (/api/v1/finder, /api/v1/venue-profiles) and the
 // domain's (@runout/domain/venue-finder); this file only shows them.
 
@@ -18,9 +21,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SiteHeader } from "@/components/site-nav";
 import { DEFAULT_RADIUS_KM, TABLE_SIZES, TABLE_SIZE_LABELS, WEEKDAYS, formatDistance, type TableSize } from "@runout/domain/venue-finder";
 import { venueClient, type VenueClient } from "@runout/api/venue-finder-client";
+import { membershipClient } from "@runout/api/membership-client";
+import { venueStaffClient } from "@runout/api/venue-staff-client";
+import type { Plan } from "@runout/domain/membership";
 import type { FinderReply, MyVenuesReply, VenueDetailReply, VenueProfile } from "@runout/api/venue-finder-contract";
 import { accessToken, authClient, authEnabled } from "@/lib/auth";
 import { blankForm, bodyOf, eventWhen, formOf, hoursText, instantIn, tablesText, venueErrorView, type VenueForm } from "@/lib/venue-form";
+import { linkChoices, linkedText, ownsLink, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
 import "@/app/venues.css";
 
 function Page({ eyebrow, title, children, back }: { eyebrow: string; title: string; children: React.ReactNode; back?: { href: string; label: string } }) {
@@ -299,6 +306,7 @@ export function VenuePage() {
           </ul>
         </section>
       )}
+      {v.venueAccountId && <HallPlans hallId={v.id} venueAccountId={v.venueAccountId} onUnlinked={() => setTries((n) => n + 1)} />}
       <section className="card stack" aria-labelledby="events">
         <h2 className="venues-h2" id="events">
           Upcoming events
@@ -329,11 +337,92 @@ export function VenuePage() {
   );
 }
 
+/**
+ * A linked hall's open membership plans (public, GET /api/v1/memberships/venues/:id/plans)
+ * and the way to join one. An owner of the linked venue account also gets Unlink here,
+ * since the link is theirs even on a hall page they don't own (decision 0036, D-L02).
+ */
+function HallPlans({ hallId, venueAccountId, onUnlinked }: { hallId: string; venueAccountId: string; onUnlinked: () => void }) {
+  const [plans, setPlans] = useState<{ kind: "loading" } | { kind: "ready"; plans: Plan[] } | { kind: "failed" }>({ kind: "loading" });
+  const signed = useSigned();
+  const [mine, setMine] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void membershipClient(null)
+      .plans(venueAccountId)
+      .then((r) => {
+        if (live) setPlans(r.ok ? { kind: "ready", plans: shownPlans(r.data.plans) } : { kind: "failed" });
+      });
+    return () => {
+      live = false;
+    };
+  }, [venueAccountId]);
+  const token = signed.kind === "ready" ? signed.token : null;
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    void venueStaffClient(token)
+      .myVenues()
+      .then((r) => {
+        if (live) setMine(r.ok && ownsLink(venueAccountId, linkChoices(r.data.venues)));
+      });
+    return () => {
+      live = false;
+    };
+  }, [token, venueAccountId]);
+  const unlink = async () => {
+    if (signed.kind !== "ready") return;
+    setBusy(true);
+    setProblem(null);
+    const r = await signed.api.linkAccount(hallId, null);
+    setBusy(false);
+    if (!r.ok) return setProblem(r.message);
+    onUnlinked();
+  };
+  return (
+    <section className="card stack" aria-labelledby="memberships" aria-busy={plans.kind === "loading"}>
+      <h2 className="venues-h2" id="memberships">
+        Memberships
+      </h2>
+      {plans.kind === "loading" && <p className="small muted">Loading plans</p>}
+      {plans.kind === "failed" && <p className="small muted">Couldn&apos;t load the plans just now.</p>}
+      {plans.kind === "ready" && plans.plans.length === 0 && <p className="small muted">No membership plans yet.</p>}
+      {plans.kind === "ready" && plans.plans.length > 0 && (
+        <ul className="venue-meta list stack" aria-label="Membership plans">
+          {plans.plans.map((p) => (
+            <li key={p.id}>{planLine(p)}</li>
+          ))}
+        </ul>
+      )}
+      {!(plans.kind === "ready" && plans.plans.length === 0) && (
+        <Link className="btn primary" href={plansPath(venueAccountId)}>
+          See plans and join
+        </Link>
+      )}
+      {mine && (
+        <>
+          <p className="small muted">You own this venue account. Unlinking takes its plans off this hall page.</p>
+          <button className="btn" type="button" disabled={busy} onClick={unlink}>
+            Unlink my venue account
+          </button>
+        </>
+      )}
+      {problem && (
+        <p className="field-error" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Staff: my venues, new, edit
 // ---------------------------------------------------------------------------
 
-type Signed = { kind: "loading" } | { kind: "off" } | { kind: "signed-out" } | { kind: "ready"; api: VenueClient };
+type Signed = { kind: "loading" } | { kind: "off" } | { kind: "signed-out" } | { kind: "ready"; api: VenueClient; token: string };
 
 function useSigned(): Signed {
   const [state, setState] = useState<Signed>(authEnabled ? { kind: "loading" } : { kind: "off" });
@@ -342,7 +431,7 @@ function useSigned(): Signed {
     if (!auth) return;
     let live = true;
     void accessToken(auth.auth).then((token) => {
-      if (live) setState(token ? { kind: "ready", api: venueClient(token) } : { kind: "signed-out" });
+      if (live) setState(token ? { kind: "ready", api: venueClient(token), token } : { kind: "signed-out" });
     });
     return () => {
       live = false;
@@ -628,7 +717,7 @@ export function EditVenue() {
       </Page>
     );
   }
-  const api = (signed as { kind: "ready"; api: VenueClient }).api;
+  const { api, token } = signed as { kind: "ready"; api: VenueClient; token: string };
   const v: VenueProfile = data.venue;
 
   const act = async (fn: () => Promise<{ ok: true } | { ok: false; message: string }>, done: string) => {
@@ -681,6 +770,8 @@ export function EditVenue() {
         }}
       />
 
+      <AccountLink venue={v} api={api} token={token} onChange={load} />
+
       <EventsEditor venue={v} events={data.events} api={api} onChange={load} />
 
       <section className="card stack" aria-labelledby="f-delete">
@@ -708,6 +799,98 @@ export function EditVenue() {
         </button>
       </section>
     </Page>
+  );
+}
+
+/**
+ * Links this hall page to the venue account that runs the room and owns its
+ * membership plans, or unlinks it. Only venue accounts the user owns are
+ * offered, a link to an account they don't own stays as it is (its owners
+ * control it), and linking an account that backs another hall page moves it
+ * here; the server checks again.
+ */
+function AccountLink({ venue, api, token, onChange }: { venue: VenueProfile; api: VenueClient; token: string; onChange: () => Promise<void> }) {
+  const [choices, setChoices] = useState<AccountChoice[] | null>(null);
+  const [picked, setPicked] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void venueStaffClient(token)
+      .myVenues()
+      .then((r) => {
+        if (!live) return;
+        const list = r.ok ? linkChoices(r.data.venues) : [];
+        setChoices(list);
+        if (!r.ok) setProblem(r.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [token]);
+  const linked = venue.venueAccountId;
+  const mayChange = !linked || ownsLink(linked, choices ?? []);
+  const others = mayChange ? (choices ?? []).filter((c) => c.venueId !== linked) : [];
+  const choice = picked || others[0]?.venueId || "";
+
+  const change = async (to: string | null, done: string) => {
+    setBusy(true);
+    setProblem(null);
+    setSaid("");
+    const r = await api.linkAccount(venue.id, to);
+    setBusy(false);
+    if (!r.ok) return setProblem(r.message);
+    setPicked("");
+    setSaid(done);
+    await onChange();
+  };
+
+  return (
+    <section className="card stack" aria-labelledby="f-account">
+      <h2 className="venues-h2" id="f-account">
+        Memberships
+      </h2>
+      <p className="small">{linkedText(linked, choices ?? [])}</p>
+      {choices !== null && others.length > 0 && (
+        <div className="venues-search">
+          <label className="field">
+            <span>{linked ? "Link a different venue account" : "Venue account with the plans"}</span>
+            <select className="input" value={choice} onChange={(e) => setPicked(e.target.value)}>
+              {others.map((c) => (
+                <option key={c.venueId} value={c.venueId}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="btn primary" type="button" disabled={busy || !choice} onClick={() => change(choice, "Linked. The plans show on the public page.")}>
+            Link
+          </button>
+        </div>
+      )}
+      {others.length > 0 && <p className="small muted">If that venue account is linked to another hall page, linking moves it here.</p>}
+      {choices !== null && others.length === 0 && !linked && (
+        <p className="small muted">
+          You don&apos;t own a venue account yet. Venue accounts are where membership plans are made, and their owners link them to a hall page.
+        </p>
+      )}
+      {/* The hall page's owner may always clear it (0193); changing it needs owner on the linked account. */}
+      {linked && choices !== null && (
+        <button className="btn" type="button" disabled={busy} onClick={() => change(null, "Unlinked. The plans no longer show on the public page.")}>
+          Unlink
+        </button>
+      )}
+      <p className="venues-sr" role="status" aria-live="polite">
+        {said}
+      </p>
+      {said && <p className="small muted">{said}</p>}
+      {problem && (
+        <p className="field-error" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
   );
 }
 

@@ -24,7 +24,7 @@ test("a full form round-trips, and a bad count is named by the server", () => {
   const checked = checkVenueProfile(bodyOf(f));
   assert.ok(checked.ok);
   assert.deepEqual(checked.value.photos, ["https://e.com/a.jpg", "https://e.com/b.jpg"]);
-  const back = formOf({ ...checked.value, id: "x", hidden: false, updatedAt: "" });
+  const back = formOf({ ...checked.value, id: "x", hidden: false, updatedAt: "", venueAccountId: null });
   assert.equal(back.latitude, "43.65");
   assert.deepEqual(back.days[4], { open: true, from: "18:00", to: "02:00" });
   assert.equal(back.tables["9ft"], "6");
