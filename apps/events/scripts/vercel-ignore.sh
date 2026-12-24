@@ -42,9 +42,9 @@ if [ "$ref" = "main" ]; then
   exit 1
 fi
 
-# QA only: preview/qa-dev (QA host; drop this before it merges into dev) builds on runout-dev with the phone web app at /app.
-if [ "$project" = "runout-dev" ] && [ "$ref" = "preview/qa-dev" ]; then
-  echo "runout-dev QA branch preview/qa-dev: building."
+# QA only: preview/qa-dev and preview/qa-next (QA hosts; drop this before it merges into dev) builds on runout-dev with the phone web app at /app.
+if [ "$project" = "runout-dev" ] && { [ "$ref" = "preview/qa-dev" ] || [ "$ref" = "preview/qa-next" ]; }; then
+  echo "runout-dev QA branch $ref: building."
   exit 1
 fi
 

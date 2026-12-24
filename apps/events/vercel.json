@@ -6,7 +6,8 @@
       "**": false,
       "dev": true,
       "main": true,
-      "preview/qa-dev": true
+      "preview/qa-dev": true,
+      "preview/qa-next": true
     }
   },
   "buildCommand": "bash scripts/build-phone-qa.sh"
