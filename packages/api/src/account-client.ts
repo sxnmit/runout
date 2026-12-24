@@ -4,6 +4,7 @@
 // never throws: it answers { ok: true, data } or { ok: false, ... } in plain words.
 
 import type { ApiReply } from "./contract.ts";
+import type { VenueAccountReply } from "./venue-finder-contract.ts";
 import type {
   AuditReply,
   CreateAccountBody,
@@ -72,6 +73,8 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
     return call<AuditReply>(token, "GET", `/api/v1/admin/audit${qs ? `?${qs}` : ""}`, undefined, opts);
   },
   purgeAudit: () => call<PurgeReply>(token, "POST", "/api/v1/admin/audit/purge", undefined, opts),
+  unlinkHallAccount: (hallId: string) =>
+    call<VenueAccountReply>(token, "DELETE", `/api/v1/admin/venue-profiles/${encodeURIComponent(hallId)}/account`, undefined, opts),
 });
 
 export type AccountClient = ReturnType<typeof accountClient>;

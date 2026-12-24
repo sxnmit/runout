@@ -1,4 +1,4 @@
-// The venue finder part of the store (migration 0190): one short transaction
+// The venue finder part of the store (migrations 0190 to 0193): one short transaction
 // per call, each through one of 0190's server_venue_* functions as
 // runout_server. The rules are the server's (packages/domain/src/venue-finder.ts);
 // these calls only read and write what it decided, and the functions repeat
@@ -35,6 +35,8 @@ export type VenueProfileRow = {
   hidden: boolean;
   createdAt: string;
   updatedAt: string;
+  /** The venue account (venue.venues) behind this hall, which owns its membership plans (0191), or null. */
+  venueId: string | null;
 };
 
 export type VenueEventRow = { id: string; title: string; startsAt: string; endsAt: string | null; eventId: string | null; note: string };
@@ -46,7 +48,13 @@ export type VenueDetailRow = VenueProfileRow & { owners: string[]; events: Venue
 export type VenueFoundRow = VenueProfileRow & { distanceKm: number | null; upcomingEvents: number };
 
 /** What the server writes for a profile (the domain's VenueProfileDoc). */
-export type VenueProfileWrite = Omit<VenueProfileRow, "id" | "hidden" | "createdAt" | "updatedAt">;
+export type VenueProfileWrite = Omit<VenueProfileRow, "id" | "hidden" | "createdAt" | "updatedAt" | "venueId">;
+/**
+ * What linking a hall page to a venue account did (0193's server_venue_profile_link):
+ * not-owner, the caller isn't an owner of the account they link; held, the hall page is
+ * linked to an account the caller doesn't own (and, when clearing, isn't the hall page's owner or an admin).
+ */
+export type VenueLinkStatus = "linked" | "unlinked" | "no-profile" | "no-venue" | "not-owner" | "held";
 export type VenueEventWrite = Omit<VenueEventRow, "id">;
 
 export interface VenueFinderStore {
@@ -62,6 +70,16 @@ export interface VenueFinderStore {
   delete(userId: string, venueId: string): Promise<boolean>;
   addEvent(userId: string, venueId: string, doc: VenueEventWrite, now: Date, max: number): Promise<string | "no-venue" | "too-many">;
   deleteEvent(userId: string, venueId: string, eventId: string): Promise<boolean>;
+  /**
+   * The upcoming events at `now` of each listed venue among `venueIds`, in one statement
+   * (GET /api/v1/events/upcoming). A hidden venue, or one that no longer exists, has no entry,
+   * so a venue hidden after the finder read never shows. At most 50 events per venue, as `get`.
+   */
+  upcomingEvents(venueIds: string[], now: Date): Promise<Map<string, VenueEventRow[]>>;
+  /** The caller's role at a venue account (owner, manager, staff), or null when they aren't on its staff. */
+  accountRole(accountId: string, userId: string): Promise<string | null>;
+  /** Links the hall page `venueId` to the venue account `accountId` (moving it from another hall page), or clears the link (null). */
+  link(userId: string, venueId: string, accountId: string | null): Promise<VenueLinkStatus>;
 }
 
 const str = (x: unknown) => (x instanceof Date ? x.toISOString() : String(x));
@@ -99,6 +117,7 @@ function profileOf(p: Record<string, unknown>): VenueProfileRow {
     hidden: p.hidden === true,
     createdAt: str(p.createdAt),
     updatedAt: str(p.updatedAt),
+    venueId: p.venueId === null || p.venueId === undefined ? null : String(p.venueId),
   };
 }
 
@@ -168,7 +187,36 @@ export function venueFinderStore(run: Run): VenueFinderStore {
         );
         return r.status === "added" ? String(r.id) : (r.status as "no-venue" | "too-many");
       }),
+    upcomingEvents: (venueIds, now) =>
+      run(async (sql) => {
+        const out = new Map<string, VenueEventRow[]>();
+        if (venueIds.length === 0) return out;
+        // The ids as one text parameter (the deployed connection sends parameters as text, and
+        // postgres.js would send a list as a Postgres array). 0190's server_venue_profile_get
+        // reads each one, so the events are exactly the ones a venue's own page shows.
+        const rows = json<{ venueId: string; events: unknown }[]>(
+          await one(
+            sql,
+            `select coalesce(jsonb_agg(jsonb_build_object('venueId', x.id, 'events', x.p -> 'events') order by x.id), '[]'::jsonb) as r
+               from (select v.id, public.server_venue_profile_get(v.id, $2::timestamptz) as p
+                       from unnest(string_to_array($1::text, ',')::uuid[]) as v(id)) x
+              where x.p is not null and not coalesce((x.p ->> 'hidden')::boolean, false)`,
+            [venueIds.join(","), now.toISOString()],
+          ),
+        );
+        for (const row of rows ?? []) out.set(String(row.venueId), (json<Record<string, unknown>[]>(row.events) ?? []).map(eventOf));
+        return out;
+      }),
     deleteEvent: (userId, venueId, eventId) =>
       run((sql) => one<boolean>(sql, "select public.server_venue_event_delete($1::uuid, $2::uuid, $3::uuid) as r", [userId, venueId, eventId])),
+    accountRole: (accountId, userId) =>
+      run(async (sql) => (await one<string | null>(sql, "select public.server_venue_role($1::uuid, $2::uuid) as r", [accountId, userId])) ?? null),
+    link: (userId, venueId, accountId) =>
+      run(async (sql) => {
+        const r = json<{ status: VenueLinkStatus }>(
+          await one(sql, "select public.server_venue_profile_link($1::uuid, $2::uuid, $3::uuid) as r", [userId, venueId, accountId]),
+        );
+        return r.status;
+      }),
   };
 }

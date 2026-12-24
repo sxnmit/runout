@@ -11,6 +11,7 @@
 
 import type { Row, Sql } from "./store.ts";
 import type { Run } from "./accounts-store.ts";
+import { lineOf, linesByTab, type TabLineRow } from "./venue-menu-store.ts";
 
 /** One stretch of table time as stored, times in milliseconds since 1970. */
 export type FloorTableTimeRow = {
@@ -31,8 +32,16 @@ export type FloorTableTimeRow = {
   source: "walk_in" | "match";
 };
 
-/** A tab with every stretch of table time on it, oldest first. */
-export type FloorTabRow = { tabId: string; label: string; currency: string; startedAtMs: number; endedAtMs: number | null; tableTimes: FloorTableTimeRow[] };
+/** A tab with every stretch of table time on it, oldest first, and (POS3, 0222) the food and drink still on it, oldest first. */
+export type FloorTabRow = {
+  tabId: string;
+  label: string;
+  currency: string;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  tableTimes: FloorTableTimeRow[];
+  lines: TabLineRow[];
+};
 export type FloorTableRow = { tableId: string; number: number; name: string | null; size: string; status: string; tableTimeId: string | null };
 export type FloorRateRow = { rateId: string; label: string; hourlyCents: number; peakHourlyCents: number | null; currency: string; active: boolean; sortOrder: number };
 export type FloorRow = { venueId: string; currency: string; timezone: string; taxRateBp: number; tables: FloorTableRow[]; rates: FloorRateRow[]; tabs: FloorTabRow[] };
@@ -82,7 +91,7 @@ const one = async (sql: Sql, statement: string, params: unknown[]): Promise<unkn
   return json<unknown>(rows[0]?.r ?? null);
 };
 
-function tableTimeOf(raw: unknown): FloorTableTimeRow {
+export function tableTimeOf(raw: unknown): FloorTableTimeRow {
   const t = raw as Record<string, unknown>;
   return {
     tableTimeId: String(t.tableTimeId),
@@ -103,7 +112,8 @@ function tableTimeOf(raw: unknown): FloorTableTimeRow {
   };
 }
 
-function tabOf(raw: unknown): FloorTabRow {
+/** A tab as 0221 (or 0222, with its lines) builds it; lines left out are filled in by withLines. */
+export function tabRowOf(raw: unknown): FloorTabRow {
   const t = raw as Record<string, unknown>;
   return {
     tabId: String(t.tabId),
@@ -112,8 +122,10 @@ function tabOf(raw: unknown): FloorTabRow {
     startedAtMs: Number(t.startedAtMs),
     endedAtMs: num(t.endedAtMs),
     tableTimes: ((t.tableTimes as unknown[] | null) ?? []).map(tableTimeOf),
+    lines: ((t.lines as unknown[] | null) ?? []).map(lineOf),
   };
 }
+const tabOf = tabRowOf;
 
 function tableOf(raw: unknown): FloorTableRow {
   const t = raw as Record<string, unknown>;
@@ -137,6 +149,12 @@ const orNull = <T>(raw: unknown, of: (x: unknown) => T): T | null => (raw === nu
 
 function callsOver(sql: Sql, venueId: string, userId: string): FloorCalls {
   const v = [venueId, userId];
+  /** The tabs with their lines (0222's server_tab_lines), read in this same transaction. */
+  const withLines = async (tabs: FloorTabRow[]): Promise<FloorTabRow[]> => {
+    const byTab = await linesByTab(sql, venueId, userId, [...new Set(tabs.map((t) => t.tabId))]);
+    return tabs.map((t) => ({ ...t, lines: byTab.get(t.tabId) ?? [] }));
+  };
+  const withLinesOne = async (tab: FloorTabRow | null) => (tab === null ? null : (await withLines([tab]))[0]);
   return {
     read: async () => {
       const raw = (await one(sql, "select public.server_floor_read($1::uuid, $2::uuid) as r", v)) as Record<string, unknown> | null;
@@ -148,10 +166,10 @@ function callsOver(sql: Sql, venueId: string, userId: string): FloorCalls {
         taxRateBp: Number(raw.taxRateBp),
         tables: ((raw.tables as unknown[]) ?? []).map(tableOf),
         rates: ((raw.rates as unknown[]) ?? []).map(rateOf),
-        tabs: ((raw.tabs as unknown[]) ?? []).map(tabOf),
+        tabs: await withLines(((raw.tabs as unknown[]) ?? []).map(tabOf)),
       };
     },
-    tab: async (tabId) => orNull(await one(sql, "select public.server_floor_tab($1::uuid, $2::uuid, $3::uuid) as r", [...v, tabId]), tabOf),
+    tab: async (tabId) => withLinesOne(orNull(await one(sql, "select public.server_floor_tab($1::uuid, $2::uuid, $3::uuid) as r", [...v, tabId]), tabOf)),
     addTable: async (t) =>
       tableOf(
         await one(sql, "select public.server_floor_table_add($1::uuid, $2::uuid, $3::integer, $4::text, $5::text, $6::text) as r", [...v, t.number, t.name, t.size, t.status]),
@@ -202,7 +220,7 @@ function callsOver(sql: Sql, venueId: string, userId: string): FloorCalls {
         label,
         tabId,
       ])) as Record<string, unknown>;
-      return { tableTime: tableTimeOf(raw), tab: tabOf(raw.tab) };
+      return { tableTime: tableTimeOf(raw), tab: (await withLines([tabOf(raw.tab)]))[0] };
     },
     end: async (tableTimeId) => orNull(await one(sql, "select public.server_floor_end($1::uuid, $2::uuid, $3::uuid) as r", [...v, tableTimeId]), tableTimeOf),
     move: async (tableTimeId, tableId, rateId) => {
@@ -212,8 +230,10 @@ function callsOver(sql: Sql, venueId: string, userId: string): FloorCalls {
       > | null;
       return raw === null ? null : { ended: tableTimeOf(raw.ended), started: tableTimeOf(raw.started) };
     },
+    // A new tab has no lines yet.
     openTab: async (label) => tabOf(await one(sql, "select public.server_floor_tab_open($1::uuid, $2::uuid, $3::text) as r", [...v, label])),
-    renameTab: async (tabId, label) => orNull(await one(sql, "select public.server_floor_tab_rename($1::uuid, $2::uuid, $3::uuid, $4::text) as r", [...v, tabId, label]), tabOf),
+    renameTab: async (tabId, label) =>
+      withLinesOne(orNull(await one(sql, "select public.server_floor_tab_rename($1::uuid, $2::uuid, $3::uuid, $4::text) as r", [...v, tabId, label]), tabOf)),
   };
 }
 

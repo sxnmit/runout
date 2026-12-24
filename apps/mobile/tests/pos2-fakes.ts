@@ -68,6 +68,9 @@ export function tab(over: Partial<FloorTab> & { tabId: string; label: string; ta
     startedAt: over.tableTimes[0]?.startedAt ?? AS_OF,
     endedAt: null,
     tableCents: over.tableTimes.reduce((s, t) => s + t.soFarCents, 0),
+    // POS3 gave every floor tab its lines; POS2's tabs have none.
+    lines: [],
+    itemsCents: 0,
     ...over,
   };
 }

@@ -62,7 +62,7 @@ const ACCOUNT_FUNCTIONS = [
   "public.server_audit_read",
 ];
 
-/** 0190's venue finder functions (venue profiles, the finder, venue events). */
+/** 0190's venue finder functions (venue profiles, the finder, venue events) and 0191's link to a venue account (0192 replaces that function). */
 const VENUE_FINDER_FUNCTIONS = [
   "public.server_venue_event_add",
   "public.server_venue_event_delete",
@@ -71,6 +71,7 @@ const VENUE_FINDER_FUNCTIONS = [
   "public.server_venue_profile_create",
   "public.server_venue_profile_delete",
   "public.server_venue_profile_get",
+  "public.server_venue_profile_link",
   "public.server_venue_profile_set_hidden",
   "public.server_venue_profile_update",
   "public.server_venue_profiles_owned",
@@ -90,6 +91,38 @@ const FLOOR_FUNCTIONS = [
   "public.server_floor_table_add",
   "public.server_floor_table_change",
 ];
+
+/** 0222's menu and order functions (POS3): the menu, and the lines on a tab, each checking the caller's venue role. */
+const MENU_FUNCTIONS = [
+  "public.server_menu_item_add",
+  "public.server_menu_item_change",
+  "public.server_menu_read",
+  "public.server_tab_line_add",
+  "public.server_tab_line_change",
+  "public.server_tab_line_remove",
+  "public.server_tab_lines",
+];
+
+/** 0223's checkout and ledger functions (POS4): cash checkout, closing a $0 tab, payments by key and receipts, each checking the caller's venue role. */
+const LEDGER_FUNCTIONS = [
+  "public.server_checkout_begin",
+  "public.server_checkout_cash",
+  "public.server_checkout_close_empty",
+  "public.server_payment_by_key",
+  "public.server_payment_receipt",
+];
+
+/** 0200's push functions (PH8, the phone app): save and forget a sign-up's push token, claim a notification once, forget an event's or dead tokens. */
+const PUSH_FUNCTIONS = [
+  "public.server_push_claim",
+  "public.server_push_forget_event",
+  "public.server_push_forget_tokens",
+  "public.server_push_token_delete",
+  "public.server_push_token_put",
+];
+
+/** 0200's purge (pg_cron runs it as the owner) and its trigger (deletes a withdrawn sign-up's token). Run by nobody directly, runout_server included. */
+const PUSH_HELPERS = ["public.push_purge", "public.push_token_drop"];
 
 async function refuses(run: () => Promise<unknown>, message: RegExp) {
   await assert.rejects(run, (e: Error) => message.test(e.message));
@@ -285,8 +318,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...FLOOR_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
-      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions and 0221's floor functions: the other rules are in the server",
+      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...FLOOR_FUNCTIONS, ...MENU_FUNCTIONS, ...LEDGER_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions, 0200's push functions, 0221's floor functions, 0222's menu and order functions and 0223's checkout and ledger functions: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }
@@ -546,7 +579,7 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
   assert.throws(() => migrationOrder([...withAdmin, "0018_server_signup_codes.sql", "0019_next.sql", "0019_other.sql"]), /0019 is used twice/);
   // Team blocks (BLOCK_STARTS): a block's first number may follow a gap; inside a block, no gaps.
   const landed = [...withAdmin, "0017_server_venue_access.sql", "0018_server_signup_codes.sql"];
-  assert.deepEqual(BLOCK_STARTS, [100, 120, 140, 160, 180, 190, 221]);
+  assert.deepEqual(BLOCK_STARTS, [100, 120, 140, 160, 180, 190, 200, 221]);
   assert.deepEqual(migrationOrder([...landed, "0140_rankings.sql"]), [...landed, "0140_rankings.sql"], "a block may start before the ones under it");
   assert.deepEqual(migrationOrder([...landed, "0100_a.sql", "0101_b.sql", "0140_c.sql"]), [...landed, "0100_a.sql", "0101_b.sql", "0140_c.sql"]);
   assert.throws(() => migrationOrder([...landed, "0140_a.sql", "0142_b.sql"]), /0141 is missing/, "no gap inside a block");
@@ -566,8 +599,8 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions, 0190 the venue finder functions and 0221 the floor functions: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...FLOOR_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
+    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions, 0190 the venue finder functions, 0200 the push functions, 0221 the floor functions, 0222 the menu and order functions and 0223 the checkout and ledger functions: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...FLOOR_FUNCTIONS, ...MENU_FUNCTIONS, ...LEDGER_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
@@ -632,7 +665,12 @@ test("0017's functions are for runout_server alone: anon and authenticated can't
     assert.deepEqual(theirs, [], role);
     // 0221's floor functions are no more theirs than 0017's.
     assert.deepEqual((await executable(db, role)).filter((f) => FLOOR_FUNCTIONS.includes(f)), [], `${role}: 0221`);
+    assert.deepEqual((await executable(db, role)).filter((f) => MENU_FUNCTIONS.includes(f)), [], `${role}: 0222`);
+    assert.deepEqual((await executable(db, role)).filter((f) => LEDGER_FUNCTIONS.includes(f) || f === "venue.business_day_of"), [], `${role}: 0223`);
+    // 0200's push functions and its trigger are no more theirs than 0017's.
+    assert.deepEqual((await executable(db, role)).filter((f) => PUSH_FUNCTIONS.includes(f) || PUSH_HELPERS.includes(f)), [], `${role}: 0200`);
   }
+  assert.deepEqual((await executable(db, "runout_server")).filter((f) => PUSH_HELPERS.includes(f)), [], "0200's purge and trigger run only as the cron job and a trigger");
   assert.ok(!(await executable(db, "runout_server")).includes("venue.server_require_role"), "the role check is only called from inside the functions");
   await db.exec("set role authenticated");
   await refuses(() => db.query("select * from public.server_venue_create('00000000-0000-4000-8000-00000000000a', 'Hall', 'UTC')"), /permission denied/);
