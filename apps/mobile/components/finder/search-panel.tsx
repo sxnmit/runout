@@ -12,7 +12,10 @@ import { RADIUS_CHOICES, type Search } from "./data.ts";
 import { locate } from "@/lib/location";
 import { nearMeProblem } from "./location.ts";
 
-/** A row of choices, one picked (role radiogroup), each a 44 px target. */
+/**
+ * A row of choices, one picked (role radiogroup), each a 44 px target. The picked one is a raised
+ * pill in ink with a small yellow dot, like the web nav pill, so Search stays the one yellow.
+ */
 export function Choices<T extends string | number>({
   label,
   options,
@@ -38,9 +41,16 @@ export function Choices<T extends string | number>({
             aria-disabled={disabled}
             disabled={disabled}
             onPress={() => onChange(o.value)}
-            className={cn("min-h-11 justify-center rounded-full border px-4", on ? "border-primary bg-primary" : "border-border bg-card", disabled && "opacity-50")}
+            className={cn(
+              "min-h-11 flex-row items-center justify-center gap-2 rounded-full border px-4",
+              on ? "border-transparent bg-raised" : "border-transparent bg-transparent",
+              disabled && "opacity-50",
+            )}
           >
-            <Text className={cn("text-small font-semibold", on ? "text-primary-foreground" : "text-foreground")}>{o.label}</Text>
+            {on ? <View aria-hidden className="h-1.5 w-1.5 rounded-full bg-primary" /> : null}
+            <Text className={cn("text-small font-semibold", on ? "text-foreground" : "text-muted-foreground")} style={{ fontVariant: ["tabular-nums"] }}>
+              {o.label}
+            </Text>
           </Pressable>
         );
       })}

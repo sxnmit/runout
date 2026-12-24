@@ -25,17 +25,29 @@ export const PROVISIONAL_NOTE = "Provisional: fewer than 25 rated games, so the 
 /** This is Runout's own rating, so it is never mistaken for a FargoRate number. */
 export const NOT_FARGO = "Runout ratings use the Fargo scale (100 points means 2 to 1 odds per game) but are worked out only from matches played on Runout. They aren't FargoRate ratings.";
 
-export function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
+/**
+ * A rankings screen's frame: the site header, a quiet way back to the leaderboard on the pages
+ * under it (the leaderboard itself has none: review 2 found a bare purple link there), then the
+ * overline and title.
+ */
+export function Page({ eyebrow, title, back = true, children }: { eyebrow: string; title: string; back?: boolean; children: React.ReactNode }) {
   return (
     <main className="app wide">
       <SiteHeader />
       <div className="content">
-        <nav className="small" aria-label="Rankings">
-          <Link href="/rankings">Leaderboard</Link>
-        </nav>
-        <div className="stack" style={{ gap: 2 }}>
-          <span className="eyebrow">{eyebrow}</span>
-          <h1 className="title" tabIndex={-1}>
+        {back && (
+          <nav aria-label="Rankings">
+            <Link className="inline-flex min-h-11 items-center gap-1 text-small font-semibold text-muted-foreground no-underline hover:text-foreground" href="/rankings">
+              <span aria-hidden="true" className="text-primary">
+                ‹
+              </span>{" "}
+              Leaderboard
+            </Link>
+          </nav>
+        )}
+        <div className="flex flex-col gap-1">
+          <span className="text-caption font-bold uppercase tracking-[0.08em] text-muted-foreground">{eyebrow}</span>
+          <h1 className="title m-0" tabIndex={-1}>
             {title}
           </h1>
         </div>

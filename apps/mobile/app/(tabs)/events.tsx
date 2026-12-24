@@ -6,12 +6,12 @@ import type { UpcomingEvent, UpcomingReply } from "@runout/api/upcoming-contract
 import { router } from "expo-router";
 import { MapPin } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshControl, SectionList, View, type ListViewToken } from "react-native";
+import { Platform, RefreshControl, SectionList, View, type ListViewToken } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EventRow } from "@/components/finder/event-row";
 import { fetchSpots, fetchUpcoming, problemOf, spotsCache, WINDOWS, type Search } from "@/components/finder/data";
 import { byDay, listContentStyle, noEventsHint, type Spots } from "@/components/finder/format";
-import { lastCity, rememberCity } from "@/components/finder/last-city";
+import { openingCity, rememberCity } from "@/components/finder/last-city";
 import { Choices, SearchPanel } from "@/components/finder/search-panel";
 import { Empty, Loading, Problem } from "@/components/finder/states";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import { deviceStore } from "@/lib/device-store";
+import { showsScrollBar } from "@/lib/back";
 import { appPath } from "@/lib/links";
 
 type Load = { kind: "idle" } | { kind: "loading" } | { kind: "ready"; reply: UpcomingReply; at: number } | { kind: "error"; message: string };
@@ -72,7 +73,8 @@ export default function Events() {
   const cache = useRef(spotsCache());
   const request = useRef<AbortController | null>(null);
 
-  const run = useCallback(async (s: Search, d: number) => {
+  // `remember` is off for the city the tab opens on, so only a city the person typed is kept.
+  const run = useCallback(async (s: Search, d: number, remember = true) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -85,16 +87,16 @@ export default function Events() {
     cache.current.forget();
     setSpots({});
     setLoad({ kind: "ready", reply: r.data, at: Date.now() });
-    if (s.kind === "city") void rememberCity(deviceStore(), s.city);
+    if (s.kind === "city" && remember) void rememberCity(deviceStore(), s.city);
   }, []);
 
-  // Open on the last city searched, if there is one.
+  // Open on a city and show what's on at once, as Home does (last searched, Home's city, Toronto).
   useEffect(() => {
     let live = true;
-    void lastCity(deviceStore()).then((city) => {
+    void openingCity(deviceStore()).then((city) => {
       if (!live) return;
       setStartCity(city);
-      if (city) void run({ kind: "city", city }, 30);
+      void run({ kind: "city", city }, 30, false);
     });
     return () => {
       live = false;
@@ -176,17 +178,20 @@ export default function Events() {
         style={{ flex: 1 }}
         contentContainerStyle={listContentStyle(insets.top)}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={showsScrollBar(Platform.OS)}
         sections={sections}
         keyExtractor={(e) => e.id}
         ListHeaderComponent={header}
         ListFooterComponent={footer}
         stickySectionHeadersEnabled={false}
         renderSectionHeader={({ section }) => (
-          <Text variant="h2" className="pt-4">
+          <Text variant="h2" className="pb-2 pt-4">
             {section.title}
           </Text>
         )}
-        renderItem={({ item }) => <EventRow event={item} spots={item.eventId ? spots[item.eventId] : null} />}
+        renderItem={({ item, index, section }) => (
+          <EventRow event={item} spots={item.eventId ? spots[item.eventId] : null} first={index === 0} last={index === section.data.length - 1} />
+        )}
         onViewableItemsChanged={onViewable}
         viewabilityConfig={{ itemVisiblePercentThreshold: 50 }}
         refreshControl={<RefreshControl refreshing={false} onRefresh={() => (search ? void run(search, days) : undefined)} />}

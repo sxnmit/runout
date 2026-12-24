@@ -94,3 +94,20 @@ export async function fetchUpcoming(city: string, now: number, opts: { fetch?: t
     return { status: "failed" };
   }
 }
+
+/**
+ * A hall's mark on its felt tile: the first letters of its first two words ("The Break Room" is
+ * "BR", "Shy Lounge" is "SL"), so the tile never reads like a table number (review 2). "The" and
+ * "A" are skipped; a one-word name gives one letter.
+ */
+export function hallInitials(name: string): string {
+  const words = name
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  const kept = words.length > 1 ? words.filter((w) => !/^(the|a)$/i.test(w)) : words;
+  return (kept.length > 0 ? kept : words)
+    .slice(0, 2)
+    .map((w) => [...w][0]!.toUpperCase())
+    .join("");
+}

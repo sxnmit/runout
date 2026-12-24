@@ -3,9 +3,9 @@
 // fields become the body the server checks (the domain's checkVenueProfile
 // says what is wrong, by field). Also how hours and events are shown.
 
-import { hallDay, hallHour, hallTime, hallWhen } from "@runout/domain/hall-time";
+import { hallDay, hallDayKey, hallHour, hallTime, hallWhen } from "@runout/domain/hall-time";
 import { TABLE_SIZES, WEEKDAYS, type DayHours, type TableSize } from "@runout/domain/venue-finder";
-import type { VenueProfile, VenueProfileBody } from "@runout/api/venue-finder-contract";
+import type { VenueEvent, VenueProfile, VenueProfileBody } from "@runout/api/venue-finder-contract";
 
 export type DayForm = { open: boolean; from: string; to: string };
 
@@ -159,4 +159,21 @@ export const tablesText = (tables: Record<TableSize, number>): string => {
  */
 export function venueErrorView(status: number): { title: string; retry: boolean } {
   return status === 404 ? { title: "Venue not found", retry: false } : { title: "Couldn't load this venue", retry: true };
+}
+
+/**
+ * The hall page's one yellow button, as on the phone: tonight's Runout event at the hall (the
+ * hall's own day), else directions to its address, else nothing.
+ */
+export function hallMainAction(
+  v: Pick<VenueProfile, "name" | "addressLine" | "city" | "region" | "postalCode" | "timezone">,
+  events: readonly VenueEvent[],
+  now: number,
+): { kind: "tonight"; eventId: string; title: string } | { kind: "directions"; href: string } | null {
+  const today = hallDayKey(now, v.timezone);
+  const tonight = events.find((e) => e.eventId && hallDayKey(e.startsAt, v.timezone) === today);
+  if (tonight?.eventId) return { kind: "tonight", eventId: tonight.eventId, title: tonight.title };
+  const address = [v.addressLine, v.city, v.region, v.postalCode].filter(Boolean).join(", ");
+  if (!address) return null;
+  return { kind: "directions", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${v.name}, ${address}`)}` };
 }

@@ -98,7 +98,7 @@ export function StandingsTab({ t }: { t: PublicTournament }) {
         {rows.map((row, i) => (
           <StandingLine
             key={row.id}
-            rank={row.place}
+            rank={row.rank}
             top={podium(row.place)}
             name={row.name}
             lives={row.lives}
@@ -192,35 +192,39 @@ export function TablesTab({ t }: { t: PublicTournament }) {
 export function PayoutsTab({ t, price }: { t: PublicTournament; price: { cents: number; member: boolean; venueName: string | null } | null }) {
   const p = payouts(t, price);
   const placed = p.result?.kind === "placed" ? p.result : null;
-  // The prize ladder leads (v1 look, "Money"). The public copy carries who placed, not the host's
-  // house share or split, so each place shows its player, or that it is still being played for.
+  // The money leads (v1 look, "Money"). The public copy carries who placed but not the host's
+  // house share or split, so the big number is the pot from today's list at today's entry, said
+  // as expected until play is over, and each place shows its player or that it's still open.
   const pending = t.cancelled ? "No prize" : "Still being played for";
   return (
     <View className="gap-6">
       <View className="gap-4 rounded-box bg-card px-4 py-5">
-        <Overline style={{ fontVariant: ["tabular-nums"] }}>
-          Pot {p.pot} · {p.entrants} × {p.entry === "No entry fee" ? "$0" : p.entry}
-        </Overline>
+        <View className="gap-1" accessible aria-label={`${p.potLabel}: ${p.pot}. ${p.potBasis}`}>
+          <Overline>{p.potLabel}</Overline>
+          <Num className={cn("text-display tracking-tight", t.cancelled ? "text-muted-foreground" : "text-primary")}>{p.pot}</Num>
+          <Text variant="muted">{p.potBasis}</Text>
+        </View>
+        <View className="h-px bg-border" />
         {p.result?.kind === "split" ? (
           <View className="gap-1">
-            <Num className="text-display tracking-tight text-primary">Split</Num>
+            <Num className="text-title tracking-tight text-foreground">Split</Num>
             <Text className="text-body font-semibold">{namesList(p.result.names)} split the prize.</Text>
           </View>
         ) : (
-          <>
+          <View className="gap-3">
             <View className="flex-row items-baseline gap-4" accessible aria-label={`1st: ${placed?.winner ?? pending}`}>
-              <Num className="w-24 text-display tracking-tight text-primary">1st</Num>
+              <Num className="w-14 text-title tracking-tight text-primary">1st</Num>
               <Text className={cn("shrink flex-1 text-subhead font-semibold", !placed && "text-muted-foreground")} numberOfLines={2}>
                 {placed?.winner ?? pending}
               </Text>
             </View>
             <View className="flex-row items-baseline gap-4" accessible aria-label={`2nd: ${placed?.runnerUp ?? pending}`}>
-              <Num className="w-24 text-title tracking-tight text-foreground">2nd</Num>
+              <Num className="w-14 text-subhead tracking-tight text-foreground">2nd</Num>
               <Text className={cn("shrink flex-1 text-body font-semibold", !placed?.runnerUp && "text-muted-foreground")} numberOfLines={2}>
                 {placed?.runnerUp ?? pending}
               </Text>
             </View>
-          </>
+          </View>
         )}
       </View>
       <Block title="How it adds up">

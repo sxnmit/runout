@@ -25,14 +25,17 @@ export function TableTile({ table, size = "md" }: { table: number; size?: "md" |
 // Whole class names, so Tailwind finds them: the true pool ball colours, 1 to 8.
 const BALL = ["bg-ball-1", "bg-ball-2", "bg-ball-3", "bg-ball-4", "bg-ball-5", "bg-ball-6", "bg-ball-7", "bg-ball-8"];
 
-/** Lives as pool balls with the count beside them, so nobody counts dots (design audit D20). */
+/**
+ * Lives as pool balls with the count beside them, so nobody counts dots (design audit D20). The
+ * balls are 16 px (review 2: 14 px read as dots next to the numeral).
+ */
 export function BallLives({ lives, className }: { lives: number; className?: string }) {
   const shown = lives > 6 ? 1 : Math.min(lives, 6);
   return (
     <View className={cn("flex-row items-center gap-1", className)} accessible accessibilityLabel={`${lives} ${lives === 1 ? "life" : "lives"}`}>
       {Array.from({ length: shown }, (_, i) => (
-        <View key={i} className={`h-3.5 w-3.5 items-center justify-center rounded-full border border-ball-ring ${BALL[i % BALL.length]}`}>
-          <View className="h-1.5 w-1.5 rounded-full bg-ball-face" />
+        <View key={i} className={`h-4 w-4 items-center justify-center rounded-full border border-ball-ring ${BALL[i % BALL.length]}`}>
+          <View className="h-2 w-2 rounded-full bg-ball-face" />
         </View>
       ))}
       <Num className="min-w-5 text-right text-body text-foreground">{lives}</Num>

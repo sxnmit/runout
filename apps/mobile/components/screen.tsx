@@ -4,7 +4,7 @@ import { HeaderShownContext } from "expo-router/react-navigation";
 import { use } from "react";
 import { Platform, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { screenTopPadding } from "@/lib/back";
+import { screenTopPadding, showsScrollBar } from "@/lib/back";
 import { cn } from "@/lib/utils";
 
 export function Screen({ className, children }: { className?: string; children: React.ReactNode }) {
@@ -19,7 +19,7 @@ export function Screen({ className, children }: { className?: string; children: 
       contentContainerStyle={{ paddingTop: screenTopPadding(headerShown, insets.top) }}
       keyboardShouldPersistTaps="handled"
       // The phone web build drew a desktop scrollbar inside the screen; react-native-web hides it with this.
-      showsVerticalScrollIndicator={Platform.OS !== "web"}
+      showsVerticalScrollIndicator={showsScrollBar(Platform.OS)}
     >
       {children}
     </ScrollView>
