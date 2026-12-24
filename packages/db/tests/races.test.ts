@@ -117,7 +117,7 @@ async function hall(...users: string[]) {
     assert.fail(`connection ${c.pid} never waited on a lock`);
   };
   const close = () => [watcher, ...connections].forEach((c) => c.close());
-  return { connections, watcher, blocked, close };
+  return { database, connections, watcher, blocked, close };
 }
 
 const settled = (p: Promise<Result>) => Promise.race([p.then(() => true), new Promise((r) => setTimeout(() => r(false), 300))]);
@@ -349,4 +349,54 @@ test("race: deleting a rate while a start or a move on it is in flight gives a p
   assert.equal((await del).ok, true);
   assert.equal(await watcher.run(`select hourly_cents || ' ' || (rate_id is null) from venue.sessions where id = '${pat}'`), "900 true");
   close();
+});
+
+test("real Postgres: the public and a signed-in player can read tournaments but never write or lock it directly; the app's functions and the server still can", { skip }, async () => {
+  // 0008 takes back everything Supabase's default grants gave anon and authenticated on
+  // public.tournaments except select. PGlite checks this in db.test.ts; here it is the real engine.
+  const { database, connections: [player], watcher, close } = await hall(EVE);
+  const anon = new Connection(database);
+  await anon.run("set role anon");
+  const server = new Connection(database);
+  await server.run("set role runout_server");
+  // Close every connection even when an assert fails, or the run hangs with the cluster up.
+  try {
+    const id = "grants08";
+    const key = "k".repeat(24);
+    const save = async (c: Connection, n: string, rev: number) =>
+      JSON.parse(await c.run(`select public.save_tournament('${id}', '${key}', '{"id":"${id}","n":"${n}"}'::jsonb, '{}'::jsonb, ${rev})`));
+    assert.deepEqual(await save(anon, "made", 0), { status: "saved", rev: 1 }, "a save as anon still goes through save_tournament");
+
+    const denied = { ok: false, out: "", error: "permission denied for table tournaments" };
+    for (const [who, c] of [["anon", anon], ["player", player]] as const) {
+      assert.equal(await c.run(`select state ->> 'n' from public.tournaments where id = '${id}'`), "made", `${who} reads`);
+      assert.deepEqual(await c.send("insert into public.tournaments (id, state) values ('sneaky08', '{}')"), denied, `${who} insert`);
+      assert.deepEqual(await c.send(`update public.tournaments set state = '{}' where id = '${id}'`), denied, `${who} update`);
+      assert.deepEqual(await c.send(`delete from public.tournaments where id = '${id}'`), denied, `${who} delete`);
+      assert.deepEqual(await c.send("truncate public.tournaments cascade"), denied, `${who} truncate`);
+      assert.deepEqual(await c.send(`select 1 from public.tournaments where id = '${id}' for update`), denied, `${who} lock for update`);
+      assert.deepEqual(await c.send(`select 1 from public.tournaments where id = '${id}' for share`), denied, `${who} lock for share`);
+    }
+    assert.equal(await watcher.run(`select state ->> 'n' || ' ' || rev from public.tournaments where id = '${id}'`), "made 1");
+    assert.equal(await watcher.run("select count(*) from public.tournaments where id = 'sneaky08'"), "0");
+
+    // While a save holds the row, a direct lock attempt is refused at once rather than queueing behind it.
+    await player.run("begin");
+    assert.deepEqual(await save(player, "player", 1), { status: "saved", rev: 2 }, "a signed-in player saves through the function too");
+    assert.deepEqual(await anon.send(`select 1 from public.tournaments where id = '${id}' for update`), denied, "refused, not waiting");
+    await player.run("commit");
+
+    // The server role keeps exactly 0012's grants: it updates a save's columns, nothing more.
+    await server.run(`update public.tournaments set state = '{"id":"${id}","n":"server"}', rev = 3, updated_at = now() where id = '${id}'`);
+    assert.equal(await watcher.run(`select state ->> 'n' || ' ' || rev from public.tournaments where id = '${id}'`), "server 3");
+    assert.deepEqual(await server.send(`delete from public.tournaments where id = '${id}'`), denied, "the server role never deletes directly");
+
+    // Deleting goes through delete_event, which still works as anon.
+    await anon.run(`select public.delete_event('${id}', '${key}')`);
+    assert.equal(await watcher.run(`select count(*) from public.tournaments where id = '${id}'`), "0");
+  } finally {
+    anon.close();
+    server.close();
+    close();
+  }
 });
