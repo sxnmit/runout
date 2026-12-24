@@ -5,7 +5,9 @@
     "deploymentEnabled": {
       "**": false,
       "dev": true,
-      "main": true
+      "main": true,
+      "preview/v1-look": true
     }
-  }
+  },
+  "buildCommand": "bash scripts/build-phone-qa.sh"
 }

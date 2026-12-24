@@ -111,7 +111,13 @@ export function apiBase(raw: string | undefined | null): string | null {
  * Expo inlines EXPO_PUBLIC_ variables when it bundles the app, so this must read the exact
  * name. Null until apps/mobile/.env sets it.
  */
-export const apiBaseFromEnv = () => apiBase(process.env.EXPO_PUBLIC_RUNOUT_API_URL);
+export const apiBaseFromEnv = () => {
+  const raw = process.env.EXPO_PUBLIC_RUNOUT_API_URL;
+  // QA preview only (branch preview/v1-look): set to "" when the web build is served by the
+  // server itself under /app, so calls go to this page's own origin.
+  if (raw === "" && typeof window !== "undefined" && window.location?.origin) return apiBase(window.location.origin);
+  return apiBase(raw);
+};
 
 /**
  * The address of a route under /api/v1. `path` starts with "/" and each id in it is already

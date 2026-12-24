@@ -42,6 +42,12 @@ if [ "$ref" = "main" ]; then
   exit 1
 fi
 
+# QA only: preview/v1-look (QA host; drop this before it merges into dev) builds on runout-dev with the phone web app at /app.
+if [ "$project" = "runout-dev" ] && [ "$ref" = "preview/v1-look" ]; then
+  echo "runout-dev QA branch preview/v1-look: building."
+  exit 1
+fi
+
 if [ "$ref" != "dev" ]; then
   echo "Only dev and main are built; pull requests are checked in GitHub Actions: skipping."
   exit 0
