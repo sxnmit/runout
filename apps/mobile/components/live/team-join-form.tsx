@@ -4,7 +4,9 @@
 // What the captain types is held by this form only: never kept on the phone or logged. The phone
 // and email go only in the request's body, to the host. Once open, the form stays even if
 // sign-ups close, so a captain halfway through keeps what they typed and is told why it can't go.
-import type { TeamSignupField, TeamSignupProblem } from "@runout/domain/team-signup";
+// QA minors 4 and 5: the combined skill level problem shows once, every problem is a sentence, and
+// what a send found is checked again as the captain types (liveProblems), so fixed problems go.
+import type { TeamSignupField } from "@runout/domain/team-signup";
 import type { PublicTeamEvent } from "@runout/domain/teams";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
@@ -13,7 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { configFromEnv } from "@/lib/public-event";
-import { JOIN, blankJoin, createTeamJoin, joinForm, slDigit, type TeamJoinDraft } from "@/lib/team-signup";
+import { JOIN, blankJoin, createTeamJoin, joinForm, liveProblems, sentence, slDigit, type ShownProblems, type TeamJoinDraft } from "@/lib/team-signup";
 import { createTeamSignupServer, type TeamSignupReply } from "@/lib/team-signup-server";
 import { cn } from "@/lib/utils";
 
@@ -23,7 +25,7 @@ type TextKey = "teamName" | "captainName" | "captainPhone" | "email";
 function FieldError({ message }: { message: string | undefined }) {
   return message ? (
     <Text className="text-small font-semibold text-status-caution" role="alert">
-      {message}
+      {sentence(message)}
     </Text>
   ) : null;
 }
@@ -47,8 +49,10 @@ export function TeamJoinForm({
 }) {
   const join = useMemo(() => createTeamJoin({ id, server: createTeamSignupServer({ config: configFromEnv() }) }), [id]);
   const [draft, setDraft] = useState<TeamJoinDraft>(() => blankJoin(page));
-  const [problems, setProblems] = useState<TeamSignupProblem[]>([]);
+  // What the last send found, with the form as sent; shown as liveProblems while the captain fixes it.
+  const [shown, setShown] = useState<ShownProblems | null>(null);
   const [sending, setSending] = useState(false);
+  const problems = liveProblems(page, shown, draft);
   const view = joinForm(page, draft, problems, closed, sending);
   const problemFor = (field: TeamSignupField) => problems.find((p) => p.field === field)?.message;
 
@@ -58,14 +62,15 @@ export function TeamJoinForm({
 
   const submit = async () => {
     setSending(true);
-    setProblems([]);
-    const result = await join.send(page, draft, closed);
+    setShown(null);
+    const sent = draft;
+    const result = await join.send(page, sent, closed);
     // A second tap while the first is on its way: the first one's answer settles the form.
     if (result.kind === "busy") return;
     setSending(false);
     if (result.kind === "sent") return onSent({ reply: result.reply, team: result.team });
     if (result.kind === "problems") {
-      setProblems(result.problems);
+      setShown({ problems: result.problems, sent });
       if (result.closed) onClosed();
     }
   };
