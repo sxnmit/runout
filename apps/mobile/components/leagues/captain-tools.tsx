@@ -1,0 +1,281 @@
+// The captain's tools on a team page: rename the team, share or replace its join link, set
+// each player's role, take a player off, and withdraw the team. Shown only when this phone
+// holds the team's captain code and the server took it (captain.ts, captainState). Each step
+// that can't be undone asks once more first. Every call goes through calls.ts.
+
+import { router, type Href } from "expo-router";
+import { useState } from "react";
+import { Share, View } from "react-native";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Text } from "@/components/ui/text";
+import { LIMITS } from "@runout/domain/league";
+import { appLeagueDeps } from "./app-deps.ts";
+import { newJoinLink, removePlayer, renameTeam, setPlayerRole, withdrawTeam, type TeamRef } from "./calls.ts";
+import { rosterButtons, withdrawWords } from "./captain.ts";
+import { inviteLink } from "./invite.ts";
+import { Field, Said } from "./parts.tsx";
+import type { RosterEntry, SeasonStatus, TeamView } from "./types.ts";
+
+type Props = {
+  teamRef: TeamRef;
+  team: TeamView;
+  seasonStatus: SeasonStatus;
+  /** The join code this phone kept (when it made the team or the last new link), else null. */
+  joinCode: string | null;
+  /** This phone's own place on the roster, if it has one. */
+  myRosterId: string | null;
+  /** Read the page again after a change. */
+  onChanged(): void;
+};
+
+/** One message for the whole tools section, so a result is never lost below the fold. */
+type Note = { tone: "info" | "error"; text: string } | null;
+
+export function CaptainTools({ teamRef, team, seasonStatus, joinCode, myRosterId, onChanged }: Props) {
+  const [note, setNote] = useState<Note>(null);
+  return (
+    <View className="gap-3">
+      <View className="gap-1">
+        <Text variant="h2">{"Captain's tools"}</Text>
+        <Text variant="muted">Only phones with this team's captain code see these.</Text>
+      </View>
+      <Said text={note?.text ?? null} tone={note?.tone} />
+      <Roster teamRef={teamRef} team={team} seasonStatus={seasonStatus} myRosterId={myRosterId} onNote={setNote} onChanged={onChanged} />
+      {team.withdrawn ? null : <JoinLink teamRef={teamRef} teamName={team.name} joinCode={joinCode} onNote={setNote} onChanged={onChanged} />}
+      <Rename teamRef={teamRef} name={team.name} onNote={setNote} onChanged={onChanged} />
+      {team.withdrawn ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Withdrawn</CardTitle>
+            <CardDescription>This team has withdrawn from the season. Its unplayed matches are forfeits.</CardDescription>
+          </CardHeader>
+        </Card>
+      ) : (
+        <Withdraw teamRef={teamRef} teamName={team.name} seasonStatus={seasonStatus} onNote={setNote} onChanged={onChanged} />
+      )}
+    </View>
+  );
+}
+
+type Part = { teamRef: TeamRef; onNote(n: Note): void; onChanged(): void };
+
+/** The roster, with each player's role and Remove (asked once more) as the server allows them. */
+function Roster({ teamRef, team, seasonStatus, myRosterId, onNote, onChanged }: Part & { team: TeamView; seasonStatus: SeasonStatus; myRosterId: string | null }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const deps = appLeagueDeps();
+  const changeRole = async (p: RosterEntry, to: "captain" | "player") => {
+    setBusy(p.id);
+    const out = await setPlayerRole(deps, teamRef, p.id, to);
+    setBusy(null);
+    onNote(out.ok ? { tone: "info", text: to === "captain" ? `${p.name} is now a captain.` : `${p.name} is now a player.` } : { tone: "error", text: out.message });
+    if (out.ok) onChanged();
+  };
+  const remove = async (p: RosterEntry) => {
+    setBusy(p.id);
+    const out = await removePlayer(deps, teamRef, p.id);
+    setBusy(null);
+    setAsking(null);
+    onNote(out.ok ? { tone: "info", text: `${p.name} is off the roster.` } : { tone: "error", text: out.message });
+    if (out.ok) onChanged();
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Roster</CardTitle>
+        <CardDescription>{`${team.roster.length} ${team.roster.length === 1 ? "player" : "players"}. A team can have more than one captain.`}</CardDescription>
+      </CardHeader>
+      <CardContent className="gap-3">
+        {team.roster.map((p) => {
+          const b = rosterButtons(p, team.roster, seasonStatus);
+          const me = p.id === myRosterId;
+          return (
+            <View key={p.id} className="gap-2 border-b border-border pb-3">
+              <View className="min-h-11 flex-row items-center justify-between gap-2">
+                <Text className="flex-1 font-semibold">{me ? `${p.name} (you)` : p.name}</Text>
+                <Text variant="caption">{p.role === "captain" ? "Captain" : "Player"}</Text>
+              </View>
+              {b.note ? <Text variant="caption">{b.note}</Text> : null}
+              {asking === p.id ? (
+                <View className="gap-2">
+                  <Text variant="small">{me ? `Take yourself off ${team.name}? You keep the captain code on this phone.` : `Take ${p.name} off ${team.name}? To come back they need the join link again.`}</Text>
+                  <View className="flex-row flex-wrap gap-2">
+                    <Button variant="destructive" size="sm" onPress={() => remove(p)} disabled={busy === p.id} aria-busy={busy === p.id}>
+                      <Text>{busy === p.id ? "Removing" : `Remove ${p.name}`}</Text>
+                    </Button>
+                    <Button variant="ghost" size="sm" onPress={() => setAsking(null)} disabled={busy === p.id}>
+                      <Text>Keep</Text>
+                    </Button>
+                  </View>
+                </View>
+              ) : (
+                <View className="flex-row flex-wrap gap-2">
+                  {b.role ? (
+                    <Button variant="outline" size="sm" onPress={() => b.role && changeRole(p, b.role.to)} disabled={busy !== null} aria-busy={busy === p.id}>
+                      <Text>{busy === p.id ? "Saving" : b.role.label}</Text>
+                    </Button>
+                  ) : null}
+                  {b.remove ? (
+                    <Button variant="ghost" size="sm" onPress={() => setAsking(p.id)} disabled={busy !== null}>
+                      <Text>Remove</Text>
+                    </Button>
+                  ) : null}
+                </View>
+              )}
+            </View>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
+}
+
+async function shareInvite(teamName: string, link: string): Promise<boolean> {
+  try {
+    await Share.share({ message: `Join ${teamName} on Runout: ${link}`, url: link, title: `Join ${teamName}` });
+    return true;
+  } catch {
+    // No share sheet here: the caller says to copy the link shown instead.
+    return false;
+  }
+}
+
+/** The team's join link: share it, or make a new one (the old one stops working, so it asks first). */
+function JoinLink({ teamRef, teamName, joinCode, onNote, onChanged }: Part & { teamName: string; joinCode: string | null }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const link = joinCode ? inviteLink(joinCode) : null;
+  const make = async () => {
+    setBusy(true);
+    const out = await newJoinLink(appLeagueDeps(), teamRef);
+    setBusy(false);
+    setAsking(false);
+    if (!out.ok) return onNote({ tone: "error", text: out.message });
+    onNote({ tone: "info", text: out.data.kept ? "New join link made. The old one no longer works." : `New join link made, but this phone couldn't save it. Copy it now: ${out.data.link}` });
+    onChanged();
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Join link</CardTitle>
+        <CardDescription>
+          {link ? "Players join with this link. Share it with your team only." : "This phone doesn't have the team's join link. Make a new one to share it from here."}
+        </CardDescription>
+      </CardHeader>
+      {link ? (
+        <CardContent>
+          <Text selectable variant="small" className="text-primary">
+            {link}
+          </Text>
+        </CardContent>
+      ) : null}
+      <CardFooter className="flex-wrap">
+        {asking ? (
+          <View className="gap-2">
+            <Text variant="small">Make a new join link? The old link stops working at once, also for anyone you already sent it to.</Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Button onPress={make} disabled={busy} aria-busy={busy}>
+                <Text>{busy ? "Making" : "Make a new link"}</Text>
+              </Button>
+              <Button variant="ghost" onPress={() => setAsking(false)} disabled={busy}>
+                <Text>Keep the old one</Text>
+              </Button>
+            </View>
+          </View>
+        ) : (
+          <>
+            {link ? (
+              <Button
+                onPress={async () => {
+                  if (!(await shareInvite(teamName, link))) onNote({ tone: "info", text: "Copy the link above to share it." });
+                }}
+              >
+                <Text>Share link</Text>
+              </Button>
+            ) : null}
+            <Button variant="outline" onPress={() => setAsking(true)}>
+              <Text>New link</Text>
+            </Button>
+          </>
+        )}
+      </CardFooter>
+    </Card>
+  );
+}
+
+function Rename({ teamRef, name, onNote, onChanged }: Part & { name: string }) {
+  const [value, setValue] = useState(name);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const same = value.trim() === name;
+  const save = async () => {
+    setBusy(true);
+    const out = await renameTeam(appLeagueDeps(), teamRef, value);
+    setBusy(false);
+    if (!out.ok) {
+      setError(out.field === "name" || out.code === "refused" ? out.message : null);
+      return onNote({ tone: "error", text: out.message });
+    }
+    setError(null);
+    onNote({ tone: "info", text: `The team is now ${out.data.name}.` });
+    onChanged();
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Team name</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <Field label="Team name" value={value} onChangeText={setValue} error={error} maxLength={LIMITS.nameMax} autoCorrect={false} />
+      </CardContent>
+      <CardFooter>
+        <Button variant="outline" onPress={save} disabled={busy || same || !value.trim()} aria-busy={busy}>
+          <Text>{busy ? "Saving" : "Rename the team"}</Text>
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
+/** Withdraw the team, asked once more with what it will do now. */
+function Withdraw({ teamRef, teamName, seasonStatus, onNote, onChanged }: Part & { teamName: string; seasonStatus: SeasonStatus }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const words = withdrawWords(seasonStatus, teamName);
+  if (!words) return null;
+  const go = async () => {
+    setBusy(true);
+    const out = await withdrawTeam(appLeagueDeps(), teamRef);
+    setBusy(false);
+    setAsking(false);
+    if (!out.ok) return onNote({ tone: "error", text: out.message });
+    if (out.data.removed) return router.replace("/leagues" as Href);
+    onNote({ tone: "info", text: `${teamName} has withdrawn.` });
+    onChanged();
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Withdraw the team</CardTitle>
+        <CardDescription>{asking ? words.ask : "Take the team out of this season."}</CardDescription>
+      </CardHeader>
+      <CardFooter className="flex-wrap">
+        {asking ? (
+          <>
+            <Button variant="destructive" onPress={go} disabled={busy} aria-busy={busy}>
+              <Text>{busy ? "Withdrawing" : words.button}</Text>
+            </Button>
+            <Button variant="ghost" onPress={() => setAsking(false)} disabled={busy}>
+              <Text>Stay in</Text>
+            </Button>
+          </>
+        ) : (
+          <Button variant="outline" onPress={() => setAsking(true)}>
+            <Text>Withdraw the team</Text>
+          </Button>
+        )}
+      </CardFooter>
+    </Card>
+  );
+}

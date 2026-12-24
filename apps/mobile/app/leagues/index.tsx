@@ -73,6 +73,9 @@ export default function MyLeagues() {
       <Button variant="outline" onPress={() => router.push("/leagues/team/join" as Href)}>
         <Text>Join a team with a code</Text>
       </Button>
+      <Button variant="ghost" onPress={() => router.push("/leagues/team/new" as Href)}>
+        <Text>Register a new team</Text>
+      </Button>
     </Screen>
   );
 }
