@@ -7,8 +7,9 @@
 // web build it reads the browser's crypto.getRandomValues. There is no Math.random fallback:
 // with neither source it throws, so a weak key is never made.
 //
-// PR 364 has the same helper at lib/venue/random-bytes.ts for payment keys; once both are in dev
-// that file can re-export this one.
+// PR 364 has the same helper at lib/venue/random-bytes.ts for payment keys. This file is the
+// shared one: once both are in dev, delete that copy and have use-pos.ts take deviceRandomBytes
+// from @/lib/random.
 
 /** A crypto.getRandomValues that fills the array it is given (expo-crypto's or the browser's). */
 export type FillRandom = { getRandomValues<T extends Uint8Array>(bytes: T): T };
@@ -31,17 +32,21 @@ export function pickRandomSource({ os, expo, web }: RandomSources): FillRandom {
   return source as FillRandom;
 }
 
+/** Every read takes at least this many bytes, so the all-zero check below is never too short to trust. */
+const MIN_READ = 8;
+
 /**
- * `n` random bytes from the platform's secure source. Throws when there is none, and when a
- * source hands back 8 or more bytes that are all zero (it did not fill them; the odds of that
- * from a real source are 1 in 2^64).
+ * `n` random bytes from the platform's secure source. Throws when there is none, and when the
+ * source hands back bytes that are all zero (it did not fill them). Short reads, like the 4 bytes
+ * behind each draw number, still take 8 bytes and keep the first `n`, so the check always covers
+ * at least 8 bytes: the odds of 8 zero bytes from a real source are 1 in 2^64.
  */
 export function secureRandomBytes(n: number, sources: RandomSources): Uint8Array {
   const source = pickRandomSource(sources);
-  const bytes = new Uint8Array(n);
+  const bytes = new Uint8Array(Math.max(n, MIN_READ));
   source.getRandomValues(bytes);
-  if (n >= 8 && bytes.every((b) => b === 0)) throw new Error(NO_RANDOM_SOURCE);
-  return bytes;
+  if (bytes.every((b) => b === 0)) throw new Error(NO_RANDOM_SOURCE);
+  return bytes.length === n ? bytes : bytes.slice(0, n);
 }
 
 /** A version 4 UUID from 16 bytes of `bytes`, for a save id (Idempotency-Key). */
