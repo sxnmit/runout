@@ -7,6 +7,7 @@ export const SITE_LINKS: readonly { href: string; label: string }[] = [
   { href: "/practice", label: "Practice" },
   { href: "/memberships", label: "Memberships" },
   { href: "/leagues", label: "Leagues" },
+  { href: "/rankings", label: "Rankings" },
 ];
 
 /** True when `path` is the link's page or a page under it. */

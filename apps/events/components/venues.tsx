@@ -27,6 +27,9 @@ import type { Plan } from "@runout/domain/membership";
 import type { FinderReply, MyVenuesReply, VenueDetailReply, VenueProfile } from "@runout/api/venue-finder-contract";
 import { accessToken, authClient, authEnabled } from "@/lib/auth";
 import { blankForm, bodyOf, eventWhen, formOf, hoursText, instantIn, tablesText, venueErrorView, type VenueForm } from "@/lib/venue-form";
+import { venueEventLink } from "@/lib/venue-event-link";
+import { fetchEventStatus } from "@/lib/signup-api";
+import type { PublicStatus } from "@runout/domain/my-signups";
 import { linkChoices, linkedText, ownsLink, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
 import "@/app/venues.css";
 
@@ -97,6 +100,9 @@ export function VenueFinder() {
       (pos) => void run({ latitude: Number(pos.coords.latitude.toFixed(4)), longitude: Number(pos.coords.longitude.toFixed(4)), radiusKm: radius }, "near"),
       () => {
         setBusy(null);
+        // Old results would contradict "nothing was searched" (QA B3).
+        setFound(null);
+        setStatus("");
         setProblem("Your location wasn't shared, so nothing was searched. Type a city instead.");
       },
       { enableHighAccuracy: false, timeout: 15_000, maximumAge: 5 * 60_000 },
@@ -165,14 +171,15 @@ function Results({ found }: { found: FinderReply }) {
     );
   }
   return (
-    <ul className="list stack" aria-label="Venues">
+    <ul className="venue-results" aria-label="Venues">
       {found.results.map((v) => (
         <li key={v.id}>
-          <Link className="card stack venue-card" href={`/venues/${v.id}`}>
-            <span className="venues-h2">{v.name}</span>
+          {/* The spaces between the lines keep the link's spoken name apart: "Break Room 200 Sample Avenue", not "Room200". */}
+          <Link className="card venue-card" href={`/venues/${v.id}`}>
+            <span className="venues-h2">{v.name}</span>{" "}
             <span className="small muted">
               {v.addressLine}, {v.city}
-            </span>
+            </span>{" "}
             <span className="venue-meta small">
               {v.distanceKm !== null && <span>{formatDistance(v.distanceKm)} away</span>}
               <span className={v.openNow ? "tag ok" : "tag"}>{v.openNow ? "Open now" : "Closed now"}</span>
@@ -196,6 +203,7 @@ export function VenuePage() {
   const [state, setState] = useState<{ kind: "loading" } | { kind: "ready"; data: VenueDetailReply } | { kind: "error"; message: string; status: number }>({ kind: "loading" });
   // Bumped by "Try again" to read the venue once more.
   const [tries, setTries] = useState(0);
+  const statuses = useEventStatuses(state.kind === "ready" ? state.data.events : []);
 
   useEffect(() => {
     let live = true;
@@ -297,10 +305,10 @@ export function VenuePage() {
           <h2 className="venues-h2" id="tables">
             Tables
           </h2>
-          <ul className="venue-meta list">
+          <ul className="venue-rows">
             {TABLE_SIZES.filter((s) => v.tables[s] > 0).map((s) => (
               <li key={s}>
-                {v.tables[s]} x {TABLE_SIZE_LABELS[s]}
+                {v.tables[s]} × {TABLE_SIZE_LABELS[s]}
               </li>
             ))}
           </ul>
@@ -314,14 +322,20 @@ export function VenuePage() {
         {events.length === 0 ? (
           <p className="small muted">Nothing posted yet.</p>
         ) : (
-          <ul className="list stack">
-            {events.map((e) => (
-              <li key={e.id} className="stack" style={{ gap: 2 }}>
-                <strong>{e.eventId ? <Link href={`/t/${e.eventId}`}>{e.title}</Link> : e.title}</strong>
-                <span className="small muted">{eventWhen(e.startsAt, v.timezone)}</span>
-                {e.note && <span className="small">{e.note}</span>}
-              </li>
-            ))}
+          <ul className="venue-rows">
+            {events.map((e) => {
+              const link = e.eventId ? venueEventLink(e.eventId, statuses[e.eventId] ?? null) : null;
+              return (
+                <li key={e.id} className="venue-event">
+                  <span className="venue-row">
+                    <strong>{link ? <Link href={link.href}>{e.title}</Link> : e.title}</strong>
+                    {link?.tag && <span className={link.tag === "Live now" ? "tag ok" : "tag"}>{link.tag}</span>}
+                  </span>
+                  <span className="small muted">{eventWhen(e.startsAt, v.timezone)}</span>
+                  {e.note && <span className="small">{e.note}</span>}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -335,6 +349,33 @@ export function VenuePage() {
       )}
     </Page>
   );
+}
+
+/**
+ * Each linked event's public state (setup, running, done, or missing when the
+ * host deleted it), read once per page so its link opens the sign-up page or
+ * the live view (#346). Unread or failed reads stay out of the map: the link
+ * then opens the sign-up page, which handles every state itself.
+ */
+function useEventStatuses(events: readonly { eventId: string | null }[]): Record<string, PublicStatus> {
+  const ids = [...new Set(events.map((e) => e.eventId).filter((id): id is string => Boolean(id)))].join("\n");
+  const [statuses, setStatuses] = useState<Record<string, PublicStatus>>({});
+  useEffect(() => {
+    if (!ids) return;
+    let live = true;
+    void Promise.all(
+      ids.split("\n").map(async (id) => {
+        const r = await fetchEventStatus(id).catch(() => null);
+        return [id, r?.ok ? r.value : null] as const;
+      }),
+    ).then((pairs) => {
+      if (live) setStatuses(Object.fromEntries(pairs.filter(([, s]) => s !== null)));
+    });
+    return () => {
+      live = false;
+    };
+  }, [ids]);
+  return statuses;
 }
 
 /**
@@ -390,7 +431,7 @@ function HallPlans({ hallId, venueAccountId, onUnlinked }: { hallId: string; ven
       {plans.kind === "failed" && <p className="small muted">Couldn&apos;t load the plans just now.</p>}
       {plans.kind === "ready" && plans.plans.length === 0 && <p className="small muted">No membership plans yet.</p>}
       {plans.kind === "ready" && plans.plans.length > 0 && (
-        <ul className="venue-meta list stack" aria-label="Membership plans">
+        <ul className="venue-rows" aria-label="Membership plans">
           {plans.plans.map((p) => (
             <li key={p.id}>{planLine(p)}</li>
           ))}
@@ -471,7 +512,7 @@ export function MyVenues() {
           {data.venues.length === 0 ? (
             <p className="empty">You haven&apos;t listed a venue yet.</p>
           ) : (
-            <ul className="list stack" aria-label="Your venues">
+            <ul className="venue-results" aria-label="Your venues">
               {data.venues.map((v) => (
                 <li key={v.id} className="card venue-row">
                   <span className="stack" style={{ gap: 2 }}>
@@ -911,7 +952,7 @@ function EventsEditor({ venue, events, api, onChange }: { venue: VenueProfile; e
       {events.length === 0 ? (
         <p className="small muted">No upcoming events posted.</p>
       ) : (
-        <ul className="list stack">
+        <ul className="venue-rows">
           {events.map((e) => (
             <li key={e.id} className="venue-row">
               <span className="stack" style={{ gap: 2 }}>
