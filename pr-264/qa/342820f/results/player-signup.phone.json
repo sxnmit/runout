@@ -1,0 +1,134 @@
+{
+  "journey": "player-signup",
+  "title": "Player sign-up through the shared link",
+  "device": "phone",
+  "size": "390x844",
+  "status": "failed",
+  "error": "Error: \u001b[2mexpect(\u001b[22m\u001b[31mlocator\u001b[39m\u001b[2m).\u001b[22mtoBeVisible\u001b[2m(\u001b[22m\u001b[2m)\u001b[22m failed\n\nLocator: getByText('Sign-ups are closed for now.')\nExpected: visible\nTimeout: 5000ms\nError: element(s) not found\n\nCall log:\n\u001b[2m  - Expect \"toBeVisible\" getByText('Sign-ups are closed for now.') with timeout 5000ms\u001b[22m\n\u001b[2m  - waiting for getByText('Sign-ups are closed for now.')\u001b[22m\n",
+  "steps": [
+    {
+      "n": 1,
+      "title": "Director: Sign-ups tab, closed",
+      "who": "director",
+      "path": "/t/aneaan83",
+      "file": "player-signup.phone.01-director-sign-ups-tab-closed.png",
+      "consoleErrors": [
+        "director: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "axe": []
+    },
+    {
+      "n": 2,
+      "title": "Player: link before sign-ups open",
+      "who": "player 1",
+      "path": "/join/aneaan83",
+      "file": "player-signup.phone.02-player-link-before-sign-ups-open.png",
+      "consoleErrors": [
+        "player 1: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "axe": []
+    },
+    {
+      "n": 3,
+      "title": "Director: sign-ups open, one spot",
+      "who": "director",
+      "path": "/t/aneaan83",
+      "file": "player-signup.phone.03-director-sign-ups-open-one-spot.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 4,
+      "title": "Player: register page",
+      "who": "player 1",
+      "path": "/join/aneaan83",
+      "file": "player-signup.phone.04-player-register-page.png",
+      "consoleErrors": [
+        "player 1: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "axe": []
+    },
+    {
+      "n": 5,
+      "title": "Player: form error",
+      "who": "player 1",
+      "path": "/join/aneaan83",
+      "file": "player-signup.phone.05-player-form-error.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 6,
+      "title": "Player: form filled in",
+      "who": "player 1",
+      "path": "/join/aneaan83",
+      "file": "player-signup.phone.06-player-form-filled-in.png",
+      "consoleErrors": [
+        "player 1: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "axe": []
+    },
+    {
+      "n": 7,
+      "title": "Player: signed up",
+      "who": "player 1",
+      "path": "/join/aneaan83",
+      "file": "player-signup.phone.07-player-signed-up.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 8,
+      "title": "Second player: waiting list",
+      "who": "player 2",
+      "path": "/join/aneaan83",
+      "file": "player-signup.phone.08-second-player-waiting-list.png",
+      "consoleErrors": [
+        "player 2: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+      ],
+      "axe": []
+    },
+    {
+      "n": 9,
+      "title": "Director: one confirmed, one waiting",
+      "who": "director",
+      "path": "/t/aneaan83",
+      "file": "player-signup.phone.09-director-one-confirmed-one-waiting.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 10,
+      "title": "Director: a sign-up removed, the waiting list moves up",
+      "who": "director",
+      "path": "/t/aneaan83",
+      "file": "player-signup.phone.10-director-a-sign-up-removed-the-waiting-list-moves-.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 11,
+      "title": "Director: a removed sign-up restored to the waiting list",
+      "who": "director",
+      "path": "/t/aneaan83",
+      "file": "player-signup.phone.11-director-a-removed-sign-up-restored-to-the-waiting.png",
+      "consoleErrors": [],
+      "axe": []
+    },
+    {
+      "n": 12,
+      "title": "Director: sign-up added to the player list",
+      "who": "director",
+      "path": "/t/aneaan83",
+      "file": "player-signup.phone.12-director-sign-up-added-to-the-player-list.png",
+      "consoleErrors": [],
+      "axe": []
+    }
+  ],
+  "pageErrors": [],
+  "standInErrors": 0,
+  "notes": [
+    "Players can't cancel their own sign-up in the app today; the director removing a sign-up is the cancel path covered here."
+  ],
+  "ms": 14020
+}
