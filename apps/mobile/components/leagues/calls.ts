@@ -241,7 +241,8 @@ export async function renameTeam(deps: LeagueDeps, ref: TeamRef, name: string): 
   const call = await leagueCalls(deps.api).renameTeam(ref, held.code, clean);
   if (!call.ok) return captainFailed(call);
   try {
-    await deps.codes.put({ ...held.held, teamName: call.data.team.name, at: held.held.at });
+    // Only the name: a join link made while this was in flight must not be written back to the old one.
+    await deps.codes.update(ref.teamId, { teamName: call.data.team.name });
   } catch {
     // Renamed on the server; this phone's list shows the old name until the next save.
   }
@@ -275,8 +276,9 @@ export async function newJoinLink(deps: LeagueDeps, ref: TeamRef): Promise<Outco
   if (!call.ok) return captainFailed(call);
   const { joinCode } = call.data;
   try {
-    await deps.codes.put({ ...held.held, joinCode, at: held.held.at });
-    return { ok: true, data: { joinCode, link: inviteLink(joinCode), kept: true } };
+    // Only the code: a rename that finished while this was in flight keeps its new name.
+    const kept = await deps.codes.update(ref.teamId, { joinCode });
+    return { ok: true, data: { joinCode, link: inviteLink(joinCode), kept: kept !== null } };
   } catch {
     return { ok: true, data: { joinCode, link: inviteLink(joinCode), kept: false } };
   }

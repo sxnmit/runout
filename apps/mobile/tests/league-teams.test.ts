@@ -228,6 +228,7 @@ test("rename: a bad name sends nothing; a taken name or a dead code shows why", 
   const dead = deps(() => error(403, "wrong-key", "That isn't this league's operator key. Nothing was changed."));
   await dead.codes.put(held());
   const out = await renameTeam(dead, ref, "Cue Crew");
+  assert.equal(out.ok, false);
   if (!out.ok) assert.match(out.message, /captain code doesn't work for this team any more/);
 });
 
@@ -261,6 +262,7 @@ test("roles: sends the role for that roster row with the captain code", async ()
   const no = deps(() => error(422, "refused", "A team needs a captain. Make someone else captain first."));
   await no.codes.put(held());
   const refused = await setPlayerRole(no, ref, R1, "player");
+  assert.equal(refused.ok, false);
   if (!refused.ok) assert.equal(refused.message, "A team needs a captain. Make someone else captain first.");
 });
 
@@ -297,6 +299,7 @@ test("remove: a refusal or offline changes nothing here", async () => {
   const d = deps(() => error(422, "refused", "Hand the captain role to a teammate before you leave."));
   await d.codes.put(held({ rosterId: R1, leaveCode: LEAVE }));
   const out = await removePlayer(d, ref, R1);
+  assert.equal(out.ok, false);
   if (!out.ok) assert.equal(out.message, "Hand the captain role to a teammate before you leave.");
   assert.equal((await d.codes.get(T))?.leaveCode, LEAVE);
   const off = deps(offline);
@@ -325,6 +328,7 @@ test("withdraw: after the start the team stays (marked withdrawn) and this phone
   const over = deps(() => error(422, "refused", "This season is over."));
   await over.codes.put(held());
   const out = await withdrawTeam(over, ref);
+  assert.equal(out.ok, false);
   if (!out.ok) assert.equal(out.message, "This season is over.");
   assert.ok(await over.codes.get(T));
 });
@@ -348,4 +352,39 @@ test("codes: a join code is kept and read back; drop forgets only what it names;
   assert.deepEqual(left && [left.role, left.captainCode, left.joinCode, left.leaveCode], ["player", undefined, undefined, LEAVE]);
   assert.equal(await codes.drop("44444444-4444-4444-8444-444444444444", ["leaveCode"]), null);
   await assert.rejects(async () => codes.put(held({ joinCode: "bad code!" })), TypeError);
+});
+
+test("codes: update changes only what it names and leaves the rest as it is now", async () => {
+  const { store } = fakeStore();
+  const codes = createTeamCodes(store);
+  await codes.put(held({ joinCode: JOIN, rosterId: R1, leaveCode: LEAVE }));
+  const after = await codes.update(T, { teamName: "Cue Crew" });
+  assert.deepEqual(after && [after.teamName, after.joinCode, after.captainCode, after.leaveCode, after.rosterId], ["Cue Crew", JOIN, CAPTAIN, LEAVE, R1]);
+  assert.equal((await codes.update(T, { joinCode: JOIN2 }))?.teamName, "Cue Crew");
+  assert.equal(await codes.update("44444444-4444-4444-8444-444444444444", { teamName: "x" }), null);
+  await assert.rejects(async () => codes.update(T, { joinCode: "bad code!" }), TypeError);
+});
+
+test("rename and a new join link in flight together: this phone keeps the new name and the new link, in either order", async () => {
+  for (const renameFirst of [true, false]) {
+    const gates: Record<string, () => void> = {};
+    const d = deps(async (req) => {
+      const which = req.url.endsWith("/join-code") ? "link" : "rename";
+      await new Promise<void>((r) => (gates[which] = r));
+      return which === "link" ? data(200, { joinCode: JOIN2 }) : data(200, { team: team({ name: "Cue Crew" }) });
+    });
+    await d.codes.put(held({ joinCode: JOIN }));
+    const rename = renameTeam(d, ref, "Cue Crew");
+    const link = newJoinLink(d, ref);
+    while (!gates.link || !gates.rename) await new Promise((r) => setTimeout(r, 0));
+    const [a, b] = renameFirst ? (["rename", "link"] as const) : (["link", "rename"] as const);
+    gates[a]();
+    await (a === "rename" ? rename : link);
+    gates[b]();
+    const [r, l] = await Promise.all([rename, link]);
+    assert.deepEqual([r.ok, l.ok], [true, true]);
+    if (l.ok) assert.equal(l.data.kept, true);
+    const kept = await d.codes.get(T);
+    assert.deepEqual(kept && [kept.teamName, kept.joinCode, kept.captainCode], ["Cue Crew", JOIN2, CAPTAIN], renameFirst ? "rename finished first" : "link finished first");
+  }
 });

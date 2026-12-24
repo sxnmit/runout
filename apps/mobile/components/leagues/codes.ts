@@ -94,6 +94,9 @@ function serial<T>(store: KeyStore, work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** What update() may change on a team already held here. */
+export type Updatable = Partial<Pick<TeamCode, "teamName" | "joinCode">>;
+
 /** What drop() may forget; the team's ids, name and time always stay. */
 export type Droppable = "captainCode" | "rosterId" | "leaveCode" | "joinCode";
 
@@ -103,6 +106,7 @@ export function createTeamCodes(store: KeyStore): {
   put(entry: TeamCode): Promise<TeamCode>;
   remove(teamId: string): Promise<void>;
   drop(teamId: string, fields: readonly Droppable[]): Promise<TeamCode | null>;
+  update(teamId: string, change: Updatable): Promise<TeamCode | null>;
 } {
   // The list of team ids can outgrow one secure store value, so it is kept in parts.
   const index = chunkedStorage(store);
@@ -139,6 +143,21 @@ export function createTeamCodes(store: KeyStore): {
      * Forgets some of what is held for a team and keeps the rest: a leave code after the
      * captain took that player off, say. Answers what is left, or null when nothing was held.
      */
+    /**
+     * Changes only the named fields, read and written in the same queue as put() and drop(), so
+     * two calls that finish in either order can't write back each other's old values (a rename
+     * finishing after a new join link keeps the new link). Null when nothing is held for the team.
+     */
+    update(teamId: string, change: Updatable): Promise<TeamCode | null> {
+      if (change.joinCode !== undefined && !isCode(change.joinCode)) throw new TypeError("Not a league code");
+      return serial(store, async () => {
+        const old = await get(teamId);
+        if (!old) return null;
+        const kept = clean({ ...old, ...(change.teamName !== undefined ? { teamName: change.teamName } : {}), ...(change.joinCode !== undefined ? { joinCode: change.joinCode } : {}) });
+        await store.setItemAsync(entryKey(teamId), JSON.stringify(kept));
+        return kept;
+      });
+    },
     drop(teamId: string, fields: readonly Droppable[]): Promise<TeamCode | null> {
       return serial(store, async () => {
         const old = await get(teamId);

@@ -1,7 +1,8 @@
 // The captain's tools on a team page: rename the team, share or replace its join link, set
 // each player's role, take a player off, and withdraw the team. Shown only when this phone
 // holds the team's captain code and the server took it (captain.ts, captainState). Each step
-// that can't be undone asks once more first. Every call goes through calls.ts.
+// that can't be undone asks once more first. Every call goes through calls.ts. Each card shows
+// its own result right under the button that was pressed, so an error is never off screen.
 
 import { router, type Href } from "expo-router";
 import { useState } from "react";
@@ -29,21 +30,28 @@ type Props = {
   onChanged(): void;
 };
 
-/** One message for the whole tools section, so a result is never lost below the fold. */
+/** A card's result: what went wrong, or what just happened. */
 type Note = { tone: "info" | "error"; text: string } | null;
 
+/** A card's result, drawn inside that card under its buttons (where the person just pressed). */
+function cardNote(note: Note) {
+  return note ? (
+    <CardContent>
+      <Said text={note.text} tone={note.tone} />
+    </CardContent>
+  ) : null;
+}
+
 export function CaptainTools({ teamRef, team, seasonStatus, joinCode, myRosterId, onChanged }: Props) {
-  const [note, setNote] = useState<Note>(null);
   return (
     <View className="gap-3">
       <View className="gap-1">
         <Text variant="h2">{"Captain's tools"}</Text>
         <Text variant="muted">Only phones with this team's captain code see these.</Text>
       </View>
-      <Said text={note?.text ?? null} tone={note?.tone} />
-      <Roster teamRef={teamRef} team={team} seasonStatus={seasonStatus} myRosterId={myRosterId} onNote={setNote} onChanged={onChanged} />
-      {team.withdrawn ? null : <JoinLink teamRef={teamRef} teamName={team.name} joinCode={joinCode} onNote={setNote} onChanged={onChanged} />}
-      <Rename teamRef={teamRef} name={team.name} onNote={setNote} onChanged={onChanged} />
+      <Roster teamRef={teamRef} team={team} seasonStatus={seasonStatus} myRosterId={myRosterId} onChanged={onChanged} />
+      {team.withdrawn ? null : <JoinLink teamRef={teamRef} teamName={team.name} joinCode={joinCode} onChanged={onChanged} />}
+      <Rename teamRef={teamRef} name={team.name} onChanged={onChanged} />
       {team.withdrawn ? (
         <Card>
           <CardHeader>
@@ -52,24 +60,32 @@ export function CaptainTools({ teamRef, team, seasonStatus, joinCode, myRosterId
           </CardHeader>
         </Card>
       ) : (
-        <Withdraw teamRef={teamRef} teamName={team.name} seasonStatus={seasonStatus} onNote={setNote} onChanged={onChanged} />
+        <Withdraw teamRef={teamRef} teamName={team.name} seasonStatus={seasonStatus} onChanged={onChanged} />
       )}
     </View>
   );
 }
 
-type Part = { teamRef: TeamRef; onNote(n: Note): void; onChanged(): void };
+type Part = { teamRef: TeamRef; onChanged(): void };
 
 /** The roster, with each player's role and Remove (asked once more) as the server allows them. */
-function Roster({ teamRef, team, seasonStatus, myRosterId, onNote, onChanged }: Part & { team: TeamView; seasonStatus: SeasonStatus; myRosterId: string | null }) {
+function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & { team: TeamView; seasonStatus: SeasonStatus; myRosterId: string | null }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
+  // The result goes on the row it is about; a row that is gone (removed) has it under the roster.
+  const [note, setNote] = useState<{ row: string; tone: "info" | "error"; text: string } | null>(null);
+  const onNote = (row: string, n: NonNullable<Note>) => setNote({ row, ...n });
   const deps = appLeagueDeps();
   const changeRole = async (p: RosterEntry, to: "captain" | "player") => {
     setBusy(p.id);
     const out = await setPlayerRole(deps, teamRef, p.id, to);
     setBusy(null);
-    onNote(out.ok ? { tone: "info", text: to === "captain" ? `${p.name} is now a captain.` : `${p.name} is now a player.` } : { tone: "error", text: out.message });
+    onNote(
+      p.id,
+      out.ok
+        ? { tone: "info", text: to === "captain" ? `${p.name} is now a captain. Send them the captain code so they can use these tools.` : `${p.name} is now a player.` }
+        : { tone: "error", text: out.message },
+    );
     if (out.ok) onChanged();
   };
   const remove = async (p: RosterEntry) => {
@@ -77,14 +93,14 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onNote, onChanged }: 
     const out = await removePlayer(deps, teamRef, p.id);
     setBusy(null);
     setAsking(null);
-    onNote(out.ok ? { tone: "info", text: `${p.name} is off the roster.` } : { tone: "error", text: out.message });
+    onNote(p.id, out.ok ? { tone: "info", text: `${p.name} is off the roster.` } : { tone: "error", text: out.message });
     if (out.ok) onChanged();
   };
   return (
     <Card>
       <CardHeader>
         <CardTitle>Roster</CardTitle>
-        <CardDescription>{`${team.roster.length} ${team.roster.length === 1 ? "player" : "players"}. A team can have more than one captain.`}</CardDescription>
+        <CardDescription>{`${team.roster.length} ${team.roster.length === 1 ? "player" : "players"}. A team can have more than one captain. A new captain also needs the captain code from you to use these tools.`}</CardDescription>
       </CardHeader>
       <CardContent className="gap-3">
         {team.roster.map((p) => {
@@ -123,10 +139,12 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onNote, onChanged }: 
                   ) : null}
                 </View>
               )}
+              {note?.row === p.id ? <Said text={note.text} tone={note.tone} /> : null}
             </View>
           );
         })}
       </CardContent>
+      {note && !team.roster.some((p) => p.id === note.row) ? cardNote(note) : null}
     </Card>
   );
 }
@@ -142,9 +160,10 @@ async function shareInvite(teamName: string, link: string): Promise<boolean> {
 }
 
 /** The team's join link: share it, or make a new one (the old one stops working, so it asks first). */
-function JoinLink({ teamRef, teamName, joinCode, onNote, onChanged }: Part & { teamName: string; joinCode: string | null }) {
+function JoinLink({ teamRef, teamName, joinCode, onChanged }: Part & { teamName: string; joinCode: string | null }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [note, onNote] = useState<Note>(null);
   const link = joinCode ? inviteLink(joinCode) : null;
   const make = async () => {
     setBusy(true);
@@ -194,28 +213,38 @@ function JoinLink({ teamRef, teamName, joinCode, onNote, onChanged }: Part & { t
                 <Text>Share link</Text>
               </Button>
             ) : null}
-            <Button variant="outline" onPress={() => setAsking(true)}>
+            <Button
+              variant="outline"
+              onPress={() => {
+                onNote(null);
+                setAsking(true);
+              }}
+            >
               <Text>New link</Text>
             </Button>
           </>
         )}
       </CardFooter>
+      {cardNote(note)}
     </Card>
   );
 }
 
-function Rename({ teamRef, name, onNote, onChanged }: Part & { name: string }) {
+function Rename({ teamRef, name, onChanged }: Part & { name: string }) {
   const [value, setValue] = useState(name);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [note, onNote] = useState<Note>(null);
   const same = value.trim() === name;
   const save = async () => {
     setBusy(true);
     const out = await renameTeam(appLeagueDeps(), teamRef, value);
     setBusy(false);
     if (!out.ok) {
-      setError(out.field === "name" || out.code === "refused" ? out.message : null);
-      return onNote({ tone: "error", text: out.message });
+      // A name the server won't take shows on the field; anything else (offline, a dead code) under the button.
+      const onField = out.field === "name" || out.code === "refused";
+      setError(onField ? out.message : null);
+      return onNote(onField ? null : { tone: "error", text: out.message });
     }
     setError(null);
     onNote({ tone: "info", text: `The team is now ${out.data.name}.` });
@@ -234,14 +263,16 @@ function Rename({ teamRef, name, onNote, onChanged }: Part & { name: string }) {
           <Text>{busy ? "Saving" : "Rename the team"}</Text>
         </Button>
       </CardFooter>
+      {cardNote(note)}
     </Card>
   );
 }
 
 /** Withdraw the team, asked once more with what it will do now. */
-function Withdraw({ teamRef, teamName, seasonStatus, onNote, onChanged }: Part & { teamName: string; seasonStatus: SeasonStatus }) {
+function Withdraw({ teamRef, teamName, seasonStatus, onChanged }: Part & { teamName: string; seasonStatus: SeasonStatus }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [note, onNote] = useState<Note>(null);
   const words = withdrawWords(seasonStatus, teamName);
   if (!words) return null;
   const go = async () => {
@@ -271,11 +302,18 @@ function Withdraw({ teamRef, teamName, seasonStatus, onNote, onChanged }: Part &
             </Button>
           </>
         ) : (
-          <Button variant="outline" onPress={() => setAsking(true)}>
+          <Button
+            variant="outline"
+            onPress={() => {
+              onNote(null);
+              setAsking(true);
+            }}
+          >
             <Text>Withdraw the team</Text>
           </Button>
         )}
       </CardFooter>
+      {cardNote(note)}
     </Card>
   );
 }

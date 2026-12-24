@@ -1,0 +1,351 @@
+// PR 368 review: the captain's tools (components/leagues/captain-tools.tsx) run for real. Each
+// step that can't be undone (Withdraw, Remove, New link) sends nothing on the first press and
+// only asks; Remove shows only where rosterButtons allows it; and every result shows inside the
+// card that was pressed, under its buttons, never in one line above the roster.
+//
+// The component is compiled with TypeScript and loaded with the real captain.ts and invite.ts.
+// React, react-native, expo-router, the kit and calls.ts are stand-ins: a tiny useState that
+// keeps each part's state between renders, elements as plain { type, props } objects, and calls
+// the test answers. Only what each part returns is read; kit pieces aren't drawn further.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test, { after } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
+import type { RosterEntry, SeasonStatus, TeamView } from "../components/leagues/types.ts";
+
+const here = join(dirname(fileURLToPath(import.meta.url)), "..");
+const L = "11111111-1111-4111-8111-111111111111";
+const S = "22222222-2222-4222-8222-222222222222";
+const T = "33333333-3333-4333-8333-333333333333";
+const R1 = "88888888-8888-4888-8888-888888888888";
+const R2 = "99999999-9999-4999-8999-999999999999";
+const R3 = "77777777-7777-4777-8777-777777777777";
+const ref = { leagueId: L, seasonId: S, teamId: T };
+const OFFLINE = "Couldn't reach Runout. Check your connection and try again.";
+
+// ---- the harness ----------------------------------------------------------------------------
+
+type El = { type: unknown; props: Record<string, unknown> };
+type Call = { name: string; args: unknown[] };
+type Answer = (args: unknown[]) => unknown;
+type Hooks = { slots: unknown[]; i: number };
+type World = { hooks: Hooks | null; calls: Call[]; answers: Record<string, Answer>; replaced: unknown[]; shared: unknown[] };
+
+const world: World = { hooks: null, calls: [], answers: {}, replaced: [], shared: [] };
+(globalThis as unknown as { __captainToolsTest: World }).__captainToolsTest = world;
+
+const W = "globalThis.__captainToolsTest";
+const STUBS: Record<string, string> = {
+  react: `export function useState(init) {
+  const s = ${W}.hooks; const k = s.i++;
+  if (!(k in s.slots)) s.slots[k] = typeof init === "function" ? init() : init;
+  return [s.slots[k], (v) => { s.slots[k] = typeof v === "function" ? v(s.slots[k]) : v; }];
+}`,
+  "react/jsx-runtime": `export const Fragment = "Fragment";
+export function jsx(type, props) { return { type, props }; }
+export const jsxs = jsx;`,
+  "react-native": `export const View = "View";
+export const Share = { share: async (m) => { ${W}.shared.push(m); } };`,
+  "expo-router": `export const router = { replace: (p) => { ${W}.replaced.push(p); } };`,
+  "@/components/ui/button": `export function Button() { return null; }`,
+  "@/components/ui/card": ["Card", "CardHeader", "CardTitle", "CardDescription", "CardContent", "CardFooter"].map((n) => `export function ${n}() { return null; }`).join("\n"),
+  "@/components/ui/text": `export function Text() { return null; }`,
+  "./parts.tsx": `export function Field() { return null; }\nexport function Said() { return null; }`,
+  "./app-deps.ts": `export const appLeagueDeps = () => "app-deps";`,
+  "./calls.ts": ["newJoinLink", "removePlayer", "renameTeam", "setPlayerRole", "withdrawTeam"]
+    .map((n) => `export async function ${n}(...args) { ${W}.calls.push({ name: "${n}", args }); const a = ${W}.answers["${n}"]; if (!a) throw new Error("no answer set for ${n}"); return a(args); }`)
+    .join("\n"),
+};
+const REAL: Record<string, string> = {
+  "./captain.ts": pathToFileURL(join(here, "components/leagues/captain.ts")).href,
+  "./invite.ts": pathToFileURL(join(here, "components/leagues/invite.ts")).href,
+  "@runout/domain/league": import.meta.resolve("@runout/domain/league"),
+};
+
+type Part = (props: Record<string, unknown>) => unknown;
+type Parts = { CaptainTools: Part; Roster: Part; JoinLink: Part; Rename: Part; Withdraw: Part };
+
+const dir = mkdtempSync(join(tmpdir(), "captain-tools-"));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+async function loadParts(): Promise<Parts> {
+  const src = readFileSync(join(here, "components/leagues/captain-tools.tsx"), "utf8");
+  const out = ts.transpileModule(src, {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: false },
+  }).outputText;
+  const unknown: string[] = [];
+  let n = 0;
+  const code = out.replace(/from\s+["']([^"']+)["']/g, (_m, spec: string) => {
+    if (REAL[spec]) return `from ${JSON.stringify(REAL[spec])}`;
+    if (STUBS[spec] !== undefined) {
+      const file = join(dir, `stub-${n++}.mjs`);
+      writeFileSync(file, STUBS[spec]);
+      return `from ${JSON.stringify(pathToFileURL(file).href)}`;
+    }
+    unknown.push(spec);
+    return `from ${JSON.stringify(spec)}`;
+  });
+  assert.deepEqual(unknown, [], "captain-tools.tsx imports something this test doesn't know: add it to STUBS or REAL");
+  const file = join(dir, "captain-tools.mjs");
+  writeFileSync(file, `${code}\nexport { Roster, JoinLink, Rename, Withdraw };\n`);
+  return (await import(pathToFileURL(file).href)) as Parts;
+}
+const parts = loadParts();
+
+const isEl = (v: unknown): v is El => typeof v === "object" && v !== null && "props" in v && "type" in v;
+const kind = (e: El) => (typeof e.type === "function" ? e.type.name : String(e.type));
+function all(node: unknown, out: El[] = []): El[] {
+  if (Array.isArray(node)) node.forEach((x) => all(x, out));
+  else if (isEl(node)) {
+    out.push(node);
+    for (const v of Object.values(node.props)) all(v, out);
+  }
+  return out;
+}
+function words(node: unknown): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(words).join("");
+  if (isEl(node)) return words(node.props.children);
+  return "";
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+/** One part, kept mounted: render() draws it with its state so far. */
+function mount(part: Part, props: Record<string, unknown>) {
+  const hooks: Hooks = { slots: [], i: 0 };
+  const render = () => {
+    world.hooks = hooks;
+    hooks.i = 0;
+    return part(props);
+  };
+  const buttons = () => all(render()).filter((e) => kind(e) === "Button");
+  const labels = () => buttons().map((b) => words(b.props.children));
+  return {
+    render,
+    labels,
+    /** Presses the button with this label (it must be there and not disabled), and waits for its calls. */
+    async press(label: string) {
+      const b = buttons().find((x) => words(x.props.children) === label);
+      assert.ok(b, `no "${label}" button; there are: ${labels().join(", ")}`);
+      assert.notEqual(b.props.disabled, true, `"${label}" is disabled`);
+      (b.props.onPress as () => unknown)();
+      await settle();
+      await settle();
+    },
+    /** The Said lines this part shows, with where they sit. */
+    said: () => all(render()).filter((e) => kind(e) === "Said" && e.props.text),
+  };
+}
+
+function fresh(answers: Record<string, Answer> = {}) {
+  world.calls = [];
+  world.answers = answers;
+  world.replaced = [];
+  world.shared = [];
+}
+const failed = (message: string, code = "offline") => () => ({ ok: false, message, field: null, code });
+
+const cap = (id: string, name: string): RosterEntry => ({ id, name, role: "captain" });
+const pl = (id: string, name: string): RosterEntry => ({ id, name, role: "player" });
+const team = (roster: RosterEntry[]): TeamView => ({ id: T, seasonId: S, divisionId: "d", name: "Break Point", withdrawn: false, roster });
+const noop = () => {};
+
+/** The Card's direct children, in order, so a note can be checked to sit under the footer. */
+function cardOrder(tree: unknown): string[] {
+  assert.ok(isEl(tree) && kind(tree) === "Card", "the part draws one Card");
+  const kids = ([] as unknown[]).concat(tree.props.children).filter(isEl);
+  return kids.map((k) => (all(k).some((e) => kind(e) === "Said") ? `${kind(k)}+note` : kind(k)));
+}
+
+// ---- withdraw -------------------------------------------------------------------------------
+
+test("withdraw: the first press only asks (with what happens now); Stay in sends nothing; the second press withdraws once", async () => {
+  const { Withdraw } = await parts;
+  fresh({ withdrawTeam: () => ({ ok: true, data: { removed: false } }) });
+  let changed = 0;
+  const w = mount(Withdraw, { teamRef: ref, teamName: "Break Point", seasonStatus: "running" satisfies SeasonStatus, onChanged: () => changed++ });
+  assert.deepEqual(w.labels(), ["Withdraw the team"]);
+  await w.press("Withdraw the team");
+  assert.equal(world.calls.length, 0, "the first press must not withdraw");
+  assert.deepEqual(w.labels(), ["Withdraw Break Point", "Stay in"]);
+  assert.match(words(w.render()), /forfeits/);
+  await w.press("Stay in");
+  assert.equal(world.calls.length, 0);
+  assert.deepEqual(w.labels(), ["Withdraw the team"]);
+
+  await w.press("Withdraw the team");
+  await w.press("Withdraw Break Point");
+  assert.deepEqual(world.calls, [{ name: "withdrawTeam", args: ["app-deps", ref] }]);
+  assert.equal(changed, 1);
+  assert.deepEqual(w.said().map((s) => s.props.text), ["Break Point has withdrawn."]);
+});
+
+test("withdraw: before the start, a withdrawn team goes back to My leagues", async () => {
+  const { Withdraw } = await parts;
+  fresh({ withdrawTeam: () => ({ ok: true, data: { removed: true } }) });
+  const w = mount(Withdraw, { teamRef: ref, teamName: "Break Point", seasonStatus: "open", onChanged: noop });
+  await w.press("Withdraw the team");
+  assert.match(words(w.render()), /team and its roster are removed/);
+  await w.press("Withdraw Break Point");
+  assert.deepEqual(world.replaced, ["/leagues"]);
+});
+
+test("withdraw: an offline failure shows in the Withdraw card, under its button", async () => {
+  const { Withdraw } = await parts;
+  fresh({ withdrawTeam: failed(OFFLINE) });
+  let changed = 0;
+  const w = mount(Withdraw, { teamRef: ref, teamName: "Break Point", seasonStatus: "running", onChanged: () => changed++ });
+  await w.press("Withdraw the team");
+  await w.press("Withdraw Break Point");
+  assert.equal(changed, 0);
+  assert.deepEqual(
+    w.said().map((s) => [s.props.text, s.props.tone]),
+    [[OFFLINE, "error"]],
+  );
+  assert.deepEqual(cardOrder(w.render()), ["CardHeader", "CardFooter", "CardContent+note"]);
+  // Asking again clears the old error.
+  await w.press("Withdraw the team");
+  assert.deepEqual(w.said(), []);
+});
+
+// ---- rename ---------------------------------------------------------------------------------
+
+test("rename: an offline failure shows in the Rename card under its button; a taken name shows on the field only", async () => {
+  const { Rename } = await parts;
+  fresh({ renameTeam: failed(OFFLINE) });
+  const r = mount(Rename, { teamRef: ref, name: "Break Point", onChanged: noop });
+  const field = () => all(r.render()).find((e) => kind(e) === "Field");
+  (field()?.props.onChangeText as (v: string) => void)("Cue Crew");
+  await r.press("Rename the team");
+  assert.deepEqual(world.calls, [{ name: "renameTeam", args: ["app-deps", ref, "Cue Crew"] }]);
+  assert.deepEqual(
+    r.said().map((s) => [s.props.text, s.props.tone]),
+    [[OFFLINE, "error"]],
+  );
+  assert.deepEqual(cardOrder(r.render()), ["CardHeader", "CardContent", "CardFooter", "CardContent+note"]);
+  assert.equal(field()?.props.error, null);
+
+  world.answers.renameTeam = () => ({ ok: false, message: "This season already has a team with that name.", field: "name", code: "refused" });
+  await r.press("Rename the team");
+  assert.equal(field()?.props.error, "This season already has a team with that name.");
+  assert.deepEqual(r.said(), []);
+});
+
+test("rename: a saved name says so in the card", async () => {
+  const { Rename } = await parts;
+  fresh({ renameTeam: () => ({ ok: true, data: { ...team([]), name: "Cue Crew" } }) });
+  let changed = 0;
+  const r = mount(Rename, { teamRef: ref, name: "Break Point", onChanged: () => changed++ });
+  (all(r.render()).find((e) => kind(e) === "Field")?.props.onChangeText as (v: string) => void)("Cue Crew");
+  await r.press("Rename the team");
+  assert.equal(changed, 1);
+  assert.deepEqual(r.said().map((s) => s.props.text), ["The team is now Cue Crew."]);
+});
+
+// ---- join link ------------------------------------------------------------------------------
+
+test("join link: New link only asks first; Keep the old one sends nothing; Make a new link makes one once", async () => {
+  const { JoinLink } = await parts;
+  fresh({ newJoinLink: () => ({ ok: true, data: { joinCode: "Zyx_wvu-9876", link: "x", kept: true } }) });
+  const j = mount(JoinLink, { teamRef: ref, teamName: "Break Point", joinCode: "Abc_def-1234", onChanged: noop });
+  assert.deepEqual(j.labels(), ["Share link", "New link"]);
+  await j.press("New link");
+  assert.equal(world.calls.length, 0, "the first press must not replace the link");
+  assert.deepEqual(j.labels(), ["Make a new link", "Keep the old one"]);
+  assert.match(words(j.render()), /old link stops working/);
+  await j.press("Keep the old one");
+  assert.equal(world.calls.length, 0);
+  await j.press("New link");
+  await j.press("Make a new link");
+  assert.deepEqual(world.calls, [{ name: "newJoinLink", args: ["app-deps", ref] }]);
+  assert.deepEqual(j.said().map((s) => s.props.text), ["New join link made. The old one no longer works."]);
+});
+
+test("join link: a failure shows in the Join link card, under its buttons", async () => {
+  const { JoinLink } = await parts;
+  fresh({ newJoinLink: failed(OFFLINE) });
+  const j = mount(JoinLink, { teamRef: ref, teamName: "Break Point", joinCode: null, onChanged: noop });
+  assert.deepEqual(j.labels(), ["New link"]);
+  await j.press("New link");
+  await j.press("Make a new link");
+  assert.deepEqual(
+    j.said().map((s) => [s.props.text, s.props.tone]),
+    [[OFFLINE, "error"]],
+  );
+  assert.deepEqual(cardOrder(j.render()), ["CardHeader", "CardFooter", "CardContent+note"]);
+});
+
+// ---- roster ---------------------------------------------------------------------------------
+
+test("roster: Remove shows only where the rules allow it (never the only captain, never a finished season)", async () => {
+  const { Roster } = await parts;
+  fresh();
+  const one = [cap(R1, "Ana"), pl(R2, "Bo"), pl(R3, "Cy")];
+  const r = mount(Roster, { teamRef: ref, team: team(one), seasonStatus: "running", myRosterId: R1, onChanged: noop });
+  assert.deepEqual(r.labels(), ["Make captain", "Remove", "Make captain", "Remove"], "the only captain gets no Make player and no Remove");
+  assert.match(words(r.render()), /The team's only captain/);
+  const done = mount(Roster, { teamRef: ref, team: team(one), seasonStatus: "done", myRosterId: R1, onChanged: noop });
+  assert.deepEqual(done.labels(), ["Make captain", "Make captain"]);
+  const two = [cap(R1, "Ana"), cap(R2, "Bo")];
+  const both = mount(Roster, { teamRef: ref, team: team(two), seasonStatus: "open", myRosterId: R1, onChanged: noop });
+  assert.deepEqual(both.labels(), ["Make player", "Remove", "Make player", "Remove"]);
+  assert.match(words(both.render()), /needs the captain code from you/);
+});
+
+test("roster: Remove only asks first; Keep sends nothing; the second press removes that player once", async () => {
+  const { Roster } = await parts;
+  fresh({ removePlayer: () => ({ ok: true, data: undefined }) });
+  let changed = 0;
+  const r = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), pl(R2, "Bo")]), seasonStatus: "running", myRosterId: R1, onChanged: () => changed++ });
+  await r.press("Remove");
+  assert.equal(world.calls.length, 0, "the first press must not remove anyone");
+  assert.deepEqual(r.labels(), ["Remove Bo", "Keep"]);
+  assert.match(words(r.render()), /Take Bo off Break Point\?/);
+  await r.press("Keep");
+  assert.equal(world.calls.length, 0);
+  await r.press("Remove");
+  await r.press("Remove Bo");
+  assert.deepEqual(world.calls, [{ name: "removePlayer", args: ["app-deps", ref, R2] }]);
+  assert.equal(changed, 1);
+  assert.deepEqual(r.said().map((s) => s.props.text), ["Bo is off the roster."]);
+});
+
+test("roster: a refused role change or removal shows on that player's row", async () => {
+  const { Roster } = await parts;
+  const refused = "Hand the captain role to a teammate before you leave.";
+  fresh({ setPlayerRole: failed(refused, "refused"), removePlayer: failed(OFFLINE) });
+  let changed = 0;
+  const r = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), pl(R2, "Bo"), pl(R3, "Cy")]), seasonStatus: "running", myRosterId: R1, onChanged: () => changed++ });
+  const rowOf = (said: El) => {
+    const rows = all(r.render()).filter((e) => kind(e) === "View" && typeof e.props.className === "string" && e.props.className.includes("border-b"));
+    return rows.findIndex((row) => all(row).some((e) => kind(e) === "Said" && e.props.text === said.props.text));
+  };
+  const firstRole = all(r.render()).filter((e) => kind(e) === "Button")[2]; // Cy's Make captain
+  assert.equal(words(firstRole.props.children), "Make captain");
+  (firstRole.props.onPress as () => unknown)();
+  await settle();
+  await settle();
+  assert.deepEqual(world.calls, [{ name: "setPlayerRole", args: ["app-deps", ref, R3, "captain"] }]);
+  const [roleNote] = r.said();
+  assert.deepEqual([roleNote.props.text, roleNote.props.tone], [refused, "error"]);
+  assert.equal(rowOf(roleNote), 2, "on Cy's row");
+
+  await r.press("Remove");
+  await r.press("Remove Bo");
+  const [removeNote] = r.said();
+  assert.deepEqual([removeNote.props.text, removeNote.props.tone], [OFFLINE, "error"]);
+  assert.equal(rowOf(removeNote), 1, "on Bo's row");
+  assert.equal(changed, 0);
+});
+
+test("the tools section has no shared result line above the roster any more", async () => {
+  const { CaptainTools } = await parts;
+  const tree = CaptainTools({ teamRef: ref, team: team([cap(R1, "Ana")]), seasonStatus: "running", joinCode: null, myRosterId: R1, onChanged: noop });
+  assert.deepEqual(
+    all(tree).filter((e) => kind(e) === "Said"),
+    [],
+  );
+});
