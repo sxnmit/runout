@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState } from "react-native";
 import type { SaveState, Saved, Stored } from "@runout/domain/director/save-state";
-import { director, newSaveId } from "./device.ts";
+import { newSaveId } from "../random.ts";
+import { director } from "./device.ts";
 import { createEventController, type ApplyResult, type EventController } from "./event-core.ts";
 import { REV_POLL_MS } from "./sync.ts";
 

@@ -25,7 +25,7 @@ export const REV_POLL_MS = 5000;
 export type SyncDeps = {
   store: DirectorStore;
   server: DirectorServer;
-  /** A new save id (crypto.randomUUID on the phone). */
+  /** A new save id (lib/random.ts newSaveId: expo-crypto on the phone). */
   newSaveId: () => string;
 };
 
