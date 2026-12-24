@@ -5,9 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { fetchHalls, problemOf, type Search } from "@/components/finder/data";
 import { HallRow } from "@/components/finder/hall-row";
-import { lastCity, rememberCity } from "@/components/finder/last-city";
+import { openingCity, rememberCity } from "@/components/finder/last-city";
 import { SearchPanel } from "@/components/finder/search-panel";
 import { Empty, Loading, Problem } from "@/components/finder/states";
+import { ListCard } from "@/components/pool/bits";
 import { Screen } from "@/components/screen";
 import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
@@ -22,7 +23,8 @@ export default function HallsScreen() {
   const [startCity, setStartCity] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
 
-  const run = useCallback(async (s: Search) => {
+  // `remember` is off for the city the screen opens on, so only a city the person typed is kept.
+  const run = useCallback(async (s: Search, remember = true) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -33,15 +35,16 @@ export default function HallsScreen() {
     if (controller.signal.aborted) return;
     if (!r.ok) return setLoad({ kind: "error", message: problemOf(r, "halls") });
     setLoad({ kind: "ready", reply: r.data });
-    if (s.kind === "city") void rememberCity(deviceStore(), s.city);
+    if (s.kind === "city" && remember) void rememberCity(deviceStore(), s.city);
   }, []);
 
+  // Open on a city and show its halls at once, as Home does (last searched, Home's city, Toronto).
   useEffect(() => {
     let live = true;
-    void lastCity(deviceStore()).then((city) => {
+    void openingCity(deviceStore()).then((city) => {
       if (!live) return;
       setStartCity(city);
-      if (city) void run({ kind: "city", city });
+      void run({ kind: "city", city }, false);
     });
     return () => {
       live = false;
@@ -74,11 +77,11 @@ export default function HallsScreen() {
               <Text variant="muted">{reply.mode === "city" ? "Check the spelling, or tap Near me." : "Try a wider distance or search by city."}</Text>
             </Empty>
           ) : (
-            <View className="gap-2" role="list" aria-label="Halls">
-              {reply.results.map((h) => (
-                <HallRow key={h.id} hall={h} />
+            <ListCard role="list" aria-label="Halls">
+              {reply.results.map((h, i) => (
+                <HallRow key={h.id} hall={h} last={i === reply.results.length - 1} />
               ))}
-            </View>
+            </ListCard>
           )}
         </View>
       ) : null}

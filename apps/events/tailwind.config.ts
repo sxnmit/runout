@@ -10,7 +10,7 @@ import type { Config } from "tailwindcss";
 import { runoutPreset } from "@runout/ui/tailwind";
 
 export default {
-  content: ["./components/shadcn/**/*.tsx", "./components/venues.tsx", "./components/landing.tsx", "./components/table-outline.tsx", "./app/page.tsx"],
+  content: ["./components/shadcn/**/*.tsx", "./components/venues.tsx", "./components/landing.tsx", "./components/table-outline.tsx", "./app/page.tsx", "./components/rankings/leaderboard.tsx", "./components/rankings/common.tsx"],
   presets: [runoutPreset()],
   corePlugins: { preflight: false },
   theme: {

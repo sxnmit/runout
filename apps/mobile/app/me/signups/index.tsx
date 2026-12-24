@@ -3,7 +3,7 @@
 import { useRouter } from "expo-router";
 import { HeaderShownContext } from "expo-router/react-navigation";
 import { use, useState } from "react";
-import { RefreshControl, ScrollView, View } from "react-native";
+import { Platform, RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ConfirmSheet } from "@/components/signups/confirm-sheet";
 import { LinkOffer } from "@/components/signups/link-offer";
@@ -11,7 +11,7 @@ import { SignupRow } from "@/components/signups/signup-row";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
-import { screenTopPadding } from "@/lib/back";
+import { screenTopPadding, showsScrollBar } from "@/lib/back";
 import { cancelLabel, sections, type Row } from "@/lib/my-signups";
 import { useAccount } from "@/lib/use-account";
 import { useMySignups } from "@/lib/use-my-signups";
@@ -53,6 +53,7 @@ export default function MySignUpsScreen() {
         contentContainerClassName="gap-6 px-4 pb-8"
         contentContainerStyle={{ paddingTop: screenTopPadding(headerShown, insets.top) }}
         refreshControl={<RefreshControl refreshing={list.refreshing} onRefresh={list.refresh} />}
+        showsVerticalScrollIndicator={showsScrollBar(Platform.OS)}
       >
         <Text variant="h1">My sign-ups</Text>
         {!list.online && <Text variant="muted">This version of the app isn&apos;t set up to reach Runout, so statuses can&apos;t be checked.</Text>}

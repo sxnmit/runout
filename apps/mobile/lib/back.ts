@@ -27,3 +27,10 @@ export function backTarget(canGoBack: boolean): BackTarget {
 export function screenTopPadding(headerShown: boolean, insetTop: number): number {
   return headerShown ? 16 : insetTop + 16;
 }
+
+/**
+ * Whether a screen's vertical scroll shows its bar. Off in the web build, where a desktop browser
+ * would draw a scrollbar inside the phone-shaped screen (review 2); react-native-web turns false
+ * into scrollbar-width: none. Phones keep their own scroll indicator.
+ */
+export const showsScrollBar = (os: string): boolean => os !== "web";

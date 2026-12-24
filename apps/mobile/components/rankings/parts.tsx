@@ -109,10 +109,12 @@ const RANK_TONE = ["text-subhead text-primary", "text-subhead text-foreground", 
 const RANK_REST = "text-body font-normal text-muted-foreground";
 
 /**
- * Column widths that fit a 390 px phone with room to spare: rank 32, games 56, rating 72 (its
- * head "RATING" in caps never wraps), the name takes what is left.
+ * Column widths that fit a 390 px phone with room to spare: rank 32 and rating 72 (its head
+ * "RATING" in caps never wraps); the player takes what is left, with the games played on a second
+ * line under the name (review 2: one-line rows looked thin, and Home's top three had a bare games
+ * number with no head over it).
  */
-const COL = { rank: "w-8", games: "w-14", rating: "w-[72px]" };
+const COL = { rank: "w-8", rating: "w-[72px]" };
 
 /** The standings table's column heads, read by sight only (each row speaks for itself). */
 export function LeaderHead() {
@@ -123,9 +125,6 @@ export function LeaderHead() {
       </Overline>
       <Overline className="min-w-0 flex-1" numberOfLines={1}>
         Player
-      </Overline>
-      <Overline className={cn(COL.games, "text-right")} numberOfLines={1}>
-        Games
       </Overline>
       <Overline className={cn(COL.rating, "text-right")} numberOfLines={1}>
         Rating
@@ -141,20 +140,20 @@ export function LeaderRowItem({ row, last }: { row: LeaderboardRow; last: boolea
       role="link"
       aria-label={`Rank ${row.rank}, ${row.name}, rating ${row.rating}, ${games}${row.provisional ? ", provisional" : ""}`}
       onPress={() => router.push(`/rankings/players/${encodeURIComponent(row.playerId)}`)}
-      className={cn("min-h-12 flex-row items-center gap-3 px-4 py-2 active:bg-raised", !last && "border-b border-border")}
+      className={cn("min-h-14 flex-row items-center gap-3 px-4 py-2.5 active:bg-raised", !last && "border-b border-border")}
     >
       <Num className={cn(COL.rank, "text-right", RANK_TONE[row.rank - 1] ?? RANK_REST)} numberOfLines={1}>
         {row.rank}
       </Num>
-      <View className="min-w-0 flex-1">
-        <Text className="font-semibold text-body" numberOfLines={2}>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text className="font-semibold text-body" numberOfLines={1}>
           {row.name}
         </Text>
-        {row.provisional ? <Text variant="caption">Provisional</Text> : null}
+        <Text className="text-small text-muted-foreground" style={TABULAR} numberOfLines={1}>
+          {games}
+          {row.provisional ? " · Provisional" : ""}
+        </Text>
       </View>
-      <Num className={cn(COL.games, "text-right text-small font-semibold text-muted-foreground")} numberOfLines={1}>
-        {row.games}
-      </Num>
       <Num className={cn(COL.rating, "text-right text-subhead text-foreground")} numberOfLines={1}>
         {row.rating}
       </Num>

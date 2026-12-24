@@ -23,6 +23,7 @@ import {
   type Side,
 } from "@/components/director/round/round-view";
 import { Block, EmptyState, ListCard, ListRow, Num, Overline } from "@/components/pool/bits";
+import { gutterRanks } from "@/components/pool/ranks";
 import { BallLives, QueueRow, ResultRow, StandingLine } from "@/components/scoreboard";
 import { Badge } from "@/components/ui/badge";
 import { Screen } from "@/components/screen";
@@ -47,6 +48,8 @@ export default function RoundTab() {
   const t = event.saved?.t;
   if (!t) return null;
   const v = roundView(t);
+  // The rank gutter: places as numbers, and while play is on a rank by lives for everyone still in.
+  const ranks = gutterRanks(v.standings, v.phase === "running", String);
   const grid = tableGrid(width, v.tables.length);
   // A pick on a match that has since finished (another device, Undo) is dropped.
   const pick = picked && v.canReport && v.tables.some((c) => c.match?.id === picked.matchId) ? picked : null;
@@ -237,7 +240,7 @@ export default function RoundTab() {
             {v.standings.map((s, i) => (
               <StandingLine
                 key={s.id}
-                rank={s.place != null ? String(s.place) : null}
+                rank={ranks[i]}
                 top={s.place != null && s.place <= 3 ? s.place : null}
                 name={s.name}
                 lives={s.lives}

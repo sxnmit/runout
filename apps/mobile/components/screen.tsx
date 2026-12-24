@@ -2,9 +2,9 @@
 // kit's 16 px edge so every screen's text starts at the same spot.
 import { HeaderShownContext } from "expo-router/react-navigation";
 import { use } from "react";
-import { ScrollView } from "react-native";
+import { Platform, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { screenTopPadding } from "@/lib/back";
+import { screenTopPadding, showsScrollBar } from "@/lib/back";
 import { cn } from "@/lib/utils";
 
 export function Screen({ className, children }: { className?: string; children: React.ReactNode }) {
@@ -18,6 +18,7 @@ export function Screen({ className, children }: { className?: string; children: 
       contentContainerClassName={cn("gap-6 px-4 pb-8", className)}
       contentContainerStyle={{ paddingTop: screenTopPadding(headerShown, insets.top) }}
       keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={showsScrollBar(Platform.OS)}
     >
       {children}
     </ScrollView>

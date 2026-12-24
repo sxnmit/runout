@@ -7,6 +7,7 @@ import { stageOf, stageTitle, type Stage } from "@runout/domain/board";
 import { alive, currentDraw, currentMatches, matchesOnTables, matchesWaiting, playerById, publicCopy, standings, type PublicTournament } from "@runout/domain/engine";
 import { ordinal } from "@runout/domain/follow";
 import { leftRunning } from "@runout/domain/lifecycle";
+import { gutterRanks } from "../pool/ranks.ts";
 import { cents, dollars, eventDate, when } from "./format.ts";
 
 /** The public copy as this screen reads it. */
@@ -242,17 +243,27 @@ export type StandingRow = {
   lives: number;
   /** "1st" and so on for a placed player, null for one still in with no place yet. */
   place: string | null;
+  /** The rank gutter's label: the place, or while play is on a rank by lives ("T1", "5th"). */
+  rank: string | null;
   /** "Winner", "Split", "2nd" or "Out", or null. Same words as the web's standings list. */
   note: string | null;
 };
 
 export function standingRows(t: PublicTournament): StandingRow[] {
   const done = t.status === "done";
-  return standings(t).map(({ player, place }) => ({
+  const list = standings(t);
+  const running = t.status === "running" && !t.cancelled;
+  const ranks = gutterRanks(
+    list.map(({ player, place }) => ({ lives: player.lives, place: t.status === "setup" ? null : place })),
+    running,
+    ordinal,
+  );
+  return list.map(({ player, place }, i) => ({
     id: player.id,
     name: player.name,
     lives: player.lives,
     place: place == null || t.status === "setup" ? null : ordinal(place),
+    rank: ranks[i],
     note:
       player.lives > 0
         ? place === 1
@@ -327,6 +338,10 @@ export type Payouts = {
   entrants: number;
   /** Everyone entered at the current entry fee. */
   pot: string;
+  /** "Expected pot" until play is over (it counts today's list at today's entry), then "Pot". */
+  potLabel: string;
+  /** Where the pot comes from, in words, and that it can still change. */
+  potBasis: string;
   /** The member price line, or null. */
   member: string | null;
   /** Who is paid, once play is over. */
@@ -349,12 +364,23 @@ export function payouts(t: PublicTournament, price: { cents: number; member: boo
     entry: t.entryFee > 0 ? dollars(t.entryFee) : "No entry fee",
     entrants: t.players.length,
     pot: dollars(publicPot(t)),
+    potLabel: t.status === "done" || t.cancelled ? "Pot" : "Expected pot",
+    potBasis: potBasis(t),
     member: memberLine(price, t.entryFee),
     result,
     note: t.cancelled
       ? "This event was cancelled. If you paid an entry fee, check with the host."
       : "The pot counts everyone entered at the current entry fee. The host sets the house share and how the prize splits between 1st and 2nd.",
   };
+}
+
+/** "From 8 sign-ups at $20 each. It grows as more sign up." The host's share and split are private. */
+function potBasis(t: PublicTournament): string {
+  const n = t.players.length;
+  if (t.entryFee <= 0) return "No entry fee, so there is no prize pot.";
+  const each = `at ${dollars(t.entryFee)} each`;
+  if (t.status === "setup" && !t.cancelled) return `From ${n} ${n === 1 ? "sign-up" : "sign-ups"} so far, ${each}. It grows as more sign up.`;
+  return `${n} ${n === 1 ? "player" : "players"} ${each}.`;
 }
 
 // ---------------------------------------------------------------- Follow a player

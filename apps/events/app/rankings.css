@@ -1,57 +1,6 @@
 /* Rankings (/rankings, /rankings/players/:id, /rankings/manage/:venueId). Imported by
    components/rankings/*, kept out of globals.css so parallel branches merge cleanly.
    Colours only through the theme's tokens (docs/design/theme.md). */
-.rk-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: end;
-}
-
-.rk-filters .field {
-  min-width: 140px;
-}
-
-.rk-board {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rk-row {
-  display: grid;
-  grid-template-columns: 3ch minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
-}
-
-.rk-row:last-child {
-  border-bottom: 0;
-}
-
-.rk-rank {
-  font-family: var(--display);
-  color: var(--muted);
-  text-align: right;
-}
-
-.rk-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.rk-rating {
-  font-family: var(--display);
-  font-size: 20px;
-  text-align: right;
-}
-
 .rk-sub {
   font-size: 13px;
   color: var(--muted);

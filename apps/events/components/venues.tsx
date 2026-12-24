@@ -26,7 +26,7 @@ import { venueStaffClient } from "@runout/api/venue-staff-client";
 import type { Plan } from "@runout/domain/membership";
 import type { FinderReply, MyVenuesReply, VenueDetailReply, VenueProfile } from "@runout/api/venue-finder-contract";
 import { accessToken, authClient, authEnabled } from "@/lib/auth";
-import { blankForm, bodyOf, eventWhen, eventWhenParts, formOf, hoursText, instantIn, tablesText, venueErrorView, weekdayIndexIn, type VenueForm } from "@/lib/venue-form";
+import { blankForm, bodyOf, eventWhen, eventWhenParts, formOf, hallMainAction, hoursText, instantIn, tablesText, venueErrorView, weekdayIndexIn, type VenueForm } from "@/lib/venue-form";
 import { Badge } from "@/components/shadcn/badge";
 import { buttonVariants } from "@/components/shadcn/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/shadcn/card";
@@ -248,6 +248,34 @@ export function VenuePage() {
 }
 
 /**
+ * The hall page's one yellow button under the hero (review 2, as the phone's hall page): tonight's
+ * Runout event at this hall, or directions to it in a maps tab. A deleted event, or a hall with
+ * no address, shows none.
+ */
+function HallMainButton({ action, statuses }: { action: ReturnType<typeof hallMainAction>; statuses: Record<string, PublicStatus> }) {
+  const big = buttonVariants({ size: "lg", className: "w-full no-underline sm:w-auto sm:self-start" });
+  if (action?.kind === "tonight") {
+    const link = venueEventLink(action.eventId, statuses[action.eventId] ?? null);
+    if (link) {
+      return (
+        <Link className={big} href={link.href} aria-label={`See tonight's event, ${action.title}`}>
+          See tonight&apos;s event
+        </Link>
+      );
+    }
+    return null;
+  }
+  if (action?.kind === "directions") {
+    return (
+      <a className={big} href={action.href} target="_blank" rel="noopener noreferrer">
+        Get directions
+      </a>
+    );
+  }
+  return null;
+}
+
+/**
  * A hall's page in the v1 look ("the hall at night"): a felt hero with the hall's name, where it
  * is, open now and its table count; then what a player came for (upcoming events, membership
  * plans) beside the facts (tables, hours, where). One column on a phone, two on a laptop.
@@ -260,6 +288,9 @@ function Hall({ data, statuses, onChanged }: { data: VenueDetailReply; statuses:
   const tableCount = sizes.reduce((n, s) => n + v.tables[s], 0);
   const today = weekdayIndexIn(v.timezone);
   const area = [v.city, v.region].filter(Boolean).join(", ");
+  // The page's one yellow button, as on the phone: tonight's event here, else directions.
+  const [now] = useState(() => Date.now());
+  const main = hallMainAction(v, events, now);
   return (
     <main className="app hall-app">
       <SiteHeader />
@@ -284,9 +315,8 @@ function Hall({ data, statuses, onChanged }: { data: VenueDetailReply; statuses:
               {area ? `, ${area}` : ""}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Badge variant={openNow ? "ok" : "outline"} className={openNow ? "bg-background" : "border-foreground bg-background text-foreground"}>
-                {openNow ? "Open now" : "Closed now"}
-              </Badge>
+              {/* Open or closed is plain text (review 2: a bordered CLOSED NOW pill was the loudest thing on the felt). */}
+              <span className={`text-small font-semibold ${openNow ? "text-status-ok" : "text-foreground opacity-80"}`}>{openNow ? "Open now" : "Closed now"}</span>
               {tableCount > 0 && (
                 <span className="text-small font-semibold tabular-nums text-foreground">{tableCount === 1 ? "1 table" : `${tableCount} tables`}</span>
               )}
@@ -298,6 +328,7 @@ function Hall({ data, statuses, onChanged }: { data: VenueDetailReply; statuses:
             </div>
           </div>
         </header>
+        <HallMainButton action={main} statuses={statuses} />
         {canEdit && (
           <Link className={buttonVariants({ variant: "outline", size: "sm", className: "self-start" })} href={`/venues/manage/${v.id}`}>
             Edit this venue
@@ -394,7 +425,7 @@ function Hall({ data, statuses, onChanged }: { data: VenueDetailReply; statuses:
             <Card aria-labelledby="hours">
               <CardHeader className="flex-row items-center justify-between">
                 <CardTitle id="hours">Hours</CardTitle>
-                <Badge variant={openNow ? "ok" : "outline"}>{openNow ? "Open now" : "Closed now"}</Badge>
+                <span className={`text-small font-semibold ${openNow ? "text-status-ok" : "text-muted-foreground"}`}>{openNow ? "Open now" : "Closed now"}</span>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
                 <dl className="venue-hours">

@@ -17,7 +17,7 @@ import { formatDistance } from "@runout/domain/venue-finder";
 import { Badge } from "@/components/shadcn/badge";
 import { buttonVariants } from "@/components/shadcn/button";
 import { TableOutline } from "@/components/table-outline";
-import { HOME_CITY, entryText, eventDay, eventHref, eventTime, fetchUpcoming, hallsToShow, spotsText, splitEvents, type HomeEvents, type Loaded } from "@/lib/landing";
+import { HOME_CITY, entryText, eventDay, eventHref, eventTime, fetchUpcoming, hallInitials, hallsToShow, spotsText, splitEvents, type HomeEvents, type Loaded } from "@/lib/landing";
 import { tablesText } from "@/lib/venue-form";
 
 const listCard = "flex flex-col overflow-hidden rounded-box border border-solid border-border bg-card";
@@ -205,8 +205,8 @@ function Tonight({ events, now }: { events: Loaded<HomeEvents>; now: number }) {
             return (
               <li key={e.id} className="flex flex-col">
                 <Link className={rowLink} href={eventHref(e, now)}>
-                  <span className="flex w-20 shrink-0 flex-col">
-                    {tonight.length === 0 && <span className="text-caption font-semibold text-muted-foreground">{eventDay(e)}</span>}
+                  <span className="flex w-24 min-w-24 shrink-0 flex-col">
+                    {tonight.length === 0 && <span className="whitespace-nowrap text-caption font-semibold text-muted-foreground">{eventDay(e)}</span>}
                     <time className="whitespace-nowrap font-display text-body font-bold tabular-nums" dateTime={e.startsAt}>
                       {eventTime(e)}
                     </time>
@@ -243,8 +243,8 @@ function HallsNear({ halls }: { halls: Loaded<FinderResult[]> }) {
           {halls.data.map((h) => (
             <li key={h.id} className="flex flex-col">
               <Link className={rowLink} href={`/venues/${encodeURIComponent(h.id)}`}>
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-felt font-display text-small font-bold tabular-nums text-foreground" aria-hidden="true">
-                  {tablesCount(h) || "T"}
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-felt font-display text-small font-bold text-foreground" aria-hidden="true">
+                  {hallInitials(h.name)}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <strong className="truncate text-body font-semibold">{h.name}</strong>
@@ -262,8 +262,6 @@ function HallsNear({ halls }: { halls: Loaded<FinderResult[]> }) {
   );
 }
 
-const tablesCount = (h: FinderResult) => Object.values(h.tables).reduce((n, t) => n + (t ?? 0), 0);
-
 /** The top three of the Runout leaderboard: 1 in yellow, 2 in ink, 3 muted. */
 function RankingsTeaser({ top }: { top: Loaded<LeaderboardRow[]> }) {
   const tone = ["text-primary", "text-foreground", "text-muted-foreground"];
@@ -279,7 +277,8 @@ function RankingsTeaser({ top }: { top: Loaded<LeaderboardRow[]> }) {
           {top.data.map((r, i) => (
             <li key={r.playerId} className="flex flex-col">
               <Link className={rowLink} href={`/rankings/players/${encodeURIComponent(r.playerId)}`}>
-                <span className={`w-8 shrink-0 font-display text-subhead font-bold tabular-nums ${tone[i] ?? "text-muted-foreground"}`}>{r.rank}</span>
+                {/* Proportional figures: Space Grotesk's tabular 1 has a flag and a base that look odd alone (review 2). */}
+                <span className={`w-8 shrink-0 font-display text-subhead font-bold ${tone[i] ?? "text-muted-foreground"}`}>{r.rank}</span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <strong className="truncate text-body font-semibold">{r.name}</strong>
                   <span className="text-small tabular-nums text-muted-foreground">
