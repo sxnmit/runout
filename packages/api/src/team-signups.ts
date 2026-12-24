@@ -1,8 +1,8 @@
 // Team sign-up. The rules are in packages/domain/src/team-signup.ts and in
-// packages/db/supabase/migrations/0009_team_signups.sql, which checks
+// packages/db/supabase/migrations/0226_team_signups.sql, which checks
 // everything again; these actions check first so a mistake comes back in plain words.
 
-import { checkTeamSignup, type TeamRequest, type TeamRequestStatus, type TeamSignupInput } from "@runout/domain/team-signup";
+import { checkTeamSignup, cleanName, type TeamRequest, type TeamRequestStatus, type TeamSignupInput } from "@runout/domain/team-signup";
 import { trimPhone } from "@runout/domain/signup";
 import { call, fail, ok, type Db, type Result } from "./db.ts";
 import { checkRef, isId, isUuid, type EventRef } from "./check.ts";
@@ -54,11 +54,12 @@ export async function registerTeam(db: Db, input: { id: string; team: TeamSignup
   if (problems.length) return fail("invalid", `${problems.join(". ")}.`);
   return (await call(db, "register_team", {
     p_event_id: input.id,
-    p_team_name: t.teamName.trim(),
-    p_captain_name: t.captainName.trim(),
+    // Cleaned as the form checked them (Unicode NFC, spaces collapsed); the database cleans the spaces again.
+    p_team_name: cleanName(t.teamName),
+    p_captain_name: cleanName(t.captainName),
     p_captain_phone: trimPhone(t.captainPhone),
     p_email: t.email.trim() || null,
-    p_players: t.players.map((p) => ({ name: p.name.trim(), sl: p.sl })),
+    p_players: t.players.map((p) => ({ name: cleanName(p.name), sl: p.sl })),
   })) as Result<TeamSignupReply>;
 }
 

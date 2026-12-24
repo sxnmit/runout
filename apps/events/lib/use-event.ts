@@ -12,7 +12,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
-import { cloudEnabled, fetchEvent, fetchRev, loadLocal, pushCloud, saveLocal, type CloudEvent, type Saved, type Stored } from "./store";
+import {
+  cloudEnabled,
+  deleteCloud,
+  fetchEvent,
+  fetchRev,
+  isDeleted,
+  loadLocal,
+  newSaveId,
+  pushCloud,
+  removeLocal,
+  saveLocal,
+  type CloudEvent,
+  type Saved,
+  type Stored,
+} from "./store";
 
 /** "unsaved" means the change is neither on this device nor in the database yet. */
 export type Sync = "local" | "saving" | "live" | "offline" | "unsaved";
@@ -40,11 +54,16 @@ const FOLLOW_MS = 5000;
 const kindOf = (t: Stored) => (t.kind === "team" ? "team" : "lives");
 
 const CONFLICT = "Another device changed this event first. Your last change was not applied. Check and redo it.";
+const DELETE_UNREACHABLE = "Couldn't reach the server, so nothing was deleted. Check the connection and try again.";
+const DELETE_BUSY_SERVER = "The server was busy with another change to this event, so nothing was deleted. Try again in a minute.";
+const DELETE_REFUSED = "The server couldn't delete the event, so nothing was deleted. Try again, and if it keeps failing, cancel the event instead.";
+const DELETE_BUSY = "Still saving your last change. Try the delete again in a moment.";
 const FOLLOWED = "Updated from another device";
 
 export function useSavedEvent<T extends Stored>(id: string, { kind, route, publish, upgrade, fromLegacyPublic }: Options<T>) {
   const [saved, setSaved] = useState<Saved<T> | null>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "wrong-kind">("loading");
+  // "deleted": the database says the event was deleted, from this device or another.
+  const [status, setStatus] = useState<"loading" | "ready" | "missing" | "wrong-kind" | "deleted">("loading");
   const [sync, setSync] = useState<Sync>(cloudEnabled ? "saving" : "local");
   // False after this device refused to store a change.
   const [storedHere, setStoredHere] = useState(true);
@@ -55,6 +74,10 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const latest = useRef<Saved<T> | null>(null);
   // Only one conversation with the database at a time.
   const busy = useRef(false);
+  // Set once the event is deleted. Nothing is sent or followed after that.
+  const gone = useRef(false);
+  // The copy the server last refused, so its message is shown once, not on every retry.
+  const refused = useRef<T | null>(null);
 
   const say = useCallback((msg: string) => {
     setToast(msg);
@@ -66,6 +89,8 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const keep = useCallback((next: Saved<T>) => {
     latest.current = next;
     setSaved(next);
+    // A save that finishes after the event left this device must not put it back.
+    if (gone.current) return true;
     const stored = saveLocal(next);
     setStoredHere(stored);
     return stored;
@@ -124,9 +149,17 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
 
   /** Sends this device's unsent changes, and follows the database when there are none. */
   const reconcile = useCallback(async (): Promise<void> => {
-    if (!cloudEnabled || busy.current || !latest.current) return;
+    if (!cloudEnabled || busy.current || gone.current || !latest.current) return;
     busy.current = true;
     let reached = true;
+    // The database refused a save because the event was deleted, or no longer has an event it once had.
+    // The deletion is final, so this device lets go of its copy too, private details and all.
+    const deletedElsewhere = () => {
+      gone.current = true;
+      reached = false;
+      removeLocal(id);
+      setStatus("deleted");
+    };
     try {
       if (latest.current.rev === undefined) reached = await settleLegacyCopy(latest.current);
 
@@ -134,16 +167,31 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       do {
         while (reached && latest.current.unsent) {
           setSync("saving");
+          // Copies queued before save ids existed get one now, kept with the copy for every retry.
+          if (!latest.current.saveId) keep({ ...latest.current, saveId: newSaveId() });
           const sending = latest.current;
-          const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0);
+          const result = await pushCloud(publish(sending.t), sending.key, sending.t, sending.rev ?? 0, sending.saveId ?? newSaveId());
           if (result.status === "saved") {
-            // A change made while that save was in flight is still unsent.
+            // A change made while that save was in flight is still unsent, under its own save id.
             const now = latest.current;
             const more = now.t !== sending.t;
-            keep({ ...now, rev: result.rev, unsent: more, synced: more ? { t: sending.t, undo: sending.undo.length } : undefined });
+            keep({
+              ...now,
+              rev: result.rev,
+              unsent: more,
+              synced: more ? { t: sending.t, undo: sending.undo.length } : undefined,
+              saveId: more ? now.saveId : undefined,
+            });
           } else if (result.status === "stale") {
             reached = await takeCloudCopy(sending.key, CONFLICT);
+          } else if (result.status === "deleted") {
+            deletedElsewhere();
           } else {
+            // Refused: the copy stays here, unsent, and the director is told why once.
+            if (result.status === "refused" && refused.current !== sending.t) {
+              refused.current = sending.t;
+              say(result.message);
+            }
             reached = false;
           }
         }
@@ -154,14 +202,18 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
           if (rev === "error") reached = false;
           else if (typeof rev === "number" && rev > (before.rev ?? 0)) {
             reached = await takeCloudCopy(before.key, FOLLOWED, before);
+          } else if (rev === "none" && (await isDeleted(id))) {
+            // Whatever revision this device holds: a save that waited on the delete can come back "saved"
+            // with no revision from a database without 0001's check, which leaves 0 here.
+            deletedElsewhere();
           }
         }
       } while (reached && latest.current.unsent);
     } finally {
       busy.current = false;
     }
-    setSync(reached ? "live" : "offline");
-  }, [id, publish, keep, settleLegacyCopy, takeCloudCopy]);
+    if (!gone.current) setSync(reached ? "live" : "offline");
+  }, [id, publish, keep, say, settleLegacyCopy, takeCloudCopy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,8 +223,9 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       if (local) {
         if (kindOf(local.t) !== kind) return setStatus("wrong-kind");
         const current = upgrade ? upgrade(local.t) : local.t;
-        // Undo steps saved in the old shape cannot be replayed.
-        if (current !== local.t) local = { ...local, t: current, undo: [] };
+        // Undo steps saved in the old shape cannot be replayed. A copy changed here is a
+        // new change, so it gets a new save id: the server refuses an old id with another body.
+        if (current !== local.t) local = { ...local, t: current, undo: [], saveId: undefined };
         keep(local);
         setStatus("ready");
         return void reconcile();
@@ -180,8 +233,9 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       // Nothing here yet: this is a second device opening the director link.
       const key = new URLSearchParams(window.location.hash.slice(1)).get("k");
       const found = cloudEnabled && key ? await takeCloudCopy(key, null) : false;
+      const wasDeleted = !found && cloudEnabled && (await isDeleted(id)) === true;
       if (cancelled) return;
-      setStatus(found ? "ready" : "missing");
+      setStatus(found ? "ready" : wasDeleted ? "deleted" : "missing");
       if (found) setSync("live");
     })();
     return () => {
@@ -210,7 +264,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
       const base = latest.current;
       // Remember where this device and the database last agreed, in case this change is refused.
       const synced = !base || base.unsent ? base?.synced : { t: base.t, undo: base.undo.length };
-      if (!keep({ ...next, unsent: true, synced })) {
+      if (!keep({ ...next, unsent: true, synced, saveId: newSaveId() })) {
         say("This phone could not save that change. Keep the app open and free up storage.");
       }
       void reconcile();
@@ -274,7 +328,65 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     [saved, route, say],
   );
 
+  /** Takes the event off this device only. The database copy and every link keep working. */
+  const removeHere = useCallback(() => {
+    gone.current = true;
+    removeLocal(id);
+  }, [id]);
+
+  /**
+   * Deletes the event everywhere: the database first, then this device. Returns
+   * false, having said why, when nothing was deleted. Needs a connection when
+   * the event was ever published, so the public pages come down with it.
+   */
+  const deleteEverywhere = useCallback(async (): Promise<boolean> => {
+    const base = latest.current;
+    if (!base) return false;
+    if (cloudEnabled) {
+      // A save on its way must land first, so the delete takes it with it rather than it bringing the event back.
+      for (let i = 0; busy.current && i < 40; i++) await new Promise((r) => setTimeout(r, 250));
+      if (busy.current) {
+        say(DELETE_BUSY);
+        return false;
+      }
+      busy.current = true;
+      try {
+        const outcome = await deleteCloud(id, base.key);
+        if (outcome === "wrong-key") {
+          say("This device is not the director of this event, so nothing was deleted.");
+          return false;
+        }
+        if (outcome === "not-set-up") {
+          say("Deleting isn't set up on the database yet. Nothing was deleted.");
+          return false;
+        }
+        if (outcome === "unreachable" || outcome === "busy" || outcome === "refused") {
+          say({ unreachable: DELETE_UNREACHABLE, busy: DELETE_BUSY_SERVER, refused: DELETE_REFUSED }[outcome]);
+          return false;
+        }
+        // "missing": the database never had it, so this device holds the only copy.
+      } finally {
+        busy.current = false;
+      }
+    }
+    gone.current = true;
+    removeLocal(id);
+    return true;
+  }, [id, say]);
+
   // A change that reached the database is safe even if this device could not store it.
   const shownSync: Sync = storedHere || sync === "live" ? sync : "unsaved";
-  return { saved, status, sync: shownSync, toast, say, apply, undo, canUndo: (saved?.undo.length ?? 0) > 0, share };
+  return {
+    saved,
+    status,
+    sync: shownSync,
+    toast,
+    say,
+    apply,
+    undo,
+    canUndo: (saved?.undo.length ?? 0) > 0,
+    share,
+    removeHere,
+    deleteEverywhere,
+  };
 }

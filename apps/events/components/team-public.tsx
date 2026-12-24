@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
-import { Sights, formatDate } from "@/components/ui";
+import { CancelledNotice, Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { registerTeam, type TeamSignupInfo, type TeamSignupReply } from "@/lib/signup-api";
 import { loadLocal } from "@/lib/store";
@@ -57,7 +57,7 @@ export default function TeamPublic({ e, signup }: { e: PublicTeamEvent; signup: 
               ))}
             </div>
           )}
-          <TeamSignup e={e} full={left === 0} signup={signup} />
+          {e.cancelled ? <CancelledNotice cancelled={e.cancelled} /> : <TeamSignup e={e} full={left === 0} signup={signup} />}
         </div>
         <div className="stack" style={{ gap: 6 }}>
           <span className="label muted">Teams in ({secured.length})</span>

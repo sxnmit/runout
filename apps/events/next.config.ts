@@ -5,13 +5,16 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  // Geolocation is allowed for this site only. The browser keeps the policy of
+  // the first page loaded, so an in-app link to /venues needs it on every page.
+  // Only the venue finder asks, and only after a tap on "Use my location".
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
 ];
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Shared rules ship as TypeScript source from the workspace.
-  transpilePackages: ["@runout/api", "@runout/domain", "@runout/ui"],
+  transpilePackages: ["@runout/api", "@runout/db", "@runout/domain", "@runout/ui"],
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },

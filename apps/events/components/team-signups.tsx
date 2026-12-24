@@ -148,12 +148,18 @@ export function TeamSignupsTab({
             : "While sign-ups are closed, the sign-up page shows your teams and how to register, with no form."}{" "}
           Only you see a captain&apos;s phone and email.
         </p>
+        {e.cancelled && (
+          <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>
+            This event is cancelled, so the sign-up page takes no new teams and none can be added or restored here. Reopen
+            the event to add teams again.
+          </p>
+        )}
       </div>
 
       <span className="label muted">Asking to join ({fresh.length})</span>
       {fresh.length === 0 && <p className="empty">No team has asked yet.</p>}
       {fresh.map((r) => (
-        <RequestCard key={r.id} e={e} r={r} busy={busy === r.id} onAdd={() => void add(r)} onDecline={() => void once(r, () => mark(r, "declined"))} />
+        <RequestCard key={r.id} e={e} r={r} busy={busy === r.id} onAdd={e.cancelled ? null : () => void add(r)} onDecline={() => void once(r, () => mark(r, "declined"))} />
       ))}
 
       {added.length > 0 && <p className="small muted">{added.length} added to your teams</p>}
@@ -168,9 +174,11 @@ export function TeamSignupsTab({
             <section key={r.id} className="stack" style={{ gap: 6 }} aria-label={`${r.teamName} (declined)`}>
               <div className="card-head">
                 <strong>{r.teamName}</strong>
-                <button className="btn small" disabled={busy === r.id} onClick={() => void once(r, () => mark(r, "new"))}>
-                  Restore
-                </button>
+                {!e.cancelled && (
+                  <button className="btn small" disabled={busy === r.id} onClick={() => void once(r, () => mark(r, "new"))}>
+                    Restore
+                  </button>
+                )}
               </div>
               <span className="small muted">
                 {r.players.map((p) => `${p.name} (${p.sl})`).join(", ")} · SL {teamSl(r)}
@@ -184,7 +192,8 @@ export function TeamSignupsTab({
   );
 }
 
-function RequestCard({ e, r, busy, onAdd, onDecline }: { e: TeamEvent; r: TeamRequest; busy: boolean; onAdd: () => void; onDecline: () => void }) {
+/** `onAdd` is null while the event is cancelled: a request can still be declined, never added. */
+function RequestCard({ e, r, busy, onAdd, onDecline }: { e: TeamEvent; r: TeamRequest; busy: boolean; onAdd: (() => void) | null; onDecline: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const sl = teamSl(r);
   return (
@@ -226,9 +235,11 @@ function RequestCard({ e, r, busy, onAdd, onDecline }: { e: TeamEvent; r: TeamRe
         </div>
       ) : (
         <div className="person-actions">
-          <button className="btn small primary" disabled={busy} onClick={onAdd}>
-            Add team
-          </button>
+          {onAdd && (
+            <button className="btn small primary" disabled={busy} onClick={onAdd}>
+              Add team
+            </button>
+          )}
           <button className="btn small danger" disabled={busy} onClick={() => setConfirming(true)}>
             Decline
           </button>

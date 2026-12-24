@@ -20,7 +20,7 @@ export default defineConfig({
   },
   projects: [
     // The browser tests `npm run check` runs.
-    { name: "e2e", testIgnore: "**/screens.spec.ts" },
+    { name: "e2e", testIgnore: ["**/screens.spec.ts", "**/qa.spec.ts"] },
     // Pictures of the main screens for pull requests (`npm run screens`, CI's screenshots job).
     // Light theme, Toronto time and English (Canada) on every run, so a picture changes only when the screen does.
     {
@@ -28,6 +28,9 @@ export default defineConfig({
       testMatch: "**/screens.spec.ts",
       use: { colorScheme: "light", timezoneId: "America/Toronto", locale: "en-CA", reducedMotion: "reduce" },
     },
+    // The QA walk-through of the main journeys, with pictures and an accessibility scan of each step
+    // (`npm run qa`, .github/workflows/qa.yml). Each test sets its own devices' size.
+    { name: "qa", testMatch: "**/qa.spec.ts", timeout: 120_000 },
   ],
   webServer: {
     command: `npm run start -- -p ${PORT}`,

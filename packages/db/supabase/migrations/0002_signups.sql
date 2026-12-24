@@ -207,7 +207,8 @@ declare
   v_confirmed bigint;
   v_status text;
 begin
-  if p_event_id !~ '^[a-z0-9]{6,16}$' then
+  -- An if on a null comparison does not raise, so a null id is refused by name (#156).
+  if p_event_id is null or p_event_id !~ '^[a-z0-9]{6,16}$' then
     raise exception 'no such event';
   end if;
   if v_name = '' or length(v_name) > 60 then
@@ -351,7 +352,7 @@ set search_path = public
 as $$
 begin
   perform public.require_director(p_id, p_key);
-  if p_status not in ('confirmed', 'waitlisted', 'withdrawn') then
+  if p_status is null or p_status not in ('confirmed', 'waitlisted', 'withdrawn') then
     raise exception 'bad status';
   end if;
   perform 1 from public.signup_settings where event_id = p_id for update;

@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 import { stageTitle, type Stage } from "@runout/domain/board";
+import { leftRunning, type Cancelled } from "@runout/domain/lifecycle";
+import { SCREEN_HEADING, STATE_BANNER } from "@/lib/focus-change";
 import {
   alive,
   currentDraw,
@@ -13,6 +16,7 @@ import {
   type Match,
   type PublicTournament,
 } from "@runout/domain/engine";
+import { publicPot } from "@/lib/pot";
 
 export function Balls({ lives }: { lives: number }) {
   const label = `${lives} ${lives === 1 ? "life" : "lives"}`;
@@ -121,7 +125,9 @@ export function RoundBoard({
   onReport?: (matchId: string, winnerId: string) => void;
 }) {
   const [pick, setPick] = useState<{ matchId: string; winnerId: string } | null>(null);
-  const playing = matchesOnTables(t);
+  // Once play has stopped (finished, ended early or called off) nobody is on a table.
+  const live = t.status === "running" && !t.cancelled;
+  const playing = live ? matchesOnTables(t) : [];
   const queued = matchesWaiting(t);
   const played = currentMatches(t).filter((m) => m.winner);
   const name = (id: string | null) => (id ? playerById(t, id)?.name : undefined);
@@ -143,7 +149,7 @@ export function RoundBoard({
           }}
         />
       ))}
-      {t.status === "running" && (
+      {live && (
         <div className="stack" style={{ gap: 6 }}>
           <span className="label muted">Up next</span>
           <div className="list">
@@ -164,7 +170,7 @@ export function RoundBoard({
           {bye && <span className="small muted">Bye this round: {bye}</span>}
         </div>
       )}
-      {played.length > 0 && t.status === "running" && (
+      {played.length > 0 && live && (
         <div className="stack" style={{ gap: 6 }}>
           <span className="label muted">Played this round</span>
           <div className="list">
@@ -192,11 +198,12 @@ export function StandingsList({ t }: { t: PublicTournament }) {
           <strong>{player.name}</strong>
           {player.lives > 0 ? (
             <span className="player" style={{ border: 0, padding: 0, width: "auto", minHeight: 0, background: "none" }}>
-              {place === 1 && <span className="tag ok">Winner</span>}
+              {place === 1 && <span className="tag ok">{t.ended ? "Split" : "Winner"}</span>}
+              {place === 2 && <span className="tag">2nd</span>}
               <Balls lives={player.lives} />
             </span>
           ) : (
-            <span className="small">{place === 2 && t.status === "done" ? "2nd" : "Out"}</span>
+            <span className="small">{place === 2 && t.status === "done" && !t.ended ? "2nd" : "Out"}</span>
           )}
         </div>
       ))}
@@ -204,9 +211,13 @@ export function StandingsList({ t }: { t: PublicTournament }) {
   );
 }
 
-export function RoundHead({ t }: { t: PublicTournament }) {
+/**
+ * The event's name, stage and counts. `pot` is the figure to show: the
+ * director's screen passes `directorPot` so it matches Payouts; public screens
+ * leave it out and get `publicPot`.
+ */
+export function RoundHead({ t, pot = publicPot(t) }: { t: PublicTournament; pot?: number }) {
   const left = alive(t).length;
-  const pot = t.players.length * t.entryFee;
   return (
     <div className="round-head">
       <div className="stack" style={{ gap: 2 }}>
@@ -214,7 +225,9 @@ export function RoundHead({ t }: { t: PublicTournament }) {
           {t.name}
           {t.date ? ` · ${formatDate(t.date)}` : ""}
         </span>
-        <h1 className="title">{stageTitle(t)}</h1>
+        <h1 className="title" tabIndex={-1} data-focus={SCREEN_HEADING}>
+          {stageTitle(t)}
+        </h1>
       </div>
       <div className="stats">
         <span>
@@ -236,23 +249,95 @@ export function RoundHead({ t }: { t: PublicTournament }) {
   );
 }
 
-/** Whether play is under way, in the header of every public screen. */
-export function StatusDot({ status }: { status: Stage }) {
+const STAGE_LABEL: Record<Stage, string> = { setup: "Starting soon", running: "Live", done: "Finished", cancelled: "Cancelled" };
+
+/** The clock, read again every `everyMs`, for what depends on how long ago something happened. */
+export function useNow(everyMs = 60_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(timer);
+  }, [everyMs]);
+  return now;
+}
+
+/**
+ * Whether play is under way, in the header of every public screen. A running
+ * event with no change for 12 hours (`updatedAt`) says when it last changed
+ * instead of "Live", so one left running doesn't pass for live (#197).
+ */
+export function StatusDot({ status, updatedAt }: { status: Stage; updatedAt?: number }) {
+  const now = useNow();
+  if (status === "running" && updatedAt != null && leftRunning({ status, updatedAt }, now)) {
+    return <span className="live-dot off">Last updated {formatWhen(updatedAt)}</span>;
+  }
   return (
-    <span className={`live-dot${status === "running" ? "" : " off"}`}>
-      {status === "running" ? "Live" : status === "done" ? "Finished" : "Starting soon"}
-    </span>
+    <span className={`live-dot${status === "running" ? "" : status === "cancelled" ? " warn" : " off"}`}>{STAGE_LABEL[status]}</span>
   );
 }
 
+/** "Ann", "Ann and Bo", "Ann, Bo and Cy". */
+export const namesList = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
 export function WinnerBanner({ t }: { t: PublicTournament }) {
-  if (t.status !== "done") return null;
+  if (t.status !== "done" || t.cancelled) return null;
   const rows = standings(t);
+  if (t.ended) {
+    const split = rows.filter((r) => r.place === 1).map((r) => r.player.name);
+    return (
+      <div className="banner stack" style={{ gap: 4 }} role="status" tabIndex={-1} data-focus={STATE_BANNER}>
+        <span className="label">Ended early</span>
+        <span className="title">{namesList(split)}</span>
+        <span className="muted">Play stopped with {split.length} players still in. They split the prize.</span>
+        {t.ended.reason && <span>{t.ended.reason}</span>}
+      </div>
+    );
+  }
+  const winner = rows.find((r) => r.place === 1);
+  const runnerUp = rows.find((r) => r.place === 2);
   return (
-    <div className="banner stack" style={{ gap: 4 }}>
+    <div className="banner stack" style={{ gap: 4 }} role="status" aria-label="Result" tabIndex={-1} data-focus={STATE_BANNER}>
       <span className="label">Winner</span>
-      <span className="title">{rows[0]?.player.name}</span>
-      {rows[1] && <span className="muted">Runner-up: {rows[1].player.name}</span>}
+      <span className="title">{winner?.player.name}</span>
+      {runnerUp && <span className="muted">Runner-up: {runnerUp.player.name}</span>}
+      {t.finished?.note && <span>{t.finished.note}</span>}
+    </div>
+  );
+}
+
+/** What anyone with a public link sees once the director has called the event off. */
+export function CancelledNotice({ cancelled }: { cancelled: Cancelled }) {
+  return (
+    <div className="banner called-off stack" style={{ gap: 4 }} role="status">
+      <span className="label">Cancelled</span>
+      <span className="title">This event was cancelled</span>
+      {cancelled.reason && <span>{cancelled.reason}</span>}
+      <span className="muted">Sign-ups are closed. If you paid an entry fee, check with the host.</span>
+    </div>
+  );
+}
+
+/** What the sign-up link shows once a tournament is over, however it ended (#197, wording with #170). */
+export function FinishedNotice({ id }: { id: string }) {
+  return (
+    <div className="banner stack" style={{ gap: 4 }} role="status">
+      <span className="label">Finished</span>
+      <span className="title">This event is over</span>
+      <span className="muted">Sign-ups are closed.</span>
+      <Link className="link-btn" href={`/live/${id}`}>
+        See the results
+      </Link>
+    </div>
+  );
+}
+
+/** What a public link shows once the director has deleted the event. */
+export function GoneNotice() {
+  return (
+    <div className="stack" style={{ gap: 4 }} role="status">
+      <h1 className="title">This event no longer exists</h1>
+      <p className="muted">The host deleted it. If you were expecting to play, check with them.</p>
     </div>
   );
 }
@@ -261,4 +346,12 @@ export function formatDate(iso: string): string {
   const d = new Date(`${iso}T12:00:00`);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+/** A moment as "8:05 PM", with the day in front when it was not today: "Dec 9, 8:05 PM". */
+export function formatWhen(ms: number): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return time;
+  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
 }

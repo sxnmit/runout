@@ -1,20 +1,14 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { addPlayer, createTournament, matchesOnTables, reportWinner, start, type Tournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
+import { cancelEvent } from "@runout/domain/lifecycle";
+import { seeded } from "./flows";
 
 // The board is one screen on a TV. These tests seed an event the way the
 // director's device stores it, then read the board at 1920x1080.
 
 const TV = { width: 1920, height: 1080 };
 const NAMES = ["Marcus T.", "Priya S.", "Dev K.", "Jo L.", "Sam R.", "Alex W.", "Nina P.", "Chris D.", "Omar H."];
-
-function seeded(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
 
 function lives(names: string[], tables: number): Tournament {
   const rng = seeded(names.length * 7 + tables);
@@ -198,6 +192,14 @@ test("the board is honest before the start, after the finish, and for events wit
   board = await openBoard(context, team.id);
   await expect(board.getByText("Triple Threat")).toBeVisible();
   await expect(board.getByText("No tables to show. Match play for team events is not on the board yet.")).toBeVisible();
+
+  // A cancelled team event says so, as a cancelled tournament does.
+  await store(context, cancelEvent(team, "Hall double-booked"));
+  board = await openBoard(context, team.id);
+  await expect(board.getByRole("heading", { name: "Cancelled" })).toBeVisible();
+  await expect(board.locator(".board-winner-name")).toHaveText("This event was cancelled");
+  await expect(board.getByText("Hall double-booked")).toBeVisible();
+  await expect(board.getByText(/No tables to show/)).toHaveCount(0);
 
   board = await openBoard(context, "doesnotexist");
   // The database in these tests never answers, so this waits out the request timeout.

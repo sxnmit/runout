@@ -1,10 +1,11 @@
-// Team sign-up (0009_team_signups.sql) on a real Postgres engine: captains ask
+// Team sign-up (0226_team_signups.sql) on a real Postgres engine: captains ask
 // for a spot from the public page, and only the director sees their phone.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { addTeam, createTeamEvent, recordPayment, setWithdrawn, toPublic, type TeamEvent } from "@runout/domain/teams";
+import { cancelEvent, reopenEvent } from "@runout/domain/lifecycle";
 import { MIGRATION, freshDatabase } from "../src/local.ts";
 
 const KEY = "k".repeat(24);
@@ -533,5 +534,58 @@ test("the same team sent twice in a row is one request", async () => {
   const replies = await Promise.all([register(db, id, "Rail Birds", "416-555-0101"), register(db, id, "Rail Birds", "416-555-0101")]);
   assert.deepEqual(replies.map((r) => r.status).sort(), ["listed", "requested"]);
   assert.equal((await requests(db, id)).requests.length, 1);
+  await db.close();
+});
+
+test("a cancelled event takes no new team requests and no restores; declining still works, and reopening lets teams ask again (0010)", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsucx";
+  const e = await teamEvent(db, id);
+  await register(db, id, "Rail Birds", "416-555-0101");
+  await register(db, id, "Hill Hill", "416-555-0102");
+  const [rail, hill] = (await requests(db, id)).requests;
+  await setStatus(db, id, hill.id, "declined");
+
+  const cancelled = cancelEvent(e, "Venue lost power");
+  assert.equal((await save(db, cancelled, 1)).status, "saved");
+  await refuses(() => register(db, id, "Cue Crew", "416-555-0103"), /^this event was cancelled$/);
+  // Every phone hears the same, whether it asked before or not.
+  await refuses(() => register(db, id, "Rail Birds", "416-555-0101"), /^this event was cancelled$/);
+  await refuses(() => setStatus(db, id, hill.id, "new"), /^this event was cancelled$/);
+  await setStatus(db, id, rail.id, "declined");
+  assert.deepEqual(
+    (await requests(db, id)).requests.map((r) => [r.teamName, r.status]),
+    [
+      ["Rail Birds", "declined"],
+      ["Hill Hill", "declined"],
+    ],
+  );
+
+  assert.equal((await save(db, reopenEvent(cancelled), 2)).status, "saved");
+  await setStatus(db, id, hill.id, "new");
+  assert.deepEqual(await register(db, id, "Cue Crew", "416-555-0103"), { status: "requested" });
+  await db.close();
+});
+
+test("deleting a team event takes its team requests, phones and all (0010's delete_event)", async () => {
+  const db = await freshDatabase();
+  await db.exec("set role anon");
+  const id = "teamsudl";
+  await teamEvent(db, id);
+  await register(db, id, "Rail Birds", "416-555-0101", trio("Rail Birds"), "cap@example.com");
+  const left = async () => {
+    await db.exec("reset role");
+    const { rows } = await db.query<{ n: number }>(
+      "select (select count(*) from public.team_requests where event_id = $1) + (select count(*) from public.team_signup_settings where event_id = $1) as n",
+      [id],
+    );
+    await db.exec("set role anon");
+    return Number(rows[0].n);
+  };
+  assert.equal(await left(), 2);
+  assert.deepEqual((await db.query<{ r: unknown }>("select public.delete_event($1, $2) as r", [id, KEY])).rows[0].r, { status: "deleted" });
+  assert.equal(await left(), 0);
+  await refuses(() => register(db, id, "Cue Crew", "416-555-0103"), /sign-ups are not open for this event/);
   await db.close();
 });

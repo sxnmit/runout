@@ -1,9 +1,9 @@
 // Team sign-up rules: a captain asks for a spot from the event's public page.
 // Pure functions, no I/O. The database checks the same things again
-// (packages/db/supabase/migrations/0009_team_signups.sql); these let the form
+// (packages/db/supabase/migrations/0226_team_signups.sql); these let the form
 // say what is wrong before anything is sent.
 
-import { isEmail, isPhone, trimPhone } from "./signup.ts";
+import { cleanName, hasHiddenCharacters, isEmail, isPhone, trimPhone } from "./signup.ts";
 import { teamSl, type TeamEvent, type TeamInput } from "./teams.ts";
 
 type TeamPlayer = { name: string; sl: number };
@@ -56,36 +56,15 @@ export type TeamSignupField = "teamName" | "captainName" | "captainPhone" | "ema
 
 export type TeamSignupProblem = { field: TeamSignupField | null; message: string };
 
-// Runs of spaces, tabs, line breaks and the Unicode spaces become one space.
-// The database uses the same list (team_clean_name in 0009_team_signups.sql).
-const SPACES = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g;
-// Control characters, and the marks that reorder or hide text (bidi overrides
-// and isolates, zero-width space, byte-order mark). Shown on a public page they
-// can make one name look like another. Same list as team_name_hidden.
-const isHidden = (c: number) =>
-  c <= 0x1f ||
-  (c >= 0x7f && c <= 0x9f) ||
-  c === 0x061c ||
-  c === 0x200b ||
-  c === 0x200e ||
-  c === 0x200f ||
-  (c >= 0x202a && c <= 0x202e) ||
-  (c >= 0x2066 && c <= 0x2069) ||
-  c === 0xfeff;
-
-/** A name as it is stored: inner runs of space collapsed to one, trimmed. */
-export const cleanName = (s: string) => s.replace(SPACES, " ").replace(/^ +| +$/g, "");
+// Names are cleaned and checked exactly as a player's sign-up name is
+// (signup.ts: Unicode NFC, inner runs of space collapsed, control characters,
+// text-reordering marks and lone surrogates refused). The database's
+// team_clean_name and team_name_hidden (0226_team_signups.sql) list the same
+// spaces and marks.
+export { cleanName, hasHiddenCharacters };
 
 /** Two names are the same name when they match after cleaning, ignoring case. */
 const nameKey = (s: string) => cleanName(s).toLowerCase();
-
-/** True when a name holds a character the public page should never show. */
-export function hasHiddenCharacters(s: string): boolean {
-  const t = cleanName(s);
-  // Every character on the list is a single UTF-16 unit, so char codes are enough.
-  for (let i = 0; i < t.length; i++) if (isHidden(t.charCodeAt(i))) return true;
-  return false;
-}
 
 /**
  * Every problem with a request, each tied to the field it belongs to, in the
@@ -142,7 +121,7 @@ export const checkTeamSignup = (input: TeamSignupInput, rules: TeamSignupRules |
 /**
  * The field a refusal from the database is about, so the form can mark it.
  * Null when the message is about the request as a whole (sign-ups closed, the
- * event's limit). The database's messages are the ones in 0009_team_signups.sql.
+ * event's limit). The database's messages are the ones in 0226_team_signups.sql.
  */
 export function problemField(message: string, input: TeamSignupInput): TeamSignupField | null {
   // A player's name can hold any word, so the messages that start with one go first.

@@ -3,8 +3,10 @@
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { NumberField, TextField } from "@/components/fields";
+import { MAX_DOLLARS } from "@runout/domain/money";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { TeamSignupsTab, useTeamRequests } from "@/components/team-signups";
+import { CancelledBanner, EventActions } from "@/components/event-actions";
 import { Sights, formatDate } from "@/components/ui";
 import {
   addTeam,
@@ -23,7 +25,9 @@ import {
   type TeamInput,
   type TeamStatus,
 } from "@runout/domain/teams";
+import { cancelEvent, reopenEvent } from "@runout/domain/lifecycle";
 import { cloudEnabled } from "@/lib/store";
+import { SCREEN_HEADING } from "@/lib/focus-change";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
 type Tab = "teams" | "signups" | "money" | "settings";
@@ -38,7 +42,7 @@ const STATUS: Record<TeamStatus, { label: string; cls: string }> = {
 
 export default function TeamDirector() {
   const { id } = useParams<{ id: string }>();
-  const { saved, status, sync, toast, say, apply, undo, canUndo, share } = useSavedEvent<TeamEvent>(id, {
+  const { saved, status, sync, toast, say, apply, undo, canUndo, share, removeHere, deleteEverywhere } = useSavedEvent<TeamEvent>(id, {
     kind: "team",
     route: "team",
     // The public gets the stripped copy. The full copy is stored behind the director key.
@@ -48,7 +52,7 @@ export default function TeamDirector() {
   const requests = useTeamRequests(id, saved?.key ?? null);
 
   if (status === "loading") return <main className="app" />;
-  if (status !== "ready" || !saved) return <EventUnavailable status={status === "wrong-kind" ? "wrong-kind" : "missing"} fixHref={`/t/${id}`} />;
+  if (status !== "ready" || !saved) return <EventUnavailable status={status === "ready" ? "missing" : status} fixHref={`/t/${id}`} />;
 
   const e = saved.t;
   const m = money(e);
@@ -59,6 +63,7 @@ export default function TeamDirector() {
     await share("public");
     if (requests.data && !signupsOpen) say("Sign-ups are closed, so players who open that link can't register yet. Open them in the Sign-ups tab.");
   };
+  const reopen = () => apply((x) => reopenEvent(x));
 
   return (
     <DirectorShell
@@ -83,7 +88,9 @@ export default function TeamDirector() {
             {e.name}
             {e.date ? ` · ${formatDate(e.date)}` : ""}
           </span>
-          <h1 className="title">Registration</h1>
+          <h1 className="title" tabIndex={-1} data-focus={SCREEN_HEADING}>
+            {e.cancelled ? "Cancelled" : "Registration"}
+          </h1>
         </div>
         <div className="stats">
           <span>
@@ -94,11 +101,35 @@ export default function TeamDirector() {
           </span>
         </div>
       </div>
+      {e.cancelled && <CancelledBanner cancelled={e.cancelled} onReopen={reopen} />}
       <Sights />
       {tab === "teams" && <TeamsTab e={e} apply={apply} say={say} />}
       {tab === "signups" && <TeamSignupsTab e={e} directorKey={saved.key} requests={requests} apply={apply} share={sharePage} say={say} />}
       {tab === "money" && <MoneyTab e={e} apply={apply} />}
-      {tab === "settings" && <SettingsTab e={e} apply={apply} sharePage={sharePage} share={share} />}
+      {tab === "settings" && (
+        <SettingsTab
+          e={e}
+          apply={apply}
+          sharePage={sharePage}
+          share={share}
+          actions={
+            <EventActions
+              name={e.name}
+              cancelled={e.cancelled != null}
+              canCancel
+              moneyHeld={m.collected + m.heldFromWithdrawn}
+              unsent={saved.unsent === true}
+              published={(saved.rev ?? 0) > 0}
+              share={share}
+              onCancel={(reason) => apply((x) => cancelEvent(x, reason))}
+              onReopen={reopen}
+              onEndEarly={() => false}
+              removeHere={removeHere}
+              deleteEverywhere={deleteEverywhere}
+            />
+          }
+        />
+      )}
     </DirectorShell>
   );
 }
@@ -323,15 +354,17 @@ function TeamsTab({ e, apply, say }: { e: TeamEvent; apply: Apply; say: (m: stri
 
   return (
     <div className="stack">
-      <button
-        className="btn primary"
-        onClick={() => {
-          if (m.spotsLeft === 0) say(`All ${e.maxTeams} spots are taken. New teams join the waiting list`);
-          setForm("new");
-        }}
-      >
-        Add a team
-      </button>
+      {!e.cancelled && (
+        <button
+          className="btn primary"
+          onClick={() => {
+            if (m.spotsLeft === 0) say(`All ${e.maxTeams} spots are taken. New teams join the waiting list`);
+            setForm("new");
+          }}
+        >
+          Add a team
+        </button>
+      )}
       <p className="small muted">
         {m.spotsLeft} of {e.maxTeams} spots left
         {m.pending > 0 ? ` · ${m.pending} waiting on a deposit` : ""}
@@ -395,11 +428,18 @@ function MoneyTab({ e, apply }: { e: TeamEvent; apply: Apply }) {
             key={i}
             label={`${i + 1}${["st", "nd", "rd"][i] ?? "th"} prize ($)`}
             value={p}
+            money
+            max={MAX_DOLLARS}
             onCommit={(n) => apply((x) => updateEvent(x, { prizes: x.prizes.map((v, j) => (j === i ? n : v)) }))}
           />
         ))}
       </div>
-      <NumberField label="Other costs: table time, door prizes, raffles ($)" value={e.otherCosts} onCommit={(n) => apply((x) => updateEvent(x, { otherCosts: n }))} />
+      <NumberField
+        label="Other costs: table time, door prizes, raffles ($)"
+        value={e.otherCosts}
+        money
+        max={MAX_DOLLARS}
+        onCommit={(n) => apply((x) => updateEvent(x, { otherCosts: n }))} />
 
       {m.owing.length > 0 && (
         <>
@@ -429,11 +469,13 @@ function SettingsTab({
   apply,
   sharePage,
   share,
+  actions,
 }: {
   e: TeamEvent;
   apply: Apply;
   sharePage: () => void;
   share: (which: "public" | "director") => void;
+  actions: React.ReactNode;
 }) {
   return (
     <div className="stack">
@@ -445,10 +487,10 @@ function SettingsTab({
       <TextField label="Venue" value={e.venue} onCommit={(s) => apply((x) => updateEvent(x, { venue: s }))} />
       <TextField label="Format, shown on the sign-up page" value={e.format} onCommit={(s) => apply((x) => updateEvent(x, { format: s }))} />
       <div className="grid-2">
-        <NumberField label="Team fee ($)" value={e.teamFee} onCommit={(n) => apply((x) => updateEvent(x, { teamFee: n }))} />
-        <NumberField label="Deposit ($)" value={e.deposit} onCommit={(n) => apply((x) => updateEvent(x, { deposit: n }))} />
-        <NumberField label="Team cap" value={e.maxTeams} onCommit={(n) => apply((x) => updateEvent(x, { maxTeams: n }))} />
-        <NumberField label="Max combined SL" value={e.slCap} onCommit={(n) => apply((x) => updateEvent(x, { slCap: n }))} />
+        <NumberField label="Team fee ($)" value={e.teamFee} money max={MAX_DOLLARS} onCommit={(n) => apply((x) => updateEvent(x, { teamFee: n }))} />
+        <NumberField label="Deposit ($)" value={e.deposit} money max={MAX_DOLLARS} onCommit={(n) => apply((x) => updateEvent(x, { deposit: n }))} />
+        <NumberField label="Team cap" value={e.maxTeams} min={2} max={999} onCommit={(n) => apply((x) => updateEvent(x, { maxTeams: n }))} />
+        <NumberField label="Max combined SL" value={e.slCap} min={1} max={99} onCommit={(n) => apply((x) => updateEvent(x, { slCap: n }))} />
       </div>
       <TextField
         label="How to register, shown on the sign-up page"
@@ -469,6 +511,7 @@ function SettingsTab({
         budget stay private.
       </p>
       {!cloudEnabled && <p className="small muted">The sign-up page only works on this device until the database is connected.</p>}
+      {actions}
     </div>
   );
 }

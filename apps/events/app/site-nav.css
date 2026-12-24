@@ -1,0 +1,13 @@
+/* The row of area links under the site header (components/site-nav.tsx). */
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px 8px;
+}
+
+.site-nav .icon-btn[aria-current="page"] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}

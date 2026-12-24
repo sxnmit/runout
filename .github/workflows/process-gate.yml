@@ -1,0 +1,51 @@
+name: Process gate
+
+# A pull request into dev merges only when its description follows the template and the
+# right roles signed off on its head commit (docs/process/workflow.md). Also labels the
+# pull request needs-ui-qa / needs-backend-qa from the files it changes.
+# A sign-off comment re-runs this through process-gate-comment.yml.
+#
+# pull_request_target, not pull_request: GitHub then takes this file and the checkout below from
+# the base branch (dev), so a pull request can't edit, weaken or remove the gate that judges it.
+# That is safe only because this job never checks out, installs or runs the pull request's code:
+# it reads the pull request's description, files and comments through the API. Keep it that way;
+# never add a checkout of the head ref or sha here (decision 0002).
+
+on:
+  pull_request_target:
+    branches: [dev]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled, ready_for_review]
+
+concurrency:
+  group: process-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  gate:
+    # Skips drafts to save Actions minutes (LEAD.md "CI minutes"); runs again when marked ready.
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # the base branch's gate script
+      pull-requests: write # read the description, files and comments; set the two QA labels
+      issues: read # GET /issues/{n} for each issue named under ## Ticket (403 or 404 without it)
+    # Actions are pinned to full commit SHAs (version in the comment): this job holds a write token,
+    # so a moved tag must not change what runs. Bump both SHA and comment together.
+    steps:
+      # The base branch's script (the default ref for pull_request_target), never the pull request's.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Check the description and sign-offs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/process-gate.mjs check
