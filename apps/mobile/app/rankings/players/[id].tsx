@@ -1,17 +1,29 @@
 // /rankings/players/<id>: one player's rankings page (journeys R2 to R4). Rating, record,
 // form, a chart of the rating and every rated match. The player themself, signed in, can
 // leave or rejoin public leaderboards and appeal a match within 14 days.
+// v1 look (Dec 24): a hero with initials on felt and the rating in display numerals with its
+// last move, then segmented tabs: Results (form and rated matches) and Stats (the record as a
+// scoreboard, by game, and the rating chart).
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Screen } from "@/components/screen";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Num } from "@/components/pool/bits";
+import { Card } from "@/components/ui/card";
+import { Segmented } from "@/components/ui/segmented";
+import { Separator } from "@/components/ui/separator";
 import { Text } from "@/components/ui/text";
 import { loadProfile, setPublic } from "@/components/rankings/calls";
-import { gameLabel, gamesText, pct, profileView, PROVISIONAL_NOTE, streakText } from "@/components/rankings/model";
-import { BackButton, FargoNote, FormRow, MatchRow, PrivacyCard, ProvisionalTag, RatingChart, StatTile, StateCard } from "@/components/rankings/parts";
+import { gameLabel, pct, profileView, streakText } from "@/components/rankings/model";
+import { BackButton, FargoNote, FormRow, LoadingCard, MatchRow, PrivacyCard, ProfileHero, RatingChart, StatTile, StateCard } from "@/components/rankings/parts";
 import { useCall } from "@/components/rankings/use-call";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+const TABS = [
+  { value: "results" as const, label: "Results" },
+  { value: "stats" as const, label: "Stats" },
+];
 
 /** The clock, once a minute: an appeal button goes when its 14 days run out. */
 function useNow() {
@@ -31,6 +43,7 @@ export default function PlayerScreen() {
   const view = profileView(call);
   const now = useNow();
   const [privacy, setPrivacy] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [tab, setTab] = useState<"results" | "stats">("results");
 
   if (view.kind !== "ok") {
     return (
@@ -38,7 +51,7 @@ export default function PlayerScreen() {
         <BackButton />
         <Text variant="h1">{view.kind === "loading" ? "Player" : view.title}</Text>
         {view.kind === "loading" ? (
-          <StateCard title="Loading this player" />
+          <LoadingCard label="Loading this player" rows={4} />
         ) : view.kind === "missing" ? (
           <StateCard title={view.title} message={view.message} />
         ) : (
@@ -54,22 +67,7 @@ export default function PlayerScreen() {
   return (
     <Screen>
       <BackButton />
-      <View className="gap-1">
-        <Text variant="caption">Player</Text>
-        <Text variant="h1">{p.player.name}</Text>
-      </View>
-
-      <Card aria-label={`Runout rating ${p.rating}, ${gamesText(p.games)}${p.provisional ? ", provisional" : ""}`}>
-        <CardHeader>
-          <Text variant="caption">Runout rating</Text>
-          <Text variant="display">{p.rating}</Text>
-          <View className="flex-row items-center gap-2">
-            <Text variant="muted">{gamesText(p.games)}</Text>
-            {p.provisional && <ProvisionalTag />}
-          </View>
-          {p.provisional && <CardDescription>{PROVISIONAL_NOTE}</CardDescription>}
-        </CardHeader>
-      </Card>
+      <ProfileHero name={p.player.name} rating={p.rating} games={p.games} provisional={p.provisional} history={p.history} />
 
       {p.mine && (
         <PrivacyCard
@@ -85,50 +83,76 @@ export default function PlayerScreen() {
         />
       )}
 
-      <View className="flex-row flex-wrap gap-2" aria-label="Record">
-        <StatTile label="Played" value={p.stats.played} />
-        <StatTile label="Won - lost" value={`${p.stats.won} - ${p.stats.lost}`} />
-        <StatTile label="Win rate" value={pct(p.stats.winRate)} />
-        <StatTile label="Best rating" value={p.stats.bestRating} />
-        <StatTile label="Streak" value={streakText(p.stats.streak)} />
-      </View>
+      <Segmented label="Player page" segments={TABS} value={tab} onChange={setTab} />
 
-      {p.stats.recent.length > 0 && (
-        <View className="gap-2">
-          <Text variant="h2">Last {p.stats.recent.length}, newest first</Text>
-          <FormRow recent={p.stats.recent} />
-        </View>
-      )}
+      {tab === "results" ? (
+        <>
+          {p.stats.recent.length > 0 && (
+            <View className="gap-2">
+              <Text variant="h2">Last {p.stats.recent.length}, newest first</Text>
+              <FormRow recent={p.stats.recent} />
+            </View>
+          )}
 
-      {byGame.length > 1 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>By game</CardTitle>
-          </CardHeader>
-          <CardContent className="gap-1">
-            {byGame.map(([g, s]) => (
-              <Text key={g} variant="small">
-                {gameLabel(g)}: {s.won} won, {s.lost} lost
-              </Text>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {p.history.length > 1 && <RatingChart history={p.history} />}
-
-      <View className="gap-2">
-        <Text variant="h2">Rated matches</Text>
-        {p.history.length === 0 ? (
-          <StateCard title="No rated matches yet" message="Matches show up here once a hall sends in an event's results." />
-        ) : (
-          <Card className="gap-0 py-0" role="list" aria-label="Rated matches, newest first">
-            {p.history.map((h, i) => (
-              <MatchRow key={h.matchId} h={h} mine={p.mine} now={now} last={i === p.history.length - 1} />
-            ))}
+          <View className="gap-2">
+            <Text variant="h2">Rated matches</Text>
+            {p.history.length === 0 ? (
+              <StateCard title="No rated matches yet" message="Matches show up here once a hall sends in an event's results." />
+            ) : (
+              <Card className="gap-0 overflow-hidden py-0" role="list" aria-label="Rated matches, newest first">
+                {p.history.map((h, i) => (
+                  <MatchRow key={h.matchId} h={h} mine={p.mine} now={now} last={i === p.history.length - 1} />
+                ))}
+              </Card>
+            )}
+          </View>
+        </>
+      ) : (
+        <>
+          <Card className="gap-0 overflow-hidden py-0" aria-label="Record">
+            <View className="flex-row border-b border-border">
+              <StatTile label="Played" value={p.stats.played} />
+              <Separator orientation="vertical" />
+              <StatTile label="Won - lost" value={`${p.stats.won} - ${p.stats.lost}`} />
+            </View>
+            <View className="flex-row border-b border-border">
+              <StatTile label="Win rate" value={pct(p.stats.winRate)} />
+              <Separator orientation="vertical" />
+              <StatTile label="Best rating" value={p.stats.bestRating} />
+            </View>
+            <View className="flex-row">
+              <StatTile label="Streak" value={streakText(p.stats.streak)} />
+            </View>
           </Card>
-        )}
-      </View>
+
+          {byGame.length > 1 && (
+            <View className="gap-2">
+              <Text variant="h2">By game</Text>
+              <Card className="gap-0 overflow-hidden py-0">
+                {byGame.map(([g, s], i) => (
+                  <View
+                    key={g}
+                    accessible
+                    aria-label={`${gameLabel(g)}: ${s.won} won, ${s.lost} lost`}
+                    className={cn("min-h-12 flex-row items-center gap-3 px-4 py-2", i < byGame.length - 1 && "border-b border-border")}
+                  >
+                    <Text className="flex-1 font-semibold">{gameLabel(g)}</Text>
+                    <Num className="text-body text-foreground">
+                      {s.won} - {s.lost}
+                    </Num>
+                  </View>
+                ))}
+              </Card>
+            </View>
+          )}
+
+          {p.history.length > 1 ? (
+            <RatingChart history={p.history} />
+          ) : (
+            <StateCard title="No rating chart yet" message="The chart shows once there are two rated matches." />
+          )}
+        </>
+      )}
       <FargoNote />
     </Screen>
   );
