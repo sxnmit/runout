@@ -29,7 +29,11 @@ test("F12: never more columns than tables, so 2 tables fill a 500 pt row", () =>
 });
 
 test("F12: the confirm button may wrap to two lines instead of cutting the winner's name", () => {
-  assert.match(ROUND, /<Text numberOfLines=\{2\}[^>]*>\s*\{confirmLabel\}/);
+  // v1 look: "Confirm" and "<name> wins" sit on lines of their own, the name may wrap to two,
+  // and the button is read out with the full confirmWinnerLabel words.
+  assert.match(ROUND, /<Text numberOfLines=\{2\}[^>]*>\s*\{winner\.name\} wins/);
+  assert.ok(ROUND.includes("aria-label={confirmLabel}"));
+  assert.ok(ROUND.includes("whitespace-normal"), "the button doesn't keep web's no-wrap");
 });
 
 test("F14: the Players tab's Start opens the Round tab with the question already showing", () => {

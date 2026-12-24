@@ -3,12 +3,12 @@
 import type { PublicTournament } from "@runout/domain/engine";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Block, ListRow, Num, Overline, Pill, PlayerLine, QueueRow, ReceiptLine, ResultRow, RowList, StandingLine, TableTile } from "@/components/scoreboard";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { clockTime } from "./format";
 import { drawRounds, fieldLine, namesList, payouts, standingRows, tables, type DrawRound } from "./model";
-import { Empty, Lives, Row, Section } from "./parts";
+import { Empty } from "./parts";
 
 // ---------------------------------------------------------------- Draw
 
@@ -20,75 +20,98 @@ export function DrawTab({ t }: { t: PublicTournament }) {
   const rounds = drawRounds(t);
   const [open, setOpen] = useState<number | null>(null);
   if (rounds.length === 0) {
-    return <Empty text={t.cancelled ? "No draw was made. This event was cancelled." : "The round 1 draw is made when play starts."} />;
+    return t.cancelled ? (
+      <Empty text="No draw was made" hint="This event was cancelled." />
+    ) : (
+      <Empty text="No draw yet" hint="The round 1 draw is made when play starts." />
+    );
   }
   const shown = open ?? rounds[0].round;
   return (
     <View className="gap-3">
-      {rounds.map((r) => (
-        <DrawCard key={r.round} round={r} open={r.round === shown} onToggle={() => setOpen(r.round === shown ? -1 : r.round)} />
+      {rounds.map((r, i) => (
+        <DrawCard key={r.round} round={r} current={i === 0} open={r.round === shown} onToggle={() => setOpen(r.round === shown ? -1 : r.round)} />
       ))}
     </View>
   );
 }
 
-function DrawCard({ round, open, onToggle }: { round: DrawRound; open: boolean; onToggle: () => void }) {
+function DrawCard({ round, current, open, onToggle }: { round: DrawRound; current: boolean; open: boolean; onToggle: () => void }) {
   return (
-    <Card>
-      <Pressable onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }} className="min-h-11 justify-center">
-        <CardHeader className="flex-row items-center justify-between">
-          <Text variant="h3">{round.title}</Text>
-          <Text variant="muted">
-            {clockTime(round.at)} · {open ? "Hide" : "Show"}
-          </Text>
-        </CardHeader>
+    <View className="overflow-hidden rounded-box border border-border bg-card">
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        className="min-h-12 flex-row items-center justify-between gap-3 px-4 py-3 active:bg-raised"
+      >
+        <View className="shrink gap-0.5">
+          <Overline className={current ? "text-primary" : undefined}>{current ? "Current round" : "Earlier round"}</Overline>
+          <Text className="text-subhead font-semibold">{round.title}</Text>
+        </View>
+        <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>
+          {clockTime(round.at)} · {open ? "Hide" : "Show"}
+        </Text>
       </Pressable>
       {open && (
-        <CardContent className="gap-2">
+        <View className="border-t border-border">
           {round.slots.map((slot, i) => (
-            <Row key={slot.label} last={i === round.slots.length - 1}>
-              <Text variant="muted" className="w-20">
-                {slot.label}
-              </Text>
-              <Text className="flex-1 text-right font-semibold" numberOfLines={2}>
-                {slot.names.join(" vs ")}
-              </Text>
-            </Row>
+            <View key={slot.label} className={cn("flex-row items-center gap-3 px-4 py-2", i < round.slots.length - 1 && "border-b border-border")}>
+              <Text className="w-20 text-caption font-bold uppercase tracking-wider text-muted-foreground">{slot.label}</Text>
+              <View className="shrink flex-1">
+                {slot.names.map((n) => (
+                  <Text key={n} className="text-body font-semibold" numberOfLines={1}>
+                    {n}
+                  </Text>
+                ))}
+              </View>
+            </View>
           ))}
-          <Text variant="caption">{round.rule}</Text>
-        </CardContent>
+          <Text variant="caption" className="px-4 py-3">
+            {round.rule}
+          </Text>
+        </View>
       )}
-    </Card>
+    </View>
   );
 }
 
 // ---------------------------------------------------------------- Standings
 
+/** "1st" to 1, "2nd" to 2, "3rd" to 3, anything else to null: which ranks get the podium colours. */
+const podium = (place: string | null) => (place === "1st" ? 1 : place === "2nd" ? 2 : place === "3rd" ? 3 : null);
+
 export function StandingsTab({ t }: { t: PublicTournament }) {
   const rows = standingRows(t);
-  if (rows.length === 0) return <Empty text={t.status === "setup" ? "Standings start once the director makes the draw." : "Nobody has signed up yet."} />;
+  if (rows.length === 0) {
+    return t.status === "setup" ? (
+      <Empty text="No standings yet" hint="Standings start once the director makes the draw." />
+    ) : (
+      <Empty text="Nobody has signed up yet" hint="Names show here as players sign up." />
+    );
+  }
   return (
-    <Section title={`${t.status === "setup" ? "Signed up" : "Standings"} · ${fieldLine(t)}`}>
-      {rows.map((row, i) => {
-        const out = row.lives === 0;
-        return (
-          <Row key={row.id} last={i === rows.length - 1}>
-            <View className="shrink flex-row items-center gap-3">
-              {row.place && <Text variant="muted" className="w-9">{row.place}</Text>}
-              <Text className={cn("shrink font-semibold", out && "text-muted-foreground")}>{row.name}</Text>
-            </View>
-            <View className="flex-row items-center gap-2">
-              {row.note === "Winner" || row.note === "Split" ? (
-                <Text className="font-semibold text-status-ok text-small">{row.note}</Text>
-              ) : (
-                row.note && <Text variant="muted">{row.note}</Text>
-              )}
-              {!out && <Lives lives={row.lives} />}
-            </View>
-          </Row>
-        );
-      })}
-    </Section>
+    <Block title={t.status === "setup" ? "Signed up" : "Standings"} aside={fieldLine(t)}>
+      <RowList>
+        {rows.map((row, i) => (
+          <StandingLine
+            key={row.id}
+            rank={row.place}
+            top={podium(row.place)}
+            name={row.name}
+            lives={row.lives}
+            last={i === rows.length - 1}
+            note={
+              row.note === "Winner" || row.note === "Split" ? (
+                <Pill tone="live">{row.note}</Pill>
+              ) : row.note ? (
+                <Text variant="muted">{row.note}</Text>
+              ) : null
+            }
+          />
+        ))}
+      </RowList>
+    </Block>
   );
 }
 
@@ -98,55 +121,60 @@ export function TablesTab({ t }: { t: PublicTournament }) {
   const v = tables(t);
   if (!v.live) return <Empty text={v.idle ?? "Nobody is on a table."} />;
   return (
-    <View className="gap-4">
-      {v.playing.length === 0 && <Empty text="No match is on a table right now." />}
-      {v.playing.map((m) => (
-        <Card key={m.id} accessibilityLabel={`Table ${m.table}`}>
-          <CardHeader>
-            <Text variant="label" className="text-muted-foreground">
-              Table {m.table}
-            </Text>
-          </CardHeader>
-          <CardContent>
-            {m.sides.map((s, i) => (
-              <Row key={s.id} last={i === 1}>
-                <Text className="shrink font-semibold">{s.name}</Text>
-                <View className="flex-row items-center gap-2">
-                  {s.lives === 1 && <Text className="font-semibold text-status-caution text-small">Last life</Text>}
-                  <Lives lives={s.lives} />
-                </View>
-              </Row>
-            ))}
-          </CardContent>
-        </Card>
-      ))}
-      <Section title="Up next">
-        {v.next.length === 0 ? (
-          <Text variant="muted" className="py-2">
-            Everyone in round {v.round} has been called. Round {v.round + 1} is drawn when these matches finish.
-          </Text>
+    <View className="gap-6">
+      <Block title={`On the tables · Round ${v.round}`} aside={v.playing.length > 0 ? `${v.playing.length} playing` : null}>
+        {v.playing.length === 0 ? (
+          <RowList>
+            <ListRow last>
+              <Text variant="muted">No match is on a table right now.</Text>
+            </ListRow>
+          </RowList>
         ) : (
-          v.next.map((m, i) => (
-            <Row key={m.id} last={i === v.next.length - 1}>
-              <Text className="shrink">
-                <Text className="font-semibold">{m.sides[0].name}</Text> vs <Text className="font-semibold">{m.sides[1].name}</Text>
-              </Text>
-              <Text variant="muted">{i + 1}</Text>
-            </Row>
-          ))
+          <RowList>
+            {v.playing.map((m, i) => (
+              <View
+                key={m.id}
+                accessibilityLabel={`Table ${m.table}`}
+                className={cn("flex-row gap-3 px-3 py-3", i < v.playing.length - 1 && "border-b border-border")}
+              >
+                <TableTile table={m.table} />
+                <View className="shrink flex-1 justify-center">
+                  {m.sides.map((s) => (
+                    <PlayerLine key={s.id} name={s.name} lives={s.lives} note={s.lives === 1 ? <Pill tone="caution">Last life</Pill> : null} />
+                  ))}
+                </View>
+              </View>
+            ))}
+          </RowList>
         )}
-        {v.bye && <Text variant="muted" className="pt-2">Bye this round: {v.bye}</Text>}
-      </Section>
-      {v.played.length > 0 && (
-        <Section title="Played this round">
-          {v.played.map((m, i) => (
-            <Row key={m.id} last={i === v.played.length - 1}>
-              <Text className="shrink">
-                <Text className="font-semibold">{m.winner}</Text> beat {m.loser}
+      </Block>
+      <Block title="Up next">
+        <RowList>
+          {v.next.length === 0 ? (
+            <ListRow last={!v.bye}>
+              <Text variant="muted" className="shrink">
+                Everyone in round {v.round} has been called. Round {v.round + 1} is drawn when these matches finish.
               </Text>
-            </Row>
-          ))}
-        </Section>
+            </ListRow>
+          ) : (
+            v.next.map((m, i) => <QueueRow key={m.id} place={i + 1} a={m.sides[0].name} b={m.sides[1].name} last={i === v.next.length - 1 && !v.bye} />)
+          )}
+          {v.bye && (
+            <ListRow last>
+              <Pill tone="wait">Bye</Pill>
+              <Text className="shrink font-semibold">{v.bye}</Text>
+            </ListRow>
+          )}
+        </RowList>
+      </Block>
+      {v.played.length > 0 && (
+        <Block title="Played this round" aside={`${v.played.length} done`}>
+          <RowList>
+            {v.played.map((m, i) => (
+              <ResultRow key={m.id} winner={m.winner} loser={m.loser} last={i === v.played.length - 1} />
+            ))}
+          </RowList>
+        </Block>
       )}
     </View>
   );
@@ -156,46 +184,46 @@ export function TablesTab({ t }: { t: PublicTournament }) {
 
 export function PayoutsTab({ t, price }: { t: PublicTournament; price: { cents: number; member: boolean; venueName: string | null } | null }) {
   const p = payouts(t, price);
-  const lines: [string, string][] = [
-    ["Entry", p.entry],
-    ["Players", String(p.entrants)],
-    ["Pot", p.pot],
-  ];
   return (
-    <View className="gap-4">
-      <Section title="The pot">
-        {lines.map(([label, value], i) => (
-          <Row key={label} last={i === lines.length - 1 && !p.member}>
-            <Text variant="muted">{label}</Text>
-            <Text className="font-semibold">{value}</Text>
-          </Row>
-        ))}
-        {p.member && (
-          <Row last>
-            <Text variant="muted">Your entry</Text>
-            <Text className="shrink text-right font-semibold text-status-ok">{p.member}</Text>
-          </Row>
-        )}
-      </Section>
+    <View className="gap-6">
+      <View className="items-start gap-1 rounded-box bg-card px-4 py-6">
+        <Overline>The pot</Overline>
+        <Num className="text-display tracking-tight text-primary">{p.pot}</Num>
+        <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>
+          {p.entrants} {p.entrants === 1 ? "player" : "players"} · {p.entry === "No entry fee" ? p.entry : `${p.entry} entry`}
+        </Text>
+      </View>
+      <Block title="How it adds up">
+        <RowList>
+          <ReceiptLine label="Entry" amount={p.entry} last={false} />
+          <ReceiptLine label="Players" amount={String(p.entrants)} last={false} />
+          <ReceiptLine label="Pot" amount={p.pot} tone="total" last={!p.member} />
+          {p.member && <ReceiptLine label="Your entry" amount={p.member} tone="ok" last />}
+        </RowList>
+      </Block>
       {p.result && (
-        <Section title={p.result.kind === "split" ? "Prize split" : "Paid places"}>
-          {p.result.kind === "split" ? (
-            <Text className="py-2">{namesList(p.result.names)} split the prize.</Text>
-          ) : (
-            <>
-              <Row last={!p.result.runnerUp}>
-                <Text variant="muted">1st</Text>
-                <Text className="font-semibold">{p.result.winner}</Text>
-              </Row>
-              {p.result.runnerUp && (
-                <Row last>
-                  <Text variant="muted">2nd</Text>
-                  <Text className="font-semibold">{p.result.runnerUp}</Text>
-                </Row>
-              )}
-            </>
-          )}
-        </Section>
+        <Block title={p.result.kind === "split" ? "Prize split" : "Paid places"}>
+          <RowList>
+            {p.result.kind === "split" ? (
+              <ListRow last>
+                <Text className="shrink">{namesList(p.result.names)} split the prize.</Text>
+              </ListRow>
+            ) : (
+              <>
+                <ListRow last={!p.result.runnerUp}>
+                  <Num className="w-12 text-subhead text-primary">1st</Num>
+                  <Text className="shrink flex-1 text-body font-semibold">{p.result.winner}</Text>
+                </ListRow>
+                {p.result.runnerUp && (
+                  <ListRow last>
+                    <Num className="w-12 text-subhead text-foreground">2nd</Num>
+                    <Text className="shrink flex-1 text-body font-semibold">{p.result.runnerUp}</Text>
+                  </ListRow>
+                )}
+              </>
+            )}
+          </RowList>
+        </Block>
       )}
       <Text variant="muted">{p.note}</Text>
     </View>
