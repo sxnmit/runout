@@ -208,6 +208,13 @@ export const SaveId = z.string().regex(/^[A-Za-z0-9_-]{8,100}$/);
 // ---------------------------------------------------------------------------
 
 /** A UUID, as Postgres writes them: a venue, a user (a staff member) or an invite. */
+/**
+ * League routes that take both the operator key and a sign-in (setting a
+ * league's hall): the key stays in Authorization, the sign-in token goes in
+ * this header as `Bearer <token>`.
+ */
+export const LEAGUE_SIGN_IN_HEADER = "x-runout-sign-in";
+
 export const Uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 
 const VenueRoleSchema = z.enum(VENUE_ROLES as unknown as [VenueRole, ...VenueRole[]]);

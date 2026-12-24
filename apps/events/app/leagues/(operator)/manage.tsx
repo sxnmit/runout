@@ -29,6 +29,7 @@ import {
   type SeasonForm,
 } from "@/lib/leagues/view";
 import { MadeTeam, NewTeamForm } from "../new-team";
+import { HallPicker } from "./hall-picker";
 import { Bracket, CopyButton, LeagueFrame, Problem, ScheduleList, StandingsTables, useLeagueRead, useSeasonViews } from "../shared";
 
 type Act = (method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown, done?: string) => Promise<LeagueResult<unknown>>;
@@ -153,6 +154,7 @@ export default function ManageLeague({ leagueId }: { leagueId: string }) {
         {note}
       </p>
       <Problem text={problem} />
+      <HallPicker leagueId={league.id} operatorKey={key} archived={league.archived} />
       <Seasons league={league} act={act} refresh={reload} />
       <LeagueSettings
         league={league}

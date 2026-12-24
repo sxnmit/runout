@@ -16,7 +16,7 @@ import { z } from "zod";
 import { parseDirectorKey, type DirectorKey } from "@runout/domain/access";
 import { StoreUnavailable, type Store } from "@runout/db/server";
 import type { LeagueStore, LeagueTx, LockedLeague } from "@runout/db/league";
-import { ERROR_STATUS, type ApiError } from "../../contract.ts";
+import { ERROR_STATUS, LEAGUE_SIGN_IN_HEADER, type ApiError } from "../../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "../http.ts";
 import {
   callerOf,
@@ -45,6 +45,7 @@ import { RESULT_ROUTES } from "./results.ts";
 import { PLAYOFF_ROUTES } from "./playoffs.ts";
 import { PRIVACY_ROUTES } from "./privacy.ts";
 import { NEAR_ROUTES } from "./near.ts";
+import { HALL_ROUTES } from "./hall.ts";
 import { PUBLIC_READS_PER_MINUTE } from "../venue-finder-handle.ts";
 import { WrongCode } from "./wrong-code.ts";
 
@@ -98,11 +99,23 @@ export type LeagueRoute = {
   access: "public" | "operator" | "create" | "code" | "account";
   /** A public search: each caller address may make PUBLIC_READS_PER_MINUTE a minute, as on the venue finder (429 past it). */
   publicReads?: true;
+  /**
+   * An operator route that also reads who is signed in (setting the league's
+   * hall: only to a place that person owns or staffs). The operator key stays
+   * in Authorization; the sign-in token goes in SIGN_IN_HEADER as
+   * `Bearer <token>`. Optional: without it ctx.userId is null and the route
+   * decides. A token that doesn't verify is 401, counted like the account
+   * routes. Without sign-in keys (deps.auth) the route answers use-legacy.
+   */
+  signIn?: "optional";
   run(ctx: LeagueContext): Promise<{ status?: number; data: unknown }>;
 };
 
+/** Where an operator route with signIn reads the sign-in token (the operator key keeps Authorization). */
+export const SIGN_IN_HEADER = LEAGUE_SIGN_IN_HEADER;
+
 /** Every league route. L3 to L6 add their lists here (one line each). */
-export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES, ...NEAR_ROUTES];
+export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES, ...NEAR_ROUTES, ...HALL_ROUTES];
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -201,21 +214,24 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
     const caller = callerOf(request.headers, limits.secret);
 
     let userId: string | null = null;
-    if (route.access === "account") {
+    const signInFrom = route.access === "account" ? "authorization" : route.signIn ? SIGN_IN_HEADER : null;
+    const sent = signInFrom ? request.headers.get(signInFrom) : null;
+    if (signInFrom && (route.access === "account" || sent !== null)) {
       if (!deps.auth) refuse({ code: "use-legacy" });
-      const token = bearerToken(request.headers.get("authorization"));
+      const token = bearerToken(sent);
       const signedIn = token ? await verifyStaffToken(deps.auth, token, now) : null;
       if (!signedIn) {
         // Counted by address (hashed), as on the venue routes, so tokens can't be guessed at speed.
         const unsigned = unsignedStaffLimits(caller, now);
         const tooMany = overLimit(unsigned, (await store.limit(check(now, unsigned, []))).counts, now);
         if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
-        refuse({ code: "not-signed-in" });
+        refuse({ code: "not-signed-in", message: route.access === "account" ? undefined : "Your sign-in has run out. Sign in again, then pick the hall. Nothing was changed." });
       }
       userId = signedIn.userId;
     }
 
     let key: DirectorKey | null = null;
+    if (route.signIn && !deps.auth) refuse({ code: "use-legacy" });
     if (route.access === "operator" || route.access === "code") {
       key = parseDirectorKey(request.headers.get("authorization"));
       if (!key) refuse({ code: "no-key" });
