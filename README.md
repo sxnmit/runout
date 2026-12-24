@@ -9,7 +9,7 @@ What is built, what is next and what waits on a decision is in [Runout HQ](https
 **Lives tournaments** (`/t/<id>` for the director)
 
 - Lives come from the Fargo chart (600+ 1, U600 2, U530 3, U460 4, U400 5), or the director sets them for a player with no rating. Lives can be changed by hand for corrections, rebuys and withdrawals.
-- A fresh random draw every round, shown as a deck of cards being shuffled and dealt. Each tournament has a private seed fixed at creation, so a draw can't be re-rolled: undoing a result and entering it again deals the same draw.
+- A fresh random draw every round, shown as a deck of cards being shuffled and dealt. The shuffle avoids rematches: nobody meets the same player twice while there is a draw without a repeat, and after that repeats are kept as few as possible, with back-to-back repeats avoided most. Each tournament has a private seed fixed at creation, so a draw can't be re-rolled: undoing a result and entering it again deals the same draw.
 - Matches are called to tables automatically. Tap the winner, confirm, and the loser drops a life. Undo covers mis-taps.
 - Late players can join after the start; they sit out the round in play.
 - Payouts: pot, house cut per player, and the 1st and 2nd split.
