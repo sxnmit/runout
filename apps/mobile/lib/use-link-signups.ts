@@ -97,3 +97,12 @@ export function useLinkSignups(account: AccountState, onLinked?: () => void | Pr
 
   return { signedIn: userId !== null, offer, busy, message, link, decline };
 }
+
+/** After an unlink on the Account screen: puts this phone's sign-up for that player back in My sign-ups' by-hand list. */
+export async function forgetUnlinked(userId: string, playerId: string): Promise<void> {
+  try {
+    await flowOf().forget(userId, playerId);
+  } catch {
+    // Only the phone's offer list; the account itself is already unlinked.
+  }
+}
