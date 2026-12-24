@@ -22,9 +22,9 @@ import {
   type MatchRow,
   type Side,
 } from "@/components/director/round/round-view";
+import { BallLives, Block, EmptyState, ListRow, Num, Overline, Pill, QueueRow, ResultRow, RowList, StandingLine } from "@/components/scoreboard";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
@@ -73,66 +73,72 @@ export default function RoundTab() {
         </Text>
       ) : null}
 
-      {v.phase === "cancelled" ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>This event is cancelled</CardTitle>
-            <Text variant="muted">Nothing on the tables can change until it is reopened.</Text>
-          </CardHeader>
-        </Card>
-      ) : null}
+      {v.phase === "cancelled" ? <EmptyState title="This event is cancelled" hint="Nothing on the tables can change until it is reopened." /> : null}
 
       {v.phase === "setup" ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Ready to start?</CardTitle>
-            <Text variant="muted">
-              {t.players.length} {t.players.length === 1 ? "player" : "players"} on {t.tables} {t.tables === 1 ? "table" : "tables"}. Add players on the
-              Players tab.
-            </Text>
-          </CardHeader>
-          <CardContent className="gap-3">
-            {asking ? (
-              <View className="gap-3" aria-live="polite">
-                <Text>{startQuestion(t)}</Text>
-                <View className="flex-row flex-wrap gap-2">
-                  <Button onPress={begin} disabled={busy}>
-                    <Text>Start</Text>
-                  </Button>
-                  <Button variant="outline" onPress={() => setAsking(false)} disabled={busy}>
-                    <Text>Back</Text>
-                  </Button>
-                </View>
+        <View className="gap-4 rounded-box border border-border bg-card p-4">
+          <View className="gap-1">
+            <Overline>Not started</Overline>
+            <Text variant="h2">Ready to start?</Text>
+          </View>
+          <View className="flex-row gap-3">
+            <Stat value={t.players.length} label={t.players.length === 1 ? "player" : "players"} />
+            <Stat value={t.tables} label={t.tables === 1 ? "table" : "tables"} />
+          </View>
+          <Text variant="muted">Add players on the Players tab.</Text>
+          {asking ? (
+            <View className="gap-3" aria-live="polite">
+              <Text className="text-body">{startQuestion(t)}</Text>
+              <View className="flex-row flex-wrap gap-2">
+                <Button size="lg" className="flex-1" onPress={begin} disabled={busy}>
+                  <Text>Start</Text>
+                </Button>
+                <Button size="lg" variant="outline" className="flex-1" onPress={() => setAsking(false)} disabled={busy}>
+                  <Text>Back</Text>
+                </Button>
               </View>
-            ) : (
-              <Button
-                className="self-start"
-                disabled={t.players.length < 2}
-                onPress={() => {
-                  setProblem(null);
-                  setAsking(true);
-                }}
-              >
-                <Text>{startLabel(t)}</Text>
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+            </View>
+          ) : (
+            <Button
+              size="lg"
+              disabled={t.players.length < 2}
+              onPress={() => {
+                setProblem(null);
+                setAsking(true);
+              }}
+            >
+              <Text>{startLabel(t)}</Text>
+            </Button>
+          )}
+        </View>
       ) : null}
 
       {v.phase === "done" ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Finished</CardTitle>
-            {v.standings[0] ? <Text variant="muted">{v.standings[0].name} won.</Text> : null}
-          </CardHeader>
-        </Card>
+        <View className="items-start gap-1 rounded-box border border-border bg-card px-4 py-6">
+          <Overline className="text-primary">Finished</Overline>
+          {v.standings[0] ? (
+            <>
+              <Text className="text-title font-bold tracking-tight" numberOfLines={2}>
+                {v.standings[0].name}
+              </Text>
+              <Text variant="muted">won the event.</Text>
+            </>
+          ) : (
+            <Text variant="h2">Play is over</Text>
+          )}
+        </View>
       ) : null}
 
       {v.phase === "running" ? (
         <View className="gap-3">
-          <Text variant="h2">Round {v.round}</Text>
-          <Text variant="muted">Tap the player who won, then confirm.</Text>
+          <View className="gap-1">
+            <View className="flex-row items-center gap-2">
+              <Pill tone="live">Live</Pill>
+              <Overline>{`${v.tables.filter((c) => c.match).length} of ${v.tables.length} tables playing`}</Overline>
+            </View>
+            <Text variant="h1">Round {v.round}</Text>
+            <Text variant="muted">Tap the player who won, then confirm.</Text>
+          </View>
           <View className="flex-row flex-wrap" style={{ gap: GRID_GAP }}>
             {v.tables.map((cell) => {
               const mine = pick && cell.match && pick.matchId === cell.match.id ? pick : null;
@@ -163,64 +169,93 @@ export default function RoundTab() {
       ) : null}
 
       {v.phase === "running" ? (
-        <Section title="Waiting for a table">
-          {v.waiting.length === 0 ? (
-            <Text variant="muted">{v.waitingNote}</Text>
-          ) : (
-            v.waiting.map((m, i) => (
-              <Text key={m.id}>
-                {i + 1}. {m.a.name} vs {m.b.name}
-              </Text>
-            ))
-          )}
-          {v.bye ? <Text variant="muted">{v.bye} has the bye this round.</Text> : null}
-        </Section>
+        <Block title="Waiting for a table" aside={v.waiting.length > 0 ? `${v.waiting.length} waiting` : null}>
+          <RowList>
+            {v.waiting.length === 0 ? (
+              <ListRow last={!v.bye}>
+                <Text variant="muted" className="shrink">
+                  {v.waitingNote}
+                </Text>
+              </ListRow>
+            ) : (
+              v.waiting.map((m, i) => <QueueRow key={m.id} place={i + 1} a={m.a.name} b={m.b.name} last={i === v.waiting.length - 1 && !v.bye} />)
+            )}
+            {v.bye ? (
+              <ListRow last>
+                <Pill tone="wait">Bye</Pill>
+                <Text className="shrink">
+                  <Text className="font-semibold">{v.bye}</Text> has the bye this round.
+                </Text>
+              </ListRow>
+            ) : null}
+          </RowList>
+        </Block>
       ) : null}
 
       {v.played.length > 0 ? (
-        <Section title={`Results, round ${v.round}`}>
-          {v.played.map((r) => (
-            <Text key={r.id}>
-              {r.winner} beat {r.loser}
-            </Text>
-          ))}
-        </Section>
+        <Block title={`Results, round ${v.round}`} aside={`${v.played.length} done`}>
+          <RowList>
+            {v.played.map((r, i) => (
+              <ResultRow key={r.id} winner={r.winner} loser={r.loser} last={i === v.played.length - 1} />
+            ))}
+          </RowList>
+        </Block>
       ) : null}
 
       {v.draw ? (
-        <Section title={`How round ${v.draw.round} was drawn`}>
-          <Text variant="muted">Shuffled from the event&apos;s fixed seed, then paired from the top.</Text>
-          {v.draw.pairs.map(([a, b], i) => (
-            <Text key={`${i}-${a}-${b}`}>
-              {i + 1}. {a} vs {b}
-            </Text>
-          ))}
-          {v.draw.bye ? <Text variant="muted">Bye: {v.draw.bye}</Text> : null}
-        </Section>
+        <Block title={`How round ${v.draw.round} was drawn`}>
+          <RowList>
+            <ListRow last={false}>
+              <Text variant="muted" className="shrink">
+                Shuffled from the event&apos;s fixed seed, then paired from the top.
+              </Text>
+            </ListRow>
+            {v.draw.pairs.map(([a, b], i) => (
+              <ListRow key={`${i}-${a}-${b}`} last={i === v.draw!.pairs.length - 1 && !v.draw!.bye} className="min-h-11">
+                <Num className="w-6 text-small text-muted-foreground">{i + 1}</Num>
+                <Text className="shrink flex-1" numberOfLines={2}>
+                  {a}
+                  <Text className="text-muted-foreground"> vs </Text>
+                  {b}
+                </Text>
+              </ListRow>
+            ))}
+            {v.draw.bye ? (
+              <ListRow last className="min-h-11">
+                <Text variant="muted">Bye: {v.draw.bye}</Text>
+              </ListRow>
+            ) : null}
+          </RowList>
+        </Block>
       ) : null}
 
       {v.phase !== "setup" ? (
-        <Section title="Standings">
-          {v.standings.map((s) => (
-            <View key={s.id} className="min-h-11 flex-row items-center justify-between gap-3 border-b border-border">
-              <Text className={cn("flex-1", s.lives === 0 && "text-muted-foreground")} numberOfLines={1}>
-                {s.place != null ? `${s.place}. ` : ""}
-                {s.name}
-              </Text>
-              <Text variant="muted">{s.lives === 0 ? "Out" : livesWord(s.lives)}</Text>
-            </View>
-          ))}
-        </Section>
+        <Block title="Standings">
+          <RowList>
+            {v.standings.map((s, i) => (
+              <StandingLine
+                key={s.id}
+                rank={s.place != null ? String(s.place) : null}
+                top={s.place != null && s.place <= 3 ? s.place : null}
+                name={s.name}
+                lives={s.lives}
+                last={i === v.standings.length - 1}
+                note={s.lives === 0 ? <Text variant="muted">Out</Text> : null}
+              />
+            ))}
+          </RowList>
+        </Block>
       ) : null}
     </Screen>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** A count in scoreboard numerals over a quiet word: "12 players", "4 tables". */
+function Stat({ value, label }: { value: number; label: string }) {
   return (
-    <View className="gap-2">
-      <Text variant="h3">{title}</Text>
-      {children}
+    <View className="flex-1 gap-0.5 rounded-control bg-raised px-3 py-3">
+      <Num className="text-title text-foreground">{value}</Num>
+      <Text variant="muted">{label}</Text>
     </View>
   );
 }
@@ -246,27 +281,29 @@ function TableCard({
   onCancel: () => void;
   confirmLabel: string;
 }) {
+  const winner = match && pick ? (pick.winnerId === match.a.id ? match.a : match.b) : null;
   return (
     <View
-      className={cn("gap-2 rounded-box border bg-card p-3", pick ? "border-primary" : "border-border")}
+      className={cn("overflow-hidden rounded-box border bg-card", pick ? "border-primary" : "border-border")}
       style={{ width }}
       aria-label={match ? `Table ${table}, ${match.a.name} vs ${match.b.name}` : `Table ${table}, free`}
     >
-      <Text variant="caption" className="font-semibold">
-        Table {table}
-      </Text>
+      {/* The table itself: felt, with its number as a scoreboard figure. */}
+      <View className={cn("flex-row items-center justify-between px-3 py-2", match ? "bg-felt" : "bg-raised")}>
+        <Text className="text-caption font-bold uppercase tracking-wider text-foreground">Table</Text>
+        <Num className="text-subhead text-foreground">{table}</Num>
+      </View>
       {match ? (
-        <>
+        <View className="gap-2 p-2">
           <PlayerButton side={match.a} picked={pick?.winnerId === match.a.id} onPress={() => onPick(match.a.id)} disabled={busy} />
-          <Text variant="caption" className="text-center" aria-hidden>
-            vs
-          </Text>
           <PlayerButton side={match.b} picked={pick?.winnerId === match.b.id} onPress={() => onPick(match.b.id)} disabled={busy} />
-          {pick ? (
-            <View className="gap-2" aria-live="polite">
-              <Button onPress={onConfirm} disabled={busy}>
-                <Text numberOfLines={2} className="text-center">
-                  {confirmLabel}
+          {pick && winner ? (
+            <View className="gap-1" aria-live="polite">
+              {/* "Confirm" and the winner's name on lines of their own, so a long name never cuts the button short. */}
+              <Button onPress={onConfirm} disabled={busy} aria-label={confirmLabel} className="min-h-12 flex-col gap-0 whitespace-normal px-2 py-2">
+                <Text className="text-caption font-bold uppercase tracking-wider">Confirm</Text>
+                <Text numberOfLines={2} className="text-center text-small font-bold whitespace-normal">
+                  {winner.name} wins
                 </Text>
               </Button>
               <Button variant="ghost" size="sm" onPress={onCancel} disabled={busy}>
@@ -274,11 +311,11 @@ function TableCard({
               </Button>
             </View>
           ) : null}
-        </>
+        </View>
       ) : (
-        <Text variant="muted" style={{ minHeight: MIN_TAP }}>
-          Free
-        </Text>
+        <View className="items-center justify-center p-3" style={{ minHeight: MIN_TAP * 2 }}>
+          <Text variant="muted">Free</Text>
+        </View>
       )}
     </View>
   );
@@ -293,14 +330,19 @@ function PlayerButton({ side, picked, onPress, disabled }: { side: Side; picked:
       onPress={onPress}
       disabled={disabled}
       style={{ minHeight: MIN_TAP }}
-      className={cn("justify-center rounded-control border px-3 py-2", picked ? "border-primary bg-primary" : "border-border bg-background active:bg-accent")}
+      className={cn("gap-1 rounded-control border px-3 py-2", picked ? "border-primary bg-accent" : "border-border bg-background active:bg-raised")}
     >
-      <Text className={cn("font-semibold", picked && "text-primary-foreground")} numberOfLines={2}>
-        {side.name}
-      </Text>
-      <Text variant="caption" className={cn(picked && "text-primary-foreground")}>
-        {livesWord(side.lives)}
-      </Text>
+      <View className="flex-row items-start justify-between gap-1">
+        <Text className="shrink flex-1 text-body font-semibold" numberOfLines={2}>
+          {side.name}
+        </Text>
+        {picked ? (
+          <Text className="text-body font-bold text-primary" aria-hidden>
+            ✓
+          </Text>
+        ) : null}
+      </View>
+      <BallLives lives={side.lives} />
     </Pressable>
   );
 }

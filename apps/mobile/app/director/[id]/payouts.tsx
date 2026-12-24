@@ -21,12 +21,11 @@ import {
   paidStep,
   payoutsView,
   settingChange,
-  type MoneyLine,
   type SettingField,
 } from "@/components/director/payouts/payouts-view";
+import { Block, ListRow, Meter, Num, Overline, ReceiptLine, RowList } from "@/components/scoreboard";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
@@ -37,6 +36,8 @@ export default function PayoutsTab() {
   const event = useOpenDirectorEvent<Tournament>();
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const [problem, setProblem] = useState<string | null>(null);
+  // Settings sit open while the event is being set up, and fold away once play starts.
+  const [settingsOpen, setSettingsOpen] = useState<boolean | null>(null);
 
   const t = event.saved?.t;
   if (!t) return null;
@@ -50,36 +51,49 @@ export default function PayoutsTab() {
     return done.ok;
   };
 
+  const showSettings = settingsOpen ?? t.status === "setup";
+  const collected = view.lines[2];
+
   return (
     <Screen className="pt-4">
-      <Text variant="muted">${view.pot} pot</Text>
-
       {result ? <ResultCard result={result} /> : null}
 
-      {view.split ? (
-        <Card aria-label="Prize split">
-          <CardContent className="gap-2 pt-4">
-            <Amount label={view.split.heading} amount={view.split.each} big />
+      {/* The big element: the prize ladder in scoreboard numerals, as a receipt would lead with the total. */}
+      <View className="gap-4 rounded-box border border-border bg-card px-4 py-5">
+        <View className="flex-row items-baseline justify-between gap-3">
+          <Overline>Prize pot</Overline>
+          <Num className="text-subhead text-foreground">${view.pot}</Num>
+        </View>
+        {view.split ? (
+          <View aria-label="Prize split" className="gap-1">
+            <Text variant="muted">{view.split.heading}</Text>
+            <Num className="text-display tracking-tight text-primary">${view.split.each}</Num>
             <Text variant="muted">{view.split.line}</Text>
-          </CardContent>
-        </Card>
-      ) : view.places ? (
-        <Card aria-label="Prizes">
-          <CardContent className="gap-2 pt-4">
-            {view.places.map((line) => (
-              <Amount key={line.label} label={line.label} amount={line.amount} big />
+          </View>
+        ) : view.places ? (
+          <View aria-label="Prizes" className="gap-3">
+            {view.places.map((line, i) => (
+              <View key={line.label} className="flex-row items-baseline justify-between gap-3">
+                <Text className={cn("shrink", i === 0 ? "text-body font-semibold text-foreground" : "text-body text-muted-foreground")}>{line.label}</Text>
+                <Num numberOfLines={1} className={cn("tracking-tight", i === 0 ? "text-display text-primary" : "text-title text-foreground")}>
+                  ${line.amount}
+                </Num>
+              </View>
             ))}
-          </CardContent>
-        </Card>
-      ) : null}
+          </View>
+        ) : null}
+      </View>
 
-      <Card>
-        <CardContent className="gap-2 pt-4">
-          {view.lines.map((line) => (
-            <Amount key={line.label} label={line.label} amount={line.amount} />
+      <Block title="Money in">
+        <RowList>
+          {view.lines.map((line, i) => (
+            <ReceiptLine key={line.label} label={line.label} amount={`$${line.amount}`} last={i === view.lines.length - 1} />
           ))}
-        </CardContent>
-      </Card>
+          <View className="px-4 pb-4 pt-1">
+            <Meter share={view.payouts.entrants > 0 ? view.payouts.paidCount / view.payouts.entrants : 0} label={collected.label} />
+          </View>
+        </RowList>
+      </Block>
       {view.otherFeeNote ? <Text variant="muted">{view.otherFeeNote}</Text> : null}
       {view.owingNote ? <Text className="text-small font-semibold text-status-caution">{view.owingNote}</Text> : null}
 
@@ -91,61 +105,67 @@ export default function PayoutsTab() {
 
       <PaidList t={t} apply={apply} />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Settings</CardTitle>
-        </CardHeader>
-        <CardContent className="gap-4">
-          {(["entryFee", "houseFee", "firstPct"] as const).map((field) => (
-            <SettingInput key={field} t={t} field={field} apply={apply} lockedNote={view.lockedNote} />
-          ))}
-          {view.lockedNote ? <Text variant="muted">{view.lockedNote}</Text> : null}
-          {view.newEntryNote ? <Text variant="muted">{view.newEntryNote}</Text> : null}
+      <View className="overflow-hidden rounded-box border border-border bg-card">
+        <Pressable
+          role="button"
+          aria-expanded={showSettings}
+          onPress={() => setSettingsOpen(!showSettings)}
+          className="min-h-12 flex-row items-center justify-between gap-3 px-4 py-3 active:bg-raised"
+        >
+          <View className="shrink gap-0.5">
+            <Text className="text-subhead font-semibold" role="heading" aria-level={2}>
+              Event settings
+            </Text>
+            <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>
+              ${t.entryFee} entry · ${t.houseFee} your cut · {t.firstPct}% to 1st · {t.tables} {t.tables === 1 ? "table" : "tables"}
+            </Text>
+          </View>
+          <Text className="text-small font-semibold text-primary">{showSettings ? "Hide" : "Edit"}</Text>
+        </Pressable>
+        {showSettings ? (
+          <View className="gap-4 border-t border-border p-4">
+            {(["entryFee", "houseFee", "firstPct"] as const).map((field) => (
+              <SettingInput key={field} t={t} field={field} apply={apply} lockedNote={view.lockedNote} />
+            ))}
+            {view.lockedNote ? <Text variant="muted">{view.lockedNote}</Text> : null}
+            {view.newEntryNote ? <Text variant="muted">{view.newEntryNote}</Text> : null}
 
-          <Pressable
-            role="switch"
-            aria-checked={view.deposit.on}
-            aria-disabled={!view.deposit.canToggle}
-            disabled={!view.deposit.canToggle}
-            onPress={() => void apply(depositStep())}
-            className={cn(
-              "min-h-11 flex-row items-center justify-between gap-3 rounded-control border px-3",
-              view.deposit.on ? "border-primary bg-primary" : "border-input bg-card",
-              !view.deposit.canToggle && "opacity-50",
-            )}
-          >
-            <Text className={cn("flex-1", view.deposit.on && "text-primary-foreground")}>Deposit needed to hold a spot</Text>
-            <Text className={cn("font-semibold", view.deposit.on && "text-primary-foreground")}>{view.deposit.on ? "On" : "Off"}</Text>
-          </Pressable>
-          <Text variant="muted">{view.deposit.note}</Text>
+            <Pressable
+              role="switch"
+              aria-checked={view.deposit.on}
+              aria-disabled={!view.deposit.canToggle}
+              disabled={!view.deposit.canToggle}
+              onPress={() => void apply(depositStep())}
+              className={cn("min-h-11 flex-row items-center justify-between gap-3", !view.deposit.canToggle && "opacity-50")}
+            >
+              <Text className="flex-1">Deposit needed to hold a spot</Text>
+              <View
+                className={cn("h-7 w-12 justify-center rounded-full px-0.5", view.deposit.on ? "items-end bg-status-ok" : "items-start border border-edge bg-raised")}
+                aria-hidden
+              >
+                <View className={cn("h-6 w-6 rounded-full", view.deposit.on ? "bg-background" : "bg-edge")} />
+              </View>
+              <Text className="w-8 text-right text-small font-semibold">{view.deposit.on ? "On" : "Off"}</Text>
+            </Pressable>
+            <Text variant="muted">{view.deposit.note}</Text>
 
-          <SettingInput t={t} field="tables" apply={apply} lockedNote={null} />
-        </CardContent>
-      </Card>
+            <SettingInput t={t} field="tables" apply={apply} lockedNote={null} />
+          </View>
+        ) : null}
+      </View>
 
       {canFinish ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Finish by hand</CardTitle>
-            <CardDescription>Name the winner and runner-up when play ended at the hall without the last results entered.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button variant="outline" className="self-start" onPress={() => router.push(`/director/${encodeURIComponent(id)}/finish`)}>
-              <Text>Finish the tournament</Text>
-            </Button>
-          </CardContent>
-        </Card>
+        <View className="gap-3 rounded-box border border-border bg-card p-4">
+          <View className="gap-1">
+            <Text className="text-subhead font-semibold">Finish by hand</Text>
+            <Text variant="muted">Name the winner and runner-up when play ended at the hall without the last results entered.</Text>
+          </View>
+          <Button variant="outline" onPress={() => router.push(`/director/${encodeURIComponent(id)}/finish`)}>
+            <Text>Finish the tournament</Text>
+          </Button>
+        </View>
       ) : null}
     </Screen>
-  );
-}
-
-function Amount({ label, amount, big }: MoneyLine & { big?: boolean }) {
-  return (
-    <View className="flex-row items-baseline justify-between gap-3">
-      <Text className={cn("flex-1", big ? "text-body" : "text-small text-muted-foreground")}>{label}</Text>
-      <Text className={cn("font-semibold", big ? "text-subhead" : "text-body")}>${amount}</Text>
-    </View>
   );
 }
 
@@ -153,25 +173,23 @@ function Amount({ label, amount, big }: MoneyLine & { big?: boolean }) {
 function ResultCard({ result }: { result: ResultView }) {
   if (result.kind === "ended") {
     return (
-      <Card role="status" aria-label="Result">
-        <CardHeader>
-          <Text variant="label">Ended early</Text>
-          <CardTitle>{result.names.join(", ")}</CardTitle>
-          <CardDescription>{result.line}</CardDescription>
-          {result.reason ? <Text>{result.reason}</Text> : null}
-        </CardHeader>
-      </Card>
+      <View role="status" aria-label="Result" className="gap-1 rounded-box border border-border bg-card px-4 py-4">
+        <Overline className="text-primary">Ended early</Overline>
+        <Text className="text-subhead font-semibold">{result.names.join(", ")}</Text>
+        <Text variant="muted">{result.line}</Text>
+        {result.reason ? <Text>{result.reason}</Text> : null}
+      </View>
     );
   }
   return (
-    <Card role="status" aria-label="Result">
-      <CardHeader>
-        <Text variant="label">Winner</Text>
-        <CardTitle>{result.winner}</CardTitle>
-        {result.runnerUp ? <CardDescription>Runner-up: {result.runnerUp}</CardDescription> : null}
-        {result.note ? <Text>{result.note}</Text> : null}
-      </CardHeader>
-    </Card>
+    <View role="status" aria-label="Result" className="gap-1 rounded-box border border-border bg-card px-4 py-4">
+      <Overline className="text-primary">Winner</Overline>
+      <Text className="text-title font-bold tracking-tight" numberOfLines={2}>
+        {result.winner}
+      </Text>
+      {result.runnerUp ? <Text variant="muted">Runner-up: {result.runnerUp}</Text> : null}
+      {result.note ? <Text>{result.note}</Text> : null}
+    </View>
   );
 }
 
@@ -180,31 +198,34 @@ function PaidList({ t, apply }: { t: Tournament; apply: Apply }) {
   const rows = paidRows(t);
   if (rows.length === 0) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Who has paid</CardTitle>
-        <CardDescription>A note of entries taken at the door. Only you see it.</CardDescription>
-      </CardHeader>
-      <CardContent className="gap-2">
-        {rows.map((row) => (
+    <Block title="Who has paid" aside="Only you see this">
+      <RowList>
+        {rows.map((row, i) => (
           <Pressable
             key={row.id}
             role="switch"
             aria-checked={row.paid}
             aria-label={`${row.name}, ${row.label}`}
             onPress={() => void apply(paidStep(row.id, !row.paid), PAID_OPTS)}
-            className="min-h-11 flex-row items-center justify-between gap-3"
+            className="active:bg-raised"
           >
-            <Text className="flex-1" numberOfLines={1}>
-              {row.name}
-            </Text>
-            <View className={cn("min-h-8 justify-center rounded-control border px-3", row.paid ? "border-primary bg-primary" : "border-input bg-card")}>
-              <Text className={cn("text-small font-semibold", row.paid ? "text-primary-foreground" : "text-muted-foreground")}>{row.label}</Text>
-            </View>
+            <ListRow last={i === rows.length - 1}>
+              <Text className="flex-1 text-body" numberOfLines={1}>
+                {row.name}
+              </Text>
+              {row.paid ? (
+                <Text className="text-small font-bold text-status-ok">✓ {row.label}</Text>
+              ) : (
+                <View className="min-h-8 justify-center rounded-full border border-edge px-3">
+                  <Text className="text-small font-semibold text-muted-foreground">{row.label}</Text>
+                </View>
+              )}
+            </ListRow>
           </Pressable>
         ))}
-      </CardContent>
-    </Card>
+      </RowList>
+      <Text variant="caption">A note of entries taken at the door. Tap a name to mark it.</Text>
+    </Block>
   );
 }
 

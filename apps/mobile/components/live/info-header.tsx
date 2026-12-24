@@ -4,7 +4,7 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { View } from "react-native";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Overline, Pill } from "@/components/scoreboard";
 import { Text } from "@/components/ui/text";
 import { deviceStore } from "@/lib/device-store";
 import { createSignupCodes, type SignupCode } from "@/lib/signup-codes";
@@ -39,53 +39,63 @@ export function InfoHeader({ id, info, hall, member }: { id: string; info: Info;
   const more = info.signedUp.length - NAMES_SHOWN;
   const mine = mySignup(info.signedUp, useSavedSignup(id));
   return (
-    <View className="gap-3">
-      <View className="gap-1">
-        {info.title && info.name ? <Text variant="caption">{info.title}</Text> : null}
+    <View className="gap-4">
+      <View className="gap-1.5">
+        {info.stage === "running" || (info.title && info.name) ? (
+          <View className="flex-row flex-wrap items-center gap-2">
+            {info.stage === "running" ? <Pill tone="live">Live</Pill> : null}
+            {info.title && info.name ? <Overline className={info.stage === "running" ? "text-primary" : undefined}>{info.title}</Overline> : null}
+          </View>
+        ) : null}
         <Text variant="h1">{info.name || info.title || "Event"}</Text>
-        <Text variant="muted">{facts.join(" · ")}</Text>
-        {member && <Text className="text-small text-status-ok">{member}</Text>}
+        <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>
+          {facts.join(" · ")}
+        </Text>
+        {member && <Text className="text-small font-semibold text-status-ok">{member}</Text>}
       </View>
       {before && info.signup.kind !== "none" && (
-        <Card>
-          <CardHeader>
-            <Text variant="label" className="text-muted-foreground">
-              {info.signedUp.length === 0 ? "Nobody has signed up yet" : `Signed up (${info.signedUp.length})`}
+        <View className="gap-3 rounded-box border border-border bg-card p-4">
+          <View className="flex-row items-baseline justify-between gap-3">
+            <Overline>{info.signedUp.length === 0 ? "Nobody has signed up yet" : "Signed up"}</Overline>
+            {info.signedUp.length > 0 ? (
+              <Text className="text-subhead font-bold" style={{ fontVariant: ["tabular-nums"] }} accessibilityLabel={`Signed up (${info.signedUp.length})`}>
+                {info.signedUp.length}
+              </Text>
+            ) : null}
+          </View>
+          {info.signedUp.length > 0 && (
+            <Text className="text-body">
+              {info.signedUp.slice(0, NAMES_SHOWN).join(", ")}
+              <Text className="text-muted-foreground">{more > 0 ? ` and ${more} more` : ""}</Text>
             </Text>
-          </CardHeader>
-          <CardContent className="gap-3">
-            {info.signedUp.length > 0 && (
-              <Text>
-                {info.signedUp.slice(0, NAMES_SHOWN).join(", ")}
-                {more > 0 ? ` and ${more} more` : ""}
-              </Text>
-            )}
-            {info.waitlisted > 0 && (
-              <Text variant="muted">
-                {info.waitlisted} on the waiting list
-              </Text>
-            )}
-            {mine.kind !== "none" ? (
-              // Signed up on this phone: say so, and send them to their sign-ups, not the form again.
-              <View className="gap-2">
-                <Text className={mine.kind === "in" ? "font-semibold text-status-ok" : "font-semibold"}>{mine.text}</Text>
-                <Button variant="outline" size="lg" onPress={() => router.push("/me/signups" as never)}>
-                  <Text>See my sign-ups</Text>
-                </Button>
-              </View>
-            ) : info.signup.kind === "open" ? (
-              <Button size="lg" onPress={() => router.push(`/signup/${encodeURIComponent(id)}` as never)}>
-                <Text>{info.spots === "Full" ? "Join the waiting list" : "Sign up"}</Text>
+          )}
+          {info.waitlisted > 0 && (
+            <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>
+              {info.waitlisted} on the waiting list
+            </Text>
+          )}
+          {mine.kind !== "none" ? (
+            // Signed up on this phone: say so, and send them to their sign-ups, not the form again.
+            <View className="gap-2">
+              <Text className={mine.kind === "in" ? "font-semibold text-status-ok" : "font-semibold"}>{mine.text}</Text>
+              <Button variant="outline" size="lg" onPress={() => router.push("/me/signups" as never)}>
+                <Text>See my sign-ups</Text>
               </Button>
-            ) : (
-              <Text className="font-semibold">{info.signup.text}</Text>
-            )}
-          </CardContent>
-        </Card>
+            </View>
+          ) : info.signup.kind === "open" ? (
+            <Button size="lg" onPress={() => router.push(`/signup/${encodeURIComponent(id)}` as never)}>
+              <Text>{info.spots === "Full" ? "Join the waiting list" : "Sign up"}</Text>
+            </Button>
+          ) : (
+            <Text className="font-semibold">{info.signup.text}</Text>
+          )}
+        </View>
       )}
       {before && info.signup.kind === "none" && <Text variant="muted">{NO_SIGNUPS}</Text>}
       {!before && info.signup.kind === "closed" && info.stage !== "cancelled" && info.stage !== "done" && (
-        <Text className="font-semibold">{info.signup.text}</Text>
+        <Text variant="muted" className="font-semibold">
+          {info.signup.text}
+        </Text>
       )}
     </View>
   );

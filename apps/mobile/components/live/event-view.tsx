@@ -9,6 +9,7 @@ import { apiBaseFromEnv } from "@/lib/api";
 import { FollowPlayer } from "./follow-card";
 import { InfoHeader } from "./info-header";
 import { defaultTab, eventBanners, info, memberLine, noCopy, offlineBanner, TABS, type Tab } from "./model";
+import { EmptyState, SkeletonRows } from "@/components/scoreboard";
 import { Banner, Empty, TabBar } from "./parts";
 import { DrawTab, PayoutsTab, StandingsTab, TablesTab } from "./tabs";
 import { canReadEvents, useEventPrice, useLiveEvent } from "./use-live-event";
@@ -23,12 +24,7 @@ export function EventView({ id }: { id: string }) {
 
   if (!canReadEvents) return <Empty text="Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in apps/mobile/.env." />;
   if (snap.load === "deleted") {
-    return (
-      <View className="gap-1 py-6" accessibilityLiveRegion="polite">
-        <Text variant="h1">This event no longer exists</Text>
-        <Text variant="muted">The host deleted it. If you were expecting to play, check with them.</Text>
-      </View>
-    );
+    return <EmptyState title="This event no longer exists" hint="The host deleted it. If you were expecting to play, check with them." />;
   }
   if (snap.event?.kind === "team") return <TeamEvent id={id} name={snap.event.name} />;
 
@@ -51,25 +47,21 @@ export function EventView({ id }: { id: string }) {
     }
     const state = noCopy(snap);
     if (state === "not-found") return <NotFound />;
-    return (
-      <Empty
-        text={
-          state === "loading"
-            ? "Loading the event"
-            : state === "error"
-              ? "Couldn't reach Runout. Trying again."
-              : state === "unreadable"
-                ? "This event can't be shown in the app yet. Open it in a browser."
-                : "This tournament hasn't been published yet. Check back in a moment."
-        }
-      />
+    // Loading shows grey shapes of the real layout, not the word Loading.
+    if (state === "loading") return <SkeletonRows label="Loading the event" />;
+    return state === "error" ? (
+      <Empty text="Couldn't reach Runout" hint="Trying again." />
+    ) : state === "unreadable" ? (
+      <Empty text="This event can't be shown in the app yet" hint="Open it in a browser." />
+    ) : (
+      <Empty text="This tournament hasn't been published yet" hint="Check back in a moment." />
     );
   }
 
   const tab = chosen ?? defaultTab(t);
   const banners = [...(offline ? [offline] : []), ...eventBanners(t, now)];
   return (
-    <View className="gap-4">
+    <View className="gap-5">
       {banners.map((b) => (
         <Banner key={b.kind} banner={b} />
       ))}
@@ -87,29 +79,34 @@ export function EventView({ id }: { id: string }) {
 /** An id Runout has no event for (never made, or a mistyped link): say so and offer a way home. */
 function NotFound() {
   return (
-    <View className="gap-4 py-6" accessibilityLiveRegion="polite">
-      <View className="gap-1">
-        <Text variant="h1">We can't find this event</Text>
-        <Text variant="muted">The link may be wrong, or the director hasn't saved the event yet. Ask them for a new link, or scan the QR code at the hall.</Text>
-      </View>
-      <Button size="lg" onPress={() => router.replace("/")}>
-        <Text>Go to Home</Text>
-      </Button>
-    </View>
+    <EmptyState
+      title="We can't find this event"
+      hint="The link may be wrong, or the director hasn't saved the event yet. Ask them for a new link, or scan the QR code at the hall."
+      action={
+        <Button size="lg" className="self-stretch" onPress={() => router.replace("/")}>
+          <Text>Go to Home</Text>
+        </Button>
+      }
+    />
   );
 }
 
 /** Team events are not in the app for v1: say so plainly and offer the web page. */
 function TeamEvent({ id, name }: { id: string; name: string }) {
   return (
-    <View className="gap-3 py-6">
+    <View className="gap-2">
       {name ? <Text variant="h1">{name}</Text> : null}
-      <Text>This is a team event. Open it in a browser for now.</Text>
-      {webBase && (
-        <Button variant="outline" onPress={() => void Linking.openURL(`${webBase}/live/${encodeURIComponent(id)}`)}>
-          <Text>Open in a browser</Text>
-        </Button>
-      )}
+      <EmptyState
+        title="This is a team event"
+        hint="Open it in a browser for now."
+        action={
+          webBase ? (
+            <Button variant="outline" className="self-stretch" onPress={() => void Linking.openURL(`${webBase}/live/${encodeURIComponent(id)}`)}>
+              <Text>Open in a browser</Text>
+            </Button>
+          ) : null
+        }
+      />
     </View>
   );
 }
