@@ -1,5 +1,5 @@
-// /leagues/<league>/<season>: a season's schedule and standings, both public reads.
-// PL8 (tests/pl8-contract.md, lines 5, 7).
+// /leagues/<league>/<season>: a season's schedule, standings and playoff bracket, all public
+// reads. PL8 (tests/pl8-contract.md, lines 5, 7). The Playoffs tab reads its bracket when opened.
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
@@ -8,23 +8,25 @@ import { Text } from "@/components/ui/text";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls } from "@/components/leagues/calls";
 import { Choice, Notice } from "@/components/leagues/parts";
+import { PlayoffsTab } from "@/components/leagues/playoffs-tab";
 import { ScheduleList } from "@/components/leagues/schedule-list";
 import { StandingsTable } from "@/components/leagues/standings-table";
 import type { PublicLeague, ScheduleView, StandingsView } from "@/components/leagues/types";
 import { useLoad } from "@/components/leagues/use-load";
 import { localToday, STATUS_WORDS } from "@/components/leagues/view";
 
-type Tab = "schedule" | "standings";
+type Tab = "schedule" | "standings" | "playoffs";
 const TABS = [
   { key: "schedule", label: "Schedule" },
   { key: "standings", label: "Standings" },
+  { key: "playoffs", label: "Playoffs" },
 ] as const;
 
 type SeasonPage = { league: PublicLeague | null; schedule: ScheduleView; standings: StandingsView };
 
 export default function SeasonScreen() {
   const { leagueId = "", seasonId = "" } = useLocalSearchParams<{ leagueId: string; seasonId: string }>();
-  const [tab, setTab] = useState<Tab>("schedule");
+  const [tab, setTab] = useState<Tab | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const { load, again } = useLoad<SeasonPage>(async () => {
     const calls = leagueCalls(appLeagueDeps().api);
@@ -47,6 +49,8 @@ export default function SeasonScreen() {
   const { league, schedule, standings } = load.data;
   const season = schedule.season;
   const divisions = standings.divisions;
+  // Playoffs and finished seasons open on the bracket; the rest on the schedule.
+  const shown: Tab = tab ?? (season.status === "playoffs" || (season.status === "done" && schedule.fixtures.some((f) => f.stage === "playoff")) ? "playoffs" : "schedule");
   const divisionId = picked && divisions.some((d) => d.id === picked) ? picked : (divisions[0]?.id ?? "");
   return (
     <Screen>
@@ -54,9 +58,11 @@ export default function SeasonScreen() {
         <Text variant="h1">{league?.name ?? "League"}</Text>
         <Text variant="muted">{`${season.name} · ${season.gameType} · ${STATUS_WORDS[season.status]}`}</Text>
       </View>
-      <Choice<Tab> label="Season view" options={TABS} value={tab} onChange={setTab} />
-      {tab === "schedule" ? (
+      <Choice<Tab> label="Season view" options={TABS} value={shown} onChange={setTab} />
+      {shown === "schedule" ? (
         <ScheduleList fixtures={schedule.fixtures} today={localToday()} />
+      ) : shown === "playoffs" ? (
+        <PlayoffsTab leagueId={leagueId} seasonId={seasonId} fixtures={schedule.fixtures} />
       ) : (
         <View className="gap-3">
           {divisions.length > 1 ? (
