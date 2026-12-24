@@ -9,6 +9,7 @@ import { setActor, venueStaffStore, type VenueStaffStore } from "./venue-staff-s
 import { venueFinderStore, type VenueFinderStore } from "./venue-finder-store.ts";
 import { venueFloorStore, type VenueFloorStore } from "./venue-floor-store.ts";
 import { venueMenuStore, type VenueMenuStore } from "./venue-menu-store.ts";
+import { venuePosStore, type VenuePosStore } from "./venue-pos-store.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -302,6 +303,8 @@ export interface Store {
   floor?: VenueFloorStore;
   /** The menu and the lines on a tab (migration 0222, venue-menu-store.ts). Optional like floor. */
   menu?: VenueMenuStore;
+  /** The cash checkout, the ledger and receipts (migration 0223, venue-pos-store.ts). Optional like floor. */
+  pos?: VenuePosStore;
   /**
    * A director's load. Reads the key hash first (null when the event row has
    * no key row) and asks `mayRead`; only when it says yes are both copies and
@@ -1138,6 +1141,7 @@ export function storeOver(connection: Connection): Store {
     venues: venueFinderStore((fn) => guarded(connection, fn)),
     floor: venueFloorStore((fn) => guarded(connection, fn)),
     menu: venueMenuStore((fn) => guarded(connection, fn)),
+    pos: venuePosStore((fn) => guarded(connection, fn)),
     loadEvent(id, mayRead) {
       return guarded(connection, async (sql) => {
         const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);

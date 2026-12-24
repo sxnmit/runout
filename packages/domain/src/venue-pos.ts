@@ -9,13 +9,14 @@
 // the same rules as its backstop and words its refusals with the constants
 // below, so the phone, the web and the server say the same thing.
 //
-// TEST-FIRST STUB (Team C Tester): the constants are the contract; the
-// functions throw until the Builder writes them. tests/venue-pos.test.ts
-// says what each one does.
+// Cash rounding is for currencies with no smallest coin left in use
+// (decisions.md, Q8: only CAD among the currencies a venue can have; USD
+// still has the penny, so a USD venue's cash stays exact). roundsCash says
+// which; tabCheckoutTotals takes the venue's currency for it.
 
 import type { VenueRole } from "./venue-access.ts";
-import { NO_SUCH_VENUE, type TableTimeSnapshot } from "./venue-floor.ts";
-import type { CheckoutTotals, OrderLine } from "./venue.ts";
+import { NO_SUCH_VENUE, tabTableCents, type TableTimeSnapshot } from "./venue-floor.ts";
+import { checkoutTotals, orderSubtotalCents, type CheckoutTotals, type OrderLine } from "./venue.ts";
 
 /** What a checkout route does, for the role-by-action table. */
 export type PosAction = "checkout" | "read-payment";
@@ -68,6 +69,16 @@ export type PaymentMethod = "cash" | "card";
  */
 export const CASH_ROUNDING_STEP_CENTS = 5;
 
+/**
+ * The currencies whose cash totals are rounded to CASH_ROUNDING_STEP_CENTS
+ * (decisions.md, Dec 24, Q8): Canada dropped the penny in 2013. Others stay
+ * exact, cash or card.
+ */
+export const CASH_ROUNDED_CURRENCIES: readonly string[] = ["CAD"];
+
+/** True when a cash total in `currency` is rounded to the nearest 5 cents. */
+export const roundsCash = (currency: string): boolean => CASH_ROUNDED_CURRENCIES.includes(currency);
+
 export type LedgerEntry = { kind: LedgerKind; amountCents: number };
 
 export type PosRefusal = { code: "not-found" | "forbidden"; message: string };
@@ -79,10 +90,9 @@ export type PosRefusal = { code: "not-found" | "forbidden"; message: string };
  * staff) takes cash and reads a receipt.
  */
 export function posRefusal(role: VenueRole | null, action: PosAction): PosRefusal | null {
-  void role;
-  void action;
-  void NO_SUCH_VENUE;
-  throw new Error("POS4: posRefusal is not built yet");
+  if (role === null || !POS_ACTIONS.includes(action)) return { code: "not-found", message: NO_SUCH_VENUE };
+  // Every action here is any staff's: owner, manager and staff alike.
+  return null;
 }
 
 /** A tab as checkout reads it: its table time (all ended by then) and the lines still on it. */
@@ -102,8 +112,13 @@ export type PosTotals = CheckoutTotals & { tableCents: number; itemsCents: numbe
  * amount.
  */
 export function cashRoundingCents(totalCents: number): number {
-  void totalCents;
-  throw new Error("POS4: cashRoundingCents is not built yet");
+  if (!Number.isSafeInteger(totalCents) || totalCents < 0) {
+    throw new Error(`A cash total must be a whole number of cents, 0 or more (got ${totalCents}).`);
+  }
+  const off = totalCents % CASH_ROUNDING_STEP_CENTS;
+  // Half the step or less goes down, more goes up: 1 and 2 down, 3 and 4 up. Never -0.
+  if (off === 0) return 0;
+  return off * 2 <= CASH_ROUNDING_STEP_CENTS ? -off : CASH_ROUNDING_STEP_CENTS - off;
 }
 
 /**
@@ -113,10 +128,25 @@ export function cashRoundingCents(totalCents: number): number {
  * cash, then the final total (tip included) rounded once with
  * cashRoundingCents. Card stays exact (roundingCents 0). The only way the
  * server, the phone and the receipt get a total.
+ *
+ * `currency` is the venue's: cash is rounded only in a currency roundsCash
+ * names (Q8). Left out, cash is rounded, as in a CAD venue.
  */
-export function tabCheckoutTotals(input: { tab: CheckoutTab; taxRateBp: number; tipCents: number; asOfMs: number; method: PaymentMethod }): PosTotals {
-  void input;
-  throw new Error("POS4: tabCheckoutTotals is not built yet");
+export function tabCheckoutTotals(input: {
+  tab: CheckoutTab;
+  taxRateBp: number;
+  tipCents: number;
+  asOfMs: number;
+  method: PaymentMethod;
+  currency?: string;
+}): PosTotals {
+  const { tab, taxRateBp, tipCents, asOfMs, method, currency } = input;
+  const tableCents = tabTableCents(tab.tableTimes, asOfMs);
+  const itemsCents = orderSubtotalCents(tab.lines);
+  const totals = checkoutTotals({ tableCents, itemsCents, taxRateBp, tipCents });
+  const rounded = method === "cash" && (currency === undefined || roundsCash(currency));
+  const roundingCents = rounded ? cashRoundingCents(totals.totalCents) : 0;
+  return { tableCents, itemsCents, roundingCents, ...totals, totalCents: totals.totalCents + roundingCents };
 }
 
 /**
@@ -129,12 +159,36 @@ export function tabCheckoutTotals(input: { tab: CheckoutTab; taxRateBp: number; 
  * before rounding, or a negative (rounding aside) or fractional amount.
  */
 export function ledgerEntries(totals: PosTotals): LedgerEntry[] {
-  void totals;
-  throw new Error("POS4: ledgerEntries is not built yet");
+  const { tableCents, itemsCents, subtotalCents, taxCents, tipCents, roundingCents, totalCents } = totals;
+  const amounts: [string, number][] = [
+    ["Table time", tableCents],
+    ["The items", itemsCents],
+    ["The subtotal", subtotalCents],
+    ["The tax", taxCents],
+    ["The tip", tipCents],
+    ["The total", totalCents],
+  ];
+  for (const [what, cents] of amounts) {
+    if (!Number.isSafeInteger(cents) || cents < 0) throw new Error(`${what} must be a whole number of cents, 0 or more (got ${cents}).`);
+  }
+  if (!Number.isSafeInteger(roundingCents)) throw new Error(`The cash rounding must be a whole number of cents (got ${roundingCents}).`);
+  if (subtotalCents !== tableCents + itemsCents) throw new Error("The subtotal is not the table time plus the items.");
+  const before = subtotalCents + taxCents + tipCents;
+  if (roundingCents !== 0 && roundingCents !== cashRoundingCents(before)) {
+    throw new Error("The cash rounding is not to the nearest 5 cents of the total.");
+  }
+  if (totalCents !== before + roundingCents) throw new Error("The total is not the subtotal plus the tax, the tip and the rounding.");
+  const entries: LedgerEntry[] = [
+    { kind: "table_time", amountCents: tableCents },
+    { kind: "item", amountCents: itemsCents },
+    { kind: "tax", amountCents: taxCents },
+    { kind: "tip", amountCents: tipCents },
+    { kind: "rounding", amountCents: roundingCents },
+  ];
+  return entries.filter((e) => e.amountCents !== 0);
 }
 
 /** True for a payment key the screen may send (IDEMPOTENCY_KEY). */
 export function isIdempotencyKey(key: unknown): key is string {
-  void key;
-  throw new Error("POS4: isIdempotencyKey is not built yet");
+  return typeof key === "string" && IDEMPOTENCY_KEY.test(key);
 }

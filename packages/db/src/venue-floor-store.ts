@@ -91,7 +91,7 @@ const one = async (sql: Sql, statement: string, params: unknown[]): Promise<unkn
   return json<unknown>(rows[0]?.r ?? null);
 };
 
-function tableTimeOf(raw: unknown): FloorTableTimeRow {
+export function tableTimeOf(raw: unknown): FloorTableTimeRow {
   const t = raw as Record<string, unknown>;
   return {
     tableTimeId: String(t.tableTimeId),

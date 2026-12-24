@@ -22,6 +22,7 @@ import {
   handleVenueFinder,
   handleVenueFloor,
   handleVenueMenu,
+  handleVenuePos,
   isAccountPath,
   isLeaguePath,
   isMembershipsPath,
@@ -30,6 +31,7 @@ import {
   isVenueFloorPath,
   isVenueMenuPath,
   isVenuePath,
+  isVenuePosPath,
   limitsFromEnv,
   staffAuthFromEnv,
   STRIPE_WEBHOOK_SECRET_VARIABLE,
@@ -115,7 +117,9 @@ accountDeps.beforeDelete = (userId) => endMembershipsOf(membershipDeps, userId);
 // app, so the phone (which calls /api/v1 here) reaches it; isVenueFloorPath is
 // asked first, since every floor address also starts with /api/v1/venues. The
 // menu and the lines on a tab (POS3: /menu, /tabs/:tabId/lines) go to
-// handleVenueMenu the same way, asked before both.
+// handleVenueMenu the same way, asked before both. The cash checkout and
+// receipts (POS4: /tabs/:tabId/checkout, /payments/:paymentId) go to
+// handleVenuePos the same way, asked first.
 const venueDeps: VenueDeps = accountDeps;
 
 // The venue finder routes (/api/v1/finder, /api/v1/venue-profiles): public
@@ -125,6 +129,7 @@ const route = (request: Request) => {
   if (isMembershipsPath(path)) return handleMemberships(request, membershipDeps);
   if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
   if (isAccountPath(path)) return handleAccount(request, accountDeps);
+  if (isVenuePosPath(path)) return handleVenuePos(request, venueDeps);
   if (isVenueMenuPath(path)) return handleVenueMenu(request, venueDeps);
   if (isVenueFloorPath(path)) return handleVenueFloor(request, venueDeps);
   if (isVenuePath(path)) return handleVenue(request, venueDeps);

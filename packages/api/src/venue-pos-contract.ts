@@ -46,8 +46,8 @@
 //     row (kind rounding, -2 to +2) and roundingCents on the receipt, so the
 //     rows still add up to the payment. Card (POS5) stays exact. The screen
 //     shows and sends the rounded cash total as expectTotalCents; the exact
-//     total is stale for cash. It rounds whatever the venue's currency is
-//     (Q8 below).
+//     total is stale for cash. Only a CAD venue's cash is rounded (Q8
+//     below, answered): USD still has the penny, so its cash stays exact.
 //   - Tendered and change (decisions.md, Dec 24, small): a cash checkout sends
 //     the cash handed over, tenderedCents, at least the expected total (400
 //     naming tenderedCents otherwise; the database refuses it too, with
@@ -204,7 +204,8 @@
 //      cash total, so a USD venue's cash is rounded too, though the US still
 //      has pennies. Round only CAD (and other penniless currencies), or
 //      every venue? No test depends on it yet (Elsewhere's USD totals are
-//      already on 5 cents).
+//      already on 5 cents). Answered (decisions.md, Dec 24): CAD only
+//      (@runout/domain/venue-pos's roundsCash; 0223 checks the same).
 
 import { z } from "zod";
 

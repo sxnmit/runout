@@ -120,7 +120,7 @@ async function atFloor<T>(input: FloorInput, action: FloorAction, fn: (calls: Fl
 // ---------------------------------------------------------------------------
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const snapshotOf = (t: FloorTableTimeRow): TableTimeSnapshot => ({
+export const snapshotOf = (t: FloorTableTimeRow): TableTimeSnapshot => ({
   startedAtMs: t.startedAtMs,
   endedAtMs: t.endedAtMs,
   hourlyCents: t.hourlyCents,
