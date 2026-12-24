@@ -1,12 +1,18 @@
 // The rankings screens' pieces, built from the kit's React Native Reusables parts (Button,
-// Card, Text, Input) and kit colours only. The words come from ./model.ts.
+// Card, Text, Input, Badge, Avatar, Separator) and kit colours only. The words come from ./model.ts.
+// v1 look (Dec 24, /tmp/team/design/v1-look.md "Standings" and "Player profile and rankings"):
+// a dense standings table with tabular numbers, the top three ranks marked, a profile hero with
+// the rating in display numerals, and match rows that show the result at a glance.
 import { router } from "expo-router";
-import { ChevronLeft, ChevronRight } from "lucide-react-native";
+import { ArrowDown, ArrowUp, Check, ChevronLeft } from "lucide-react-native";
 import { cssInterop } from "nativewind";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import Svg, { Line, Polyline, Text as SvgText, type LineProps, type PolylineProps, type TextProps as SvgTextProps } from "react-native-svg";
 import type { LeaderboardRow, ProfileHistoryPoint } from "@runout/api/rankings";
+import { EmptyState, LoadingRows, Num, Overline, TABULAR } from "@/components/pool/bits";
+import { Avatar } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
@@ -15,7 +21,7 @@ import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { sendAppeal } from "./calls";
-import { APPEAL_SENT, canAppeal, chartOf, MAX_REASON, matchLine, NOT_FARGO, privacyText } from "./model";
+import { APPEAL_SENT, canAppeal, chartOf, gamesText, initials, lastChange, MAX_REASON, matchLine, NOT_FARGO, privacyText, PROVISIONAL_NOTE } from "./model";
 
 // Kit colours reach the drawing by class (stroke-primary), as text takes them, so no colour
 // value is written here (NativeWind's documented setup for react-native-svg).
@@ -29,17 +35,15 @@ const ChartLine = Line as unknown as Classed<LineProps>;
 const ChartPolyline = Polyline as unknown as Classed<PolylineProps>;
 const ChartText = SvgText as unknown as Classed<SvgTextProps>;
 
-/** Back to where the person came from, or to the leaderboard when the screen was opened by a link. */
+/**
+ * Back to the leaderboard, for a screen opened straight from a link. With a screen underneath,
+ * the shared stack header's Back already does it, so this hides rather than showing two Backs.
+ */
 export function BackButton({ label = "Leaderboard" }: { label?: string }) {
+  if (router.canGoBack()) return null;
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="self-start px-0"
-      aria-label={`Back to ${label.toLowerCase()}`}
-      onPress={() => (router.canGoBack() ? router.back() : router.replace("/rankings"))}
-    >
-      <Icon as={ChevronLeft} size={18} />
+    <Button variant="ghost" size="sm" className="-ml-3 self-start" aria-label={`Back to ${label.toLowerCase()}`} onPress={() => router.replace("/rankings")}>
+      <Icon as={ChevronLeft} size={20} className="text-primary" />
       <Text>{label}</Text>
     </Button>
   );
@@ -49,46 +53,65 @@ export function FargoNote() {
   return <Text variant="caption">{NOT_FARGO}</Text>;
 }
 
-/** Loading, refused, offline or empty: one card with a title, the words and maybe Try again. */
+/** Refused, offline or empty: the table drawing, a title, the words and maybe Try again. */
 export function StateCard({ title, message, onRetry, busy }: { title: string; message?: string; onRetry?: () => void; busy?: boolean }) {
   return (
-    <Card aria-live="polite">
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        {message ? <CardDescription>{message}</CardDescription> : null}
-      </CardHeader>
-      {onRetry && (
-        <CardFooter>
-          <Button variant="outline" onPress={onRetry} disabled={busy}>
-            <Text>Try again</Text>
-          </Button>
-        </CardFooter>
-      )}
+    <Card className="py-2">
+      <EmptyState title={title} message={message} action={onRetry ? { label: busy ? "Trying again" : "Try again", onPress: onRetry, disabled: busy } : null} />
     </Card>
   );
 }
 
-/** One choice in a row of filters. A radio for the game, a checkbox for provisional. */
+/** Grey rows in the leaderboard's shape while it loads. */
+export function LoadingCard({ label, rows = 6 }: { label: string; rows?: number }) {
+  return (
+    <Card className="gap-0 overflow-hidden py-0">
+      <LoadingRows label={label} rows={rows} lead />
+    </Card>
+  );
+}
+
+/** A yes-or-no filter: a round chip with a check when on. */
 export function Chip({ label, selected, onPress, kind = "radio" }: { label: string; selected: boolean; onPress: () => void; kind?: "radio" | "checkbox" }) {
   return (
     <Button
-      variant={selected ? "default" : "outline"}
+      variant="outline"
       size="sm"
       role={kind}
       aria-checked={selected}
       accessibilityState={{ checked: selected }}
       onPress={onPress}
-      className="rounded-full"
+      className={cn("rounded-full", selected ? "border-foreground bg-raised" : "border-border bg-transparent")}
     >
-      <Text>{label}</Text>
+      {kind === "checkbox" ? (
+        <View className={cn("h-5 w-5 items-center justify-center rounded-full border", selected ? "border-primary bg-primary" : "border-input")}>
+          {selected ? <Icon as={Check} size={14} className="text-primary-foreground" /> : null}
+        </View>
+      ) : null}
+      <Text className={selected ? "text-foreground" : "text-muted-foreground"}>{label}</Text>
     </Button>
   );
 }
 
 export function ProvisionalTag() {
   return (
-    <View className="rounded-full border border-input px-2">
-      <Text variant="caption">Provisional</Text>
+    <Badge variant="outline">
+      <Text>Provisional</Text>
+    </Badge>
+  );
+}
+
+/** Rank 1 yellow, 2 ink, 3 muted bold; the rest muted. */
+const RANK_TONE = ["text-primary font-bold", "text-foreground font-bold", "text-muted-foreground font-bold"];
+
+/** The standings table's column heads, read by sight only (each row speaks for itself). */
+export function LeaderHead() {
+  return (
+    <View aria-hidden className="flex-row items-center gap-3 border-b border-border px-4 pb-2 pt-3">
+      <Overline className="w-8 text-right">#</Overline>
+      <Overline className="flex-1">Player</Overline>
+      <Overline className="w-14 text-right">Games</Overline>
+      <Overline className="w-14 text-right">Rating</Overline>
     </View>
   );
 }
@@ -100,40 +123,78 @@ export function LeaderRowItem({ row, last }: { row: LeaderboardRow; last: boolea
       role="link"
       aria-label={`Rank ${row.rank}, ${row.name}, rating ${row.rating}, ${games}${row.provisional ? ", provisional" : ""}`}
       onPress={() => router.push(`/rankings/players/${encodeURIComponent(row.playerId)}`)}
-      className={cn("min-h-14 flex-row items-center gap-3 px-4 py-2 active:bg-accent", !last && "border-b border-border")}
+      className={cn("min-h-12 flex-row items-center gap-3 px-4 py-2 active:bg-raised", !last && "border-b border-border")}
     >
-      <Text className="w-8 text-right font-semibold text-muted-foreground">{row.rank}</Text>
-      <View className="min-w-0 flex-1 gap-1">
-        <Text className="font-semibold" numberOfLines={1}>
+      <Num className={cn("w-8 text-right text-body", RANK_TONE[row.rank - 1] ?? "font-semibold text-muted-foreground")}>{row.rank}</Num>
+      <View className="min-w-0 flex-1">
+        <Text className="font-semibold text-body" numberOfLines={2}>
           {row.name}
         </Text>
-        <View className="flex-row items-center gap-2">
-          <Text variant="caption">{games}</Text>
-          {row.provisional && <ProvisionalTag />}
-        </View>
+        {row.provisional ? <Text variant="caption">Provisional</Text> : null}
       </View>
-      <Text className="font-bold text-subhead">{row.rating}</Text>
-      <Icon as={ChevronRight} size={18} className="text-muted-foreground" />
+      <Num className="w-14 text-right text-small font-semibold text-muted-foreground">{row.games}</Num>
+      <Num className="w-14 text-right text-subhead text-foreground">{row.rating}</Num>
     </Pressable>
   );
 }
 
+/** The player page's hero: initials on felt, the name, and the rating in display numerals with its last move. */
+export function ProfileHero({ name, rating, games, provisional, history }: { name: string; rating: number; games: number; provisional: boolean; history: ProfileHistoryPoint[] }) {
+  const move = lastChange(history);
+  return (
+    <Card className="gap-5 py-5" aria-label={`Runout rating ${rating}, ${gamesText(games)}${provisional ? ", provisional" : ""}`}>
+      <View className="flex-row items-center gap-4 px-4">
+        <Avatar initials={initials(name)} size={64} />
+        <View className="min-w-0 flex-1 gap-1">
+          <Overline>Player</Overline>
+          <Text variant="h1" numberOfLines={2}>
+            {name}
+          </Text>
+        </View>
+      </View>
+      <View className="flex-row items-end justify-between gap-3 px-4">
+        <View className="gap-0.5">
+          <Overline>Runout rating</Overline>
+          <Num className="tracking-tight text-display text-foreground">{rating}</Num>
+        </View>
+        {move ? (
+          <View className="items-end gap-0.5 pb-1.5" aria-label={`${move.text} in the last match`}>
+            <View className="flex-row items-center gap-1">
+              <Icon as={move.up ? ArrowUp : ArrowDown} size={18} className={move.up ? "text-status-ok" : "text-muted-foreground"} />
+              <Num className={cn("text-subhead", move.up ? "text-status-ok" : "text-muted-foreground")}>{move.text}</Num>
+            </View>
+            <Text variant="caption">last match</Text>
+          </View>
+        ) : null}
+      </View>
+      <View className="flex-row flex-wrap items-center gap-2 px-4">
+        <Text variant="muted">{gamesText(games)}</Text>
+        {provisional && <ProvisionalTag />}
+      </View>
+      {provisional && <Text className="-mt-2 px-4 text-small text-muted-foreground">{PROVISIONAL_NOTE}</Text>}
+    </Card>
+  );
+}
+
+/** One number of the record, scoreboard style: the figure big, its name small above. */
 export function StatTile({ label, value }: { label: string; value: string | number }) {
   return (
-    <View className="min-w-24 flex-1 gap-1 rounded-box border border-border bg-card px-3 py-2" aria-label={`${label}: ${value}`}>
-      <Text variant="caption">{label}</Text>
-      <Text className="font-semibold">{value}</Text>
+    <View className="min-w-24 flex-1 gap-1 px-4 py-3" aria-label={`${label}: ${value}`}>
+      <Overline>{label}</Overline>
+      <Num className="text-title text-foreground" numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Num>
     </View>
   );
 }
 
-/** Wins and losses as W and L blocks, newest first. */
+/** Wins and losses as W and L blocks, newest first: a win outlined in yellow, a loss grey. */
 export function FormRow({ recent }: { recent: ("W" | "L")[] }) {
   return (
-    <View className="flex-row flex-wrap gap-1" role="list" aria-label={`Recent results, newest first: ${recent.map((r) => (r === "W" ? "won" : "lost")).join(", ")}`}>
+    <View className="flex-row flex-wrap gap-1.5" role="list" aria-label={`Recent results, newest first: ${recent.map((r) => (r === "W" ? "won" : "lost")).join(", ")}`}>
       {recent.map((r, i) => (
-        <View key={i} role="listitem" className={cn("h-8 w-8 items-center justify-center rounded-control", r === "W" ? "bg-primary" : "bg-secondary")}>
-          <Text className={cn("font-semibold text-small", r === "W" ? "text-primary-foreground" : "text-muted-foreground")}>{r}</Text>
+        <View key={i} role="listitem" className={cn("h-9 w-9 items-center justify-center rounded-control border", r === "W" ? "border-primary bg-accent" : "border-transparent bg-raised")}>
+          <Text className={cn("font-bold text-small", r === "W" ? "text-primary" : "text-muted-foreground")}>{r}</Text>
         </View>
       ))}
     </View>
@@ -177,29 +238,34 @@ export function MatchRow({ h, mine, now, last }: { h: ProfileHistoryPoint; mine:
   const line = matchLine(h);
   return (
     <View className={cn("gap-2 px-4 py-3", !last && "border-b border-border")} role="listitem">
-      <View className="flex-row items-start gap-3" aria-label={line.spoken}>
-        <View className="min-w-0 flex-1 gap-1">
+      <View className="flex-row items-center gap-3" aria-label={line.spoken}>
+        <View aria-hidden className={cn("h-9 w-9 items-center justify-center rounded-control border", h.won ? "border-primary bg-accent" : "border-transparent bg-raised")}>
+          <Text className={cn("font-bold text-small", h.won ? "text-primary" : "text-muted-foreground")}>{h.won ? "W" : "L"}</Text>
+        </View>
+        <View className="min-w-0 flex-1 gap-0.5">
           <View className="flex-row flex-wrap items-center gap-1">
-            <Text className="font-semibold">{line.result}</Text>
-            <Text>against</Text>
+            <Text className={cn("font-semibold", h.won ? "text-foreground" : "text-muted-foreground")}>{line.result}</Text>
+            <Text className="text-muted-foreground">vs</Text>
             {line.opponentId ? (
               <Pressable role="link" hitSlop={10} onPress={() => router.push(`/rankings/players/${encodeURIComponent(line.opponentId!)}`)}>
-                <Text className="font-semibold text-primary underline">{line.opponent}</Text>
+                <Text className="font-semibold text-foreground underline">
+                  {line.opponent}
+                </Text>
               </Pressable>
             ) : (
               <Text className="text-muted-foreground">{line.opponent}</Text>
             )}
           </View>
-          <Text variant="caption">{line.detail}</Text>
+          <Text variant="caption" style={TABULAR}>
+            {line.detail}
+          </Text>
           {h.corrected && (
-            <View className="self-start rounded-full bg-accent px-2">
-              <Text variant="caption" className="text-accent-foreground">
-                Corrected by the venue
-              </Text>
-            </View>
+            <Badge variant="muted" className="mt-1">
+              <Text>Corrected by the venue</Text>
+            </Badge>
           )}
         </View>
-        <Text className={cn("font-semibold", line.up ? "text-status-ok" : "text-destructive")}>{line.change}</Text>
+        <Num className={cn("text-body", line.up ? "text-status-ok" : "text-muted-foreground")}>{line.change}</Num>
       </View>
       {canAppeal(h, mine, now) &&
         (open ? (

@@ -59,6 +59,27 @@ export function whenLabel(iso: string, now: Date, locale?: string): string | nul
   return day ? `${day}, ${time}` : time;
 }
 
+/**
+ * A start time split for a list's time column: the clock time big, the day small under it
+ * ("Today", "Fri"), in the phone's 12 or 24 hour clock. Null when the time isn't one.
+ */
+export function timeParts(iso: string, now: Date, locale?: string): { time: string; day: string | null } | null {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  const at = new Date(t);
+  const n = daysUntil(localDay(at), localDay(now));
+  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
+  const day =
+    n === 0
+      ? "Today"
+      : n === 1
+        ? "Tomorrow"
+        : n !== null && n > 1 && n < 7
+          ? new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at)
+          : new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(at);
+  return { time, day };
+}
+
 // ---- Welcome --------------------------------------------------------------------------
 
 /** The welcome card shows only to someone signed out with nothing on this phone yet. */

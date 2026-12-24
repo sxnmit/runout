@@ -206,3 +206,20 @@ export function myPlayerId(players: { playerId: string; linkedAt: string }[] | u
   if (!players || players.length === 0) return null;
   return [...players].sort((a, b) => a.linkedAt.localeCompare(b.linkedAt))[0].playerId;
 }
+
+/** Up to two initials for a player's avatar: "Marco Diaz" is MD, "Hidden player" HP, "" a dash. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "-";
+  const first = Array.from(words[0])[0] ?? "";
+  const last = words.length > 1 ? (Array.from(words[words.length - 1])[0] ?? "") : "";
+  return (first + last).toUpperCase();
+}
+
+/** How the rating moved in the newest rated match (history is newest first), or null with none. */
+export function lastChange(history: ProfileHistoryPoint[]): { change: number; text: string; up: boolean } | null {
+  const h = history[0];
+  if (!h) return null;
+  const change = h.after - h.before;
+  return { change, text: signed(change), up: change >= 0 };
+}

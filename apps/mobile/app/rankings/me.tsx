@@ -6,7 +6,7 @@ import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { findMyPlayer, type MyPlayer } from "@/components/rankings/calls";
-import { BackButton, FargoNote, StateCard } from "@/components/rankings/parts";
+import { BackButton, FargoNote, LoadingCard, StateCard } from "@/components/rankings/parts";
 import { api, type ApiCall } from "@/lib/api";
 import { useCall } from "@/components/rankings/use-call";
 
@@ -25,7 +25,7 @@ export default function MyRankingsScreen() {
       <BackButton />
       <Text variant="h1">My rankings</Text>
       {me === null || me.kind === "player" ? (
-        <StateCard title="Finding your rankings" />
+        <LoadingCard label="Finding your rankings" rows={2} />
       ) : me.kind === "signed-out" || me.kind === "no-account" ? (
         <>
           <StateCard

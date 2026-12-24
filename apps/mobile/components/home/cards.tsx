@@ -1,21 +1,28 @@
 // The Home tab's cards. Each one loads on its own, shows its own loading, empty and error
 // states, and sits in a CardBoundary, so one card failing never blanks the others.
 // Other screens are opened by path only (router.push("/event/" + id)), never imported.
+// v1 look (Dec 24, /tmp/team/design/v1-look.md "Phone home"): each part is a section head over
+// one card of hairline rows; Next up leads as a hero on the hall's felt with the screen's one
+// yellow button; times sit in a tabular column; loading shows grey rows, empty the table drawing.
 import { router, type Href } from "expo-router";
-import { ChevronRight, LocateFixed } from "lucide-react-native";
+import { LocateFixed, ScanLine } from "lucide-react-native";
 import { Component, useCallback, useMemo, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
+import { EmptyState, ListCard, ListRow, LoadingRows, Num, Overline, SectionHead } from "@/components/pool/bits";
+import { TableOutline } from "@/components/pool/table-outline";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import type { RecentEvent } from "@/lib/recent-events";
 import type { SignupCode } from "@/lib/signup-codes";
 import { loadLeagues, loadNearYou, loadNextUp, type Place } from "./load.ts";
 import { canLocate, locate } from "../../lib/location.ts";
-import { dayLabel, daysUntil, distanceLabel, localDay, recentShown, recentTitle, STATE_WORDS, whenLabel, type NearYouItem } from "./model.ts";
+import { dayLabel, daysUntil, distanceLabel, localDay, recentShown, recentTitle, STATE_WORDS, timeParts, whenLabel, type NearYouItem, type NextUpItem } from "./model.ts";
 import { useCardLoad, type CardLoad } from "./use-home.ts";
 
 const open = (path: string) => router.push(path as Href);
@@ -31,56 +38,42 @@ export class CardBoundary extends Component<{ title: string; children: ReactNode
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>{this.props.title}</CardTitle>
-        </CardHeader>
-        <CardError message="This part of Home couldn't be shown." onRetry={() => this.setState({ failed: false })} />
-      </Card>
+      <Section title={this.props.title}>
+        <ListCard>
+          <CardError message="This part of Home couldn't be shown." onRetry={() => this.setState({ failed: false })} />
+        </ListCard>
+      </Section>
     );
   }
 }
 
-function CardLoading({ what }: { what: string }) {
+/** A Home section: its head, then its one card. */
+function Section({ title, action, children }: { title: string; action?: { label: string; spoken?: string; onPress: () => void }; children: ReactNode }) {
   return (
-    <CardContent aria-busy>
-      <Text variant="muted">Loading {what}…</Text>
-    </CardContent>
+    <View className="gap-2">
+      <SectionHead title={title} action={action} />
+      {children}
+    </View>
   );
 }
 
 function CardError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <CardContent className="gap-3">
-      <Text role="alert" className="text-status-danger text-small">
-        {message}
-      </Text>
-      <Button variant="outline" size="sm" onPress={onRetry} className="self-start">
-        <Text>Try again</Text>
-      </Button>
-    </CardContent>
-  );
+  return <EmptyState drawing={false} alert title="Couldn't load this" message={message} action={{ label: "Try again", onPress: onRetry }} />;
 }
 
-/** One tappable line in a card: a title, a line under it and a chevron. */
-function Row({ title, detail, extra, onPress, label }: { title: string; detail?: string | null; extra?: string | null; onPress?: () => void; label: string }) {
-  const body = (
-    <>
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="font-semibold text-body" numberOfLines={2}>
-          {title}
-        </Text>
-        {detail ? <Text variant="muted">{detail}</Text> : null}
-        {extra ? <Text variant="caption">{extra}</Text> : null}
-      </View>
-      {onPress ? <Icon as={ChevronRight} size={20} className="text-muted-foreground" /> : null}
-    </>
-  );
-  if (!onPress) return <View className="min-h-11 flex-row items-center gap-3 py-2">{body}</View>;
+/** The time column of a list row: the clock time in tabular figures, the day under it. */
+function TimeBlock({ iso, now }: { iso: string; now: Date }) {
+  const parts = timeParts(iso, now);
+  if (!parts) return <View className="w-20" />;
   return (
-    <Pressable onPress={onPress} role="link" accessibilityLabel={label} className="min-h-11 flex-row items-center gap-3 rounded-control py-2 active:bg-accent">
-      {body}
-    </Pressable>
+    <View className="w-20 gap-0.5">
+      <Num className="text-body text-foreground" numberOfLines={1} adjustsFontSizeToFit>
+        {parts.time}
+      </Num>
+      <Text variant="caption" numberOfLines={1}>
+        {parts.day}
+      </Text>
+    </View>
   );
 }
 
@@ -90,27 +83,38 @@ const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean
 
 export function WelcomeCard() {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Welcome to Runout</CardTitle>
-        <CardDescription>Follow a tournament live, sign up for one, and find events at halls near you.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Text variant="muted">Got a link or a QR code from a tournament director? Open it, or scan the code at the hall.</Text>
-      </CardContent>
-      <CardFooter className="flex-wrap">
-        <Button onPress={() => open("/scan")}>
+    <Card className="items-center gap-4 px-4 py-8">
+      <TableOutline width={140} />
+      <View className="items-center gap-2">
+        <Text role="heading" aria-level={2} className="text-center font-bold tracking-tight text-title">
+          Welcome to Runout
+        </Text>
+        <Text className="text-center text-body text-muted-foreground">Follow a tournament live, sign up for one, and find events at halls near you.</Text>
+      </View>
+      <Text variant="muted" className="text-center">
+        Got a link or a QR code from a tournament director? Open it, or scan the code at the hall.
+      </Text>
+      <View className="w-full gap-2">
+        <Button size="lg" onPress={() => open("/scan")}>
+          <Icon as={ScanLine} size={20} className="text-primary-foreground" />
           <Text>Scan a code</Text>
         </Button>
-        <Button variant="outline" onPress={() => router.navigate("/events")}>
+        <Button variant="outline" size="lg" onPress={() => router.navigate("/events")}>
           <Text>Find an event</Text>
         </Button>
-      </CardFooter>
+      </View>
     </Card>
   );
 }
 
 // ---- Next up --------------------------------------------------------------------------
+
+const STATE_BADGE: Record<NextUpItem["state"], "live" | "outline" | "ok" | "muted"> = {
+  started: "live",
+  open: "ok",
+  closed: "muted",
+  unknown: "muted",
+};
 
 export function NextUpCard({ codes }: { codes: SignupCode[] }) {
   const key = codes.length ? codes.map((c) => c.eventId).join(",") : null;
@@ -119,36 +123,74 @@ export function NextUpCard({ codes }: { codes: SignupCode[] }) {
   // Nothing saved, or nothing still to come: the card hides itself.
   if (state.status === "idle" || (state.status === "ready" && state.data.length === 0)) return null;
   const today = localDay(new Date());
+  const allSignups = { label: "All my sign-ups", onPress: () => open("/me/signups") };
+  if (state.status !== "ready") {
+    return (
+      <Section title="Next up" action={allSignups}>
+        <ListCard>
+          {state.status === "loading" ? <NextUpLoading /> : <CardError message={state.message} onRetry={retry} />}
+        </ListCard>
+      </Section>
+    );
+  }
+  const [first, ...rest] = state.data;
+  const firstTitle = first.name ?? `Event ${first.eventId}`;
+  const firstDay = first.date ? dayLabel(first.date, today) : null;
+  const openEvent = (id: string) => open(`/event/${encodeURIComponent(id)}`);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Next up</CardTitle>
-      </CardHeader>
-      {state.status === "loading" ? <CardLoading what="your sign-ups" /> : null}
-      {state.status === "error" ? <CardError message={state.message} onRetry={retry} /> : null}
-      {state.status === "ready" ? (
-        <CardContent className="gap-1">
-          {state.data.map((item) => {
-            const title = item.name ?? `Event ${item.eventId}`;
-            return (
-              <Row
-                key={item.eventId}
+    <Section title="Next up" action={allSignups}>
+      <ListCard>
+        {/* The hero: the soonest event on the hall's felt, its one yellow button below the felt. */}
+        <View className="gap-3 bg-felt px-4 pb-6 pt-5">
+          <View className="flex-row flex-wrap items-center gap-2">
+            {firstDay ? <Overline className="text-foreground">{firstDay}</Overline> : null}
+            <Badge variant={STATE_BADGE[first.state]}>
+              <Text>{STATE_WORDS[first.state]}</Text>
+            </Badge>
+          </View>
+          <Text role="heading" aria-level={3} className="font-bold tracking-tight text-title" numberOfLines={3}>
+            {firstTitle}
+          </Text>
+          <Text className="text-small text-muted-foreground" numberOfLines={2}>
+            Signed up as <Text className="text-small font-semibold text-foreground">{first.signedUpAs}</Text>
+          </Text>
+        </View>
+        <View className="px-4 py-4">
+          <Button size="lg" onPress={() => openEvent(first.eventId)} accessibilityLabel={`${firstTitle}, open the event`}>
+            <Text>{first.state === "started" ? "Follow it live" : "Open the event"}</Text>
+          </Button>
+        </View>
+        {rest.map((item, i) => {
+          const title = item.name ?? `Event ${item.eventId}`;
+          return (
+            <View key={item.eventId} className="border-t border-border">
+              <ListRow
                 title={title}
-                detail={joined(item.date ? dayLabel(item.date, today) : null, STATE_WORDS[item.state])}
-                extra={`Signed up as ${item.signedUpAs}`}
+                detail={joined(item.date ? dayLabel(item.date, today) : null, STATE_WORDS[item.state], `as ${item.signedUpAs}`)}
                 label={`${title}, open the event`}
-                onPress={() => open(`/event/${encodeURIComponent(item.eventId)}`)}
+                onPress={() => openEvent(item.eventId)}
+                last={i === rest.length - 1}
               />
-            );
-          })}
-        </CardContent>
-      ) : null}
-      <CardFooter>
-        <Button variant="link" size="sm" onPress={() => open("/me/signups")} className="px-0">
-          <Text>All my sign-ups</Text>
-        </Button>
-      </CardFooter>
-    </Card>
+            </View>
+          );
+        })}
+      </ListCard>
+    </Section>
+  );
+}
+
+function NextUpLoading() {
+  return (
+    <View aria-busy aria-label="Loading your sign-ups" role="progressbar">
+      <View className="gap-3 bg-felt px-4 pb-6 pt-5">
+        <Skeleton className="h-4 w-24" />
+        <Skeleton className="h-7 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </View>
+      <View className="px-4 py-4">
+        <Skeleton className="h-12 w-full" />
+      </View>
+    </View>
   );
 }
 
@@ -168,50 +210,43 @@ export function RecentCard({ recent, onClear }: { recent: RecentEvent[]; onClear
       setFailed(true);
     }
   };
+  const shown = recentShown(recent);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Recent events</CardTitle>
-        <CardDescription>Events you opened on this phone. Kept only here.</CardDescription>
-      </CardHeader>
-      <CardContent className="gap-1">
-        {recentShown(recent).map((e) => (
-          <Row
+    <Section title="Recent events" action={asking ? undefined : { label: "Clear", spoken: "Clear recent events", onPress: () => setAsking(true) }}>
+      <ListCard>
+        {shown.map((e, i) => (
+          <ListRow
             key={e.eventId}
             title={recentTitle(e)}
             detail={e.date ? dayLabel(e.date, today) : null}
             label={`${recentTitle(e)}, open the event`}
             onPress={() => open(`/event/${encodeURIComponent(e.eventId)}`)}
+            last={i === shown.length - 1 && !asking && !failed}
           />
         ))}
-      </CardContent>
-      {failed ? (
-        <CardContent>
-          <Text role="alert" className="text-status-danger text-small">
-            Couldn&apos;t clear the list. Try again.
-          </Text>
-        </CardContent>
-      ) : null}
-      <CardFooter className="flex-wrap">
-        {asking ? (
-          <>
-            <Text variant="small" className="w-full">
-              Clear every recent event from this phone?
+        {failed ? (
+          <View className="border-b border-border px-4 py-3">
+            <Text role="alert" className="text-small text-status-danger">
+              Couldn&apos;t clear the list. Try again.
             </Text>
-            <Button variant="destructive" size="sm" onPress={clear}>
-              <Text>Clear</Text>
-            </Button>
-            <Button variant="ghost" size="sm" onPress={() => setAsking(false)}>
-              <Text>Keep them</Text>
-            </Button>
-          </>
-        ) : (
-          <Button variant="ghost" size="sm" onPress={() => setAsking(true)} className="px-0">
-            <Text>Clear recent events</Text>
-          </Button>
-        )}
-      </CardFooter>
-    </Card>
+          </View>
+        ) : null}
+        {asking ? (
+          <View className="gap-3 px-4 py-4">
+            <Text variant="small">Clear every recent event from this phone?</Text>
+            <View className="flex-row flex-wrap gap-2">
+              <Button variant="destructive" size="sm" onPress={clear}>
+                <Text>Clear</Text>
+              </Button>
+              <Button variant="ghost" size="sm" onPress={() => setAsking(false)}>
+                <Text>Keep them</Text>
+              </Button>
+            </View>
+          </View>
+        ) : null}
+      </ListCard>
+      <Text variant="caption">Events you opened on this phone. Kept only here.</Text>
+    </Section>
   );
 }
 
@@ -264,44 +299,42 @@ export function NearYouCard({ city, onCity }: { city: string | null; onCity: (ra
 
   const where = place?.kind === "near" ? "you" : place?.kind === "city" ? place.city : null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{where ? `Near ${where}` : "Near you"}</CardTitle>
-        {!place ? <CardDescription>See the next events at pool halls near you.</CardDescription> : null}
-      </CardHeader>
-      {!place ? <PlacePrompt typed={typed} onType={setTyped} finding={finding} onLocate={locateMe} onSearch={searchCity} /> : null}
-      {place ? <NearYouList state={state} where={where as string} onRetry={retry} /> : null}
-      {place ? (
-        <CardFooter className="flex-wrap">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="px-0"
-            onPress={() => {
-              setTyped(city ?? "");
-              setChanging(true);
-            }}
-          >
-            <Text>Change place</Text>
-          </Button>
-        </CardFooter>
-      ) : null}
-    </Card>
+    <Section
+      title={where ? `Near ${where}` : "Near you"}
+      action={
+        place
+          ? {
+              label: "Change",
+              spoken: "Change place",
+              onPress: () => {
+                setTyped(city ?? "");
+                setChanging(true);
+              },
+            }
+          : undefined
+      }
+    >
+      <ListCard>
+        {!place ? <PlacePrompt typed={typed} onType={setTyped} finding={finding} onLocate={locateMe} onSearch={searchCity} /> : null}
+        {place ? <NearYouList state={state} where={where as string} onRetry={retry} /> : null}
+      </ListCard>
+    </Section>
   );
 }
 
 function PlacePrompt(props: { typed: string; onType: (s: string) => void; finding: Finding; onLocate: () => void; onSearch: () => void }) {
   const { typed, onType, finding, onLocate, onSearch } = props;
   return (
-    <CardContent className="gap-3">
+    <View className="gap-3 px-4 py-4">
+      <Text variant="muted">See the next events at pool halls near you.</Text>
       {canLocate() ? (
         <Button variant="outline" onPress={onLocate} disabled={finding.status === "locating"} className="self-start">
-          <Icon as={LocateFixed} size={18} />
+          <Icon as={LocateFixed} size={18} className="text-primary" />
           <Text>{finding.status === "locating" ? "Finding you…" : "Use my location"}</Text>
         </Button>
       ) : null}
       {finding.status === "refused" ? (
-        <Text role="alert" className="text-status-caution text-small">
+        <Text role="alert" className="text-small text-status-caution">
           {finding.message}
         </Text>
       ) : null}
@@ -321,39 +354,38 @@ function PlacePrompt(props: { typed: string; onType: (s: string) => void; findin
           <Text>Search</Text>
         </Button>
       </View>
-    </CardContent>
+    </View>
   );
 }
 
 function NearYouList({ state, where, onRetry }: { state: CardLoad<{ items: NearYouItem[]; venues: number }>; where: string; onRetry: () => void }) {
-  if (state.status === "idle" || state.status === "loading") return <CardLoading what="events near you" />;
+  if (state.status === "idle" || state.status === "loading") return <LoadingRows label="Loading events near you" lead />;
   if (state.status === "error") return <CardError message={state.message} onRetry={onRetry} />;
   const now = new Date();
   if (state.data.items.length === 0) {
     return (
-      <CardContent className="gap-3">
-        <Text variant="muted">
-          {state.data.venues === 0 ? `No pool halls on Runout near ${where} yet.` : `No events posted at halls near ${where} yet.`}
-        </Text>
-        <Button variant="outline" size="sm" onPress={() => router.navigate("/events")} className="self-start">
-          <Text>Browse events</Text>
-        </Button>
-      </CardContent>
+      <EmptyState
+        title={state.data.venues === 0 ? `No pool halls on Runout near ${where} yet.` : `No events posted at halls near ${where} yet.`}
+        message="Try another city, or browse every event."
+        action={{ label: "Browse events", onPress: () => router.navigate("/events") }}
+      />
     );
   }
+  const items = state.data.items;
   return (
-    <CardContent className="gap-1">
-      {state.data.items.map((item) => (
-        <Row
+    <>
+      {items.map((item, i) => (
+        <ListRow
           key={item.key}
+          lead={<TimeBlock iso={item.startsAt} now={now} />}
           title={item.title}
-          detail={whenLabel(item.startsAt, now)}
-          extra={joined(item.venueName, item.city, distanceLabel(item.distanceKm))}
-          label={`${item.title} at ${item.venueName}, open the event`}
+          detail={joined(item.venueName, distanceLabel(item.distanceKm) ?? item.city)}
+          label={`${item.title} at ${item.venueName}, ${whenLabel(item.startsAt, now) ?? ""}, open the event`}
           onPress={item.eventId ? () => open(`/event/${encodeURIComponent(item.eventId as string)}`) : undefined}
+          last={i === items.length - 1}
         />
       ))}
-    </CardContent>
+    </>
   );
 }
 
@@ -367,24 +399,33 @@ export function LeaguesCard({ signedIn }: { signedIn: boolean }) {
   const today = localDay(new Date());
   const soon = state.status === "ready" && state.data.every((m) => (daysUntil(m.playDate, today) ?? 99) < 7);
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{soon ? "My leagues this week" : "My leagues"}</CardTitle>
-      </CardHeader>
-      {state.status === "loading" ? <CardLoading what="your leagues" /> : null}
-      {state.status === "error" ? <CardError message={state.message} onRetry={retry} /> : null}
-      {state.status === "ready" ? (
-        <CardContent className="gap-1">
-          {state.data.map((m) => (
-            <Row
-              key={m.key}
-              title={m.opponent ? `${m.teamName} ${m.home ? "vs" : "at"} ${m.opponent}` : `${m.teamName}: bye`}
-              detail={joined(dayLabel(m.playDate, today), m.leagueName)}
-              label={m.leagueName}
-            />
-          ))}
-        </CardContent>
-      ) : null}
-    </Card>
+    <Section title={soon ? "My leagues this week" : "My leagues"}>
+      <ListCard>
+        {state.status === "loading" ? <LoadingRows label="Loading your leagues" rows={2} /> : null}
+        {state.status === "error" ? <CardError message={state.message} onRetry={retry} /> : null}
+        {state.status === "ready"
+          ? state.data.map((m, i) => {
+              const title = m.opponent ? `${m.teamName} ${m.home ? "vs" : "at"} ${m.opponent}` : `${m.teamName}: bye`;
+              const day = dayLabel(m.playDate, today);
+              return (
+                <ListRow
+                  key={m.key}
+                  title={title}
+                  detail={m.leagueName}
+                  trail={
+                    day ? (
+                      <Text variant="muted" numberOfLines={1} className="max-w-28 text-right">
+                        {day}
+                      </Text>
+                    ) : null
+                  }
+                  label={joined(title, day, m.leagueName) ?? m.leagueName}
+                  last={i === state.data.length - 1}
+                />
+              );
+            })
+          : null}
+      </ListCard>
+    </Section>
   );
 }
