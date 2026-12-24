@@ -31,6 +31,7 @@ import { Badge } from "@/components/shadcn/badge";
 import { buttonVariants } from "@/components/shadcn/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/shadcn/card";
 import { venueEventLink } from "@/lib/venue-event-link";
+import { TableOutline } from "@/components/table-outline";
 import { fetchEventStatus } from "@/lib/signup-api";
 import type { PublicStatus } from "@runout/domain/my-signups";
 import { linkChoices, linkedText, ownsLink, planLine, plansPath, priceText, shownPlans, type AccountChoice } from "@/lib/hall-plans";
@@ -220,7 +221,7 @@ export function VenuePage() {
     };
   }, [id, tries]);
 
-  if (state.kind === "loading") return <Page eyebrow="Venue" title="Loading">{null}</Page>;
+  if (state.kind === "loading") return <HallLoading />;
   if (state.kind === "error") {
     const view = venueErrorView(state.status);
     return (
@@ -448,25 +449,40 @@ function Hall({ data, statuses, onChanged }: { data: VenueDetailReply; statuses:
   );
 }
 
-/** A pool table seen from above (rails and six pockets), drawn in the line colour behind a hall's name. Decoration only. */
-function TableOutline({ className }: { className?: string }) {
+/**
+ * The hall page while it loads: grey shapes of the real page (hero, then the two columns) in the
+ * same 1040 px column, so nothing jumps when the hall arrives (design review 1). Said once to a
+ * screen reader as "Loading the venue".
+ */
+function HallLoading() {
+  const bar = "block rounded-control bg-raised";
   return (
-    <svg className={className} viewBox="0 0 220 120" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" focusable="false">
-      <rect x="10" y="10" width="200" height="100" rx="10" />
-      <rect x="22" y="22" width="176" height="76" rx="2" />
-      {[
-        [16, 16],
-        [110, 13],
-        [204, 16],
-        [16, 104],
-        [110, 107],
-        [204, 104],
-      ].map(([cx, cy]) => (
-        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="6" fill="currentColor" />
-      ))}
-      <circle cx="160" cy="60" r="5" />
-      <line x1="58" y1="22" x2="58" y2="98" strokeDasharray="4 6" />
-    </svg>
+    <main className="app hall-app">
+      <SiteHeader />
+      <div className="content venues hall" aria-busy="true">
+        <p className="sr-only" role="status">
+          Loading the venue
+        </p>
+        <span className={`${bar} h-5 w-28`} aria-hidden="true" />
+        <div className="hall-hero flex flex-col gap-3 rounded-box bg-felt px-4 py-8 sm:px-6" aria-hidden="true">
+          <span className="block h-3 w-32 rounded-control bg-foreground opacity-10" />
+          <span className="block h-10 w-3/5 max-w-md rounded-control bg-foreground opacity-10" />
+          <span className="block h-4 w-2/5 max-w-xs rounded-control bg-foreground opacity-10" />
+          <span className="mt-2 block h-7 w-48 rounded-full bg-foreground opacity-10" />
+        </div>
+        <div className="hall-grid" aria-hidden="true">
+          {[0, 1].map((col) => (
+            <div key={col} className="hall-col">
+              <div className="flex flex-col gap-4 rounded-box border border-solid border-border bg-card p-4">
+                <span className={`${bar} h-5 w-40`} />
+                <span className={`${bar} h-12 w-full`} />
+                <span className={`${bar} h-12 w-full`} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </main>
   );
 }
 

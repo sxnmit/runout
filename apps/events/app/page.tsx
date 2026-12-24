@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDate } from "@/components/ui";
 import { FLASH, showQuestion } from "@/components/event-actions";
 import { SiteHeader } from "@/components/site-nav";
+import { LandingHero, WhatsOn } from "@/components/landing";
+import { TableOutline } from "@/components/table-outline";
 import "./home.css";
 import { Button, buttonVariants } from "@/components/shadcn/button";
 import { createTournament } from "@runout/domain/engine";
@@ -81,6 +83,14 @@ export default function Home() {
     router.push(`/t/${t.id}`);
   };
 
+  // The hero's "New event": the form is on this page (further down), so it moves there and puts the cursor in its first box.
+  const nameInput = useRef<HTMLInputElement>(null);
+  const formSection = useRef<HTMLElement>(null);
+  const startNew = () => {
+    formSection.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    nameInput.current?.focus({ preventScroll: true });
+  };
+
   return (
     <main className="app home-app">
       <SiteHeader />
@@ -90,13 +100,15 @@ export default function Home() {
             {flash}
           </p>
         )}
-        <div className="home-grid">
+        <LandingHero onStart={startNew} />
+        <WhatsOn />
+        <section id="new-event" className="home-grid" aria-labelledby="new-event-title" ref={formSection}>
           <div className="flex min-w-0 flex-col gap-4">
-            <div className="flex flex-col gap-1 pt-2">
-              <span className="text-caption font-bold uppercase tracking-[0.08em] text-muted-foreground">Pool tournaments, run from your phone</span>
-              <h1 className="home-title m-0 font-display text-display font-bold tracking-tight" tabIndex={-1} ref={titleRef}>
+            <div className="flex flex-col gap-1">
+              <span className="text-caption font-bold uppercase tracking-[0.08em] text-muted-foreground">Run an event</span>
+              <h2 id="new-event-title" className="home-title m-0 font-display text-title font-bold tracking-tight" tabIndex={-1} ref={titleRef}>
                 New event
-              </h1>
+              </h2>
             </div>
             <form className="flex flex-col gap-4 rounded-box border border-solid border-border bg-card p-4" onSubmit={create}>
               <div className="seg" role="group" aria-label="Event type">
@@ -109,7 +121,7 @@ export default function Home() {
               </div>
               <label className="field">
                 <span>Name</span>
-                <input className="input" value={name} onChange={(e) => setNameDraft(e.target.value)} required />
+                <input className="input" value={name} onChange={(e) => setNameDraft(e.target.value)} required ref={nameInput} />
               </label>
               <label className="field">
                 <span>Date</span>
@@ -225,26 +237,19 @@ export default function Home() {
             </section>
           ) : (
             hydrated && (
-              <section className="home-empty flex min-w-0 flex-col items-center gap-3 rounded-box border border-dashed border-border px-4 py-8 text-center">
-                <svg className="h-16 w-auto text-border" viewBox="0 0 220 120" fill="none" stroke="currentColor" strokeWidth="4" aria-hidden="true" focusable="false">
-                  <rect x="10" y="10" width="200" height="100" rx="10" />
-                  {[
-                    [16, 16],
-                    [110, 13],
-                    [204, 16],
-                    [16, 104],
-                    [110, 107],
-                    [204, 104],
-                  ].map(([cx, cy]) => (
-                    <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="7" fill="currentColor" />
-                  ))}
-                </svg>
-                <p className="text-subhead font-semibold">No events on this device yet</p>
-                <p className="text-small text-muted-foreground">The ones you create here show up in this list.</p>
+              <section className="flex min-w-0 flex-col gap-2" aria-labelledby="on-this-device">
+                <h2 id="on-this-device" className="m-0 text-caption font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                  On this device
+                </h2>
+                <div className="home-empty flex flex-col items-center gap-2 rounded-box border border-solid border-border bg-card px-4 py-8 text-center">
+                  <TableOutline className="h-14 w-auto text-border" />
+                  <p className="m-0 text-body font-semibold">No events on this device yet</p>
+                  <p className="m-0 text-small text-muted-foreground">The ones you create here show up in this list.</p>
+                </div>
               </section>
             )
           )}
-        </div>
+        </section>
       </div>
     </main>
   );

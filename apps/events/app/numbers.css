@@ -1,0 +1,24 @@
+/* Tabular figures for the web app's number places (scores, lives, money, ranks, ratings, counts,
+   hours), so columns line up like a scoreboard. Body text no longer has them (theme.css: they
+   widen Inter's hyphen); Tailwind screens use the tabular-nums class instead. */
+.round-head .stats,
+.ball,
+.balls,
+.stepper input,
+.chip.total,
+.money,
+.deck-count,
+.board-number,
+.rk-rank,
+.rk-rating,
+.rk-big,
+.rk-stat strong,
+.lg-pts,
+.lg-score,
+.lg-table td,
+.practice-scores,
+.practice-stats dd,
+.venue-hours dd,
+.hall-tables dd {
+  font-variant-numeric: tabular-nums;
+}

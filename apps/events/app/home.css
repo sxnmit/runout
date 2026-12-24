@@ -1,12 +1,46 @@
-/* The start page (app/page.tsx) in the v1 look (Dec 24): a new event on the left, the events on
-   this device on the right from 960px, one column on a phone. Layout only: the shadcn/ui pieces
-   and Tailwind's kit classes carry the look. Kept out of globals.css so branches merge cleanly. */
+/* The start page (app/page.tsx) in the v1 look (Dec 24): a landing. A felt hero with the way in,
+   then what's on (live now, tonight near you, halls near you, the rankings), then the new event
+   form beside the events on this device. One column on a phone, two from 960px. Layout only: the
+   shadcn/ui pieces and Tailwind's kit classes carry the look. Kept out of globals.css so branches
+   merge cleanly. */
 .home-app {
-  max-width: 1040px;
+  max-width: 1120px;
 }
 
 .home {
-  gap: var(--space-4);
+  gap: var(--space-6);
+  padding-top: var(--space-4);
+}
+
+.landing-hero {
+  min-height: 280px;
+  display: flex;
+  align-items: center;
+}
+
+/* Tonight on the left, halls and rankings stacked on the right. */
+.landing-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.landing-live {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  list-style: none;
+}
+
+/* Hairlines between a list card's rows (Sofascore style), never a box per row. */
+.landing-grid li + li > .landing-row {
+  border-top: 1px solid var(--line);
+}
+
+.landing-grid ul,
+.landing-grid ol {
+  list-style: none;
 }
 
 .home-grid {
@@ -14,13 +48,30 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   align-items: start;
+  scroll-margin-top: 80px;
 }
 
 @media (min-width: 960px) {
+  .landing-grid {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  }
+
+  .landing-grid > :first-child {
+    grid-row: span 2;
+  }
+
+  .landing-live {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .home-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--space-6);
-    padding-top: var(--space-4);
+  }
+
+  /* The device list lines up with the form, under the form's heading. */
+  .home-grid > section {
+    padding-top: 52px;
   }
 }
 

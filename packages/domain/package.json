@@ -32,7 +32,8 @@
     "./director/save-state": "./src/director/save-state.ts",
     "./director/signup-settings": "./src/director/signup-settings.ts",
     "./director/pot": "./src/director/pot.ts",
-    "./director/results-export": "./src/director/results-export.ts"
+    "./director/results-export": "./src/director/results-export.ts",
+    "./clock": "./src/clock.ts"
   },
   "scripts": {
     "lint": "eslint",

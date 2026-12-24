@@ -5,6 +5,7 @@
 
 import { TABLE_SIZES, WEEKDAYS, type DayHours, type TableSize } from "@runout/domain/venue-finder";
 import type { VenueProfile, VenueProfileBody } from "@runout/api/venue-finder-contract";
+import { clockTime, dayAndTime, dayLabel, wallClock } from "@runout/domain/clock";
 
 export type DayForm = { open: boolean; from: string; to: string };
 
@@ -98,33 +99,23 @@ export function bodyOf(f: VenueForm): VenueProfileBody {
   };
 }
 
-/** "6:00 PM to 2:00 AM", or "Closed". */
-export function hoursText(d: DayHours, locale = "en-CA"): string {
+/** "6:00 PM to 2:00 AM", or "Closed". The hall's own wall clock, written like every time in Runout (@runout/domain/clock). */
+export function hoursText(d: DayHours): string {
   if (!d) return "Closed";
-  const t = (hhmm: string) =>
-    new Date(Date.UTC(2000, 0, 1, Number(hhmm.slice(0, 2)), Number(hhmm.slice(3, 5)))).toLocaleTimeString(locale, {
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone: "UTC",
-    });
-  return `${t(d.open)} to ${t(d.close)}`;
+  return `${wallClock(d.open)} to ${wallClock(d.close)}`;
 }
 
-/** An event's date and time in the venue's own time zone, as people there read it. */
-export function eventWhen(startsAt: string, timezone: string, locale = "en-CA"): string {
-  return new Date(startsAt).toLocaleString(locale, { timeZone: timezone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** An event's date and time in the venue's own time zone, as people there read it: "Sat, Dec 27, 7:30 PM". */
+export function eventWhen(startsAt: string, timezone: string): string {
+  return dayAndTime(startsAt, timezone);
 }
 
 /**
  * The same moment split for a row that leads with the time (the hall page, v1 look): the day
- * ("Sat, Dec 27") and the clock time ("7:00 p.m."), both in the venue's time zone.
+ * ("Sat, Dec 27") and the clock time ("7:30 PM"), both in the venue's time zone.
  */
-export function eventWhenParts(startsAt: string, timezone: string, locale = "en-CA"): { day: string; time: string } {
-  const at = new Date(startsAt);
-  return {
-    day: at.toLocaleDateString(locale, { timeZone: timezone, weekday: "short", month: "short", day: "numeric" }),
-    time: at.toLocaleTimeString(locale, { timeZone: timezone, hour: "numeric", minute: "2-digit" }),
-  };
+export function eventWhenParts(startsAt: string, timezone: string): { day: string; time: string } {
+  return { day: dayLabel(startsAt, timezone), time: clockTime(startsAt, timezone) };
 }
 
 /** Which of WEEKDAYS (Monday first, 0 to 6) it is now at the venue. */

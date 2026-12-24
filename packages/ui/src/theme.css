@@ -82,7 +82,6 @@ body {
   color: var(--ink);
   font-family: var(--text);
   font-size: 16px;
-  font-variant-numeric: tabular-nums;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }
@@ -92,6 +91,18 @@ input,
 select {
   font: inherit;
   color: inherit;
+}
+
+/* Tabular figures only where numbers line up (times, scores, money, counts), never on body
+   text: Inter's tabular set also widens the hyphen to a figure's width, so "sign-ups" read
+   "sign - ups" while the whole page had it (design review 1, Dec 24). */
+time,
+input[type="number"],
+input[type="date"],
+input[inputmode="numeric"],
+input[inputmode="decimal"],
+.num {
+  font-variant-numeric: tabular-nums;
 }
 
 button {

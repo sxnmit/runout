@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkVenueProfile } from "@runout/domain/venue-finder";
-import { blankForm, bodyOf, eventWhen, formOf, hoursText, instantIn, tablesText } from "../lib/venue-form.ts";
+import { blankForm, bodyOf, eventWhen, eventWhenParts, formOf, hoursText, instantIn, tablesText } from "../lib/venue-form.ts";
 
 test("a blank form with the required boxes filled passes the server's check", () => {
   const f = { ...blankForm(), name: "Shy Lounge", addressLine: "1 King St W", city: "Toronto" };
@@ -40,6 +40,22 @@ test("hours, event times and table counts in words", () => {
   assert.equal(tablesText({ "9ft": 0, "8ft": 0, "7ft": 0, bar_box: 0 }), "");
   assert.equal(tablesText({ "9ft": 1, "8ft": 0, "7ft": 0, bar_box: 0 }), "1 table");
   assert.equal(tablesText({ "9ft": 6, "8ft": 0, "7ft": 2, bar_box: 0 }), "8 tables");
+});
+
+test("event times show on the hall's own clock as 7:30 PM, never the server's or UTC (design review 1)", () => {
+  // 7:30 PM in Toronto on Dec 26 is 00:30 UTC on Dec 27: a UTC clock would say 12:30 AM, Dec 27.
+  assert.deepEqual(eventWhenParts("2026-12-27T00:30:00Z", "America/Toronto"), { day: "Sat, Dec 26", time: "7:30 PM" });
+  assert.equal(eventWhen("2026-12-27T00:30:00Z", "America/Toronto"), "Sat, Dec 26, 7:30 PM");
+  assert.equal(hoursText({ open: "16:00", close: "01:00" }), "4:00 PM to 1:00 AM");
+  // Whatever zone this machine runs in.
+  const was = process.env.TZ;
+  process.env.TZ = "Asia/Tokyo";
+  try {
+    assert.equal(eventWhenParts("2026-12-27T00:30:00Z", "America/Toronto").time, "7:30 PM");
+  } finally {
+    if (was === undefined) delete process.env.TZ;
+    else process.env.TZ = was;
+  }
 });
 
 test("a time typed on the venue's clock becomes the right instant, in winter and summer", () => {

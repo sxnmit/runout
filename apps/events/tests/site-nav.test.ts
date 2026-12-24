@@ -83,3 +83,24 @@ test("only a 404 says the venue isn't there; other failures offer a retry", () =
     assert.notEqual(v.title, "Venue not found");
   }
 });
+
+test("home has its own pill, current only on the home page (design review 1)", () => {
+  assert.equal(SITE_LINKS[0]?.href, "/");
+  assert.ok(isHere("/", "/"));
+  for (const p of ["/venues", "/rankings/players/abc", "/me"]) assert.ok(!isHere(p, "/"), p);
+});
+
+test("the site header is one row: wordmark and pills side by side, full width (design review 1)", () => {
+  const nav = read("components/site-nav.tsx");
+  assert.match(nav, /<div className="site-top-row">\s*<Logo \/>\s*<nav className="site-nav"/);
+  const css = read("app/site-nav.css");
+  assert.doesNotMatch(css, /flex-wrap:\s*wrap/);
+  assert.doesNotMatch(css, /flex: 1 0 100%/);
+});
+
+test("body text has no tabular figures: they widen Inter's hyphen into 'sign - ups' (design review 1)", () => {
+  const theme = readFileSync(join(root, "../../packages/ui/src/theme.css"), "utf8");
+  const body = /html,\s*body\s*\{([^}]*)\}/.exec(theme)?.[1] ?? "";
+  assert.ok(body.includes("font-family"), "html, body rule not found");
+  assert.doesNotMatch(body, /tabular-nums|tnum/);
+});
