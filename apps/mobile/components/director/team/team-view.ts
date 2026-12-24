@@ -25,6 +25,7 @@ import {
   type TeamInput,
   type TeamStatus,
 } from "@runout/domain/teams";
+import { signupsTabLabel } from "../../../lib/director/team-signups.ts";
 import { LINK_HOST } from "../../../lib/links.ts";
 import { SHARE_FAILED, type FileSharer, type ShareAnswer } from "../export/export-view.ts";
 
@@ -42,17 +43,16 @@ export function isTeamEvent(t: Stored): t is TeamEvent & Stored {
 // The shell
 
 /** One tab of the team shell, in the web's order. */
-export type TeamTab = { name: "teams" | "money" | "settings"; label: string };
+export type TeamTab = { name: "teams" | "signups" | "money" | "settings"; label: string };
 
 /**
- * "Teams (N)" (teams not withdrawn), "Money", "Settings".
- * DMS8 (tests/dms8-contract.md): `asking` is the number of team requests waiting; the Builder adds
- * "Sign-ups" / "Sign-ups (N)" after Teams, as the web's team director now has. Unread until then.
+ * "Teams (N)" (teams not withdrawn), "Sign-ups" or "Sign-ups (N)" with N team requests waiting
+ * (DMS8, as the web's team director since PR 80), "Money", "Settings".
  */
 export function teamTabs(e: TeamEvent, asking = 0): TeamTab[] {
-  void asking;
   return [
     { name: "teams", label: `Teams (${e.teams.filter((t) => !t.withdrawn).length})` },
+    { name: "signups", label: signupsTabLabel(asking) },
     { name: "money", label: "Money" },
     { name: "settings", label: "Settings" },
   ];

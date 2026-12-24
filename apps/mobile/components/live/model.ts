@@ -7,17 +7,23 @@ import { stageOf, stageTitle, type Stage } from "@runout/domain/board";
 import { alive, currentDraw, currentMatches, matchesOnTables, matchesWaiting, playerById, publicCopy, standings, type PublicTournament } from "@runout/domain/engine";
 import { ordinal } from "@runout/domain/follow";
 import { leftRunning } from "@runout/domain/lifecycle";
+import type { PublicTeamEvent } from "@runout/domain/teams";
+import { readTeamPage } from "../../lib/team-signup.ts";
 import { cents, dollars, eventDate, when } from "./format.ts";
 
 /** The public copy as this screen reads it. */
-export type LiveEvent = { kind: "lives"; t: PublicTournament } | { kind: "team"; name: string; updatedAt: number };
+/** A team event carries its public page (DMS8) when the copy has what the page needs. */
+export type LiveEvent = { kind: "lives"; t: PublicTournament } | { kind: "team"; name: string; updatedAt: number; page?: PublicTeamEvent };
 
 /** Null when the stored state is not an event this screen can read. A director's full copy is stripped first. */
 export function parseEvent(state: unknown): LiveEvent | null {
   if (!state || typeof state !== "object") return null;
   const s = state as { kind?: unknown; name?: unknown; updatedAt?: unknown; players?: unknown };
   const updatedAt = typeof s.updatedAt === "number" ? s.updatedAt : 0;
-  if (s.kind === "team") return { kind: "team", name: typeof s.name === "string" ? s.name : "", updatedAt };
+  if (s.kind === "team") {
+    const page = readTeamPage(state);
+    return { kind: "team", name: typeof s.name === "string" ? s.name : "", updatedAt, ...(page ? { page } : {}) };
+  }
   if (!Array.isArray(s.players)) return null;
   try {
     return { kind: "lives", t: publicCopy(state as PublicTournament) };

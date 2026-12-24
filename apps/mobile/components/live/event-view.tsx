@@ -1,5 +1,6 @@
 // One event on the phone: banners, the info header, the followed player and the four live
-// tabs, kept up to date by useLiveEvent while the app is on screen.
+// tabs, kept up to date by useLiveEvent while the app is on screen. A team event shows its team
+// page (DMS8: components/live/team-page.tsx) with the team sign-up form.
 import { router } from "expo-router";
 import { useState } from "react";
 import { Linking, View } from "react-native";
@@ -11,6 +12,7 @@ import { InfoHeader } from "./info-header";
 import { defaultTab, eventBanners, info, memberLine, noCopy, offlineBanner, TABS, type Tab } from "./model";
 import { Banner, Empty, TabBar } from "./parts";
 import { DrawTab, PayoutsTab, StandingsTab, TablesTab } from "./tabs";
+import { TeamPage } from "./team-page";
 import { canReadEvents, useEventPrice, useLiveEvent } from "./use-live-event";
 
 const webBase = apiBaseFromEnv();
@@ -30,7 +32,9 @@ export function EventView({ id }: { id: string }) {
       </View>
     );
   }
-  if (snap.event?.kind === "team") return <TeamEvent id={id} name={snap.event.name} />;
+  if (snap.event?.kind === "team") {
+    return snap.event.page ? <TeamPage id={id} page={snap.event.page} /> : <TeamEvent id={id} name={snap.event.name} />;
+  }
 
   // The clock of the latest poll: it moves every few seconds while the screen is open, and
   // reading it from the poll keeps this render pure.
@@ -100,11 +104,12 @@ function NotFound() {
 }
 
 /** Team events are not in the app for v1: say so plainly and offer the web page. */
+/** A team event whose copy is missing what its page needs (an older or broken copy): the web page has it. */
 function TeamEvent({ id, name }: { id: string; name: string }) {
   return (
     <View className="gap-3 py-6">
       {name ? <Text variant="h1">{name}</Text> : null}
-      <Text>This is a team event. Open it in a browser for now.</Text>
+      <Text>This team event&apos;s page can&apos;t be shown in the app. Open it in a browser.</Text>
       {webBase && (
         <Button variant="outline" onPress={() => void Linking.openURL(`${webBase}/live/${encodeURIComponent(id)}`)}>
           <Text>Open in a browser</Text>
