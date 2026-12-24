@@ -153,13 +153,26 @@ begin
     to_quantity integer not null,
     changed_by uuid references auth.users (id) on delete set null,
     changed_at timestamptz not null default now(),
-    -- A line of the same venue; lines are never deleted, so neither is this.
-    constraint order_line_changes_line_at_venue foreign key (line_id, venue_id) references venue.order_lines (id, venue_id),
+    -- A line of the same venue. Lines go only with their venue (0005's
+    -- venues_delete, which cascades), and this row goes with its line, so the
+    -- owner can still delete the venue once a quantity has changed.
+    constraint order_line_changes_line_at_venue foreign key (line_id, venue_id) references venue.order_lines (id, venue_id) on delete cascade,
     constraint order_line_changes_from_range check (from_quantity between 1 and 99),
     constraint order_line_changes_to_range check (to_quantity between 1 and 99),
     constraint order_line_changes_a_change check (from_quantity <> to_quantity)
   );
   create index if not exists order_line_changes_by_line on venue.order_line_changes (line_id, changed_at);
+  -- Over an earlier draft of 0222 (the line key without cascade): put it back with cascade.
+  if not exists (
+    select 1 from pg_catalog.pg_constraint
+    where conrelid = 'venue.order_line_changes'::regclass
+      and conname = 'order_line_changes_line_at_venue'
+      and confdeltype = 'c'
+  ) then
+    alter table venue.order_line_changes drop constraint if exists order_line_changes_line_at_venue;
+    alter table venue.order_line_changes add constraint order_line_changes_line_at_venue
+      foreign key (line_id, venue_id) references venue.order_lines (id, venue_id) on delete cascade;
+  end if;
 
   alter table venue.menu_items enable row level security;
   alter table venue.order_lines enable row level security;
