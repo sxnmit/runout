@@ -298,6 +298,8 @@ test("the director can say a deposit holds a spot; it is only stored, and player
     await expect(director.locator(".person", { hasText: name })).toBeVisible();
   }
   await director.getByRole("button", { name: "Start with 2 players" }).click();
+  // Ann signed up but was never checked in, so Start asks first (#252).
+  await director.getByRole("alertdialog").getByRole("button", { name: "Start", exact: true }).click();
   await director.getByRole("button", { name: "Skip" }).click();
   await openPayoutsTab(director);
   await expect(depositButton(director)).toBeDisabled();
