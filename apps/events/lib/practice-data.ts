@@ -99,6 +99,44 @@ export const cancel = (): DataState => IDLE;
 export const canDelete = (state: DataState) => state.step === "confirm" && !state.busy && deleteConfirmed(state.typed);
 
 /**
+ * True when Download (and "Delete all my practice…") may be pressed: not mid-call,
+ * and not in the confirm step, where a download would quietly close it and drop
+ * what the player typed.
+ */
+export const canStart = (state: DataState) => state.step === "idle" && !state.busy;
+
+/** True when "Keep my practice" may be pressed: in the confirm step and not mid-call. */
+export const canKeep = (state: DataState) => state.step === "confirm" && !state.busy;
+
+/** The state shown while a call runs: the same step, busy. */
+export const begin = (state: DataState): DataState => ({ ...state, busy: true });
+
+/**
+ * Runs one step at a time. While a step's call is out, any other press is
+ * dropped (it returns null and sends nothing), so a fast double press can't send
+ * DELETE twice even before the screen has redrawn with busy set. `apply` draws a
+ * state (React's setState). A step that throws puts the screen back as it was.
+ */
+export function createStepper(apply: (state: DataState) => void) {
+  let running = false;
+  return async function step(from: DataState, run: () => Promise<DataState>): Promise<DataState | null> {
+    if (running || from.busy) return null;
+    running = true;
+    apply(begin(from));
+    try {
+      const next = await run();
+      apply(next);
+      return next;
+    } catch {
+      apply(from);
+      return null;
+    } finally {
+      running = false;
+    }
+  };
+}
+
+/**
  * Delete, second step: only from the confirm step with DELETE typed; otherwise
  * nothing is sent. A refusal keeps the player on the confirm step with the reason.
  */

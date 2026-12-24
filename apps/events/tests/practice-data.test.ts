@@ -14,9 +14,13 @@ import {
   DELETE_WORD,
   IDLE,
   askDelete,
+  begin,
   canDelete,
+  canKeep,
+  canStart,
   cancel,
   countsOf,
+  createStepper,
   deleteConfirmed,
   exportFile,
   forgotLine,
@@ -179,6 +183,65 @@ test("Keep my practice backs out with nothing deleted", () => {
   assert.equal(forgotLine({ drills: 0, sessions: 5 }), "Deleted 0 drills and 5 sessions. Your account stays.");
 });
 
+test("while a call is out, a second press sends nothing: DELETE goes once", async () => {
+  const sent: string[] = [];
+  let answer: (r: PracticeResult<ForgetReply>) => void = () => {};
+  const deps: DataDeps = {
+    token: "tok-abc",
+    call: <T>(method: "GET" | "DELETE", path: string) => {
+      sent.push(`${method} ${path}`);
+      return new Promise<PracticeResult<T>>((resolve) => {
+        answer = resolve as typeof answer;
+      });
+    },
+    save: () => {},
+  };
+  const drawn: DataState[] = [];
+  const step = createStepper((s) => drawn.push(s));
+  const confirm: DataState = { step: "confirm", counts: countsOf(full), typed: "DELETE", busy: false, problem: null };
+  // Two presses before the screen redraws: both see the same not-busy state.
+  const first = step(confirm, () => runDelete(confirm, deps));
+  const second = step(confirm, () => runDelete(confirm, deps));
+  assert.equal(await second, null);
+  // The screen shows busy while the call is out, so every button is off.
+  assert.deepEqual(drawn, [begin(confirm)]);
+  assert.equal(drawn[0].busy, true);
+  assert.equal(canDelete(drawn[0]), false);
+  assert.equal(canKeep(drawn[0]), false);
+  await Promise.resolve();
+  answer(ok({ drills: 3, sessions: 2 }));
+  const done = await first;
+  assert.deepEqual(sent, ["DELETE "]);
+  assert.equal(done?.step, "idle");
+  assert.equal(drawn.at(-1), done);
+  // A state already drawn busy is refused too.
+  assert.equal(await step(begin(IDLE), () => runExport(deps)), null);
+  assert.deepEqual(sent, ["DELETE "]);
+});
+
+test("after a step ends the next press goes through, and a step that throws puts the screen back", async () => {
+  const drawn: DataState[] = [];
+  const step = createStepper((s) => drawn.push(s));
+  const from: DataState = { step: "idle", note: null, busy: false };
+  assert.equal(await step(from, async () => { throw new Error("boom"); }), null);
+  assert.deepEqual(drawn, [begin(from), from]);
+  const note: DataState = { step: "idle", busy: false, note: { tone: "ok", text: "Saved." } };
+  assert.equal(await step(from, async () => note), note);
+  assert.equal(drawn.at(-1), note);
+});
+
+test("Download and Delete… only work when idle and not busy; Keep only in the confirm step and not busy", () => {
+  const confirm: DataState = { step: "confirm", counts: countsOf(full), typed: "DEL", busy: false, problem: null };
+  assert.equal(canStart(IDLE), true);
+  assert.equal(canStart(begin(IDLE)), false);
+  // Download during the confirm step would close it and drop the typed word.
+  assert.equal(canStart(confirm), false);
+  assert.equal(canKeep(confirm), true);
+  assert.equal(canKeep(begin(confirm)), false);
+  assert.equal(canKeep(IDLE), false);
+  assert.deepEqual(begin(confirm), { ...confirm, busy: true });
+});
+
 // Source checks on the screens.
 const tab = readFileSync(new URL("../components/practice-data.tsx", import.meta.url), "utf8");
 const page = readFileSync(new URL("../components/practice.tsx", import.meta.url), "utf8");
@@ -187,9 +250,13 @@ test("the tab wires each button to its step: download, ask, typed word, delete, 
   assert.match(tab, /onClick=\{\(\) => void step\(state, \(\) => runExport\(deps\)\)\}[^>]*>\s*Download my practice/);
   assert.match(tab, /onClick=\{\(\) => void step\(state, \(\) => askDelete\(deps\)\)\}[^>]*>\s*Delete all my practice…/);
   assert.match(tab, /onChange=\{\(e\) => setState\(typed\(state, e\.target\.value\)\)\}/);
-  assert.match(tab, /if \(!canDelete\(state\)\) return;\s*const next = await step\(state, \(\) => runDelete\(state, deps\)\);\s*if \(next\.step === "idle"\) await onDeleted\(\);/);
+  assert.match(tab, /if \(!canDelete\(state\)\) return;\s*const next = await step\(state, \(\) => runDelete\(state, deps\)\);\s*if \(next\?\.step === "idle"\) await onDeleted\(\);/);
   assert.match(tab, /<button type="submit" className="btn danger" disabled=\{!canDelete\(state\)\}>\s*Delete everything/);
-  assert.match(tab, /onClick=\{\(\) => setState\(cancel\(\)\)\}>\s*Keep my practice/);
+  assert.match(tab, /disabled=\{!canKeep\(state\)\} onClick=\{\(\) => setState\(cancel\(\)\)\}>\s*Keep my practice/);
+  // One stepper for the tab's life, so a second press mid-call is dropped.
+  assert.match(tab, /const \[step\] = useState\(\(\) => createStepper\(setState\)\);/);
+  assert.equal(tab.match(/disabled=\{!canStart\(state\)\} onClick=\{\(\) => void step\(state, \(\) => (runExport|askDelete)\(deps\)\)\}/g)?.length, 2);
+  assert.doesNotMatch(tab, /setState\(\{ \.\.\.from, busy: true \}\)/);
   assert.match(tab, /whatGoes\(state\.counts\)\.goes\.map/);
   assert.match(tab, /whatGoes\(state\.counts\)\.stays/);
   assert.match(tab, /const deps: DataDeps = \{ call: practiceCall, token, save: download \}/);
@@ -203,6 +270,22 @@ test("the practice page has a Your data tab for signed-in players, and offers si
   assert.match(page, /disabled=\{t !== "library" && !token\}/);
   assert.match(page, /\{tab === "data" && token && <DataTab token=\{token\} onDeleted=\{reload\} \/>\}/);
   assert.match(page, /token === null && \([\s\S]{0,120}<Link href="\/account\/sign-in">Sign in<\/Link>[^<]*download or delete your practice data/);
+});
+
+test("keyboard focus follows the confirm step: into the DELETE box when it opens, back to its button when it closes", () => {
+  assert.match(tab, /<input\s+ref=\{word\}\s+id=\{wordId\}/);
+  assert.match(tab, /<button ref=\{opener\} type="button" className="btn danger"/);
+  assert.match(tab, /\(state\.step === "confirm" \? word\.current : opener\.current\)\?\.focus\(\);\s*\}, \[state\.step\]\);/);
+  assert.match(tab, /if \(shown\.current === state\.step\) return;\s*shown\.current = state\.step;/);
+});
+
+test("a refusal banner has its own warning style, from the theme's warn token", () => {
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const rule = css.match(/\n\.banner\.warn \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(rule, /border-color: var\(--warn\);/);
+  assert.match(rule, /background: color-mix\(in srgb, var\(--warn\) \d+%, var\(--card\)\);/);
+  assert.doesNotMatch(rule, /#[0-9a-f]{3,8}\b|rgba?\(/i);
+  assert.match(tab, /className=\{`banner\$\{state\.note\.tone === "warn" \? " warn" : ""\}`\}/);
 });
 
 test("the Your data tab uses only theme tokens for colour", () => {

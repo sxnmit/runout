@@ -11,8 +11,8 @@ import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient, accessToken } from "@/lib/auth";
-import { leagueCall, seasonPath, type LeagueResult } from "@/lib/leagues/api";
-import { myTeams, nextLine, nextMatch, seasonsToRead, type MyTeamItem, type NextMatch } from "@/lib/leagues/mine";
+import { leagueCall, seasonPath } from "@/lib/leagues/api";
+import { myLeaguesNotes, myTeams, nextLine, readNextMatches, type MyTeamItem, type NextMatch, type SignedState } from "@/lib/leagues/mine";
 import { deviceStore, readSaved, type Saved } from "@/lib/leagues/saved";
 import type { MyLeaguesReply, ScheduleView } from "@/lib/leagues/types";
 import { codeFromHash, leagueIdFrom, localToday } from "@/lib/leagues/view";
@@ -63,11 +63,9 @@ function OpenLeague() {
   );
 }
 
-type Signed = { kind: "loading" } | { kind: "off" } | { kind: "signed-out" } | { kind: "read"; result: LeagueResult<MyLeaguesReply> };
-
 function MyLeagues() {
   const [saved, setSaved] = useState<Saved>({ leagues: [], teams: [] });
-  const [signed, setSigned] = useState<Signed>({ kind: "loading" });
+  const [signed, setSigned] = useState<SignedState>({ kind: "loading" });
   const [nexts, setNexts] = useState<Map<string, NextMatch | null>>(new Map());
   useEffect(() => {
     // Codes on this device and the account's leagues are read once the page is in the browser.
@@ -84,16 +82,11 @@ function MyLeagues() {
       if (!live) return;
       setSigned({ kind: "read", result });
       if (!result.ok) return;
-      // Each current team's next match, from its season's public schedule (the phone's Home card does the same).
-      const { current } = myTeams(result.data, device.teams);
-      const found = new Map<string, NextMatch | null>();
-      const today = localToday();
-      await Promise.all(
-        seasonsToRead(current).map(async (s) => {
-          const schedule = await leagueCall<ScheduleView>("GET", `${seasonPath(s.leagueId, s.seasonId)}/schedule`);
-          if (!schedule.ok) return;
-          for (const t of current) if (t.seasonId === s.seasonId) found.set(t.key, nextMatch(schedule.data.fixtures, t.teamId, today));
-        }),
+      // Each current team's next match, from its own season's public schedule (the phone's Home card does the same).
+      const found = await readNextMatches(
+        myTeams(result.data, device.teams).current,
+        (leagueId, seasonId) => leagueCall<ScheduleView>("GET", `${seasonPath(leagueId, seasonId)}/schedule`),
+        localToday(),
       );
       if (live) setNexts(found);
     })();
@@ -104,16 +97,16 @@ function MyLeagues() {
 
   const reply = signed.kind === "read" && signed.result.ok ? signed.result.data : null;
   const teams = myTeams(reply, saved.teams);
-  const none = saved.leagues.length + teams.current.length + teams.past.length + teams.onDevice.length === 0;
+  const notes = myLeaguesNotes(signed, saved.leagues.length, teams);
   return (
     <section className="stack" aria-label="My leagues">
       <h2 className="lg-sub">My leagues</h2>
-      {signed.kind === "loading" && (
+      {notes.loading && (
         <p className="small muted" role="status">
           Loading your teams…
         </p>
       )}
-      {signed.kind === "signed-out" && (
+      {notes.signIn && (
         <div className="card stack">
           <p className="small">Sign in to see every league team on your account, on any device.</p>
           <div className="btn-row">
@@ -123,9 +116,9 @@ function MyLeagues() {
           </div>
         </div>
       )}
-      {signed.kind === "read" && !signed.result.ok && (
+      {notes.failed && (
         <p className="banner warn" role="alert">
-          Couldn&apos;t load your account&apos;s teams. {signed.result.error.message}
+          {notes.failed}
         </p>
       )}
       {saved.leagues.length > 0 && (
@@ -144,13 +137,9 @@ function MyLeagues() {
         </div>
       )}
       <TeamList title="This season" items={teams.current} nexts={nexts} />
-      <TeamList title={signed.kind === "read" ? "On this device, not on your account yet" : "Your teams on this device"} items={teams.onDevice} nexts={nexts} />
+      <TeamList title={notes.onDeviceTitle} items={teams.onDevice} nexts={nexts} />
       <TeamList title="Past" items={teams.past} nexts={nexts} />
-      {none && signed.kind !== "loading" && (
-        <p className="empty">
-          {signed.kind === "read" ? "No league teams on your account yet. Ask your captain for the team's join link." : "No leagues yet. Start one, or open your captain's join link."}
-        </p>
-      )}
+      {notes.empty && <p className="empty">{notes.empty}</p>}
     </section>
   );
 }

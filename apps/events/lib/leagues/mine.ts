@@ -6,8 +6,9 @@
 // Kept out of React so node tests can run it.
 
 import { STATUS_WORDS, dayLabel } from "./view.ts";
+import type { LeagueResult } from "./api.ts";
 import type { SavedTeam } from "./saved.ts";
-import type { Fixture, MyLeaguesReply } from "./types.ts";
+import type { Fixture, MyLeaguesReply, ScheduleView } from "./types.ts";
 
 /** Seasons that are over: their teams go under Past. */
 const OVER = new Set(["done", "cancelled"]);
@@ -118,6 +119,86 @@ export function nextMatch(fixtures: readonly Fixture[], teamId: string, today: s
   if (!next) return null;
   const home = next.home.id === teamId;
   return { playDate: next.playDate, week: next.week, opponent: home ? (next.away?.name ?? null) : next.home.name, home };
+}
+
+/**
+ * Each current team's next match, from the schedules read (keyed by season id).
+ * A team only ever takes a match from its own season's schedule, so a player in
+ * two leagues never sees the other league's opponent or date. A team whose
+ * schedule read failed (or wasn't read) gets no entry, so the screen shows
+ * nothing rather than "no match"; a team with no match left gets null.
+ */
+export function nextMatches(
+  current: readonly MyTeamItem[],
+  schedules: ReadonlyMap<string, LeagueResult<ScheduleView>>,
+  today: string,
+): Map<string, NextMatch | null> {
+  const out = new Map<string, NextMatch | null>();
+  for (const t of current) {
+    const read = schedules.get(t.seasonId);
+    if (!read || !read.ok || !Array.isArray(read.data?.fixtures)) continue;
+    // The reply names its season; one that answers for another season is not this team's schedule.
+    if (read.data.season && read.data.season.id !== t.seasonId) continue;
+    out.set(t.key, nextMatch(read.data.fixtures, t.teamId, today));
+  }
+  return out;
+}
+
+/**
+ * Reads the schedules seasonsToRead picks (one call each, side by side) and
+ * returns nextMatches for the current teams. `read` is the schedule call, passed
+ * in so tests use a fake; a read that throws counts as a failed read.
+ */
+export async function readNextMatches(
+  current: readonly MyTeamItem[],
+  read: (leagueId: string, seasonId: string) => Promise<LeagueResult<ScheduleView>>,
+  today: string,
+): Promise<Map<string, NextMatch | null>> {
+  const schedules = new Map<string, LeagueResult<ScheduleView>>();
+  await Promise.all(
+    seasonsToRead(current).map(async (s) => {
+      try {
+        schedules.set(s.seasonId, await read(s.leagueId, s.seasonId));
+      } catch {
+        // Left out: the teams of this season show no next match.
+      }
+    }),
+  );
+  return nextMatches(current, schedules, today);
+}
+
+/** What My leagues says around its lists, from where the account read stands. */
+export type SignedState = { kind: "loading" } | { kind: "off" } | { kind: "signed-out" } | { kind: "read"; result: LeagueResult<MyLeaguesReply> };
+
+export type MyLeaguesNotes = {
+  /** "Loading your teams…" while the account is being read. */
+  loading: boolean;
+  /** The sign-in card (signed out). */
+  signIn: boolean;
+  /** The failed-read banner's text, or null. */
+  failed: string | null;
+  /** The empty line, or null. Never shown next to the failed-read banner, which would contradict it. */
+  empty: string | null;
+  /** The title over teams known only from this browser's codes. */
+  onDeviceTitle: string;
+};
+
+export function myLeaguesNotes(signed: SignedState, leaguesRun: number, teams: MyTeams): MyLeaguesNotes {
+  const read = signed.kind === "read" ? signed.result : null;
+  const nothing = leaguesRun + teams.current.length + teams.past.length + teams.onDevice.length === 0;
+  const settled = signed.kind !== "loading" && (read === null || read.ok);
+  return {
+    loading: signed.kind === "loading",
+    signIn: signed.kind === "signed-out",
+    failed: read && !read.ok ? `Couldn't load your account's teams. ${read.error.message}` : null,
+    empty:
+      nothing && settled
+        ? read
+          ? "No league teams on your account yet. Ask your captain for the team's join link."
+          : "No leagues yet. Start one, or open your captain's join link."
+        : null,
+    onDeviceTitle: read ? "On this device, not on your account yet" : "Your teams on this device",
+  };
 }
 
 /** "Tue, Jan 12 · vs Bankers, home", "Tue, Jan 12 · at Aces", or "Tue, Jan 12 · bye week". */

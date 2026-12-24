@@ -567,6 +567,13 @@ html:has(.tabs) {
   z-index: 10;
 }
 
+/* A refusal or a failed read: the warning colour, so it never reads like the accent's good-news note. */
+.banner.warn {
+  background: color-mix(in srgb, var(--warn) 10%, var(--card));
+  border-color: var(--warn);
+  color: var(--ink);
+}
+
 /* A called-off event: the warning colour rather than the accent, so it never reads as good news. */
 .banner.called-off {
   background: transparent;
