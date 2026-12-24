@@ -171,7 +171,8 @@ test("every venue table has row level security on, and no policy on staff reads 
      where n.nspname = 'venue' and c.relkind = 'r' order by 1`);
   assert.deepEqual(
     rows.map((r) => [r.relname, r.relrowsecurity]),
-    ["invites", "rates", "sessions", "staff", "tables", "venues"].map((t) => [t, true]),
+    // 0222 (POS3) adds menu_items, order_lines and order_line_changes, server path only.
+    ["invites", "menu_items", "order_line_changes", "order_lines", "rates", "sessions", "staff", "tables", "venues"].map((t) => [t, true]),
   );
   const { rows: policies } = await db.query<{ qual: string | null; with_check: string | null }>(
     "select qual, with_check from pg_policies where schemaname = 'venue' and tablename = 'staff'",

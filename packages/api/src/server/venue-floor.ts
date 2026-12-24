@@ -24,7 +24,10 @@ import {
   type TableTimeSnapshot,
 } from "@runout/domain/venue-floor";
 import { isVenueRole } from "@runout/domain/venue-access";
-import type { FloorCalls, FloorRateRow, FloorTableRow, FloorTableTimeRow, FloorTabRow, Store } from "@runout/db/server";
+import { lineCents } from "@runout/domain/venue-menu";
+import { orderSubtotalCents } from "@runout/domain/venue";
+import type { FloorCalls, FloorRateRow, FloorTableRow, FloorTableTimeRow, FloorTabRow, Store, TabLineRow } from "@runout/db/server";
+import type { TabLine } from "../venue-menu-contract.ts";
 import type {
   AddRateBody,
   AddTableBody,
@@ -147,15 +150,35 @@ const tableTimeOf = (t: FloorTableTimeRow, asOf: number): FloorTableTime => ({
   soFarCents: tableTimeSoFarCents(snapshotOf(t), asOf),
 });
 
-const tabOf = (t: FloorTabRow, asOf: number): FloorTab => ({
-  tabId: t.tabId,
-  label: t.label,
-  currency: t.currency,
-  startedAt: iso(t.startedAtMs),
-  endedAt: t.endedAtMs === null ? null : iso(t.endedAtMs),
-  tableTimes: t.tableTimes.map((x) => tableTimeOf(x, asOf)),
-  tableCents: tabTableCents(t.tableTimes.map(snapshotOf), asOf),
+/** One line of food or drink as the routes send it (POS3). */
+export const tabLineOf = (l: TabLineRow): TabLine => ({
+  lineId: l.lineId,
+  tabId: l.tabId,
+  menuItemId: l.menuItemId,
+  name: l.name,
+  quantity: l.quantity,
+  unitPriceCents: l.unitPriceCents,
+  currency: l.currency,
+  lineCents: lineCents(l),
+  addedAt: iso(l.addedAtMs),
+  removedAt: l.removedAtMs === null ? null : iso(l.removedAtMs),
 });
+
+/** A tab as every floor and menu reply sends it: its table time so far at `asOf`, and (POS3) the food and drink still on it. */
+export const tabOf = (t: FloorTabRow, asOf: number): FloorTab => {
+  const lines = t.lines.filter((l) => l.removedAtMs === null);
+  return {
+    tabId: t.tabId,
+    label: t.label,
+    currency: t.currency,
+    startedAt: iso(t.startedAtMs),
+    endedAt: t.endedAtMs === null ? null : iso(t.endedAtMs),
+    tableTimes: t.tableTimes.map((x) => tableTimeOf(x, asOf)),
+    tableCents: tabTableCents(t.tableTimes.map(snapshotOf), asOf),
+    lines: lines.map(tabLineOf),
+    itemsCents: orderSubtotalCents(lines),
+  };
+};
 
 const tableOf = (t: FloorTableRow): FloorTable => ({
   tableId: t.tableId,
