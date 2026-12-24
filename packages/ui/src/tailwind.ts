@@ -4,7 +4,7 @@
 //
 // Colour names follow shadcn/ui, which React Native Reusables' components use (background,
 // foreground, primary, muted-foreground, border, input, ring...), plus Runout's own:
-// raised, edge, status-*, ball-*. The palette is replaced, not extended, so Tailwind's stock
+// raised, felt, edge, status-*, ball-*. The palette is replaced, not extended, so Tailwind's stock
 // colours (blue-500 and the rest) don't exist and every colour on screen is a kit colour.
 // Sizes and corners are replaced the same way: text-caption to text-display, and
 // rounded-control, rounded-box, rounded-full. Spacing stays Tailwind's 4px steps, whose
@@ -45,6 +45,7 @@ export function tailwindTheme(kit: Kit) {
       input: c.edge,
       ring: c.accent,
       raised: c.raised,
+      felt: c.felt,
       edge: c.edge,
       status: { ...c.status },
       ball: { ...Object.fromEntries(c.balls.map((v, i) => [String(i + 1), v])), face: c.ballFace, ink: c.ballInk, ring: c.ballRing } as Record<string, string>,

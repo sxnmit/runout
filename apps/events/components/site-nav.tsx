@@ -1,31 +1,32 @@
 "use client";
 
-// The site header every public area page shares: the logo (a link home), the
-// theme toggle, and a row of links to the site's areas (lib/site-links.ts).
+// The site header every public area page shares: a sticky top bar with the wordmark (a link
+// home) and the site's areas (lib/site-links.ts) as a row of pills, laid out like shadcn/ui's
+// NavigationMenu, in a row under the wordmark that scrolls sideways when it doesn't fit. The
+// current area is a raised pill with a yellow dot, never an underline (v1 look, Dec 24).
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Logo, ThemeToggle } from "@runout/ui";
+import { Logo } from "@runout/ui";
 import { SITE_LINKS, isHere } from "@/lib/site-links";
 import "@/app/site-nav.css";
 
 export function SiteHeader() {
   const path = usePathname() ?? "";
   return (
-    <>
-      <header className="top">
-        <Logo />
-        <div className="top-actions">
-          <ThemeToggle />
-        </div>
-      </header>
+    <header className="top site-top">
+      <Logo />
       <nav className="site-nav" aria-label="Site">
-        {SITE_LINKS.map((l) => (
-          <Link key={l.href} href={l.href} className="icon-btn" aria-current={isHere(path, l.href) ? "page" : undefined}>
-            {l.label}
-          </Link>
-        ))}
+        <ul>
+          {SITE_LINKS.map((l) => (
+            <li key={l.href}>
+              <Link href={l.href} className="site-nav-link" aria-current={isHere(path, l.href) ? "page" : undefined}>
+                {l.label}
+              </Link>
+            </li>
+          ))}
+        </ul>
       </nav>
-    </>
+    </header>
   );
 }

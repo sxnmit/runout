@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { DrawHistory, DrawReveal, latestDraw, livesDrawView, useEventWithDraws, type DrawView } from "@/components/draw";
-import { Logo, ThemeToggle } from "@runout/ui";
+import { Logo } from "@runout/ui";
 import { CancelledNotice, GoneNotice, RoundBoard, RoundHead, Sights, StandingsList, StatusDot, WinnerBanner } from "@/components/ui";
 import { stageOf } from "@runout/domain/board";
 import TeamPublic from "@/components/team-public";
@@ -28,7 +28,6 @@ export default function Live() {
           {team && (team.cancelled ? <StatusDot status="cancelled" /> : <span className="live-dot">Sign-up open</span>)}
           {t && <StatusDot status={stageOf(t)} updatedAt={t.updatedAt} />}
           <MySignupsLink />
-          <ThemeToggle />
         </div>
       </header>
       <div className="content">

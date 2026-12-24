@@ -15,7 +15,7 @@
   grid-auto-columns: minmax(0, 1fr);
   height: calc(64px + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
-  background: var(--card);
+  background: var(--ground);
   border-top: 1px solid var(--line);
 }
 
@@ -28,16 +28,31 @@ html:has(.tabs) {
 }
 
 .tabs button {
+  position: relative;
   border: 0;
   background: none;
-  font-size: 13px;
+  font-size: var(--type-caption);
   font-weight: 600;
   color: var(--muted);
+  transition: color var(--motion-fast);
 }
 
+/* The current tab: ink label under a short yellow bar on the bar's top edge, as in the phone app. */
 .tabs button[aria-current="page"] {
   font-weight: 700;
-  color: var(--accent);
+  color: var(--ink);
+}
+
+.tabs button[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  width: 32px;
+  height: 2px;
+  margin-left: -16px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
 }
 
 .round-head {
@@ -1259,8 +1274,8 @@ html:has(.tabs) {
   justify-content: space-between;
 }
 
-.board-foot .logo {
-  font-size: 1em;
+.board-foot .logo svg {
+  height: 1.35em;
 }
 
 .board-centre {

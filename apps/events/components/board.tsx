@@ -8,7 +8,7 @@
 import { useParams } from "next/navigation";
 import { useCallback, type CSSProperties } from "react";
 import { DrawReveal, latestDraw, useEventWithDraws } from "@/components/draw";
-import { Logo, ThemeToggle } from "@runout/ui";
+import { Logo } from "@runout/ui";
 import { Balls, StatusDot, namesList } from "@/components/ui";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@runout/domain/board";
 import { isTeam } from "@/lib/use-public-event";
@@ -61,7 +61,6 @@ export default function BoardScreen() {
       )}
       <footer className="board-foot">
         <Logo />
-        <ThemeToggle />
       </footer>
     </main>
   );

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Logo, ThemeToggle } from "@runout/ui";
+import { Logo } from "@runout/ui";
 import { SECTIONS, isCurrent } from "@/lib/sections";
 
 /**
@@ -16,9 +16,6 @@ export function VenueShell({ children }: { children: React.ReactNode }) {
     <div className="venue">
       <header className="top">
         <Logo />
-        <div className="top-actions">
-          <ThemeToggle />
-        </div>
       </header>
       <nav className="venue-nav" aria-label="Sections">
         <ul>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Logo, ThemeToggle } from "@runout/ui";
+import { Logo } from "@runout/ui";
 import { CancelledNotice, FinishedNotice, GoneNotice, Sights, formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { canCancelSignup, checkSignup, cleanName, signupLink, spotsLeft, type SignupInput } from "@runout/domain/signup";
@@ -94,7 +94,6 @@ export default function Join() {
         <Logo />
         <div className="top-actions">
           <MySignupsLink always />
-          <ThemeToggle />
         </div>
       </header>
       <div className="content">

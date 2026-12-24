@@ -17,6 +17,8 @@ export type Kit = {
     ground: string;
     card: string;
     raised: string;
+    /** Table felt: a surface for things that are a table (tiles, the live strip, the hall hero). */
+    felt: string;
     /** Quiet divider between list rows. */
     line: string;
     /** Edge of fields and controls: 3:1 or more against every surface (D16). */
@@ -107,6 +109,7 @@ export function parseKit(css: string): Kit {
       ground: colour("ground"),
       card: colour("card"),
       raised: colour("raised"),
+      felt: colour("felt"),
       line: colour("line"),
       edge: colour("edge"),
       ink: colour("ink"),

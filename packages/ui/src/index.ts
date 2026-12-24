@@ -1,2 +1,1 @@
-export { Logo } from "./logo";
-export { ThemeInit, ThemeToggle } from "./theme-toggle";
+export { Logo, Mark, Wordmark } from "./logo";

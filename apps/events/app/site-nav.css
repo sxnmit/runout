@@ -1,13 +1,63 @@
-/* The row of area links under the site header (components/site-nav.tsx). */
-.site-nav {
-  display: flex;
+/* The site header (components/site-nav.tsx): the wordmark, then the areas as pills in a row
+   under it that scrolls sideways when it doesn't fit the column. */
+.site-top {
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 6px 8px;
+  height: auto;
+  min-height: 60px;
+  row-gap: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
 }
 
-.site-nav .icon-btn[aria-current="page"] {
+.site-nav {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 0 calc(-1 * var(--space-4));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.site-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.site-nav ul {
+  display: flex;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0 var(--space-4);
+  list-style: none;
+  width: max-content;
+}
+
+.site-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: var(--type-small);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--motion-fast), background-color var(--motion-fast);
+}
+
+.site-nav-link:hover {
   color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 4px;
+}
+
+.site-nav-link[aria-current="page"] {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.site-nav-link[aria-current="page"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }

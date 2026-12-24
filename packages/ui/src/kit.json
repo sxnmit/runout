@@ -1,0 +1,74 @@
+{
+  "color": {
+    "ground": "#0a0d0c",
+    "card": "#131917",
+    "raised": "#1b2320",
+    "felt": "#0f3d2e",
+    "line": "#26302c",
+    "edge": "#6b7b75",
+    "ink": "#f2f5f3",
+    "muted": "#9caaa4",
+    "accent": "#ffc72c",
+    "accentInk": "#0a0d0c",
+    "accentSoft": "#2e2610",
+    "accentStrong": "#ffd970",
+    "status": {
+      "live": "#ffc72c",
+      "ok": "#5fdc9e",
+      "caution": "#ff9b50",
+      "danger": "#ff8a7a"
+    },
+    "balls": [
+      "#f2b705",
+      "#2f5bff",
+      "#d92d20",
+      "#6941c6",
+      "#e8590c",
+      "#12805c",
+      "#8e1b1b",
+      "#111111"
+    ],
+    "ballFace": "#ffffff",
+    "ballInk": "#0e1116",
+    "ballRing": "#9caaa4"
+  },
+  "type": {
+    "caption": {
+      "size": 13,
+      "lineHeight": 20
+    },
+    "small": {
+      "size": 15,
+      "lineHeight": 23
+    },
+    "body": {
+      "size": 17,
+      "lineHeight": 26
+    },
+    "subhead": {
+      "size": 20,
+      "lineHeight": 23
+    },
+    "title": {
+      "size": 28,
+      "lineHeight": 32
+    },
+    "display": {
+      "size": 40,
+      "lineHeight": 46
+    }
+  },
+  "space": [
+    4,
+    8,
+    12,
+    16,
+    24,
+    32
+  ],
+  "radius": {
+    "control": 10,
+    "box": 16,
+    "pill": 999
+  }
+}

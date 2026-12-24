@@ -1,45 +1,47 @@
-/* Runout theme, shared by the web apps: colours, fonts, base elements, the page column, its header, type and cards.
+/* Runout theme, shared by the web apps: colours, fonts, base elements, the page column, its header and nav, type and cards.
    THE token file: the only place in the UI code allowed to hold a colour value (docs/design/theme.md,
-   checked by .github/scripts/theme-check.mjs). Runout is moving to one dark theme: the dark blocks below are the
-   target values, and slice 1 makes them the only :root block and drops the light one and the toggle.
-   Until then: light by default, dark follows the device unless overridden. */
+   checked by .github/scripts/theme-check.mjs). One dark theme, "the hall at night" (Dec 24 v1 look,
+   /tmp/team/design/v1-look.md): a near-black room with a faint green cast, nine-ball yellow as the one accent,
+   table felt green as a surface for things that are a table. packages/ui/src/kit.json mirrors these values for
+   code that needs them as plain values (npm run kit in packages/ui; a test fails when it is stale). */
 :root {
-  --ground: #f6f7f9;
-  --card: #ffffff;
-  --line: #e3e6eb;
-  --ink: #0e1116;
-  --muted: #5b6472;
-  --accent: #2f5bff;
-  --accent-ink: #ffffff;
-  --accent-soft: #eef2ff;
-  --accent-strong: #1e3fcc;
-  --warn: #b42318;
-  --ok: #067647;
-  --pocket: #c9ced6;
+  --ground: #0a0d0c;
+  --card: #131917;
+  --raised: #1b2320;
+  /* Table felt: a surface under table tiles, the live table strip and the hall hero. Never a button. */
+  --felt: #0f3d2e;
+  --line: #26302c;
+  --edge: #6b7b75;
+  --ink: #f2f5f3;
+  --muted: #9caaa4;
+  /* Nine-ball yellow: what you can press, what is happening now, the winner. One filled yellow thing per screen. */
+  --accent: #ffc72c;
+  --accent-ink: #0a0d0c;
+  --accent-soft: #2e2610;
+  --accent-strong: #ffd970;
+  --warn: #ff8a7a;
+  --ok: #5fdc9e;
+  --pocket: #3a4743;
+  /* Pool balls keep their true colours: they mean lives (the 3 ball is 3 lives). */
   --ball-1: #f2b705;
   --ball-2: #2f5bff;
   --ball-3: #d92d20;
   --ball-4: #6941c6;
   --ball-5: #e8590c;
-  /* New for the single dark theme (Dec 16 mockups). Same in every mode, unused until the build slices. */
   --ball-6: #12805c;
   --ball-7: #8e1b1b;
   --ball-8: #111111;
   --ball-face: #ffffff;
   --ball-ink: #0e1116;
-  --raised: #1d2330;
-  --edge: #6b7587;
-  --ball-ring: #9aa4b2;
-  /* The design kit (Dec 22, design audit D11, D16, D20-22, D27). Same in every mode; the phone app uses it now
-     (through @runout/ui/kit and @runout/ui/tailwind) and the web screens pick it up slice by slice.
-     Field edge: --edge above (3:1 or more on ground, card and raised). Status colours are for text, dots and
-     pill edges on the dark surfaces: live (happening now), ok (done, paid, saved), caution (needs a look),
-     danger (a real problem or a delete). */
-  --status-live: #7c97ff;
-  --status-ok: #6ce9a6;
-  --status-caution: #fdb022;
+  --ball-ring: #9caaa4;
+  /* Status colours for text, dots and pill edges: live (happening now, the accent), ok (done, paid, saved),
+     caution (needs a look; orange, so it never reads as the accent), danger (a real problem or a delete). */
+  --status-live: #ffc72c;
+  --status-ok: #5fdc9e;
+  --status-caution: #ff9b50;
   --status-danger: #ff8a7a;
-  /* Six type sizes with clear steps (D21): caption, small, body, subhead, title, display. Nothing under 13px. */
+  /* Six type sizes with clear steps (D21): caption, small, body, subhead, title, display. Nothing under 13px.
+     Hierarchy also comes from weight: display and title 700, subhead 600, names 600, body 400. */
   --type-caption: 13px;
   --type-small: 15px;
   --type-body: 17px;
@@ -48,6 +50,8 @@
   --type-display: 40px;
   --leading-body: 1.5;
   --leading-heading: 1.15;
+  --tracking-display: -0.02em;
+  --tracking-caps: 0.08em;
   /* Spacing scale (D22). Every box pads 16px (--space-4) so text edges line up. */
   --space-1: 4px;
   --space-2: 8px;
@@ -59,48 +63,11 @@
   --radius-control: 10px;
   --radius-box: 16px;
   --radius-pill: 999px;
+  /* Motion: press and colour feedback, and a result landing. Nothing loops. */
+  --motion-fast: 150ms;
+  --motion-move: 250ms;
   --display: "Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif;
   --text: "Inter Variable", Inter, system-ui, sans-serif;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --ground: #0c0e12;
-    --card: #151922;
-    --line: #272d38;
-    --ink: #eef1f6;
-    --muted: #9aa4b2;
-    --accent: #7c97ff;
-    --accent-ink: #0c0e12;
-    --accent-soft: #1b2445;
-    --accent-strong: #a9bbff;
-    --warn: #ff8a7a;
-    --ok: #6ce9a6;
-    --pocket: #3a4250;
-    --ball-2: #7c97ff;
-    --ball-3: #f97066;
-    --ball-4: #a78bfa;
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme="dark"] {
-  --ground: #0c0e12;
-  --card: #151922;
-  --line: #272d38;
-  --ink: #eef1f6;
-  --muted: #9aa4b2;
-  --accent: #7c97ff;
-  --accent-ink: #0c0e12;
-  --accent-soft: #1b2445;
-  --accent-strong: #a9bbff;
-  --warn: #ff8a7a;
-  --ok: #6ce9a6;
-  --pocket: #3a4250;
-  --ball-2: #7c97ff;
-  --ball-3: #f97066;
-  --ball-4: #a78bfa;
   color-scheme: dark;
 }
 
@@ -115,6 +82,7 @@ body {
   color: var(--ink);
   font-family: var(--text);
   font-size: 16px;
+  font-variant-numeric: tabular-nums;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }
@@ -152,6 +120,9 @@ p {
 }
 
 .top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -160,18 +131,23 @@ p {
   padding: 0 16px;
   padding-top: env(safe-area-inset-top);
   box-sizing: content-box;
+  background: var(--ground);
 }
 
+/* The wordmark (packages/ui/src/wordmark.ts): "runout" with the o drawn as a nine-ball yellow pool ball. */
 .logo {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  min-height: 44px;
   color: var(--ink);
   text-decoration: none;
-  font-family: var(--display);
-  font-weight: 700;
-  font-size: 22px;
-  letter-spacing: -0.5px;
+  border-radius: var(--radius-control);
+}
+
+.logo svg {
+  display: block;
+  height: 24px;
+  width: auto;
 }
 
 .top-actions {
@@ -210,15 +186,15 @@ p {
 .title {
   font-family: var(--display);
   font-weight: 700;
-  font-size: 30px;
-  letter-spacing: -0.8px;
-  line-height: 1.1;
+  font-size: var(--type-title);
+  letter-spacing: var(--tracking-display);
+  line-height: var(--leading-heading);
 }
 
 .label {
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 700;
-  letter-spacing: 0.8px;
+  letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
 }
 

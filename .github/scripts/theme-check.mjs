@@ -101,25 +101,6 @@ export function scanRepo(repoRoot) {
 // slice (docs/design/theme.md, "Slices"), which deletes its line here in the same pull request. Adding to this
 // list needs the Designer's or Reviewer's OK in the pull request; an entry that no longer matches fails the check.
 export const ALLOWLIST = [
-  // Light default, dark only by device setting or the toggle. Slice 1 makes dark the only :root block.
-  { file: "packages/ui/src/theme.css", kind: "light-variant", text: "color-scheme: light;" },
-  { file: "packages/ui/src/theme.css", kind: "light-variant", text: "@media (prefers-color-scheme: dark) {" },
-  { file: "packages/ui/src/theme.css", kind: "light-variant", text: ':root:not([data-theme="light"]) {' },
-  // The light/dark/auto toggle. Slice 1 removes it and its buttons.
-  { file: "packages/ui/src/theme-toggle.tsx", kind: "light-variant", text: 'type Theme = "auto" | "light" | "dark";' },
-  { file: "packages/ui/src/theme-toggle.tsx", kind: "light-variant", text: 'return saved === "light" || saved === "dark" ? saved : "auto";' },
-  // Browser bar colours per device setting. Slice 1 sets one dark value from the tokens.
-  { file: "apps/events/app/layout.tsx", kind: "light-variant", text: '{ media: "(prefers-color-scheme: light)", color: "#F6F7F9" },' },
-  { file: "apps/events/app/layout.tsx", kind: "raw-colour", text: '{ media: "(prefers-color-scheme: light)", color: "#F6F7F9" },' },
-  { file: "apps/events/app/layout.tsx", kind: "light-variant", text: '{ media: "(prefers-color-scheme: dark)", color: "#0C0E12" },' },
-  { file: "apps/events/app/layout.tsx", kind: "raw-colour", text: '{ media: "(prefers-color-scheme: dark)", color: "#0C0E12" },' },
-  { file: "apps/venue/app/layout.tsx", kind: "light-variant", text: '{ media: "(prefers-color-scheme: light)", color: "#F6F7F9" },' },
-  { file: "apps/venue/app/layout.tsx", kind: "raw-colour", text: '{ media: "(prefers-color-scheme: light)", color: "#F6F7F9" },' },
-  { file: "apps/venue/app/layout.tsx", kind: "light-variant", text: '{ media: "(prefers-color-scheme: dark)", color: "#0C0E12" },' },
-  { file: "apps/venue/app/layout.tsx", kind: "raw-colour", text: '{ media: "(prefers-color-scheme: dark)", color: "#0C0E12" },' },
-  // Installed-app colours, light. Slice 1 makes them the dark ground.
-  { file: "apps/events/app/manifest.ts", kind: "raw-colour", text: 'background_color: "#F6F7F9",' },
-  { file: "apps/events/app/manifest.ts", kind: "raw-colour", text: 'theme_color: "#F6F7F9",' },
   // Draw card shadow and card-back lattice. Slice 4 (draw cards) moves them to tokens.
   { file: "apps/events/app/globals.css", kind: "raw-colour", text: "box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);" },
   { file: "apps/events/app/globals.css", kind: "raw-colour", text: "repeating-linear-gradient(45deg, rgb(255 255 255 / 0.16) 0 1px, transparent 1px 9px)," },

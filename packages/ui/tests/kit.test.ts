@@ -1,6 +1,7 @@
 // The design kit read from theme.css: every token is there, the scales follow the design
 // audit (D16, D20, D21, D22), and the colours pass WCAG AA on every dark surface.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { contrast, darkTokens, parseKit, TYPE_STEPS } from "../src/kit.ts";
 import { readKit, tailwindTheme, themeCss } from "../src/tailwind.ts";
@@ -9,12 +10,27 @@ const kit = readKit();
 const c = kit.color;
 const surfaces = { ground: c.ground, card: c.card, raised: c.raised };
 
-test("the kit is the dark theme: dark values win over the light :root ones", () => {
-  // These are the Dec 16 dark mockup values; a light ground here means the overlay was missed.
-  assert.equal(c.ground, "#0c0e12");
-  assert.equal(c.card, "#151922");
-  assert.equal(c.accent, "#7c97ff");
-  assert.equal(c.raised, "#1d2330");
+test("the kit is the one dark theme, the Dec 24 v1 look: near-black ground, nine-ball yellow accent, felt", () => {
+  // /tmp/team/design/v1-look.md (Designer, Dec 24). A light ground here means a light theme came back.
+  assert.equal(c.ground, "#0a0d0c");
+  assert.equal(c.card, "#131917");
+  assert.equal(c.accent, "#ffc72c");
+  assert.equal(c.raised, "#1b2320");
+  assert.equal(c.felt, "#0f3d2e");
+  assert.doesNotMatch(themeCss(), /prefers-color-scheme|data-theme/);
+});
+
+test("kit.json is the kit read from theme.css (run npm run kit in packages/ui after changing theme.css)", () => {
+  const json = JSON.parse(readFileSync(new URL("../src/kit.json", import.meta.url), "utf8"));
+  assert.deepEqual(json, JSON.parse(JSON.stringify(kit)));
+});
+
+test("ink, muted and the accent read on the felt, and caution never looks like the accent", () => {
+  assert.ok(contrast(c.ink, c.felt) >= 4.5, "ink on felt");
+  assert.ok(contrast(c.muted, c.felt) >= 4.5, "muted on felt");
+  assert.ok(contrast(c.accent, c.felt) >= 4.5, "accent on felt");
+  assert.notEqual(c.status.caution, c.accent);
+  assert.equal(c.status.live, c.accent, "live is the accent, never red (red means delete)");
 });
 
 test("pool balls keep their true colours, eight of them", () => {

@@ -1,8 +1,8 @@
+import { Wordmark } from "@/components/brand/wordmark";
 import { Screen } from "@/components/screen";
 import { CardBoundary, LeaguesCard, NearYouCard, NextUpCard, RecentCard, WelcomeCard } from "@/components/home/cards";
 import { showWelcome } from "@/components/home/model";
 import { useLocal } from "@/components/home/use-home";
-import { Text } from "@/components/ui/text";
 import { useSession } from "@/lib/use-session";
 
 // The Home tab: what's next for this player and what's on near them. Every card hides itself
@@ -15,7 +15,7 @@ export default function Home() {
   const welcome = local.loaded && session.status !== "loading" && showWelcome({ signedIn, codes: local.codes.length, recent: local.recent.length });
   return (
     <Screen>
-      <Text variant="h1">Runout</Text>
+      <Wordmark heading />
       {welcome ? <WelcomeCard /> : null}
       <CardBoundary title="Next up">
         <NextUpCard codes={local.codes} />

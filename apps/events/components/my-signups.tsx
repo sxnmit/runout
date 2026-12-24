@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Logo, ThemeToggle } from "@runout/ui";
+import { Logo } from "@runout/ui";
 import type { MyState } from "@runout/domain/my-signups";
 import { formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
@@ -94,7 +94,6 @@ export default function MySignups() {
           <Link className="icon-btn" href="/account">
             Account
           </Link>
-          <ThemeToggle />
         </div>
       </header>
       <div className="content">
