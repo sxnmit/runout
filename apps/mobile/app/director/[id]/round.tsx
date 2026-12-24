@@ -13,6 +13,7 @@ import {
   asksOnOpen,
   confirmWinnerLabel,
   GRID_GAP,
+  GRID_PADDING,
   MIN_TAP,
   roundView,
   startQuestion,
@@ -23,7 +24,7 @@ import {
   type Side,
 } from "@/components/director/round/round-view";
 import { Block, EmptyState, ListCard, ListRow, Num, Overline } from "@/components/pool/bits";
-import { BallLives, QueueRow, ResultRow, StandingLine } from "@/components/scoreboard";
+import { BallLives, QueueRow, ResultRow, StandingLine, TableTile } from "@/components/scoreboard";
 import { Badge } from "@/components/ui/badge";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,14 @@ export default function RoundTab() {
   const t = event.saved?.t;
   if (!t) return null;
   const v = roundView(t);
-  const grid = tableGrid(width, v.tables.length);
+  // Start is the screen's one yellow only once there is a match to play; before that it's raised and quiet.
+  const ready = t.players.length >= 2;
+  // Matches on tables as the live view's two-line rows, full width in one list card. A wide
+  // screen (a venue tablet) splits them into side-by-side cards once each can be ROW_MIN wide;
+  // tableGrid keeps that from ever making more columns than there are matches.
+  const playing = v.tables.filter((c): c is PlayingCell => c.match != null);
+  const free = v.tables.filter((c) => c.match == null).map((c) => c.table);
+  const columns = splitColumns(playing, rowColumns(width, playing.length));
   // A pick on a match that has since finished (another device, Undo) is dropped.
   const pick = picked && v.canReport && v.tables.some((c) => c.match?.id === picked.matchId) ? picked : null;
 
@@ -103,13 +111,15 @@ export default function RoundTab() {
           ) : (
             <Button
               size="lg"
-              disabled={t.players.length < 2}
+              variant={ready ? "default" : "secondary"}
+              disabled={!ready}
+              className={cn(!ready && "opacity-100")}
               onPress={() => {
                 setProblem(null);
                 setAsking(true);
               }}
             >
-              <Text>{startLabel(t)}</Text>
+              <Text className={cn(!ready && "text-muted-foreground")}>{startLabel(t)}</Text>
             </Button>
           )}
         </View>
@@ -141,27 +151,32 @@ export default function RoundTab() {
             <Text variant="h1">Round {v.round}</Text>
             <Text variant="muted">Tap the player who won, then confirm.</Text>
           </View>
-          <View className="flex-row flex-wrap" style={{ gap: GRID_GAP }}>
-            {v.tables.map((cell) => {
-              const mine = pick && cell.match && pick.matchId === cell.match.id ? pick : null;
-              return (
-                <TableCard
-                  key={cell.table}
-                  table={cell.table}
-                  match={cell.match}
-                  width={grid.cellWidth}
-                  pick={mine}
-                  busy={busy}
-                  onPick={(winnerId) => {
-                    setProblem(null);
-                    if (cell.match) setPicked({ matchId: cell.match.id, winnerId });
-                  }}
-                  onConfirm={confirm}
-                  onCancel={() => setPicked(null)}
-                  confirmLabel={mine ? confirmWinnerLabel(t, mine.winnerId) : ""}
-                />
-              );
-            })}
+          <View className="flex-row items-start" style={{ gap: GRID_GAP }}>
+            {columns.map((cells, ci) => (
+              <ListCard key={ci} className="flex-1">
+                {cells.map((cell, i) => {
+                  const mine = pick && pick.matchId === cell.match.id ? pick : null;
+                  return (
+                    <MatchRowPick
+                      key={cell.table}
+                      table={cell.table}
+                      match={cell.match}
+                      pick={mine}
+                      busy={busy}
+                      last={i === cells.length - 1 && !(ci === columns.length - 1 && free.length > 0)}
+                      onPick={(winnerId) => {
+                        setProblem(null);
+                        setPicked({ matchId: cell.match.id, winnerId });
+                      }}
+                      onConfirm={confirm}
+                      onCancel={() => setPicked(null)}
+                      confirmLabel={mine ? confirmWinnerLabel(t, mine.winnerId) : ""}
+                    />
+                  );
+                })}
+                {ci === columns.length - 1 && free.length > 0 ? <FreeTablesRow tables={free} /> : null}
+              </ListCard>
+            ))}
           </View>
           <Text variant="caption">
             Tables are called in draw order, lowest free table first. Moving a match to another table and fixing an older result are not available yet. Undo
@@ -262,68 +277,82 @@ function Stat({ value, label }: { value: number; label: string }) {
   );
 }
 
-function TableCard({
+type PlayingCell = { table: number; match: MatchRow };
+
+/** Narrowest a match row may be before a wide screen splits the rows into another card. */
+const ROW_MIN = 340;
+
+/** How many side-by-side cards the match rows take: one on a phone, more on a tablet. */
+function rowColumns(width: number, matches: number): number {
+  const fit = Math.floor((width - 2 * GRID_PADDING + GRID_GAP) / (ROW_MIN + GRID_GAP));
+  return Math.max(1, Math.min(fit, tableGrid(width, matches).columns));
+}
+
+/** Rows split top to bottom into `n` cards, table order kept. Always at least one card. */
+function splitColumns<T>(rows: T[], n: number): T[][] {
+  const per = Math.max(1, Math.ceil(rows.length / n));
+  const out: T[][] = [];
+  for (let i = 0; i < rows.length; i += per) out.push(rows.slice(i, i + per));
+  return out.length > 0 ? out : [[]];
+}
+
+/**
+ * One match on a table, as the live view draws it: the table number on felt at the left, the two
+ * players stacked. Tapping a player picks them (accent-soft fill, yellow check); the confirm bar
+ * then opens under this row at full width.
+ */
+function MatchRowPick({
   table,
   match,
-  width,
   pick,
   busy,
+  last,
   onPick,
   onConfirm,
   onCancel,
   confirmLabel,
 }: {
   table: number;
-  match: MatchRow | null;
-  width: number;
+  match: MatchRow;
   pick: Pick | null;
   busy: boolean;
+  last: boolean;
   onPick: (winnerId: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
   confirmLabel: string;
 }) {
-  const winner = match && pick ? (pick.winnerId === match.a.id ? match.a : match.b) : null;
+  const winner = pick ? (pick.winnerId === match.a.id ? match.a : match.b) : null;
   return (
-    <View
-      className={cn("overflow-hidden rounded-box border bg-card", pick ? "border-primary" : "border-border")}
-      style={{ width }}
-      aria-label={match ? `Table ${table}, ${match.a.name} vs ${match.b.name}` : `Table ${table}, free`}
-    >
-      {/* The table itself: felt, with its number as a scoreboard figure. */}
-      <View className={cn("flex-row items-center justify-between px-3 py-2", match ? "bg-felt" : "bg-raised")}>
-        <Text className="text-caption font-bold uppercase tracking-wider text-foreground">Table</Text>
-        <Num className="text-subhead text-foreground">{table}</Num>
+    <View className={cn(!last && "border-b border-border", pick && "bg-raised")} aria-label={`Table ${table}, ${match.a.name} vs ${match.b.name}`}>
+      <View className="flex-row gap-3 px-3 py-3">
+        <TableTile table={table} />
+        <View className="shrink flex-1 justify-center gap-1">
+          <PickLine side={match.a} state={!pick ? "open" : pick.winnerId === match.a.id ? "picked" : "other"} onPress={() => onPick(match.a.id)} disabled={busy} />
+          <PickLine side={match.b} state={!pick ? "open" : pick.winnerId === match.b.id ? "picked" : "other"} onPress={() => onPick(match.b.id)} disabled={busy} />
+        </View>
       </View>
-      {match ? (
-        <View className="gap-2 p-2">
-          <PlayerButton side={match.a} picked={pick?.winnerId === match.a.id} onPress={() => onPick(match.a.id)} disabled={busy} />
-          <PlayerButton side={match.b} picked={pick?.winnerId === match.b.id} onPress={() => onPick(match.b.id)} disabled={busy} />
-          {pick && winner ? (
-            <View className="gap-1" aria-live="polite">
-              {/* "Confirm" and the winner's name on lines of their own, so a long name never cuts the button short. */}
-              <Button onPress={onConfirm} disabled={busy} aria-label={confirmLabel} className="min-h-12 flex-col gap-0 whitespace-normal px-2 py-2">
-                <Text className="text-caption font-bold uppercase tracking-wider">Confirm</Text>
-                <Text numberOfLines={2} className="text-center text-small font-bold whitespace-normal">
-                  {winner.name} wins
-                </Text>
-              </Button>
-              <Button variant="ghost" size="sm" onPress={onCancel} disabled={busy}>
-                <Text>Cancel</Text>
-              </Button>
-            </View>
-          ) : null}
+      {pick && winner ? (
+        <View className="flex-row gap-2 px-3 pb-3" aria-live="polite">
+          {/* "Confirm" and the winner's name on lines of their own, so a long name never cuts the button short. */}
+          <Button onPress={onConfirm} disabled={busy} aria-label={confirmLabel} className="min-h-12 flex-1 flex-col gap-0 whitespace-normal px-3 py-2">
+            <Text className="text-caption font-bold uppercase tracking-wider">Confirm</Text>
+            <Text numberOfLines={2} className="text-center text-small font-bold whitespace-normal">
+              {winner.name} wins
+            </Text>
+          </Button>
+          <Button variant="ghost" onPress={onCancel} disabled={busy} className="min-h-12">
+            <Text className="text-muted-foreground">Cancel</Text>
+          </Button>
         </View>
-      ) : (
-        <View className="items-center justify-center p-3" style={{ minHeight: MIN_TAP * 2 }}>
-          <Text variant="muted">Free</Text>
-        </View>
-      )}
+      ) : null}
     </View>
   );
 }
 
-function PlayerButton({ side, picked, onPress, disabled }: { side: Side; picked: boolean; onPress: () => void; disabled: boolean }) {
+/** One player of a match, the whole line a tap target: name left, lives as balls right. */
+function PickLine({ side, state, onPress, disabled }: { side: Side; state: "open" | "picked" | "other"; onPress: () => void; disabled: boolean }) {
+  const picked = state === "picked";
   return (
     <Pressable
       role="button"
@@ -332,19 +361,35 @@ function PlayerButton({ side, picked, onPress, disabled }: { side: Side; picked:
       onPress={onPress}
       disabled={disabled}
       style={{ minHeight: MIN_TAP }}
-      className={cn("gap-1 rounded-control border px-3 py-2", picked ? "border-primary bg-accent" : "border-border bg-background active:bg-raised")}
+      className={cn("-mx-2 flex-row items-center justify-between gap-2 rounded-control px-2", picked ? "bg-accent" : "active:bg-raised")}
     >
-      <View className="flex-row items-start justify-between gap-1">
-        <Text className="shrink flex-1 text-body font-semibold" numberOfLines={2}>
+      <View className="shrink flex-row items-center gap-1.5">
+        <Text className={cn("shrink text-body", state === "other" ? "text-muted-foreground" : "font-semibold text-foreground")} numberOfLines={1}>
           {side.name}
         </Text>
         {picked ? (
-          <Text className="text-body font-bold text-primary" aria-hidden>
+          <Text className="text-small font-bold text-primary" aria-hidden>
             ✓
           </Text>
         ) : null}
       </View>
-      <BallLives lives={side.lives} />
+      <View className="flex-row items-center gap-2">
+        {side.lives === 1 ? <Text className="text-caption font-bold uppercase tracking-wider text-status-caution">Last life</Text> : null}
+        <BallLives lives={side.lives} />
+      </View>
     </Pressable>
+  );
+}
+
+/** Every free table on one quiet line ("Table 3 · Free", "Tables 3, 4 · Free"), not a box each. */
+function FreeTablesRow({ tables }: { tables: number[] }) {
+  const words = `${tables.length === 1 ? "Table" : "Tables"} ${tables.join(", ")}`;
+  return (
+    <ListRow last dense>
+      <View className="h-2 w-2 rounded-full bg-edge" aria-hidden />
+      <Text variant="muted" className="shrink flex-1" numberOfLines={2}>
+        {words} · Free
+      </Text>
+    </ListRow>
   );
 }

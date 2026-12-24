@@ -5,6 +5,7 @@
 // Contract: apps/mobile/tests/dms4-contract.md.
 import type { Tournament } from "@runout/domain/engine";
 import { router, useLocalSearchParams } from "expo-router";
+import { Minus, Plus, Trash2 } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
@@ -26,9 +27,12 @@ import {
   startLabel,
   startPath,
 } from "@/components/director/players/player-form";
+import { Block, EmptyState, ListCard, TABULAR } from "@/components/pool/bits";
+import { BallLives } from "@/components/scoreboard";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
@@ -95,13 +99,21 @@ export default function PlayersTab() {
   }
 
   const livesNum = Number(lives);
+  const ready = t.players.length >= 2;
 
   return (
     <Screen className="pt-4">
       {t.status === "setup" && t.cancelled == null ? (
         <View className="gap-2">
-          <Button className="self-start" disabled={t.players.length < 2} onPress={() => router.replace(startPath(id))}>
-            <Text>{startLabel(t)}</Text>
+          {/* The screen's one yellow once two players are in; raised and quiet before that. */}
+          <Button
+            size="lg"
+            variant={ready ? "default" : "secondary"}
+            disabled={!ready}
+            className={cn(!ready && "opacity-100")}
+            onPress={() => router.replace(startPath(id))}
+          >
+            <Text className={cn(!ready && "text-muted-foreground")}>{startLabel(t)}</Text>
           </Button>
           <Text variant="caption">Start opens the Round tab and asks once more before the draw is made.</Text>
         </View>
@@ -239,52 +251,84 @@ export default function PlayersTab() {
       ) : null}
 
       {rows.length === 0 ? (
-        <Text variant="muted">No players yet.</Text>
+        <ListCard>
+          <EmptyState title="No players yet" message={editable ? "Add the first player above. Two players are enough to start." : null} />
+        </ListCard>
       ) : (
-        <View className="gap-2">
-          <Text variant="h3">
-            {rows.length} {rows.length === 1 ? "player" : "players"}
-          </Text>
-          {rows.map((p) => (
-            <View key={p.id} className={cn("gap-2 rounded-box border border-border bg-card p-3", p.out && "opacity-60")}>
-              <View className="flex-row items-center justify-between gap-3">
-                <Text className="flex-1 font-semibold" numberOfLines={1}>
-                  {p.name}
-                  {p.rating != null ? <Text variant="muted"> · {p.rating}</Text> : null}
-                </Text>
-                <Text variant="muted">{p.out ? "Out" : `${p.lives} ${p.lives === 1 ? "life" : "lives"}`}</Text>
-              </View>
-              {editable && removable && removing === p.id ? (
-                <View className="gap-2" role="alert">
-                  <Text className="font-semibold">{removeQuestion(p.name)}</Text>
-                  <View className="flex-row flex-wrap gap-2">
-                    <Button variant="outline" size="sm" disabled={busy} onPress={() => setRemoving(null)} aria-label={`Keep ${p.name}`}>
-                      <Text>Keep</Text>
-                    </Button>
-                    <Button variant="destructive" size="sm" disabled={busy} onPress={() => remove(p)} aria-label={`Yes, remove ${p.name}`}>
-                      <Text>Yes, remove</Text>
-                    </Button>
+        <Block title={`${rows.length} ${rows.length === 1 ? "player" : "players"}`}>
+          <ListCard>
+            {rows.map((p, i) => (
+              <View key={p.id} className={cn(i < rows.length - 1 && "border-b border-border")}>
+                <View className="min-h-14 flex-row items-center gap-3 py-2 pl-4 pr-2">
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <Text className={cn("text-body", p.out ? "text-muted-foreground" : "font-semibold text-foreground")} numberOfLines={1}>
+                      {p.name}
+                    </Text>
+                    {p.rating != null ? (
+                      <Text variant="muted" style={TABULAR}>
+                        {p.rating}
+                      </Text>
+                    ) : null}
                   </View>
-                </View>
-              ) : editable ? (
-                <View className="flex-row flex-wrap gap-2">
-                  <Button variant="outline" size="sm" disabled={busy} onPress={() => run(livesStep(p.id, -1))} aria-label={`Remove a life from ${p.name}`}>
-                    <Text>− life</Text>
-                  </Button>
-                  <Button variant="outline" size="sm" disabled={busy} onPress={() => run(livesStep(p.id, 1))} aria-label={`Add a life to ${p.name}`}>
-                    <Text>+ life</Text>
-                  </Button>
-                  {removable ? (
-                    <Button variant="destructive" size="sm" disabled={busy} onPress={() => setRemoving(p.id)} aria-label={`Remove ${p.name}`}>
-                      <Text>Remove</Text>
-                    </Button>
+                  {editable ? (
+                    // Lives as balls between a minus and a plus, in one raised stepper.
+                    <View className="flex-row items-center rounded-control bg-raised">
+                      <StepButton icon={Minus} label={`Remove a life from ${p.name}`} disabled={busy} onPress={() => run(livesStep(p.id, -1))} />
+                      {p.out ? <Text className="min-w-12 text-center text-small text-muted-foreground">Out</Text> : <BallLives lives={p.lives} className="px-1" />}
+                      <StepButton icon={Plus} label={`Add a life to ${p.name}`} disabled={busy} onPress={() => run(livesStep(p.id, 1))} />
+                    </View>
+                  ) : p.out ? (
+                    <Text variant="muted">Out</Text>
+                  ) : (
+                    <BallLives lives={p.lives} />
+                  )}
+                  {editable && removable ? (
+                    <Pressable
+                      role="button"
+                      aria-label={`Remove ${p.name}`}
+                      disabled={busy}
+                      onPress={() => setRemoving(p.id)}
+                      hitSlop={2}
+                      className="h-11 w-10 items-center justify-center rounded-control active:bg-raised"
+                    >
+                      <Icon as={Trash2} size={18} className="text-muted-foreground" />
+                    </Pressable>
                   ) : null}
                 </View>
-              ) : null}
-            </View>
-          ))}
-        </View>
+                {editable && removable && removing === p.id ? (
+                  <View className="gap-2 px-4 pb-3" role="alert">
+                    <Text className="font-semibold">{removeQuestion(p.name)}</Text>
+                    <View className="flex-row flex-wrap gap-2">
+                      <Button variant="outline" size="sm" disabled={busy} onPress={() => setRemoving(null)} aria-label={`Keep ${p.name}`}>
+                        <Text>Keep</Text>
+                      </Button>
+                      <Button variant="destructive" size="sm" disabled={busy} onPress={() => remove(p)} aria-label={`Yes, remove ${p.name}`}>
+                        <Text>Yes, remove</Text>
+                      </Button>
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+            ))}
+          </ListCard>
+        </Block>
       )}
     </Screen>
+  );
+}
+
+/** One end of the lives stepper: a 40 pt square in the stepper's raised track, reaching 44 pt with its slop. */
+function StepButton({ icon, label, disabled, onPress }: { icon: typeof Minus; label: string; disabled: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      role="button"
+      aria-label={label}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={2}
+      className={cn("h-10 w-10 items-center justify-center rounded-control active:bg-card", disabled && "opacity-40")}
+    >
+      <Icon as={icon} size={18} className="text-foreground" />
+    </Pressable>
   );
 }

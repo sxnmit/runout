@@ -17,6 +17,11 @@ export type PayoutsView = {
   payouts: Payouts;
   /** directorPot(t) from @runout/domain/director/pot: the header's "$N pot". */
   pot: number;
+  /**
+   * The ladder's head: payouts' prize (what the places share) and how the entries became it,
+   * "$120 entries − $30 your cut", so the pot, the cut and the prizes add up on screen.
+   */
+  prizeMoney: { amount: number; from: string };
   /** "1st place" and "2nd place" with payouts' first and second. Null when play stopped early (split). */
   places: MoneyLine[] | null;
   /** Ended early: "Each of N gets", each, and the web's "<names> split $P." line (with the leftover sentence). */
@@ -74,6 +79,10 @@ export function payoutsView(t: Tournament): PayoutsView {
   return {
     payouts: p,
     pot: directorPot(t),
+    prizeMoney: {
+      amount: p.prize,
+      from: p.house > 0 ? `$${p.expected} entries − $${p.house} your cut` : `$${p.expected} entries, no cut`,
+    },
     places: split
       ? null
       : [

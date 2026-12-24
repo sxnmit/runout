@@ -136,7 +136,7 @@ function Menu({ items, onOpen, onReopen, busy }: { items: MenuItem[]; onOpen: (q
         {MENU_LABEL}
       </Text>
       {items.map((item) => {
-        const label = <Text>{item.label}</Text>;
+        const label = <Text className={item.danger ? "text-destructive" : undefined}>{item.label}</Text>;
         if (item.href) {
           return (
             <Link key={item.id} href={item.href as never} asChild>
@@ -146,7 +146,14 @@ function Menu({ items, onOpen, onReopen, busy }: { items: MenuItem[]; onOpen: (q
         }
         const press = () => (item.id === "reopen" ? onReopen() : onOpen(item.id as Question));
         return (
-          <Button key={item.id} variant={item.danger ? "destructive" : "outline"} disabled={busy && item.id === "reopen"} onPress={press}>
+          // Delete is an outline in danger red here; it fills red only inside its confirm card below.
+          <Button
+            key={item.id}
+            variant="outline"
+            className={item.danger ? "border-destructive" : undefined}
+            disabled={busy && item.id === "reopen"}
+            onPress={press}
+          >
             {label}
           </Button>
         );
