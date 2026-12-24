@@ -22,8 +22,21 @@
   align-items: end;
 }
 
+/* Finder results: one card per hall, no bullets, no box around the cards (#347). */
+.venue-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Name, address and details each on their own line. */
 .venue-card {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   color: inherit;
   text-decoration: none;
   min-width: 0;
@@ -107,4 +120,37 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* Plain rows inside a hall page's section card (Tables, Upcoming events): no bullets, no box in a box (#347). */
+.venue-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.venue-rows > li {
+  padding: 8px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.venue-rows > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.venue-rows > li:first-child {
+  padding-top: 0;
+}
+
+.venue-rows > li:last-child {
+  padding-bottom: 0;
+}
+
+.venue-event {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }

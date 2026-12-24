@@ -6,7 +6,7 @@
 
 import { sameKey } from "./access.ts";
 import { toPublic as toPublicTournament, type PublicTournament, type Tournament } from "./engine.ts";
-import { toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "./teams.ts";
+import { teamDateProblem, toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "./teams.ts";
 
 /** A director's full copy of an event. */
 export type DirectorEvent = Tournament | TeamEvent;
@@ -118,6 +118,11 @@ const refuse = (field: string, message: string): CheckedSnapshot => ({ ok: false
  * its seed, or a team event that is not a public copy), its lists are lists,
  * and the public copy can be built from it. The director is trusted with the
  * rest of their own event.
+ *
+ * Loading asks this too (directorCopy in load.ts), so it holds only what every
+ * stored event must pass to be opened. A check on what may newly be written,
+ * like a team event's date, goes in checkSave instead: an event stored before
+ * such a check existed must still open, so its director can fix it.
  */
 export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
   if (!isObject(event)) return refuse("event", "The event is missing. Nothing was saved.");
@@ -139,4 +144,19 @@ export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
   } catch {
     return refuse("event", "That event is missing parts a saved event needs. Nothing was saved.");
   }
+}
+
+/**
+ * What the save route asks before it writes: checkSnapshot, then the checks on what may newly be
+ * stored. A team event's date goes to its public sign-up page as is, so a day that isn't on the
+ * calendar (2026-02-30) or another shape is refused here, not only on the phone (QA F11). Loading
+ * never asks this, so a team event saved with such a date before this check still opens, and its
+ * director can fix the date; until then its saves are refused naming event.date.
+ */
+export function checkSave(id: string, event: unknown): CheckedSnapshot {
+  const checked = checkSnapshot(id, event);
+  const e = checked.ok ? checked.event : null;
+  if (e === null || !("kind" in e) || e.kind !== "team") return checked;
+  const badDate = teamDateProblem(e.date);
+  return badDate ? refuse("event.date", `${badDate} Nothing was saved.`) : checked;
 }

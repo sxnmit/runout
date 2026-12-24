@@ -35,6 +35,7 @@ import {
   updateAccount,
   type AccountOutcome,
 } from "./accounts.ts";
+import { adminUnlinkVenueAccount } from "./venue-finder.ts";
 
 export type AccountRequestLog = { method: string; route: string; status: number; ms: number; requestId: string };
 export type AccountErrorReport = { requestId: string; route: string; kind: "unavailable" | "internal"; code: string };
@@ -71,13 +72,15 @@ export type AccountRouteName =
   | "PUT /api/v1/admin/accounts/:userId/roles/:role"
   | "DELETE /api/v1/admin/accounts/:userId/roles/:role"
   | "GET /api/v1/admin/audit"
-  | "POST /api/v1/admin/audit/purge";
+  | "POST /api/v1/admin/audit/purge"
+  | "DELETE /api/v1/admin/venue-profiles/:id/account";
 
 type Matched = { name: AccountRouteName; a?: string; b?: string };
 
 const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players)(?:\/([^/]+))?)?$/;
 const ROLE_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/roles\/([^/]+)$/;
 const AUDIT_PATH = /^\/api\/v1\/admin\/audit(\/purge)?$/;
+const HALL_LINK_PATH = /^\/api\/v1\/admin\/venue-profiles\/([^/]+)\/account$/;
 
 /** Whether a path belongs to these routes (the app's catch-all sends those here). */
 export const isAccountPath = (path: string): boolean => /^\/api\/v1\/(account|admin)(\/|$)/.test(path.replace(/\/+$/, ""));
@@ -94,6 +97,8 @@ function route(method: string, path: string): Matched | null {
     if (audit[1]) return method === "POST" ? { name: "POST /api/v1/admin/audit/purge" } : null;
     return method === "GET" ? { name: "GET /api/v1/admin/audit" } : null;
   }
+  const hall = HALL_LINK_PATH.exec(path);
+  if (hall) return method === "DELETE" ? { name: "DELETE /api/v1/admin/venue-profiles/:id/account", a: hall[1] } : null;
   const m = ACCOUNT_PATH.exec(path);
   if (!m) return null;
   const [, kind, item] = m;
@@ -236,6 +241,10 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
         break;
       case "POST /api/v1/admin/audit/purge":
         data = settle(await purgeAudit(accounts, { userId, now }));
+        break;
+      case "DELETE /api/v1/admin/venue-profiles/:id/account":
+        if (!store.venues) refuse({ code: "use-legacy" });
+        data = settle(await adminUnlinkVenueAccount(store.venues, accounts, { userId, venueId: idOf(found.a), now }));
         break;
     }
     status = 200;

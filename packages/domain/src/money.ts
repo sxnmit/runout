@@ -47,3 +47,15 @@ export function parseWhole(text: string, rule: WholeRule = {}): Typed {
 
 /** True for a whole number of dollars, $0 or more. */
 export const isWholeDollars = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+
+/**
+ * Why a new entry fee or cut each can't be saved next to the other one, or null when it can.
+ * A cut above the entry takes the whole pot and leaves every prize at $0 with no word on
+ * screen, so the Payouts fields refuse it. A free event (entry $0) takes no money, so its
+ * entry can still be set to 0. This only checks what is typed; payouts() is unchanged.
+ */
+export function cutProblem(changed: "entryFee" | "houseFee", entryFee: number, houseFee: number): string | null {
+  if (changed === "houseFee" && houseFee > entryFee) return `Your cut can't be more than the entry fee ($${grouped(entryFee)})`;
+  if (changed === "entryFee" && entryFee > 0 && entryFee < houseFee) return `The entry fee can't be less than your cut ($${grouped(houseFee)})`;
+  return null;
+}

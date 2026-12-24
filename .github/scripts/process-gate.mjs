@@ -78,6 +78,7 @@ const EXEMPT = [
   /(^|\/)\.env\.example$/,
   /(^|\/)eslint\.config\.[cm]?[jt]s$/,
   /(^|\/)tsconfig(\.[\w-]+)?\.json$/,
+  /^apps\/mobile\/nativewind-env\.d\.ts$/, // one type reference for className on React Native components
   /^apps\/[^/]+\/scripts\/vercel-ignore\.sh$/, // Vercel's Ignored Build Step: decides whether a deployment builds, like CI
 ];
 
@@ -92,6 +93,7 @@ const BOTH = [
   /^apps\/[^/]+\/lib\//, // the director's local store and cloud saves, the sign-up calls
   /^apps\/[^/]+\/app\/(.+\/)?actions\.[jt]sx?$/, // server actions: called from a screen, run on the server
   /^apps\/mobile\/app\.json$/,
+  /^apps\/mobile\/(babel|metro|tailwind)\.config\.[cm]?[jt]s$/, // the phone app's build: how every screen compiles and is styled
 ];
 
 /** Paths a player, captain, director or venue staff member sees or touches. */

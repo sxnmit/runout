@@ -28,7 +28,7 @@ function tsxFiles(dir: string): string[] {
 
 test("the site nav links every area, with memberships, each once", () => {
   const hrefs = SITE_LINKS.map((l) => l.href);
-  for (const h of ["/venues", "/me", "/practice", "/memberships"]) assert.ok(hrefs.includes(h), h);
+  for (const h of ["/venues", "/me", "/practice", "/memberships", "/leagues", "/rankings"]) assert.ok(hrefs.includes(h), h);
   assert.equal(new Set(hrefs).size, hrefs.length);
   for (const l of SITE_LINKS) assert.ok(l.label.trim().length > 0);
 });
@@ -49,10 +49,19 @@ test("no page wraps the Logo, which is a link home, in another link", () => {
   }
 });
 
-test("home, practice, venues and memberships show the shared site header", () => {
-  for (const f of ["app/page.tsx", "components/practice.tsx", "components/practice-shared.tsx", "components/venues.tsx", "components/memberships.tsx"]) {
+test("home, practice, venues, memberships and rankings show the shared site header", () => {
+  for (const f of ["app/page.tsx", "components/practice.tsx", "components/practice-shared.tsx", "components/venues.tsx", "components/memberships.tsx", "components/rankings/common.tsx"]) {
     assert.match(read(f), /<SiteHeader \/>/, f);
   }
+});
+
+test("the rankings are reachable: the site nav links the leaderboard and its pages are under it (#348)", () => {
+  const rankings = SITE_LINKS.find((l) => l.href === "/rankings");
+  assert.ok(rankings, "no Rankings link in the site nav");
+  assert.equal(rankings.label, "Rankings");
+  assert.ok(isHere("/rankings/players/abc", "/rankings"));
+  // The rankings pages draw their own header no more: the shared one carries the site nav.
+  assert.doesNotMatch(read("components/rankings/common.tsx"), /<header/);
 });
 
 test("sign-in prompts on practice and the rankings desk link to the sign-in page", () => {

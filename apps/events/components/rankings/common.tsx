@@ -3,7 +3,7 @@
 // Pieces shared by the rankings screens. Plain words, ratings as whole numbers.
 
 import Link from "next/link";
-import { Logo, ThemeToggle } from "@runout/ui";
+import { SiteHeader } from "@/components/site-nav";
 import { GAME_TYPES, type GameType } from "@runout/domain/rating";
 import "@/app/rankings.css";
 
@@ -28,12 +28,7 @@ export const NOT_FARGO = "Runout ratings use the Fargo scale (100 points means 2
 export function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
   return (
     <main className="app wide">
-      <header className="top">
-        <Logo />
-        <div className="top-actions">
-          <ThemeToggle />
-        </div>
-      </header>
+      <SiteHeader />
       <div className="content">
         <nav className="small" aria-label="Rankings">
           <Link href="/rankings">Leaderboard</Link>
