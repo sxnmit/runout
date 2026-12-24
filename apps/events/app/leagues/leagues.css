@@ -172,3 +172,26 @@
   justify-content: space-between;
   gap: 8px;
 }
+
+/* My leagues: one row per team, name and details on the left, links on the right. */
+.lg-myteam {
+  align-items: flex-start;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.lg-plain > .lg-myteam:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.lg-myteam-text {
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.lg-myteam-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
