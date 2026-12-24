@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDate } from "@/components/ui";
 import { FLASH, showQuestion } from "@/components/event-actions";
 import { SiteHeader } from "@/components/site-nav";
+import "./home.css";
+import { Button, buttonVariants } from "@/components/shadcn/button";
 import { createTournament } from "@runout/domain/engine";
 import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
@@ -80,145 +82,169 @@ export default function Home() {
   };
 
   return (
-    <main className="app">
+    <main className="app home-app">
       <SiteHeader />
-      <div className="content">
+      <div className="content home">
         {flash && (
           <p className="banner" role="status" tabIndex={-1} ref={flashRef}>
             {flash}
           </p>
         )}
-        <div className="stack" style={{ gap: 2 }}>
-          <span className="eyebrow">Pool tournaments, run from your phone</span>
-          <h1 className="title" tabIndex={-1} ref={titleRef}>
-            New event
-          </h1>
-        </div>
-        <form className="card" onSubmit={create}>
-          <div className="seg" role="group" aria-label="Event type">
-            <button type="button" aria-pressed={kind === "lives"} onClick={() => setKind("lives")}>
-              Lives tournament
-            </button>
-            <button type="button" aria-pressed={kind === "team"} onClick={() => setKind("team")}>
-              Team event
-            </button>
-          </div>
-          <label className="field">
-            <span>Name</span>
-            <input className="input" value={name} onChange={(e) => setNameDraft(e.target.value)} required />
-          </label>
-          <label className="field">
-            <span>Date</span>
-            <input className="input" type="date" value={date} onChange={(e) => setDateDraft(e.target.value)} />
-          </label>
-          {kind === "team" && (
-            <p className="small muted">Team size, fees, cap and prizes are set on the next screen.</p>
-          )}
-          <div className="grid-2" hidden={kind === "team"}>
-            <div className="field">
-              <label htmlFor="new-entry-fee">Entry fee ($)</label>
-              <input
-                id="new-entry-fee"
-                className="input"
-                inputMode="numeric"
-                value={entryFee}
-                onChange={(e) => setEntryFee(e.target.value)}
-                onBlur={() => setChecked((c) => ({ ...c, entryFee: true }))}
-                aria-invalid={feeError ? true : undefined}
-                aria-describedby={feeError ? "new-entry-fee-error" : "new-entry-fee-hint"}
-              />
-              {feeError ? (
-                <span id="new-entry-fee-error" className="field-error" role="alert">
-                  {feeError}
-                </span>
-              ) : (
-                <span id="new-entry-fee-hint" className="small muted">
-                  0 for a free event
-                </span>
-              )}
+        <div className="home-grid">
+          <div className="flex min-w-0 flex-col gap-4">
+            <div className="flex flex-col gap-1 pt-2">
+              <span className="text-caption font-bold uppercase tracking-[0.08em] text-muted-foreground">Pool tournaments, run from your phone</span>
+              <h1 className="home-title m-0 font-display text-display font-bold tracking-tight" tabIndex={-1} ref={titleRef}>
+                New event
+              </h1>
             </div>
-            <div className="field">
-              <label htmlFor="new-tables">Tables</label>
-              <input
-                id="new-tables"
-                className="input"
-                inputMode="numeric"
-                value={tables}
-                onChange={(e) => setTables(e.target.value)}
-                onBlur={() => setChecked((c) => ({ ...c, tables: true }))}
-                aria-invalid={tablesError ? true : undefined}
-                aria-describedby={tablesError ? "new-tables-error" : undefined}
-              />
-              {tablesError && (
-                <span id="new-tables-error" className="field-error" role="alert">
-                  {tablesError}
-                </span>
-              )}
-            </div>
-          </div>
-          {problem && (
-            <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
-              {problem}
-            </p>
-          )}
-          <button className="btn primary" type="submit">
-            {kind === "team" ? "Create and open registration" : "Create and add players"}
-          </button>
-        </form>
-
-        {saved.length > 0 && (
-          <div className="stack" style={{ gap: 6 }}>
-            <span className="label muted">On this device</span>
-            <div className="list">
-              {saved.map((s) =>
-                removing === s.id ? (
-                  <RemoveRow
-                    key={s.id}
-                    entry={s}
-                    onRemove={() => {
-                      // Its button is gone: focus the next row's Remove (the one
-                      // before when it was last), or the heading when none are left.
-                      const i = saved.findIndex((x) => x.id === s.id);
-                      const neighbour = saved[i + 1] ?? saved[i - 1];
-                      if (neighbour) kept.current = neighbour.id;
-                      else titleRef.current?.focus();
-                      removeLocal(s.id);
-                      setRemoved((r) => [...r, s.id]);
-                      setRemoving(null);
-                    }}
-                    onKeep={() => {
-                      kept.current = s.id;
-                      setRemoving(null);
-                    }}
+            <form className="flex flex-col gap-4 rounded-box border border-solid border-border bg-card p-4" onSubmit={create}>
+              <div className="seg" role="group" aria-label="Event type">
+                <button type="button" aria-pressed={kind === "lives"} onClick={() => setKind("lives")}>
+                  Lives tournament
+                </button>
+                <button type="button" aria-pressed={kind === "team"} onClick={() => setKind("team")}>
+                  Team event
+                </button>
+              </div>
+              <label className="field">
+                <span>Name</span>
+                <input className="input" value={name} onChange={(e) => setNameDraft(e.target.value)} required />
+              </label>
+              <label className="field">
+                <span>Date</span>
+                <input className="input" type="date" value={date} onChange={(e) => setDateDraft(e.target.value)} />
+              </label>
+              {kind === "team" && <p className="text-small text-muted-foreground">Team size, fees, cap and prizes are set on the next screen.</p>}
+              <div className="grid-2" hidden={kind === "team"}>
+                <div className="field">
+                  <label htmlFor="new-entry-fee">Entry fee ($)</label>
+                  <input
+                    id="new-entry-fee"
+                    className="input tabular-nums"
+                    inputMode="numeric"
+                    value={entryFee}
+                    onChange={(e) => setEntryFee(e.target.value)}
+                    onBlur={() => setChecked((c) => ({ ...c, entryFee: true }))}
+                    aria-invalid={feeError ? true : undefined}
+                    aria-describedby={feeError ? "new-entry-fee-error" : "new-entry-fee-hint"}
                   />
-                ) : (
-                  <div key={s.id} className="list-row">
-                    <Link
-                      href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`}
-                      style={{ color: "inherit", textDecoration: "none", flex: 1, display: "flex", justifyContent: "space-between", gap: 8 }}
-                    >
-                      <strong>{s.name}</strong>
-                      <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
-                    </Link>
-                    <button
-                      className="btn small"
-                      ref={(b) => {
-                        if (b && kept.current === s.id) {
-                          kept.current = null;
-                          b.focus();
-                        }
-                      }}
-                      onClick={() => setRemoving(s.id)}
-                      aria-label={`Remove ${s.name} from this phone`}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ),
+                  {feeError ? (
+                    <span id="new-entry-fee-error" className="field-error" role="alert">
+                      {feeError}
+                    </span>
+                  ) : (
+                    <span id="new-entry-fee-hint" className="text-caption text-muted-foreground">
+                      0 for a free event
+                    </span>
+                  )}
+                </div>
+                <div className="field">
+                  <label htmlFor="new-tables">Tables</label>
+                  <input
+                    id="new-tables"
+                    className="input tabular-nums"
+                    inputMode="numeric"
+                    value={tables}
+                    onChange={(e) => setTables(e.target.value)}
+                    onBlur={() => setChecked((c) => ({ ...c, tables: true }))}
+                    aria-invalid={tablesError ? true : undefined}
+                    aria-describedby={tablesError ? "new-tables-error" : undefined}
+                  />
+                  {tablesError && (
+                    <span id="new-tables-error" className="field-error" role="alert">
+                      {tablesError}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {problem && (
+                <p className="text-small font-semibold text-status-danger" role="alert">
+                  {problem}
+                </p>
               )}
-            </div>
+              <Button type="submit" className="w-full">
+                {kind === "team" ? "Create and open registration" : "Create and add players"}
+              </Button>
+            </form>
           </div>
-        )}
+
+          {saved.length > 0 ? (
+            <section className="flex min-w-0 flex-col gap-2" aria-labelledby="on-this-device">
+              <h2 id="on-this-device" className="m-0 text-caption font-bold uppercase tracking-[0.08em] text-muted-foreground">
+                On this device
+              </h2>
+              <div className="flex flex-col rounded-box border border-solid border-border bg-card">
+                {saved.map((s) =>
+                  removing === s.id ? (
+                    <RemoveRow
+                      key={s.id}
+                      entry={s}
+                      onRemove={() => {
+                        // Its button is gone: focus the next row's Remove (the one
+                        // before when it was last), or the heading when none are left.
+                        const i = saved.findIndex((x) => x.id === s.id);
+                        const neighbour = saved[i + 1] ?? saved[i - 1];
+                        if (neighbour) kept.current = neighbour.id;
+                        else titleRef.current?.focus();
+                        removeLocal(s.id);
+                        setRemoved((r) => [...r, s.id]);
+                        setRemoving(null);
+                      }}
+                      onKeep={() => {
+                        kept.current = s.id;
+                        setRemoving(null);
+                      }}
+                    />
+                  ) : (
+                    <div key={s.id} className="home-row flex min-h-14 items-center gap-3 px-4 py-2">
+                      <Link href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`} className="flex min-w-0 flex-1 flex-col gap-0.5 text-foreground no-underline">
+                        <strong className="break-words text-body font-semibold">{s.name}</strong>
+                        <span className="text-small tabular-nums text-muted-foreground">
+                          {s.kind === "team" ? "Team event" : "Lives"}
+                          {s.date ? ` · ${formatDate(s.date)}` : ""}
+                        </span>
+                      </Link>
+                      <button
+                        className={buttonVariants({ variant: "outline", size: "sm" })}
+                        ref={(b) => {
+                          if (b && kept.current === s.id) {
+                            kept.current = null;
+                            b.focus();
+                          }
+                        }}
+                        onClick={() => setRemoving(s.id)}
+                        aria-label={`Remove ${s.name} from this phone`}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ),
+                )}
+              </div>
+            </section>
+          ) : (
+            hydrated && (
+              <section className="home-empty flex min-w-0 flex-col items-center gap-3 rounded-box border border-dashed border-border px-4 py-8 text-center">
+                <svg className="h-16 w-auto text-border" viewBox="0 0 220 120" fill="none" stroke="currentColor" strokeWidth="4" aria-hidden="true" focusable="false">
+                  <rect x="10" y="10" width="200" height="100" rx="10" />
+                  {[
+                    [16, 16],
+                    [110, 13],
+                    [204, 16],
+                    [16, 104],
+                    [110, 107],
+                    [204, 104],
+                  ].map(([cx, cy]) => (
+                    <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="7" fill="currentColor" />
+                  ))}
+                </svg>
+                <p className="text-subhead font-semibold">No events on this device yet</p>
+                <p className="text-small text-muted-foreground">The ones you create here show up in this list.</p>
+              </section>
+            )
+          )}
+        </div>
       </div>
     </main>
   );
@@ -250,16 +276,16 @@ function RemoveRow({ entry, onRemove, onKeep }: { entry: IndexEntry; onRemove: (
   const title = useRef<HTMLElement>(null);
   useEffect(() => showQuestion(box.current, title.current), []);
   return (
-    <div className="card" role="group" aria-label={`Remove ${entry.name}`} ref={box}>
+    <div className="home-remove flex flex-col gap-3 p-4" role="group" aria-label={`Remove ${entry.name}`} ref={box}>
       <strong tabIndex={-1} ref={title}>
         Remove {entry.name} from this phone?
       </strong>
       {onlyHere ? (
-        <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>
+        <p className="text-small font-semibold text-status-danger">
           This event is only on this phone. Removing it here loses it for good.
         </p>
       ) : (
-        <p className="small">
+        <p className="text-small text-muted-foreground">
           It stays online and its links keep working. Open the director link to bring it back here.
           {copy?.unsent ? " Your latest changes haven't reached the server yet and will be lost." : ""}
         </p>

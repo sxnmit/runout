@@ -116,6 +116,24 @@ export function eventWhen(startsAt: string, timezone: string, locale = "en-CA"):
 }
 
 /**
+ * The same moment split for a row that leads with the time (the hall page, v1 look): the day
+ * ("Sat, Dec 27") and the clock time ("7:00 p.m."), both in the venue's time zone.
+ */
+export function eventWhenParts(startsAt: string, timezone: string, locale = "en-CA"): { day: string; time: string } {
+  const at = new Date(startsAt);
+  return {
+    day: at.toLocaleDateString(locale, { timeZone: timezone, weekday: "short", month: "short", day: "numeric" }),
+    time: at.toLocaleTimeString(locale, { timeZone: timezone, hour: "numeric", minute: "2-digit" }),
+  };
+}
+
+/** Which of WEEKDAYS (Monday first, 0 to 6) it is now at the venue. */
+export function weekdayIndexIn(timezone: string, now: Date = new Date()): number {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short" }).format(now);
+  return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(name);
+}
+
+/**
  * A datetime-local box's value ("2026-12-18T19:00", the venue's own clock)
  * as an instant, in the venue's time zone. Null when the box is empty or
  * not a time.

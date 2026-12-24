@@ -26,11 +26,14 @@ import { venueStaffClient } from "@runout/api/venue-staff-client";
 import type { Plan } from "@runout/domain/membership";
 import type { FinderReply, MyVenuesReply, VenueDetailReply, VenueProfile } from "@runout/api/venue-finder-contract";
 import { accessToken, authClient, authEnabled } from "@/lib/auth";
-import { blankForm, bodyOf, eventWhen, formOf, hoursText, instantIn, tablesText, venueErrorView, type VenueForm } from "@/lib/venue-form";
+import { blankForm, bodyOf, eventWhen, eventWhenParts, formOf, hoursText, instantIn, tablesText, venueErrorView, weekdayIndexIn, type VenueForm } from "@/lib/venue-form";
+import { Badge } from "@/components/shadcn/badge";
+import { buttonVariants } from "@/components/shadcn/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/shadcn/card";
 import { venueEventLink } from "@/lib/venue-event-link";
 import { fetchEventStatus } from "@/lib/signup-api";
 import type { PublicStatus } from "@runout/domain/my-signups";
-import { linkChoices, linkedText, ownsLink, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
+import { linkChoices, linkedText, ownsLink, planLine, plansPath, priceText, shownPlans, type AccountChoice } from "@/lib/hall-plans";
 import "@/app/venues.css";
 
 function Page({ eyebrow, title, children, back }: { eyebrow: string; title: string; children: React.ReactNode; back?: { href: string; label: string } }) {
@@ -240,114 +243,230 @@ export function VenuePage() {
       </Page>
     );
   }
-  const { venue: v, events, openNow, canEdit } = state.data;
+  return <Hall data={state.data} statuses={statuses} onChanged={() => setTries((n) => n + 1)} />;
+}
+
+/**
+ * A hall's page in the v1 look ("the hall at night"): a felt hero with the hall's name, where it
+ * is, open now and its table count; then what a player came for (upcoming events, membership
+ * plans) beside the facts (tables, hours, where). One column on a phone, two on a laptop.
+ */
+function Hall({ data, statuses, onChanged }: { data: VenueDetailReply; statuses: Record<string, PublicStatus>; onChanged: () => void }) {
+  const { venue: v, events, openNow, canEdit } = data;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), [v.name]);
+  const sizes = TABLE_SIZES.filter((s) => v.tables[s] > 0);
+  const tableCount = sizes.reduce((n, s) => n + v.tables[s], 0);
+  const today = weekdayIndexIn(v.timezone);
+  const area = [v.city, v.region].filter(Boolean).join(", ");
   return (
-    <Page eyebrow={v.city} title={v.name} back={{ href: "/venues", label: "Find a venue" }}>
-      {v.hidden && (
-        <p className="banner" role="status">
-          This venue is hidden. Only you and Runout admins can see this page.
-        </p>
-      )}
-      {canEdit && (
-        <Link className="btn" href={`/venues/manage/${v.id}`}>
-          Edit this venue
+    <main className="app hall-app">
+      <SiteHeader />
+      <div className="content venues hall">
+        <Link className="hall-back" href="/venues">
+          <span aria-hidden="true">‹</span> Find a venue
         </Link>
-      )}
-      {v.photos.length > 0 && (
-        <div className="venue-photos" role="group" aria-label="Photos">
-          {v.photos.map((src, i) => (
-            // Photos are hosted elsewhere; the venue's staff gave the addresses.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img key={src} src={src} alt={`${v.name}, photo ${i + 1}`} loading="lazy" referrerPolicy="no-referrer" />
-          ))}
-        </div>
-      )}
-      <section className="card stack" aria-labelledby="where">
-        <h2 className="venues-h2" id="where">
-          Where
-        </h2>
-        <p>
-          {v.addressLine}
-          <br />
-          {[v.city, v.region, v.postalCode].filter(Boolean).join(", ")}
-        </p>
-        {(v.phone || v.email || v.website) && (
-          <p className="venue-meta">
-            {v.phone && <a href={`tel:${v.phone.replace(/[^\d+]/g, "")}`}>{v.phone}</a>}
-            {v.email && <a href={`mailto:${v.email}`}>{v.email}</a>}
-            {v.website && (
-              <a href={v.website} rel="noopener noreferrer nofollow ugc" target="_blank">
-                Website
-              </a>
-            )}
+        {v.hidden && (
+          <p className="banner" role="status">
+            This venue is hidden. Only you and Runout admins can see this page.
           </p>
         )}
-      </section>
-      <section className="card stack" aria-labelledby="hours">
-        <div className="venue-row">
-          <h2 className="venues-h2" id="hours">
-            Hours
-          </h2>
-          <span className={openNow ? "tag ok" : "tag"}>{openNow ? "Open now" : "Closed now"}</span>
-        </div>
-        <dl className="venue-hours">
-          {WEEKDAYS.map((day, i) => (
-            <div key={day} style={{ display: "contents" }}>
-              <dt>{day}</dt>
-              <dd>{hoursText(v.hours[i] ?? null)}</dd>
+        <header className="hall-hero relative overflow-hidden rounded-box bg-felt px-4 py-8 sm:px-6">
+          <TableOutline className="pointer-events-none absolute -right-10 -top-6 h-44 w-auto text-foreground opacity-[0.12] sm:right-6 sm:top-1/2 sm:h-40 sm:-translate-y-1/2" />
+          <div className="relative flex flex-col gap-2">
+            <span className="text-caption font-bold uppercase tracking-[0.08em] text-foreground opacity-80">Pool hall · {v.city}</span>
+            <h1 className="venues-heading m-0 font-display text-display font-bold tracking-tight text-foreground" ref={heading} tabIndex={-1}>
+              {v.name}
+            </h1>
+            <p className="text-small text-foreground opacity-80">
+              {v.addressLine}
+              {area ? `, ${area}` : ""}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Badge variant={openNow ? "ok" : "outline"} className={openNow ? "bg-background" : "border-foreground bg-background text-foreground"}>
+                {openNow ? "Open now" : "Closed now"}
+              </Badge>
+              {tableCount > 0 && (
+                <span className="text-small font-semibold tabular-nums text-foreground">{tableCount === 1 ? "1 table" : `${tableCount} tables`}</span>
+              )}
+              {events.length > 0 && (
+                <span className="text-small text-foreground opacity-80">
+                  · {events.length === 1 ? "1 event coming up" : `${events.length} events coming up`}
+                </span>
+              )}
             </div>
-          ))}
-        </dl>
-        <p className="small muted">Times are local to the venue ({v.timezone.replace(/_/g, " ")}).</p>
-      </section>
-      {TABLE_SIZES.some((s) => v.tables[s] > 0) && (
-        <section className="card stack" aria-labelledby="tables">
-          <h2 className="venues-h2" id="tables">
-            Tables
-          </h2>
-          <ul className="venue-rows">
-            {TABLE_SIZES.filter((s) => v.tables[s] > 0).map((s) => (
-              <li key={s}>
-                {v.tables[s]} × {TABLE_SIZE_LABELS[s]}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {v.venueAccountId && <HallPlans hallId={v.id} venueAccountId={v.venueAccountId} onUnlinked={() => setTries((n) => n + 1)} />}
-      <section className="card stack" aria-labelledby="events">
-        <h2 className="venues-h2" id="events">
-          Upcoming events
-        </h2>
-        {events.length === 0 ? (
-          <p className="small muted">Nothing posted yet.</p>
-        ) : (
-          <ul className="venue-rows">
-            {events.map((e) => {
-              const link = e.eventId ? venueEventLink(e.eventId, statuses[e.eventId] ?? null) : null;
-              return (
-                <li key={e.id} className="venue-event">
-                  <span className="venue-row">
-                    <strong>{link ? <Link href={link.href}>{e.title}</Link> : e.title}</strong>
-                    {link?.tag && <span className={link.tag === "Live now" ? "tag ok" : "tag"}>{link.tag}</span>}
-                  </span>
-                  <span className="small muted">{eventWhen(e.startsAt, v.timezone)}</span>
-                  {e.note && <span className="small">{e.note}</span>}
-                </li>
-              );
-            })}
-          </ul>
+          </div>
+        </header>
+        {canEdit && (
+          <Link className={buttonVariants({ variant: "outline", size: "sm", className: "self-start" })} href={`/venues/manage/${v.id}`}>
+            Edit this venue
+          </Link>
         )}
-      </section>
-      {v.about && (
-        <section className="card stack" aria-labelledby="about">
-          <h2 className="venues-h2" id="about">
-            About
-          </h2>
-          <p style={{ whiteSpace: "pre-line" }}>{v.about}</p>
-        </section>
-      )}
-    </Page>
+        {v.photos.length > 0 && (
+          <div className="venue-photos" role="group" aria-label="Photos">
+            {v.photos.map((src, i) => (
+              // Photos are hosted elsewhere; the venue's staff gave the addresses.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={src} src={src} alt={`${v.name}, photo ${i + 1}`} loading="lazy" referrerPolicy="no-referrer" />
+            ))}
+          </div>
+        )}
+        <div className="hall-grid">
+          <div className="hall-col">
+            <Card aria-labelledby="events">
+              <CardHeader>
+                <CardTitle id="events">Upcoming events</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {events.length === 0 ? (
+                  <p className="text-small text-muted-foreground">Nothing posted yet. Check back soon.</p>
+                ) : (
+                  <ul className="venue-rows">
+                    {events.map((e) => {
+                      const link = e.eventId ? venueEventLink(e.eventId, statuses[e.eventId] ?? null) : null;
+                      const when = eventWhenParts(e.startsAt, v.timezone);
+                      return (
+                        <li key={e.id} className="hall-event">
+                          <span className="flex w-24 shrink-0 flex-col">
+                            <span className="text-caption font-semibold text-muted-foreground">{when.day}</span>
+                            <span className="text-body font-semibold tabular-nums text-foreground">{when.time}</span>
+                          </span>
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="flex flex-wrap items-center gap-2">
+                              <strong className="text-body font-semibold">
+                                {link ? (
+                                  <Link className="hall-link" href={link.href}>
+                                    {e.title}
+                                  </Link>
+                                ) : (
+                                  e.title
+                                )}
+                              </strong>
+                              {link?.tag && (
+                                <Badge variant={link.tag === "Live now" ? "live" : "outline"}>
+                                  {link.tag === "Live now" && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-primary" />}
+                                  {link.tag}
+                                </Badge>
+                              )}
+                            </span>
+                            {e.note && <span className="text-small text-muted-foreground">{e.note}</span>}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+            {v.venueAccountId && <HallPlans hallId={v.id} venueAccountId={v.venueAccountId} onUnlinked={onChanged} />}
+            {v.about && (
+              <Card aria-labelledby="about">
+                <CardHeader>
+                  <CardTitle id="about">About</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-body text-muted-foreground" style={{ whiteSpace: "pre-line" }}>
+                    {v.about}
+                  </p>
+                </CardContent>
+              </Card>
+            )}
+          </div>
+          <div className="hall-col">
+            {sizes.length > 0 && (
+              <Card aria-labelledby="tables">
+                <CardHeader>
+                  <CardTitle id="tables">Tables</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <dl className="hall-tables">
+                    {sizes.map((s) => (
+                      <div key={s} className="flex flex-col gap-0.5 rounded-control bg-felt px-3 py-3">
+                        <dt className="order-2 text-small text-foreground opacity-80">{TABLE_SIZE_LABELS[s]} {v.tables[s] === 1 ? "table" : "tables"}</dt>
+                        <dd className="order-1 m-0 font-display text-title font-bold tabular-nums text-foreground">{v.tables[s]}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </CardContent>
+              </Card>
+            )}
+            <Card aria-labelledby="hours">
+              <CardHeader className="flex-row items-center justify-between">
+                <CardTitle id="hours">Hours</CardTitle>
+                <Badge variant={openNow ? "ok" : "outline"}>{openNow ? "Open now" : "Closed now"}</Badge>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                <dl className="venue-hours">
+                  {WEEKDAYS.map((day, i) => (
+                    <div key={day} className={i === today ? "hall-today" : undefined} style={{ display: "contents" }}>
+                      <dt>
+                        {day}
+                        {i === today && <span className="sr-only"> (today)</span>}
+                      </dt>
+                      <dd className="tabular-nums">{hoursText(v.hours[i] ?? null)}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="text-caption text-muted-foreground">Times are local to the venue ({v.timezone.replace(/_/g, " ")}).</p>
+              </CardContent>
+            </Card>
+            <Card aria-labelledby="where">
+              <CardHeader>
+                <CardTitle id="where">Where</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3">
+                <p className="text-body">
+                  {v.addressLine}
+                  <br />
+                  <span className="text-muted-foreground">{[v.city, v.region, v.postalCode].filter(Boolean).join(", ")}</span>
+                </p>
+                {(v.phone || v.email || v.website) && (
+                  <p className="flex flex-wrap gap-2">
+                    {v.phone && (
+                      <a className={buttonVariants({ variant: "outline", size: "sm" })} href={`tel:${v.phone.replace(/[^\d+]/g, "")}`}>
+                        {v.phone}
+                      </a>
+                    )}
+                    {v.email && (
+                      <a className={buttonVariants({ variant: "outline", size: "sm", className: "max-w-full whitespace-normal break-all py-2" })} href={`mailto:${v.email}`}>
+                        {v.email}
+                      </a>
+                    )}
+                    {v.website && (
+                      <a className={buttonVariants({ variant: "outline", size: "sm" })} href={v.website} rel="noopener noreferrer nofollow ugc" target="_blank">
+                        Website
+                      </a>
+                    )}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/** A pool table seen from above (rails and six pockets), drawn in the line colour behind a hall's name. Decoration only. */
+function TableOutline({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 220 120" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true" focusable="false">
+      <rect x="10" y="10" width="200" height="100" rx="10" />
+      <rect x="22" y="22" width="176" height="76" rx="2" />
+      {[
+        [16, 16],
+        [110, 13],
+        [204, 16],
+        [16, 104],
+        [110, 107],
+        [204, 104],
+      ].map(([cx, cy]) => (
+        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="6" fill="currentColor" />
+      ))}
+      <circle cx="160" cy="60" r="5" />
+      <line x1="58" y1="22" x2="58" y2="98" strokeDasharray="4 6" />
+    </svg>
   );
 }
 
@@ -423,39 +542,51 @@ function HallPlans({ hallId, venueAccountId, onUnlinked }: { hallId: string; ven
     onUnlinked();
   };
   return (
-    <section className="card stack" aria-labelledby="memberships" aria-busy={plans.kind === "loading"}>
-      <h2 className="venues-h2" id="memberships">
-        Memberships
-      </h2>
-      {plans.kind === "loading" && <p className="small muted">Loading plans</p>}
-      {plans.kind === "failed" && <p className="small muted">Couldn&apos;t load the plans just now.</p>}
-      {plans.kind === "ready" && plans.plans.length === 0 && <p className="small muted">No membership plans yet.</p>}
-      {plans.kind === "ready" && plans.plans.length > 0 && (
-        <ul className="venue-rows" aria-label="Membership plans">
-          {plans.plans.map((p) => (
-            <li key={p.id}>{planLine(p)}</li>
-          ))}
-        </ul>
-      )}
-      {!(plans.kind === "ready" && plans.plans.length === 0) && (
-        <Link className="btn primary" href={plansPath(venueAccountId)}>
-          See plans and join
-        </Link>
-      )}
-      {mine && (
-        <>
-          <p className="small muted">You own this venue account. Unlinking takes its plans off this hall page.</p>
-          <button className="btn" type="button" disabled={busy} onClick={unlink}>
-            Unlink my venue account
-          </button>
-        </>
-      )}
-      {problem && (
-        <p className="field-error" role="alert">
-          {problem}
-        </p>
-      )}
-    </section>
+    <Card aria-labelledby="memberships" aria-busy={plans.kind === "loading"}>
+      <CardHeader>
+        <CardTitle id="memberships">Memberships</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {plans.kind === "loading" && <p className="text-small text-muted-foreground">Loading plans</p>}
+        {plans.kind === "failed" && <p className="text-small text-muted-foreground">Couldn&apos;t load the plans just now.</p>}
+        {plans.kind === "ready" && plans.plans.length === 0 && <p className="text-small text-muted-foreground">No membership plans yet.</p>}
+        {plans.kind === "ready" && plans.plans.length > 0 && (
+          <ul className="venue-rows" aria-label="Membership plans">
+            {plans.plans.map((p) => (
+              <li key={p.id} className="flex items-start justify-between gap-4">
+                <span className="sr-only">{planLine(p)}</span>
+                <span className="flex min-w-0 flex-col gap-0.5" aria-hidden="true">
+                  <span className="text-body font-semibold">{p.name}</span>
+                  {p.eventDiscountPct > 0 && <span className="text-small text-muted-foreground">{p.eventDiscountPct}% off event entries</span>}
+                </span>
+                <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap" aria-hidden="true">
+                  <span className="font-display text-subhead font-bold tabular-nums">{priceText(p.priceCents, p.currency)}</span>
+                  <span className="text-small text-muted-foreground">{p.interval === "year" ? "a year" : "a month"}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!(plans.kind === "ready" && plans.plans.length === 0) && (
+          <Link className={buttonVariants({ className: "self-start" })} href={plansPath(venueAccountId)}>
+            See plans and join
+          </Link>
+        )}
+        {mine && (
+          <div className="flex flex-col gap-2 border-0 border-t border-solid border-border pt-4">
+            <p className="text-small text-muted-foreground">You own this venue account. Unlinking takes its plans off this hall page.</p>
+            <button className={buttonVariants({ variant: "outline", size: "sm", className: "self-start" })} type="button" disabled={busy} onClick={unlink}>
+              Unlink my venue account
+            </button>
+          </div>
+        )}
+        {problem && (
+          <p className="field-error" role="alert">
+            {problem}
+          </p>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

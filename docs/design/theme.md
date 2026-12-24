@@ -50,6 +50,8 @@ The sizes and status colours every screen shares, from the design audit (Notion 
 
 The field edge is `--edge`. `packages/ui/src/kit.ts` reads the values from `theme.css` as plain numbers (`@runout/ui/kit`), and `packages/ui/src/tailwind.ts` turns them into a Tailwind preset (`@runout/ui/tailwind`), which the phone app's NativeWind uses: React Native has no CSS variables, so this keeps `theme.css` the one place values are written. The preset replaces Tailwind's palette, sizes and corners, so `text-caption` to `text-display`, `rounded-control`, `rounded-box`, `rounded-full` and the kit's colours are the only ones; colour names follow shadcn/ui (`background`, `primary`, `muted-foreground`, `input`...) so React Native Reusables components work as they are. Pool balls use their true colours.
 
+The web app (apps/events) uses the same preset through Tailwind 3 with preflight off (`apps/events/tailwind.config.ts`, `postcss.config.mjs`), for shadcn/ui components in `apps/events/components/shadcn` (Card, Badge, Button). So a web screen and its phone screen use the same class names for the same look. Preflight stays off so the screens still on plain CSS are untouched; a file only gets Tailwind's utilities once it is listed in the config's `content`. The hall page and the start page are the first two on it (Dec 24).
+
 ## The check
 
 `.github/scripts/theme-check.mjs` scans `apps/` and `packages/ui/src` (not tests) and fails on:
