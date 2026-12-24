@@ -30,6 +30,20 @@ Decided Dec 16, 2026 by Sunny, after seeing mockups that mixed a dark header wit
 
 Today the dark values sit in the `[data-theme="dark"]` block and the new tokens in `:root`. Slice 1 makes the dark values the only `:root` block.
 
+## The design kit (Dec 22)
+
+The sizes and status colours every screen shares, from the design audit (Notion "Design audit", D11, D16, D20 to D22, D27). They are tokens in `theme.css` too, the same in every mode:
+
+| Tokens | Values | Use |
+| --- | --- | --- |
+| `--type-caption` to `--type-display` | 13, 15, 17, 20, 28, 40 px | the only six text sizes (caption, small, body, subhead, title, display) |
+| `--leading-body`, `--leading-heading` | 1.5, 1.15 | line height for body text (caption to body) and headings (subhead up) |
+| `--space-1` to `--space-6` | 4, 8, 12, 16, 24, 32 px | every gap and padding; boxes pad 16 px |
+| `--radius-control`, `--radius-box`, `--radius-pill` | 10, 16, 999 px | fields and buttons, cards, pills |
+| `--status-live`, `-ok`, `-caution`, `-danger` | #7c97ff, #6ce9a6, #fdb022, #ff8a7a | happening now, done or paid, needs a look, a real problem or a delete (4.5:1 or more on ground, card and raised) |
+
+The field edge is `--edge`. `packages/ui/src/kit.ts` reads the dark values from `theme.css` as plain numbers (`@runout/ui/kit`), and `packages/ui/src/tailwind.ts` turns them into a Tailwind preset (`@runout/ui/tailwind`), which the phone app's NativeWind uses: React Native has no CSS variables, so this keeps `theme.css` the one place values are written. The preset replaces Tailwind's palette, sizes and corners, so `text-caption` to `text-display`, `rounded-control`, `rounded-box`, `rounded-full` and the kit's colours are the only ones; colour names follow shadcn/ui (`background`, `primary`, `muted-foreground`, `input`...) so React Native Reusables components work as they are. Pool balls use their true colours (`:root`), not the dark-mode tints that slice 2 removes.
+
 ## The check
 
 `.github/scripts/theme-check.mjs` scans `apps/` and `packages/ui/src` (not tests) and fails on:

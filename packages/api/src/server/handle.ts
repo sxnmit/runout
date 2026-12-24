@@ -50,6 +50,7 @@ import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
 import { signUp, signupSummary, type SignupOutcome } from "./signup.ts";
 import { loadSignups, setRegistrationStatus, setSignupSettings } from "./signup-admin.ts";
+import type { Notifier } from "./push-triggers.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
 export type RequestLog = { method: string; route: string; status: number; ms: number; requestId: string; eventId: string | null };
@@ -76,6 +77,10 @@ export type Deps = {
   log?: (line: RequestLog) => void;
   report?: (error: ErrorReport) => void;
   requestId?: () => string;
+  /** Push notifications after a change commits (PH8). Null or missing: none sent. */
+  notify?: Notifier | null;
+  /** Runs work after the answer is sent (Next's after()). Missing: started unawaited, errors reported. */
+  defer?: (work: () => Promise<void>) => void;
 };
 
 type RouteName =
@@ -179,8 +184,19 @@ function eventId(rawId: string): string {
   return id.data;
 }
 
-/** What every limited route needs: the store, the clock, the caller (hashed only when first asked for), and where errors are reported. */
-type Context = { store: Store; now: () => number; caller: () => string; memo: RevMemo; report: (e: unknown) => void };
+/**
+ * What every limited route needs: the store, the clock, the caller (hashed
+ * only when first asked for), where errors are reported, and `later`, which
+ * hands work for the push notifier (PH8) to run after the answer is sent.
+ */
+type Context = {
+  store: Store;
+  now: () => number;
+  caller: () => string;
+  memo: RevMemo;
+  report: (e: unknown) => void;
+  later: (work: (notify: Notifier) => Promise<void>) => void;
+};
 
 const rateLimited = (refused: RateLimited): never => refuse({ code: "rate-limited", message: refused.message, retryAfter: refused.retryAfter });
 
@@ -277,6 +293,9 @@ async function save(request: Request, rawId: string, ctx: Context) {
   });
   if (outcome.ok) {
     ctx.memo.forget(id);
+    // The save has committed: a match newly on a table calls its players (PH8), after the answer.
+    const event = body.data.event;
+    ctx.later((notify) => notify.saved(id, event));
     return { rev: outcome.rev };
   }
   if (outcome.code === "rate-limited") return rateLimited(outcome);
@@ -389,6 +408,11 @@ async function signupList(request: Request, rawId: string, ctx: Context): Promis
   return outcome.reply;
 }
 
+/** After a sign-up change committed: the sign-ups it let off the waiting list hear so (PH8), after the answer. */
+function promotedLater(ctx: Context, id: string, promoted: string[]) {
+  if (promoted.length > 0) ctx.later((notify) => notify.promoted(id, promoted));
+}
+
 /** Opens or closes sign-ups and sets the spots (set_signup). Refused for a team event. */
 async function signupSettings(request: Request, rawId: string, ctx: Context): Promise<SignupSettingsReply> {
   const id = eventId(rawId);
@@ -398,7 +422,10 @@ async function signupSettings(request: Request, rawId: string, ctx: Context): Pr
   );
   const blockedUntil = await blockOn(ctx, id);
   const outcome = await setSignupSettings(ctx.store, { id, key, settings });
-  if (outcome.ok) return outcome.reply;
+  if (outcome.ok) {
+    promotedLater(ctx, id, outcome.promoted);
+    return outcome.reply;
+  }
   if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
   return refuse({ code: "refused", message: outcome.message });
 }
@@ -420,7 +447,10 @@ async function registrationStatus(request: Request, rawId: string, rawRegistrati
   const registrationId = parsed.success ? parsed.data.toLowerCase() : null;
   const blockedUntil = await blockOn(ctx, id);
   const outcome = await setRegistrationStatus(ctx.store, { id, key, registrationId, status });
-  if (outcome.ok) return null;
+  if (outcome.ok) {
+    promotedLater(ctx, id, outcome.promoted);
+    return null;
+  }
   if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
   if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });
   return refuse(noSuchSignup(outcome.message));
@@ -472,6 +502,30 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     deps.report?.({ requestId, route, kind: e instanceof StoreUnavailable ? "unavailable" : "internal", code: codeOf(e) });
   };
 
+  /**
+   * Push work after a change committed (PH8). Never awaited on the answer's
+   * path and never thrown: with `defer` (Next's after()) it runs once the
+   * answer is sent; without it, it is started and left to run. Either way a
+   * failure is only reported, so a push can't change what the caller is told.
+   */
+  const later = (work: (notify: Notifier) => Promise<void>) => {
+    const notify = deps.notify;
+    if (!notify) return;
+    const run = async () => {
+      try {
+        await work(notify);
+      } catch (e) {
+        report(e);
+      }
+    };
+    try {
+      if (deps.defer) deps.defer(run);
+      else void run();
+    } catch (e) {
+      report(e);
+    }
+  };
+
   let status: number;
   let body: unknown;
   let cacheControl: string | undefined;
@@ -488,6 +542,7 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
       caller: () => (caller ??= callerOf(request.headers, limits.secret)),
       memo: memoFor(store),
       report,
+      later,
     };
     if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], ctx) };
     else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], ctx) };

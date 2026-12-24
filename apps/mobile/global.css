@@ -1,0 +1,10 @@
+/* NativeWind's entry. No values here: the kit's colours and sizes reach the classes through
+   tailwind.config.ts. theme() resolves to a kit value at build time, for the web page body. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body {
+  background-color: theme("colors.background");
+}

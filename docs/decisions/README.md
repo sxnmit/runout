@@ -64,5 +64,7 @@ Keep each record short enough to read in a minute.
 | [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
 | [0033](0033-accounts-area.md) | decision | medium | proposed | Player accounts: data model, roles, what stays in Supabase Auth, retention |
 | [0034](0034-venue-finder-area.md) | decision | medium | proposed | Venue finder: public venue profiles apart from venue.venues, owners and moderation, staff-posted events, public read limits |
+| [0035](0035-push-tokens.md) | decision | medium | proposed | Push tokens: saved with the sign-up's code, kept until withdrawn, event over or 30 days; each notification claimed once; not on staging until F-3 |
+| [0036](0036-hall-page-venue-account-link.md) | decision | medium | assumed | Link a hall page to the venue account behind its membership plans (#344) |
 | [0037](0037-pos1-floor-server.md) | decision | small | accepted | POS1: the floor through the server (own request count, names cleaned as the database does, ES2020 type checks) |
 | [0038](0038-pos3-menu-orders.md) | decision | small | accepted | POS3: the menu and orders through the server (no idempotency key, stock under the item's lock, currency held by a key) |

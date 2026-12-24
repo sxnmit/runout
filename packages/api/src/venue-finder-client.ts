@@ -12,6 +12,7 @@ import type {
   DeletedVenueReply,
   FinderReply,
   MyVenuesReply,
+  VenueAccountReply,
   VenueChangedReply,
   VenueDetailReply,
   VenueEventBody,
@@ -75,6 +76,8 @@ export const venueClient = (token: string | null, opts: VenueClientOptions = {})
   create: (profile: VenueProfileBody) => call<CreatedVenueReply>(token, "POST", "/api/v1/venue-profiles", profile, opts),
   update: (id: string, profile: VenueProfileBody) => call<VenueChangedReply>(token, "PUT", at(id), profile, opts),
   setHidden: (id: string, hidden: boolean) => call<VenueChangedReply>(token, "PUT", `${at(id)}/hidden`, { hidden }, opts),
+  /** Links the hall page to the venue account that owns its membership plans, or unlinks it (null). */
+  linkAccount: (id: string, venueAccountId: string | null) => call<VenueAccountReply>(token, "PUT", `${at(id)}/account`, { venueAccountId }, opts),
   remove: (id: string, confirm: string) => call<DeletedVenueReply>(token, "DELETE", at(id), { confirm }, opts),
   addEvent: (id: string, event: VenueEventBody) => call<AddedEventReply>(token, "POST", `${at(id)}/events`, event, opts),
   removeEvent: (id: string, eventId: string) => call<DeletedEventReply>(token, "DELETE", `${at(id)}/events/${encodeURIComponent(eventId)}`, undefined, opts),

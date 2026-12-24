@@ -452,7 +452,8 @@ test("re-run: 0001 to 0006 in order, one file at a time, on a fresh database, th
     }
   }
   const triggers = await one<number>(db, "select count(*)::int as r from pg_trigger where not tgisinternal and tgrelid = 'venue.sessions'::regclass");
-  assert.equal(triggers, 4);
+  // 0006's four, and 0224's refuse_archived (an archived venue gets no new or changed session).
+  assert.equal(triggers, 5);
   await db.close();
 });
 
