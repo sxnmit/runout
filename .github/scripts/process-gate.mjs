@@ -102,6 +102,7 @@ const UI_PATHS = [
   /^apps\/[^/]+\/components\//,
   /^apps\/[^/]+\/public\//,
   /^apps\/mobile\/(App\.tsx|index\.ts)$/,
+  /^apps\/[^/]+\/(postcss|tailwind)\.config\.[cm]?[jt]s$/, // how a web app's screens are styled (Tailwind for its shadcn/ui components)
   /^packages\/ui\//,
   /\.css$/,
 ];

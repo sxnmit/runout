@@ -14,6 +14,8 @@ import {
   listContentStyle,
   noEventsHint,
   dayHeading,
+  eventDay,
+  eventTime,
   eventWhen,
   feeText,
   hoursText,
@@ -24,6 +26,7 @@ import {
   tablesText,
   telHref,
   venueErrorView,
+  weekdayIndexIn,
 } from "../components/finder/format.ts";
 import { LAST_CITY_KEY, lastCity, rememberCity } from "../components/finder/last-city.ts";
 import { LOCATION_BLOCKED, LOCATION_REFUSED, LOCATION_SLOW, nearMeProblem, NO_LOCATION } from "../components/finder/location.ts";
@@ -159,7 +162,14 @@ test("the hall page says what the web venue page says for the same hall", () => 
     ["2027-07-04T23:30:00.000Z", "America/Vancouver"],
   ]) {
     assert.equal(eventWhen(at, tz), web.eventWhen(at, tz));
+    // The v1 hall page leads each event row with its time: the same day and time on both.
+    assert.deepEqual({ day: eventDay(at, tz), time: eventTime(at, tz) }, web.eventWhenParts(at, tz));
   }
+  // Today's row in the hours: the hall's own weekday, not the phone's (01:00 UTC Saturday is Friday evening in Toronto).
+  const fridayNight = new Date("2026-12-19T01:00:00.000Z");
+  assert.equal(weekdayIndexIn("America/Toronto", fridayNight), 4);
+  assert.equal(weekdayIndexIn("Europe/Berlin", fridayNight), 5);
+  assert.equal(weekdayIndexIn("America/Toronto", fridayNight), web.weekdayIndexIn("America/Toronto", fridayNight));
   for (const t of [{ "9ft": 0, "8ft": 0, "7ft": 0, bar_box: 0 }, { "9ft": 1, "8ft": 0, "7ft": 0, bar_box: 0 }, { "9ft": 6, "8ft": 0, "7ft": 2, bar_box: 1 }]) {
     assert.equal(tablesText(t), web.tablesText(t));
   }

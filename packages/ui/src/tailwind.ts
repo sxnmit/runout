@@ -50,7 +50,8 @@ export function tailwindTheme(kit: Kit) {
       status: { ...c.status },
       ball: { ...Object.fromEntries(c.balls.map((v, i) => [String(i + 1), v])), face: c.ballFace, ink: c.ballInk, ring: c.ballRing } as Record<string, string>,
     },
-    fontSize: Object.fromEntries(TYPE_STEPS.map((s) => [s, [`${kit.type[s].size}px`, { lineHeight: `${kit.type[s].lineHeight}px` }]])),
+    // [size, { lineHeight }] as a tuple, the shape Tailwind's types want (the web's tailwind.config.ts checks it).
+    fontSize: Object.fromEntries(TYPE_STEPS.map((s) => [s, [`${kit.type[s].size}px`, { lineHeight: `${kit.type[s].lineHeight}px` }] as [string, { lineHeight: string }]])),
     borderRadius: { none: "0px", control: `${kit.radius.control}px`, box: `${kit.radius.box}px`, full: `${kit.radius.pill}px` },
   };
 }

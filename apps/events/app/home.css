@@ -1,0 +1,41 @@
+/* The start page (app/page.tsx) in the v1 look (Dec 24): a new event on the left, the events on
+   this device on the right from 960px, one column on a phone. Layout only: the shadcn/ui pieces
+   and Tailwind's kit classes carry the look. Kept out of globals.css so branches merge cleanly. */
+.home-app {
+  max-width: 1040px;
+}
+
+.home {
+  gap: var(--space-4);
+}
+
+.home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .home-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-6);
+    padding-top: var(--space-4);
+  }
+}
+
+.home-title:focus {
+  outline: none;
+}
+
+.home-row + .home-row,
+.home-row + .home-remove,
+.home-remove + .home-row {
+  border-top: 1px solid var(--line);
+}
+
+.home-row a:hover strong {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
+}

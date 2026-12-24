@@ -28,6 +28,17 @@ export function eventTime(startsAt: string, timezone: string, locale = "en-CA"):
   return new Date(startsAt).toLocaleTimeString(locale, { timeZone: timezone, hour: "numeric", minute: "2-digit" });
 }
 
+/** "Sat, Dec 27" in the hall's time zone: the day above the time on the hall page (the web's eventWhenParts). */
+export function eventDay(startsAt: string, timezone: string, locale = "en-CA"): string {
+  return new Date(startsAt).toLocaleDateString(locale, { timeZone: timezone, weekday: "short", month: "short", day: "numeric" });
+}
+
+/** Which weekday (Monday first, 0 to 6) it is now at the hall (the web's weekdayIndexIn). */
+export function weekdayIndexIn(timezone: string, now: Date = new Date()): number {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short" }).format(now);
+  return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(name);
+}
+
 /** Total tables, for a finder card (the web's tablesText). */
 export const tablesText = (tables: Record<TableSize, number>): string => {
   const n = TABLE_SIZES.reduce((sum, s) => sum + (tables[s] ?? 0), 0);

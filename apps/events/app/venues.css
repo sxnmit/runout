@@ -154,3 +154,125 @@
   flex-direction: column;
   gap: 2px;
 }
+
+/* A hall's page in the v1 look ("the hall at night", Dec 24): felt hero, then events and plans
+   beside tables, hours and where. One column on a phone, two from 960px. The shadcn/ui cards
+   (components/shadcn) carry their own look; these rules only lay the page out. */
+.hall-app {
+  max-width: 1040px;
+}
+
+.hall {
+  max-width: none;
+  gap: var(--space-4);
+}
+
+.hall-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  color: var(--muted);
+  font-size: var(--type-small);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hall-back:hover {
+  color: var(--ink);
+}
+
+.hall-back span {
+  color: var(--accent);
+  font-size: var(--type-subhead);
+  line-height: 1;
+}
+
+.hall-hero h1 {
+  overflow-wrap: anywhere;
+}
+
+.hall-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.hall-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+@media (min-width: 960px) {
+  .hall-grid {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: var(--space-5);
+  }
+}
+
+/* An upcoming event: its time leads, like a fixture list. */
+.venue-rows > li.hall-event {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+}
+
+.venue-rows > li.hall-event:first-child {
+  padding-top: 0;
+}
+
+.venue-rows > li.hall-event:last-child {
+  padding-bottom: 0;
+}
+
+.hall-link {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.hall-link:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+/* Table counts as felt tiles, two to a row. */
+.hall-tables {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.hall .venue-hours {
+  color: var(--muted);
+}
+
+.hall .venue-hours dt {
+  position: relative;
+  padding-left: 14px;
+  font-weight: 400;
+}
+
+.hall-today dt,
+.hall-today dd {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.hall-today dt::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}

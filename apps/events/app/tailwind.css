@@ -1,0 +1,5 @@
+/* Tailwind's layers for the shadcn/ui components (components/shadcn) and the screens built on
+   them. base holds only Tailwind's own variables: preflight is off (tailwind.config.ts), so
+   the plain-CSS screens are untouched. Imported after globals.css so utilities win. */
+@tailwind base;
+@tailwind utilities;

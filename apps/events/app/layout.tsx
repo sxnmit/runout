@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "@runout/ui/theme";
 import "./globals.css";
+import "./tailwind.css";
 import kit from "@runout/ui/kit.json";
 import { ServiceWorker } from "@/components/service-worker";
 
