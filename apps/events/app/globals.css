@@ -335,6 +335,17 @@ html:has(.tabs) {
 
 /* iPhone Safari gives date fields their own width and centred text, which
    pushed the box past the edge of its card. Make it behave like a text field. */
+/* A field the form found a problem with, and the problem under it. */
+.input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+.field-error {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
 .input[type="date"] {
   -webkit-appearance: none;
   appearance: none;
@@ -761,7 +772,8 @@ html:has(.tabs) {
   }
 }
 
-.draw-history summary {
+.draw-history summary,
+.fold summary {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -770,18 +782,21 @@ html:has(.tabs) {
   list-style: none;
 }
 
-.draw-history summary::-webkit-details-marker {
+.draw-history summary::-webkit-details-marker,
+.fold summary::-webkit-details-marker {
   display: none;
 }
 
-.draw-history summary::after {
+.draw-history summary::after,
+.fold summary::after {
   content: "Show";
   font-size: 13px;
   font-weight: 600;
   color: var(--accent);
 }
 
-.draw-history[open] summary::after {
+.draw-history[open] summary::after,
+.fold[open] summary::after {
   content: "Hide";
 }
 

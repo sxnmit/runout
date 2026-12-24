@@ -597,13 +597,18 @@ test("the public role can run the app's functions and no others", async () => {
       "load_event",
       "load_private",
       "load_registrations",
+      "load_team_requests",
       "my_signup",
       "register_player",
+      "register_team",
       "save_tournament",
       "set_registration_status",
       "set_signup",
+      "set_team_request_status",
+      "set_team_signup",
       "sign_up",
       "signup_info",
+      "team_signup_info",
     ],
   );
   // Running the scripts again does not hand the helpers back.

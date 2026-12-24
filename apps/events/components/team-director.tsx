@@ -5,6 +5,7 @@ import { useState } from "react";
 import { NumberField, TextField } from "@/components/fields";
 import { MAX_DOLLARS } from "@runout/domain/money";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
+import { TeamSignupsTab, useTeamRequests } from "@/components/team-signups";
 import { CancelledBanner, EventActions } from "@/components/event-actions";
 import { Sights, formatDate } from "@/components/ui";
 import {
@@ -29,7 +30,7 @@ import { cloudEnabled } from "@/lib/store";
 import { SCREEN_HEADING } from "@/lib/focus-change";
 import { useSavedEvent, type Apply as ApplyOf } from "@/lib/use-event";
 
-type Tab = "teams" | "money" | "settings";
+type Tab = "teams" | "signups" | "money" | "settings";
 type Apply = ApplyOf<TeamEvent>;
 
 const STATUS: Record<TeamStatus, { label: string; cls: string }> = {
@@ -48,12 +49,20 @@ export default function TeamDirector() {
     publish: toPublic,
   });
   const [tab, setTab] = useState<Tab>("teams");
+  const requests = useTeamRequests(id, saved?.key ?? null);
 
   if (status === "loading") return <main className="app" />;
   if (status !== "ready" || !saved) return <EventUnavailable status={status === "ready" ? "missing" : status} fixHref={`/t/${id}`} />;
 
   const e = saved.t;
   const m = money(e);
+  const signupsOpen = requests.data?.open === true;
+  const asking = requests.data?.requests.filter((r) => r.status === "new").length ?? 0;
+  // Players can register from the link only while sign-ups are open, so say so when it is shared.
+  const sharePage = async () => {
+    await share("public");
+    if (requests.data && !signupsOpen) say("Sign-ups are closed, so players who open that link can't register yet. Open them in the Sign-ups tab.");
+  };
   const reopen = () => apply((x) => reopenEvent(x));
 
   return (
@@ -61,10 +70,11 @@ export default function TeamDirector() {
       sync={sync}
       canUndo={canUndo}
       onUndo={undo}
-      onShare={() => share("public")}
-      shareLabel="Share the public sign-up page"
+      onShare={sharePage}
+      shareLabel="Share the sign-up page"
       tabs={[
         { id: "teams", label: `Teams (${e.teams.filter((t) => !t.withdrawn).length})` },
+        { id: "signups", label: asking > 0 ? `Sign-ups (${asking})` : "Sign-ups" },
         { id: "money", label: "Money" },
         { id: "settings", label: "Settings" },
       ]}
@@ -94,11 +104,13 @@ export default function TeamDirector() {
       {e.cancelled && <CancelledBanner cancelled={e.cancelled} onReopen={reopen} />}
       <Sights />
       {tab === "teams" && <TeamsTab e={e} apply={apply} say={say} />}
+      {tab === "signups" && <TeamSignupsTab e={e} directorKey={saved.key} requests={requests} apply={apply} share={sharePage} say={say} />}
       {tab === "money" && <MoneyTab e={e} apply={apply} />}
       {tab === "settings" && (
         <SettingsTab
           e={e}
           apply={apply}
+          sharePage={sharePage}
           share={share}
           actions={
             <EventActions
@@ -455,11 +467,13 @@ function MoneyTab({ e, apply }: { e: TeamEvent; apply: Apply }) {
 function SettingsTab({
   e,
   apply,
+  sharePage,
   share,
   actions,
 }: {
   e: TeamEvent;
   apply: Apply;
+  sharePage: () => void;
   share: (which: "public" | "director") => void;
   actions: React.ReactNode;
 }) {
@@ -485,7 +499,7 @@ function SettingsTab({
       />
       <span className="label muted">Links</span>
       <div className="grid-2">
-        <button className="btn" onClick={() => share("public")}>
+        <button className="btn" onClick={sharePage}>
           Share sign-up page
         </button>
         <button className="btn" onClick={() => share("director")}>

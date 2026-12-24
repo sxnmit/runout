@@ -112,7 +112,7 @@ On `dev` that live doesn't have (as of Dec 14):
 
 Joining later:
 
-- `0007` to `0011` come from open pull requests: #79 (`0007`, write match and game rows on each save), #76 (`0008`, tournaments read-only for the public), #80 (`0009`, team sign-up), #131 (`0010`, event lifecycle; it also changes `0001`) and #137 (`0011`, sign-up cancel codes). Each joins as it merges into `dev`.
+- `0007` to `0011` come from open pull requests: #79 (`0007`, write match and game rows on each save), #76 (`0008`, tournaments read-only for the public), #80 (`0009`, team sign-up; renumbered to `0226` on Dec 24, [decision 0039](../decisions/0039-team-signups-on-dev.md)), #131 (`0010`, event lifecycle; it also changes `0001`) and #137 (`0011`, sign-up cancel codes). Each joins as it merges into `dev`.
 
 The project lead keeps this list current in `LEAD.md` ("Live database changes Sunny runs by hand") every round, and adds each migration as it merges into `dev`.
 

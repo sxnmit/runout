@@ -22,6 +22,7 @@ We collect only what each feature needs (limiting collection).
 | Display name | Account holders | Shown on your account and to directors you play for | Runout database |
 | Consent history (which document version you agreed to, when; marketing yes or no) | Account holders | Proof of consent; asking again when a document changes | Runout database |
 | Name, phone, optional email, optional Fargo ID and rating, skill | Players signing up for an event | The director runs the event, contacts players, seeds and handicaps | Runout database, visible to that event's director |
+| Team name; captain's name, phone and optional email; each teammate's name and skill level | The captain asking for a spot for a team (the captain types the teammates' names and skill levels for them) | The director contacts the captain, checks the team fits the event's size and skill cap, and adds the team | Runout database, visible to that event's director. The public sign-up page shows only the names of teams waiting for the host |
 | Links between your account and your past sign-ups | Account holders who link them | Your history in one place | Runout database |
 | Event results and standings | Directors | Running the event; the public live view | Runout database (public by design) |
 | Venue staff membership and roles | Venue owners | Who may work at a venue | Runout database |
@@ -43,6 +44,7 @@ We do not collect birth dates, home addresses, payment card numbers (payments, w
 ## How we use and share it
 
 - With the director of an event you sign up for (your name, phone, email and rating for that event).
+- With the director of a team event a captain asks to join: the captain's name, phone and email, and the names and skill levels of the teammates the captain listed. While the request waits, the team name is public on the sign-up page.
 - Publicly: names and results on an event's live view and TV board.
 - With service providers who host or process it for us: Supabase (database and sign-in), Vercel (hosting), Sentry (error reports), Stripe (payments, test mode only today). [Each provider's hosting region to be confirmed; see below.]
 - Never sold. Never used for advertising.
@@ -56,6 +58,7 @@ Rules: `docs/legal/retention.md`, enforced in code.
 - Account, consent history and links: until you delete your account, then removed at once.
 - Sign-in (email, password hash, sessions): removed when you delete your account.
 - Event sign-ups: kept with the event for its director's records. [Retention period after the event: open question.]
+- Team sign-up requests (declined ones too, so the director can restore them): kept with the event and deleted with it. [Retention period after the event: proposed, waiting on Sunny; open question 1.]
 - Audit log: 2 years, then purged automatically. Ids only.
 - Request-limit counters: about an hour.
 - Data exports: built when you ask, never stored.
@@ -65,9 +68,9 @@ Rules: `docs/legal/retention.md`, enforced in code.
 On the account page you can, yourself and at any time:
 
 - **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, audit entries about you). **[Law 25]** portability in a structured, commonly used technological format.
-- **Correct** your display name. To correct a sign-up's details, ask the event's director.
+- **Correct** your display name. To correct a sign-up's details, or a team request's (yours as captain, or your name on a team), ask the event's director.
 - **Withdraw** marketing consent.
-- **Delete** your account. Your sign-ups stay with their events, unlinked, so directors keep results. [Whether deletion must also blank past sign-ups' names and phones: open question.]
+- **Delete** your account. Your sign-ups stay with their events, unlinked, so directors keep results. Team requests are never linked to an account, so they are not in your export and stay with their events too. [Whether deletion must also blank past sign-ups' names and phones: open question.]
 
 You can also write to the person in charge of personal information. We answer within 30 days. You may complain to the Office of the Privacy Commissioner of Canada, and **[Law 25]** in Quebec to the Commission d'accès à l'information (CAI).
 
@@ -84,7 +87,7 @@ You can also write to the person in charge of personal information. We answer wi
 
 ## Open questions for the lawyer
 
-1. Whether account deletion must also blank the name, phone and email on that person's past event sign-ups (today they stay with the event, unlinked), and how long a director may keep sign-up details after an event.
+1. Whether account deletion must also blank the name, phone and email on that person's past event sign-ups (today they stay with the event, unlinked), and how long a director may keep sign-up and team request details after an event (proposed, waiting on Sunny; review suggested 90 days after the event date).
 2. Sign-ups without an account: what consent wording the public sign-up form needs (it collects name and phone today, with no consent box).
 3. Minors: whether to set a minimum age for accounts (13, 14 or 16) or collect parental consent under 14 for Quebec.
 4. Provider regions and transfers: which regions Supabase, Vercel and Sentry use, whether a PIA is needed before go-live, and the wording for transfers outside Quebec and Canada.
@@ -92,3 +95,4 @@ You can also write to the person in charge of personal information. We answer wi
 6. Who Runout's legal entity and person in charge of personal information are, and the privacy contact address.
 7. Whether 2 years is right for the audit log, and 1 hour for request counters.
 8. Terms of use: a separate draft is needed (the app's `/terms` page is a placeholder).
+9. Team sign-ups: a captain gives other people's names and skill levels without asking them, and those people get no notice. Whether the captain must confirm they have their teammates' consent, what the form should say, and how a teammate can ask to be removed.

@@ -178,8 +178,8 @@ describe("races on a real Postgres server", { skip: !SERVER && "set RUNOUT_TEST_
     assert.equal(await value(`select count(*) from public.registrations where event_id = '${t.id}' and source = 'signup'`), "0");
   });
 
-  // Team sign-ups (register_team, #80) live in migration 0009, which is not on
-  // dev yet. These stand in for it with its settings table as 0009 makes it and
+  // Team sign-ups (register_team, #80) live in migration 0226 (0009 until
+  // Dec 24). These stand in for it with its settings table as it makes it and
   // a function that locks the way register_team does: its settings row for
   // update, then a read of the event, then a request row that hangs off the
   // event (a foreign key, so Postgres takes a key-share lock on the event row).

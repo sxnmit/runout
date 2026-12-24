@@ -15,6 +15,11 @@ export type DbFunction =
   | "set_signup"
   | "load_registrations"
   | "set_registration_status"
+  | "team_signup_info"
+  | "register_team"
+  | "set_team_signup"
+  | "load_team_requests"
+  | "set_team_request_status"
   | "delete_event"
   | "event_deleted";
 
