@@ -240,11 +240,22 @@ export default function HallScreen() {
           <CardTitle>Memberships</CardTitle>
         </CardHeader>
         <CardContent className="gap-3">
-          <Text variant="muted">Membership plans are on the Runout website for now.</Text>
-          <Button variant="outline" className="self-start" onPress={() => openWeb("/memberships")}>
-            <Icon as={ExternalLink} size={18} />
-            <Text>Memberships on the web</Text>
-          </Button>
+          <Text variant="muted">
+            {v.venueAccountId
+              ? "Joining a plan is on the Runout website for now. The memberships you have are in the app."
+              : "This hall has no membership plans on Runout yet. The memberships you have elsewhere are in the app."}
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            <Button variant="outline" onPress={() => router.push("/me/memberships" as never)}>
+              <Text>My memberships</Text>
+            </Button>
+            {v.venueAccountId ? (
+              <Button variant="outline" onPress={() => openWeb(`/memberships/venue/${encodeURIComponent(v.venueAccountId!)}`)}>
+                <Icon as={ExternalLink} size={18} />
+                <Text>Plans on the web</Text>
+              </Button>
+            ) : null}
+          </View>
         </CardContent>
       </Card>
     </Screen>
