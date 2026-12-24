@@ -1,30 +1,42 @@
 "use client";
 
-// The calls behind player sign-up. The rules are in packages/domain/src/signup.ts; this only sends
-// and receives. Every call goes through the server's routes (logic migration slices 3B and 4,
-// docs/decisions/0006-logic-in-repo.md): the public page's summary and sign-up, and the director's
-// list, settings and status changes. Each falls back to its database function (signup_info,
-// register_player, load_registrations, set_signup, set_registration_status) only when the server
-// says its routes are off here, and then the server path rests for 10 minutes (pauseServer).
+// The calls behind player and team sign-up. The rules are in packages/domain/src/signup.ts and
+// team-signup.ts; this only sends and receives. Every player sign-up call goes through the server's
+// routes (logic migration slices 3B and 4, docs/decisions/0006-logic-in-repo.md): the public page's
+// summary and sign-up, and the director's list, settings and status changes. Each falls back to its
+// database function (signup_info, register_player, load_registrations, set_signup,
+// set_registration_status) only when the server says its routes are off here, and then the server
+// path rests for 10 minutes (pauseServer).
 // A player's own sign-up (see it, cancel it, with its private code: my_signup and cancel_signup in
 // 0011_signup_codes.sql) has no server route yet: that is slice 8 of the plan, so it calls the
 // database functions directly. The private code itself comes back with the sign-up on either path:
 // the server's route issues it through 0018_server_signup_codes.sql, sign_up through 0011.
+// Team sign-up (0226_team_signups.sql: team_signup_info, register_team, set_team_signup,
+// load_team_requests, set_team_request_status) has no server route yet either, so it calls its
+// database functions directly too, through @runout/api's team-signups.ts.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   cancelSignup,
   isId,
+  loadTeamRequests,
   mySignup,
   readPublicEvent,
   registerPlayer,
+  registerTeam as registerTeamAction,
+  setTeamRequestStatus as setTeamRequestStatusAction,
+  setTeamSignup,
   signupInfo,
+  teamSignupInfo,
   type Db,
   type MySignup,
   type Result as ApiResult,
   type SignupAdmin,
   type SignupInfo,
   type SignupReply,
+  type TeamSignupAdmin,
+  type TeamSignupInfo,
+  type TeamSignupReply,
 } from "@runout/api";
 import {
   registrationStatusOnServer,
@@ -37,11 +49,12 @@ import {
 import { cloud, pauseServer, serverOn } from "./store";
 import { NOT_DIRECTOR, refusal } from "./director-refusal";
 import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
+import type { TeamRequestStatus, TeamSignupInput } from "@runout/domain/team-signup";
 import type { Cancelled } from "@runout/domain/lifecycle";
 import type { PublicTournament } from "@runout/domain/engine";
 import type { PublicStatus } from "@runout/domain/my-signups";
 
-export type { MySignup, SignupAdmin, SignupInfo, SignupReply };
+export type { MySignup, SignupAdmin, SignupInfo, SignupReply, TeamSignupAdmin, TeamSignupInfo, TeamSignupReply };
 
 /** `notDirector`: this device's key is not the event's, so asking again will get the same answer. */
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string; scriptMissing?: boolean; notDirector?: boolean };
@@ -222,3 +235,15 @@ export const setRegistrationStatus = (id: string, key: string, registrationId: s
     () => registrationStatusOnServer({ id, key, registrationId, status }, { timeoutMs: SERVER_TIMEOUT_MS }),
     () => call<null>("set_registration_status", { p_id: id, p_key: key, p_registration_id: registrationId, p_status: status }),
   );
+
+/** Null value means this team event does not take sign-ups. */
+export const fetchTeamSignupInfo = (id: string) => viaApi((db) => teamSignupInfo(db, { id }));
+
+export const registerTeam = (id: string, team: TeamSignupInput) => viaApi<TeamSignupReply>((db) => registerTeamAction(db, { id, team }));
+
+export const fetchTeamRequests = (id: string, key: string) => viaApi((db) => loadTeamRequests(db, { id, key }));
+
+export const saveTeamSignup = (id: string, key: string, open: boolean) => viaApi((db) => setTeamSignup(db, { id, key, open }));
+
+export const setTeamRequestStatus = (id: string, key: string, requestId: string, status: TeamRequestStatus) =>
+  viaApi((db) => setTeamRequestStatusAction(db, { id, key, requestId, status }));

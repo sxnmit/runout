@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
-import { MIGRATION, freshDatabase, migrationOrder, pgliteStore, WAITING_FOR } from "../src/local.ts";
+import { MIGRATION, freshDatabase, migrationOrder, pgliteStore, WAITING_FOR, BLOCK_STARTS } from "../src/local.ts";
 
 const KEY = "k".repeat(24);
 
@@ -26,6 +26,68 @@ const VENUE_FUNCTIONS = [
   "public.server_venue_role",
   "public.server_venue_set_role",
 ];
+
+/** 0102's venue staff functions (Accounts area): email invites, the staff and invite lists, an invite's preview. */
+const VENUE_STAFF_FUNCTIONS = [
+  "public.server_invite_email_check",
+  "public.server_invite_peek",
+  "public.server_my_venues",
+  "public.server_venue_add_email_invite",
+  "public.server_venue_invite_list",
+  "public.server_venue_staff_list",
+];
+
+/** 0102's helpers and triggers: run only from inside 0102's functions and triggers, by nobody directly. */
+const VENUE_STAFF_HELPERS = [
+  "public.account_joined_venues",
+  "venue.invite_changed",
+  "venue.staff_actor",
+  "venue.staff_changed",
+  "venue.sync_staff_role",
+  "venue.user_email",
+];
+
+/** 0100's accounts functions (Accounts area): the server's only way into the accounts tables and the audit log. */
+const ACCOUNT_FUNCTIONS = [
+  "public.server_account_consent",
+  "public.server_account_create",
+  "public.server_account_delete",
+  "public.server_account_export",
+  "public.server_account_get",
+  "public.server_account_link_player",
+  "public.server_account_set_role",
+  "public.server_account_unlink_player",
+  "public.server_account_update",
+  "public.server_audit_purge",
+  "public.server_audit_read",
+];
+
+/** 0190's venue finder functions (venue profiles, the finder, venue events) and 0191's link to a venue account (0192 replaces that function). */
+const VENUE_FINDER_FUNCTIONS = [
+  "public.server_venue_event_add",
+  "public.server_venue_event_delete",
+  "public.server_venue_find_city",
+  "public.server_venue_find_near",
+  "public.server_venue_profile_create",
+  "public.server_venue_profile_delete",
+  "public.server_venue_profile_get",
+  "public.server_venue_profile_link",
+  "public.server_venue_profile_set_hidden",
+  "public.server_venue_profile_update",
+  "public.server_venue_profiles_owned",
+];
+
+/** 0200's push functions (PH8, the phone app): save and forget a sign-up's push token, claim a notification once, forget an event's or dead tokens. */
+const PUSH_FUNCTIONS = [
+  "public.server_push_claim",
+  "public.server_push_forget_event",
+  "public.server_push_forget_tokens",
+  "public.server_push_token_delete",
+  "public.server_push_token_put",
+];
+
+/** 0200's purge (pg_cron runs it as the owner) and its trigger (deletes a withdrawn sign-up's token). Run by nobody directly, runout_server included. */
+const PUSH_HELPERS = ["public.push_purge", "public.push_token_drop"];
 
 async function refuses(run: () => Promise<unknown>, message: RegExp) {
   await assert.rejects(run, (e: Error) => message.test(e.message));
@@ -51,7 +113,7 @@ async function updatableColumns(db: PGlite, role: string) {
   const { rows } = await db.query<{ col: string }>(
     `select n.nspname || '.' || c.relname || '.' || a.attname as col
        from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname in ('public', 'venue') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+      where n.nspname in ('public', 'venue', 'league', 'practice') and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
         and has_column_privilege($1, c.oid, a.attnum, 'UPDATE')
       order by 1`,
     [role],
@@ -74,16 +136,133 @@ test("runout_server can read and insert the event and sign-up tables, update onl
   const db = await freshDatabase();
   for (let run = 0; run < 2; run++) {
     assert.deepEqual(await tableGrants(db, "runout_server"), [
+      // Leagues (0120): every league table through one policy; history is insert-only.
+      "league.divisions: DELETE, INSERT, SELECT",
+      "league.fixtures: DELETE, INSERT, SELECT",
+      "league.leagues: DELETE, INSERT, SELECT",
+      "league.operator_keys: DELETE, INSERT, SELECT",
+      "league.result_history: INSERT, SELECT",
+      "league.results: DELETE, INSERT, SELECT",
+      "league.roster: DELETE, INSERT, SELECT",
+      "league.seasons: DELETE, INSERT, SELECT",
+      "league.teams: DELETE, INSERT, SELECT",
+      // Drills (0160): a player's own drills, sessions and scores, read, added and deleted only through the server.
+      "practice.drills: DELETE, INSERT, SELECT",
+      "practice.scores: DELETE, INSERT, SELECT",
+      "practice.sessions: DELETE, INSERT, SELECT",
       "public.api_limits: DELETE, INSERT, SELECT",
+      // Memberships 2 (0181): which venue an event is at, for member prices on its sign-up page. Relinking is a column-limited update, listed below.
+      "public.event_venues: DELETE, INSERT, SELECT",
+      // Memberships (0180): plans, memberships, their history and the Stripe events seen. Plan edits and status changes are column-limited updates, listed below.
+      "public.membership_history: INSERT, SELECT",
+      "public.membership_plans: INSERT, SELECT",
+      "public.memberships: DELETE, INSERT, SELECT",
       "public.players: INSERT, SELECT",
+      // Rankings (0140): matches, corrections, appeals and leaderboard choices. Ratings are worked out by the server.
+      "public.rated_matches: DELETE, INSERT, SELECT",
+      "public.rating_appeals: INSERT, SELECT",
+      "public.rating_corrections: INSERT, SELECT",
+      "public.rating_privacy: INSERT, SELECT, UPDATE",
       "public.registrations: INSERT, SELECT",
       "public.signup_settings: SELECT",
+      "public.stripe_events: INSERT, SELECT",
       "public.tournament_keys: INSERT, SELECT",
       "public.tournaments: INSERT, SELECT",
       // Slice 5 (0017): nothing in the venue schema (box 8). Venue access is the functions below.
     ]);
     assert.deepEqual(await updatableColumns(db, "runout_server"), [
+      // Leagues (0120): only what can change; never an id, a parent, a season or a creation time.
+      "league.divisions.name",
+      "league.divisions.sort",
+      "league.fixtures.play_date",
+      "league.fixtures.status",
+      "league.fixtures.week",
+      "league.leagues.account_id",
+      "league.leagues.archived_at",
+      "league.leagues.name",
+      "league.leagues.venue_id",
+      "league.operator_keys.key_hash",
+      "league.results.away_games",
+      "league.results.confirmed_at",
+      "league.results.entered_at",
+      "league.results.entered_by",
+      "league.results.games",
+      "league.results.home_games",
+      "league.results.rev",
+      "league.results.state",
+      "league.roster.display_name",
+      "league.roster.left_at",
+      "league.roster.player_id",
+      "league.roster.role",
+      "league.seasons.format",
+      "league.seasons.game_type",
+      "league.seasons.games_per_match",
+      "league.seasons.name",
+      "league.seasons.playoff_teams",
+      "league.seasons.points_loss",
+      "league.seasons.points_tie",
+      "league.seasons.points_win",
+      "league.seasons.rev",
+      "league.seasons.roster_max",
+      "league.seasons.roster_min",
+      "league.seasons.rounds",
+      "league.seasons.skip_dates",
+      "league.seasons.starts_on",
+      "league.seasons.status",
+      "league.seasons.updated_at",
+      "league.seasons.weekday",
+      "league.teams.captain_code_hash",
+      "league.teams.division_id",
+      "league.teams.join_code_hash",
+      "league.teams.name",
+      "league.teams.withdrawn_at",
+      // Drills (0160): editing a drill or a session. Owner, ids and scores never change in place.
+      "practice.drills.goal",
+      "practice.drills.level",
+      "practice.drills.name",
+      "practice.drills.out_of",
+      "practice.drills.score_kind",
+      "practice.drills.setup",
+      "practice.drills.share_token",
+      "practice.drills.skill",
+      "practice.drills.updated_at",
+      "practice.sessions.notes",
+      "practice.sessions.practised_on",
+      "practice.sessions.updated_at",
       "public.api_limits.count",
+      // Memberships 2 (0181): relinking an event to another venue.
+      "public.event_venues.set_at",
+      "public.event_venues.set_by",
+      "public.event_venues.venue_id",
+      // Memberships (0180): what a plan edit or a status change writes; never a venue, a player or a price paid.
+      "public.membership_plans.active",
+      "public.membership_plans.event_discount_pct",
+      "public.membership_plans.name",
+      "public.membership_plans.price_cents",
+      "public.membership_plans.updated_at",
+      "public.memberships.cancel_at",
+      "public.memberships.period_end",
+      "public.memberships.started_at",
+      "public.memberships.status",
+      "public.memberships.stripe_checkout_id",
+      "public.memberships.stripe_subscription_id",
+      "public.memberships.updated_at",
+      "public.rated_matches.corrected",
+      "public.rated_matches.game_type",
+      "public.rated_matches.played_at",
+      "public.rated_matches.player_a",
+      "public.rated_matches.player_b",
+      "public.rated_matches.score_a",
+      "public.rated_matches.score_b",
+      "public.rated_matches.voided",
+      "public.rated_matches.winner",
+      "public.rating_appeals.decided_at",
+      "public.rating_appeals.decided_by",
+      "public.rating_appeals.note",
+      "public.rating_appeals.status",
+      "public.rating_privacy.player_id",
+      "public.rating_privacy.public",
+      "public.rating_privacy.updated_at",
       "public.registrations.created_at",
       "public.registrations.email",
       "public.registrations.fargo_id",
@@ -104,8 +283,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, "public.server_signup_code"].sort(),
-      "only 0017's venue access functions and 0018's private code for a sign-up it just wrote: the other rules are in the server",
+      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions and 0200's push functions: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }
@@ -288,17 +467,16 @@ test("0014 changes nothing for the public roles: they still read no contact deta
   await db.close();
 });
 
-test("the public roles can still write neither event table directly, exactly as before 0012", async () => {
+test("the public roles can write neither event table directly: 0008 refuses tournaments outright, keys stay closed as before 0012", async () => {
   const db = await freshDatabase();
   await db.exec("set role anon");
   await db.query(`select public.save_tournament('anonsave', '${KEY}', '{"id":"anonsave"}', '{"id":"anonsave"}', 0)`);
   for (const role of ["anon", "authenticated"]) {
     await db.exec(`set role ${role}`);
-    await refuses(() => db.query(`insert into public.tournaments (id, state) values ('${role}01', '{}')`), /row-level security/);
-    const update = await db.query(`update public.tournaments set state = '{"id":"anonsave","n":"taken"}' where id = 'anonsave'`);
-    assert.equal(update.affectedRows, 0, `${role}: no policy lets an update through`);
-    const del = await db.query(`delete from public.tournaments where id = 'anonsave'`);
-    assert.equal(del.affectedRows, 0, `${role}: no policy lets a delete through`);
+    // Before 0008 row security stopped these (an error or no rows changed); now the privilege itself is gone.
+    await refuses(() => db.query(`insert into public.tournaments (id, state) values ('${role}01', '{}')`), /permission denied/);
+    await refuses(() => db.query(`update public.tournaments set state = '{"id":"anonsave","n":"taken"}' where id = 'anonsave'`), /permission denied/);
+    await refuses(() => db.query(`delete from public.tournaments where id = 'anonsave'`), /permission denied/);
     await refuses(() => db.query("select * from public.tournament_keys"), /permission denied/);
     await refuses(() => db.query(`insert into public.tournament_keys (id, key_hash) values ('anonsave', 'h')`), /permission denied/);
     await refuses(() => db.query(`update public.tournament_keys set last_save_id = 'x'`), /permission denied/);
@@ -344,7 +522,7 @@ test("every table has row security on, and the public roles' write policies can 
 });
 
 test("0012 may run before 0007 to 0010, which are waiting in open pull requests, 0016 skips the unused 0015, and 0018 skips #229's 0017; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017"]);
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225"]);
   const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql", "0011_signup_codes.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
   assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"].sort(), "some have landed");
@@ -363,6 +541,19 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
     "and once #229 lands",
   );
   assert.throws(() => migrationOrder([...withAdmin, "0018_server_signup_codes.sql", "0019_next.sql", "0019_other.sql"]), /0019 is used twice/);
+  // Team blocks (BLOCK_STARTS): a block's first number may follow a gap; inside a block, no gaps.
+  const landed = [...withAdmin, "0017_server_venue_access.sql", "0018_server_signup_codes.sql"];
+  assert.deepEqual(BLOCK_STARTS, [100, 120, 140, 160, 180, 190, 200, 221]);
+  assert.deepEqual(migrationOrder([...landed, "0140_rankings.sql"]), [...landed, "0140_rankings.sql"], "a block may start before the ones under it");
+  assert.deepEqual(migrationOrder([...landed, "0100_a.sql", "0101_b.sql", "0140_c.sql"]), [...landed, "0100_a.sql", "0101_b.sql", "0140_c.sql"]);
+  assert.throws(() => migrationOrder([...landed, "0140_a.sql", "0142_b.sql"]), /0141 is missing/, "no gap inside a block");
+  assert.throws(() => migrationOrder([...landed, "0141_a.sql"]), /0140 is missing/, "only a block's first number may follow a gap");
+  // Inside a block, a number given to an open pull request may be skipped too: 0226 (team sign-ups) skips 0221 to 0225 until they land.
+  const phone = [...landed, "0200_push_tokens.sql"];
+  assert.deepEqual(migrationOrder([...phone, "0226_team_signups.sql"]).at(-1), "0226_team_signups.sql");
+  assert.deepEqual(migrationOrder([...phone, "0221_a.sql", "0222_b.sql", "0226_team_signups.sql"]).slice(-3), ["0221_a.sql", "0222_b.sql", "0226_team_signups.sql"]);
+  assert.throws(() => migrationOrder([...phone, "0227_next.sql"]), /0226 is missing/, "0226 itself is not waiting");
+  assert.throws(() => migrationOrder([...phone, "0226_team_signups.sql"], WAITING_FOR.filter((n) => n < "0221")), /0221 is missing/, "without 0221 to 0225 waiting, the gap is refused");
 });
 
 test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {
@@ -378,8 +569,8 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the one other server_ function, the sign-up code: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, "public.server_signup_code"].sort());
+    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions, 0190 the venue finder functions and 0200 the push functions: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
@@ -440,9 +631,12 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
 test("0017's functions are for runout_server alone: anon and authenticated can't run them", async () => {
   const db = await freshDatabase();
   for (const role of ["anon", "authenticated"]) {
-    const theirs = (await executable(db, role)).filter((f) => VENUE_FUNCTIONS.includes(f) || f === "venue.server_require_role");
+    const theirs = (await executable(db, role)).filter((f) => VENUE_FUNCTIONS.includes(f) || VENUE_STAFF_FUNCTIONS.includes(f) || VENUE_STAFF_HELPERS.includes(f) || f === "venue.server_require_role");
     assert.deepEqual(theirs, [], role);
+    // 0200's push functions and its trigger are no more theirs than 0017's.
+    assert.deepEqual((await executable(db, role)).filter((f) => PUSH_FUNCTIONS.includes(f) || PUSH_HELPERS.includes(f)), [], `${role}: 0200`);
   }
+  assert.deepEqual((await executable(db, "runout_server")).filter((f) => PUSH_HELPERS.includes(f)), [], "0200's purge and trigger run only as the cron job and a trigger");
   assert.ok(!(await executable(db, "runout_server")).includes("venue.server_require_role"), "the role check is only called from inside the functions");
   await db.exec("set role authenticated");
   await refuses(() => db.query("select * from public.server_venue_create('00000000-0000-4000-8000-00000000000a', 'Hall', 'UTC')"), /permission denied/);

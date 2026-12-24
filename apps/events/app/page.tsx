@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Logo, ThemeToggle } from "@runout/ui";
 import { formatDate } from "@/components/ui";
 import { FLASH, showQuestion } from "@/components/event-actions";
-import { MySignupsLink } from "@/components/my-signups";
+import { SiteHeader } from "@/components/site-nav";
 import { createTournament } from "@runout/domain/engine";
 import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
@@ -82,13 +81,7 @@ export default function Home() {
 
   return (
     <main className="app">
-      <header className="top">
-        <Logo />
-        <div className="top-actions">
-          <MySignupsLink always />
-          <ThemeToggle />
-        </div>
-      </header>
+      <SiteHeader />
       <div className="content">
         {flash && (
           <p className="banner" role="status" tabIndex={-1} ref={flashRef}>

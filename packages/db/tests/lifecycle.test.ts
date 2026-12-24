@@ -204,10 +204,10 @@ test("a team event deletes the same way, contacts and payments with it", async (
   await db.close();
 });
 
-test("once team sign-ups exist (0009), a delete takes the event's team sign-up settings with it", async () => {
-  // 0009 is not on dev yet. Its settings table, as 0009 makes it, stands in, so
-  // the branch of delete_event that locks that table (see postgres.test.ts for
-  // the race it prevents) runs here too.
+test("with team sign-ups (0226), a delete takes the event's team sign-up settings with it", async () => {
+  // 0226 makes this table (it was 0009 until Dec 24; 0010 looks it up by
+  // name), so the branch of delete_event that locks it (see postgres.test.ts
+  // for the race it prevents) runs here. The create below is a no-op now.
   const db = await freshDatabase();
   await db.exec("set role anon");
   const t = await liveEvent(db, 13);

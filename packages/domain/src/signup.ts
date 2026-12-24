@@ -5,7 +5,7 @@
 // register_player (packages/db/supabase/migrations/0002_signups.sql) still
 // holds its own copy until slice 3's close-out revokes it.
 
-import { addPlayer, livesForRating, type Tournament } from "./engine.ts";
+import { addPlayer, livesForRating, removePlayer, type Tournament } from "./engine.ts";
 
 export type RegistrationStatus = "confirmed" | "waitlisted" | "withdrawn";
 
@@ -399,3 +399,123 @@ export function toPromote(cap: number | null, confirmed: number, waiting: InLine
     .slice(0, free)
     .map((w) => w.id);
 }
+
+// ---------------------------------------------------------------------------
+// Check-in at the door (#252). "Here" means "in the player list": a confirmed
+// sign-up is checked in when a player in the tournament carries its
+// registrationId. Nothing new is stored and nothing reaches the database but
+// the director's own saved copy, which already holds the player list.
+// ---------------------------------------------------------------------------
+
+// Letters that Unicode does not split into a base letter and an accent, folded by hand
+// so "Bjørn" is found by "bjorn" and "Łukasz" by "lukasz".
+const FOLD: Record<string, string> = { ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", æ: "ae", œ: "oe", ß: "ss", ı: "i" };
+
+/** Text as search compares it: accents dropped, lower case, runs of space as one, trimmed. */
+export const foldForSearch = (s: string): string =>
+  s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[øłđðþæœßı]/g, (c) => FOLD[c] ?? c)
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** True when the query is empty or is found anywhere in the name, ignoring case and accents. */
+export const nameMatches = (name: string, query: string): boolean => {
+  const q = foldForSearch(query);
+  return q === "" || foldForSearch(name).includes(q);
+};
+
+/** One sign-up as the check-in list shows it. Only the name, rating and lives: no phone, email or Fargo ID. */
+export type CheckInRow = {
+  registrationId: string;
+  name: string;
+  fargoRating: number | null;
+  /** The player's lives once here, or the lives the chart gives before. */
+  lives: number;
+  status: RegistrationStatus;
+  /** In the player list. */
+  here: boolean;
+  /** The player made from this sign-up, once here. */
+  playerId: string | null;
+  paid: boolean;
+};
+
+const byName = (a: CheckInRow, b: CheckInRow) =>
+  a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || (a.registrationId < b.registrationId ? -1 : a.registrationId > b.registrationId ? 1 : 0);
+
+/**
+ * The check-in list: confirmed sign-ups sorted by name, and the waiting list in its line
+ * order, each narrowed to names that match the query. Withdrawn sign-ups are never in it.
+ */
+export function checkInRows(
+  t: Pick<Tournament, "players">,
+  registrations: Registration[],
+  query = "",
+): { confirmed: CheckInRow[]; waiting: CheckInRow[] } {
+  const row = (r: Registration): CheckInRow => {
+    const player = t.players.find((p) => p.registrationId === r.id);
+    return {
+      registrationId: r.id,
+      name: r.name,
+      fargoRating: player ? player.rating : r.fargoRating,
+      lives: player ? player.lives : livesForRating(r.fargoRating),
+      status: r.status,
+      here: Boolean(player),
+      playerId: player?.id ?? null,
+      paid: player?.paid ?? false,
+    };
+  };
+  const matching = registrations.filter((r) => nameMatches(r.name, query));
+  return {
+    confirmed: matching.filter((r) => r.status === "confirmed").map(row).sort(byName),
+    waiting: matching
+      .filter((r) => r.status === "waitlisted")
+      .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map(row),
+  };
+}
+
+/** How many confirmed sign-ups are here, of how many. */
+export function checkInCount(t: Pick<Tournament, "players">, registrations: Registration[]): { here: number; of: number } {
+  const of = registrations.filter((r) => r.status === "confirmed").length;
+  return { here: of - registrationsToAdd(t, registrations).length, of };
+}
+
+/** The count as the check-in view says it: "6 of 14 here". */
+export const hereLabel = ({ here, of }: { here: number; of: number }) => `${here} of ${of} here`;
+
+/** What Start asks when confirmed sign-ups have not been checked in. */
+export const startWithoutMessage = (notHere: number) => `${notHere} signed up but not checked in. Start without them?`;
+
+/** What a director is told when they try to check in a sign-up that is not confirmed. */
+export const NOT_CONFIRMED_MESSAGE = "Only confirmed sign-ups can be checked in. Confirm them on the Sign-ups tab first.";
+
+/**
+ * Checks a confirmed sign-up in: the same add as "Add to players", so the player keeps the
+ * sign-up's id, rating and the lives the chart gives. Already here: nothing changes, so a
+ * second tap never adds them twice.
+ */
+export function checkIn(t: Tournament, registration: Registration): Tournament {
+  if (registration.status !== "confirmed") throw new Error(NOT_CONFIRMED_MESSAGE);
+  if (t.players.some((p) => p.registrationId === registration.id)) return t;
+  return addRegistrations(t, [registration]);
+}
+
+/**
+ * Takes a check-in back before the start: the player made from the sign-up leaves the
+ * player list. Not here: nothing changes. After the start the list is locked, as for
+ * removing any player.
+ */
+export function undoCheckIn(t0: Tournament, registrationId: string): Tournament {
+  if (t0.status !== "setup") throw new Error("Check-in is closed once the tournament starts. Add anyone else as a late player.");
+  if (!t0.players.some((p) => p.registrationId === registrationId)) return t0;
+  return t0.players.filter((p) => p.registrationId === registrationId).reduce((t, p) => removePlayer(t, p.id), t0);
+}
+
+/** Two taps on the same row closer than this are one tap: the second neither undoes nor repeats the first. */
+export const REPEAT_TAP_MS = 700;
+
+/** True when a tap on a row comes too soon after the last one on it to be a second, separate tap. */
+export const isRepeatTap = (lastAt: number | undefined, now: number): boolean => lastAt != null && now - lastAt >= 0 && now - lastAt < REPEAT_TAP_MS;

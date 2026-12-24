@@ -5,7 +5,17 @@ import { NumberField, type FieldHandle } from "@/components/fields";
 import { formatWhen } from "@/components/ui";
 import { removePlayer, type Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
-import { addRegistrations, cancelledByPlayers, MAX_CAP, registrationsToAdd, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import {
+  addRegistrations,
+  cancelledByPlayers,
+  checkInCount,
+  hereLabel,
+  MAX_CAP,
+  registrationsToAdd,
+  type Registration,
+  type RegistrationStatus,
+} from "@runout/domain/signup";
+import { CheckIn } from "@/components/checkin";
 import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
 import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
 import { cloudEnabled } from "@/lib/store";
@@ -20,6 +30,11 @@ export function SignupsTab({
   apply,
   share,
   say,
+  checkingIn,
+  onCheckIn,
+  focusCheckIn = false,
+  onCheckInFocused = () => {},
+  goPlayers,
 }: {
   t: Tournament;
   directorKey: string;
@@ -27,6 +42,14 @@ export function SignupsTab({
   apply: Apply<Tournament>;
   share: (which: ShareLink) => void;
   say: (msg: string) => void;
+  /** The check-in view is open in place of the tab. */
+  checkingIn: boolean;
+  onCheckIn: (open: boolean) => void;
+  /** Check-in has just been opened: its count takes the focus once. */
+  focusCheckIn?: boolean;
+  onCheckInFocused?: () => void;
+  /** Opens the Players tab's add form, for a walk-in or a late player. */
+  goPlayers: () => void;
 }) {
   const id = t.id;
   const { data, problem, refresh, refuse } = signups;
@@ -40,6 +63,14 @@ export function SignupsTab({
   const spotsField = useRef<FieldHandle>(null);
   // While an open or close tap is being saved, another tap does nothing.
   const [toggling, setToggling] = useState(false);
+  // Back to sign-ups puts the focus back on the button that opened check-in.
+  const checkInButton = useRef<HTMLButtonElement>(null);
+  const backFromCheckIn = useRef(false);
+  useEffect(() => {
+    if (!backFromCheckIn.current || !checkInButton.current) return;
+    backFromCheckIn.current = false;
+    checkInButton.current.focus();
+  });
 
   // The sender builds on the settings as last loaded: from every poll, and straight after each save (reload),
   // before the next change is built on them (#161).
@@ -54,7 +85,9 @@ export function SignupsTab({
     return <p className="empty">Sign-ups need the database to be connected. See the README.</p>;
   }
 
-  if (!data) {
+  // A database without the sign-up script stays that way until someone runs it, so that problem
+  // shows even over a list read earlier. Any other failed read (offline) keeps the last list.
+  if (!data || problem?.scriptMissing) {
     return problem ? (
       <div className="stack">
         <p className="empty">{problem.message}</p>
@@ -81,6 +114,23 @@ export function SignupsTab({
   const eventCancelled = t.cancelled != null;
   const locked = t.status !== "setup" || eventCancelled;
   const toAdd = registrationsToAdd(t, registrations);
+
+  if (checkingIn) {
+    return (
+      <CheckIn
+        t={t}
+        registrations={registrations}
+        apply={apply}
+        onBack={() => {
+          backFromCheckIn.current = true;
+          onCheckIn(false);
+        }}
+        onWalkIn={goPlayers}
+        focusCount={focusCheckIn}
+        onFocused={onCheckInFocused}
+      />
+    );
+  }
 
   const configure = async (fn: (s: SignupSettings) => SignupSettings, { spotsChanged }: { spotsChanged: boolean }) => {
     const result = await sender.change(fn, { save: (s) => saveSignup(id, directorKey, s.open, s.cap), reload });
@@ -192,6 +242,13 @@ export function SignupsTab({
         </button>
         <p className="small muted">Players sign up with their name and phone number. Only you see their phone and email.</p>
       </div>
+
+      {!eventCancelled && (
+        <button ref={checkInButton} className="btn" style={{ justifyContent: "space-between" }} onClick={() => onCheckIn(true)}>
+          Check in at the door{" "}
+          <span className="small muted">{hereLabel(checkInCount(t, registrations))}</span>
+        </button>
+      )}
 
       {toAdd.length > 0 && !locked && (
         <button className="btn primary" onClick={() => apply((x) => addRegistrations(x, toAdd))}>

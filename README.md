@@ -32,7 +32,7 @@ An npm workspaces monorepo run with Turborepo.
 |---|---|
 | `apps/events` | The live Runout web app (Next.js): director screens, sign-up, live view and board. Local-first storage with an optional push to Supabase (`lib/store.ts`), shared event hooks (`lib/use-event.ts`, `lib/use-public-event.ts`), a service worker for offline reloads, Sentry, and the server routes (`app/api/v1/[...path]/route.ts`: saving an event, and loading the director's copy and its revision). |
 | `apps/venue` | The venue back office (Next.js), early. Placeholder pages for each section in Runout's look, and the venue routes (`app/api/v1/[...path]/route.ts`: making a venue, its settings, invites and staff roles; slice 5, no screen calls them yet). Runs on port 3001. |
-| `apps/mobile` | Native app (Expo, React Native), early. Shows one event's live standings from the public copy. |
+| `apps/mobile` | Phone app (Expo, React Native, Expo Router, NativeWind): tab shell with placeholder screens, live standings for one event, sign-in client. |
 | `packages/domain` | Pure rules with no UI, storage or network: `engine.ts` (lives tournaments), `teams.ts` (team events), `board.ts` (what the big screen shows), `signup.ts` (sign-up checks, phone matching), `sync.ts` (following an event another device changes), `random.ts` (the cryptographic source for each event's seed and the director keys; the draws come from the seed), `venue.ts` (table time, peak hours, tax, checkout totals), `save.ts` and `access.ts` (when a save is accepted, and the director key), `venue-access.ts` (who may do what at a venue, invites, a venue's settings). |
 | `packages/db` | The one Supabase migrations folder (`supabase/migrations`, 0001 to 0006, 0012 to 0014, 0016 and 0017), `src/local.ts`, which builds a local Postgres (PGlite) from it for tests, and the database tests. `src/server.ts` is the server's connection (`@runout/db/server`, server only), `src/store.ts` the locked reads and writes behind a save, a sign-up, the director's sign-up changes and venue access, and `src/cluster.ts` a throwaway real Postgres for the race tests. |
 | `packages/api` | Typed actions over the database functions and the rules in `packages/domain`: read, create, load and save an event, sign-ups, start, report a result. Each takes a small `Db` client and answers in plain words. Used by the sign-up calls in `apps/events` and by the MCP server. `@runout/api/server` holds the server routes' use cases (server only), `@runout/api/contract` the request and reply shapes, and `@runout/api/client` the browser's caller. |
@@ -60,15 +60,17 @@ npm run dev          # apps/events on http://localhost:3000
 npm run dev:venue    # apps/venue on http://localhost:3001
 ```
 
-The mobile app:
+The mobile app (Expo Router, NativeWind and React Native Reusables components on the design kit in `packages/ui`):
 
 ```bash
 cd apps/mobile
-cp .env.example .env
-npx expo start       # scan the QR code with Expo Go
+cp .env.example .env               # optional: without it the app runs, with no live data or sign-in
+npx expo start                     # scan the QR code with a development build or Expo Go; w opens the web build
+npx expo export --platform web     # the web build, into apps/mobile/dist (also `npm run build`)
+npx expo serve                     # serves that build on localhost
 ```
 
-After scanning, type an event id or paste its live link.
+Tabs: Home, Events, News, Me. On Events, type an event id or paste its live link. Links to `/live/<id>`, `/join/<id>` (the sign-up QR code) and `/leagues/team/join` open the app's own screens (`lib/links.ts`, `app.json`). Me > My sign-ups (`/me/signups`) lists the sign-ups saved on this phone and checks each one when the screen opens or on pull to refresh (`lib/my-signups*.ts`; it calls `my_signup` and `cancel_signup` over REST like `lib/public-event.ts`, until a server route exists). Screens use only kit classes (`bg-card`, `text-body`, `rounded-box`); `tests/kit.test.ts` fails on a colour class that isn't a kit colour. New library components go in `components/ui`, copied from React Native Reusables and fitted to the kit the same way as the ones there.
 
 The MCP server:
 
@@ -92,13 +94,16 @@ Names only; never commit values. `apps/events` reads `apps/events/.env.local` (c
 | `SENTRY_DSN` | `apps/events` | Optional separate DSN for the server and edge. |
 | `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN` | `apps/events` build | Source map upload, only when all three are set. The token is a secret. |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `apps/mobile` | Same project URL and publishable key as the events app. |
+| `EXPO_PUBLIC_RUNOUT_WEB_URL` | `apps/mobile` | Optional, not secret. Runout's web site (an https origin) where the app opens the privacy notice, terms and web account page. Unset: the web build's own origin, else `https://runout-dev.vercel.app`. |
 | `RUNOUT_SUPABASE_URL`, `RUNOUT_SUPABASE_ANON_KEY` | `packages/mcp` | Project URL and publishable key for the MCP server. |
 | `RUNOUT_DATABASE_URL` | `apps/events` and `apps/venue` servers | Optional, secret, never `NEXT_PUBLIC_`. The server's own database login; with `RUNOUT_LIMITS_SECRET`, turns on saving and loading through the server (see below). |
 | `RUNOUT_LIMITS_SECRET` | `apps/events` and `apps/venue` servers | Optional, secret, never `NEXT_PUBLIC_`, at least 32 characters. The key the request limits hash callers' addresses with. Without it the server routes stay off, even with `RUNOUT_DATABASE_URL` (see "Request limits" below). |
-| `RUNOUT_SUPABASE_URL` | `apps/venue` server | Optional, not secret, never `NEXT_PUBLIC_`. The Supabase project's URL (`https://<project ref>.supabase.co`, the same value the MCP server's variable holds for its project). The venue routes check staff sign-in tokens against this project's published signing keys, issuer and audience. Without it they answer `use-legacy` (see "Venue access through the server" below). |
+| `RUNOUT_SUPABASE_URL` | `apps/venue` and `apps/events` servers | Optional, not secret, never `NEXT_PUBLIC_`. The Supabase project's URL (`https://<project ref>.supabase.co`, the same value the MCP server's variable holds for its project). The venue routes check staff sign-in tokens against this project's published signing keys, issuer and audience. Without it they answer `use-legacy` (see "Venue access through the server" below). |
 | `RUNOUT_SUPABASE_JWT_SECRET` | `apps/venue` server | Optional, secret, never `NEXT_PUBLIC_`, at least 32 characters. Only for a project that still signs tokens with the legacy JWT secret (HS256). |
 | `STAGING_DATABASE_URL` | GitHub Actions secret, the `Staging migrations` apply job | Postgres connection string for staging (`runout_local`) through Supabase's session pooler, as a login that can apply migrations. Never live: the workflows refuse a URL that names the live project or doesn't name staging. Set by Sunny in the repository's Actions secrets. |
 | `STAGING_READONLY_DATABASE_URL` | GitHub Actions secret, the `Staging migrations` dry run and the `Staging drift check` | The same kind of string for the `runout_ci_reader` login: read-only sessions, at most 3 connections, select on the migration history only. Same guard as above. Set by Sunny (Dec 15). |
+| `RUNOUT_PUSH` | `apps/events` server | Optional, not secret. `on` opens the phone's push-token route and the notifier (PH8); anything else: off, the route answers 503 `use-legacy`. |
+| `PUSH_TOKENS_ENABLED` | `apps/events` server | Optional, not secret, off by default everywhere. Only `true` lets the push-token route store a phone's push token and lets pushes go out, and only with `RUNOUT_PUSH=on`. Off: saving a token answers 503 `use-legacy` (the phone shows nothing), forgetting one still works, an ended event's tokens are still deleted and no phone is called. Stays off until Sunny answers how long a token may be kept (Waiting page F-3). |
 | `RUNOUT_PG_BIN` | `packages/db` and `packages/api` tests | Optional. A Postgres 16 bin folder to run the real lock races in `races.test.ts`; skipped otherwise. CI's `races` job sets it. |
 
 Vercel sets `VERCEL_ENV`, `NEXT_PUBLIC_VERCEL_ENV`, `VERCEL_PROJECT_NAME` and `VERCEL_GIT_COMMIT_REF` itself. The app tags Sentry events with `NEXT_PUBLIC_VERCEL_ENV` in the browser and `VERCEL_ENV` on the server, and `apps/events/scripts/vercel-ignore.sh` reads the project name and branch so `runout-dev` builds only `dev` and live only `main`.
@@ -170,6 +175,10 @@ The venue app's server (`apps/venue/app/api/v1/[...path]/route.ts`) answers the 
 | `DELETE /api/v1/venues/<venueId>/staff/<userId>` | Owner | `{data:null}`. 422 for the last owner. | delete from `venue.staff` |
 
 401 `not-signed-in` for a missing, expired, forged or other project's token (one answer for all), 403 `forbidden` for a venue the caller is not on, a venue that does not exist and a malformed venue id alike, or a role the action is not for, and 404 with `fields` for an unknown invite or member, only after the caller's rights are checked. The routes are on only when the venue app's server has `RUNOUT_DATABASE_URL`, `RUNOUT_LIMITS_SECRET` and `RUNOUT_SUPABASE_URL` (see `apps/venue/.env.example`); without any of them they answer 503 `use-legacy`, never "allowed". Migration `0017_server_venue_access.sql` gives `runout_server` no table in the `venue` schema (box 8: venue data only through approved functions): the routes call 13 `security definer` functions in `public` (`server_venue_*`, `server_invite_*`), each checking the caller's venue role, executable by `runout_server` only. It takes nothing from `anon` or `authenticated`; the old functions and policies stay until slice 5's close-out.
+
+## Accounts (sign-in, profile, roles, privacy)
+
+Player accounts sit on Supabase Auth (staging `runout_local` only for now): Supabase keeps the email, the password hash, sessions and the confirm, reset and magic links; Runout keeps a profile on top (migration `0100_accounts.sql`, decision record [0033](docs/decisions/0033-accounts-area.md)). The rules are in `packages/domain/src/accounts.ts` (role-by-action table for player, director, venue_staff and admin, consent, retention, sign-in form checks), the routes in `packages/api/src/server/account-handle.ts` (contract: `packages/api/src/account-contract.ts`), the SQL in `packages/db/src/accounts-store.ts`. The events app mounts the routes under `/api/v1/account` and `/api/v1/admin` when its server has `RUNOUT_DATABASE_URL`, `RUNOUT_LIMITS_SECRET` and `RUNOUT_SUPABASE_URL`; without any of them they answer 503 `use-legacy`. A signed-in user reads their own account rows through row security and writes none; every change goes through 11 `security definer` functions (`server_account_*`, `server_audit_*`) that only `runout_server` may run, each writing its audit entry in the same transaction. Making the first admin is one SQL line on staging (in the decision record). Real emails: the hosted project sends Supabase's own confirm and reset mails; tests never trigger one (they use fakes, or `generateLink` with the admin API). Custom SMTP is Sunny's step. Privacy: the notice draft for a lawyer is [docs/legal/privacy-notice-draft.md](docs/legal/privacy-notice-draft.md) (PIPEDA baseline, Law 25 notes, open questions), the retention rules [docs/legal/retention.md](docs/legal/retention.md); the app shows a summary at `/privacy` and placeholder terms at `/terms`, both marked draft.
 
 ## Branches
 

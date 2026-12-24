@@ -33,6 +33,8 @@ export const ERROR_STATUS = {
   "not-found": 404,
   /** Someone saved first. `rev` is the stored revision. */
   stale: 409,
+  /** Memberships: a rule refused the change as things stand (already a member, a plan closed to joins, cancel first). The message says which; `fields[0].path` is the rule's key. */
+  conflict: 409,
   /** The `Idempotency-Key` of the last accepted save, sent again with a different body. Nothing was saved. `rev` is the stored revision. */
   "save-id-reused": 422,
   /** A rule said no (slice 3B: sign-ups not open, closed, started, or the event's sign-up limit). The message says which, in the words players have always read. */
@@ -243,16 +245,51 @@ export type VenueReply = VenueSettings & { id: string };
 /** 200 to POST /api/v1/venues: the new venue and the caller's role there. */
 export type CreateVenueReply = { venue: VenueReply; role: "owner" };
 
-/** POST /api/v1/venues/:venueId/invites (owner): an invite for this role. */
-export const InviteBody = z.strictObject({ role: VenueRoleSchema });
+/**
+ * POST /api/v1/venues/:venueId/invites (owner): an invite for this role,
+ * for one email address when `email` is given (only a sign-in with that
+ * address can accept it; checkInviteEmail), or a link anyone signed in can
+ * use when it is left out. Nothing is emailed: the owner shares the link.
+ */
+export const InviteBody = z.strictObject({ role: VenueRoleSchema, email: z.string().max(400).optional() });
 export type InviteBody = z.infer<typeof InviteBody>;
 
 /**
  * 200 to POST /api/v1/venues/:venueId/invites. `token` is the only copy
  * there will ever be: the database keeps its SHA-256 alone. It works once,
- * until `expiresAt` (7 days, ISO 8601).
+ * until `expiresAt` (7 days, ISO 8601). `email` is the address it is for, as stored.
  */
-export type InviteReply = { inviteId: string; token: string; role: VenueRole; expiresAt: string };
+export type InviteReply = { inviteId: string; token: string; role: VenueRole; expiresAt: string; email?: string | null };
+
+/** 200 to GET /api/v1/venues: the caller's venues and their role at each, by name. */
+export type MyVenuesReply = { venues: { venueId: string; name: string; role: VenueRole }[] };
+
+/** A member of a venue's staff as GET /api/v1/venues/:venueId/staff lists them. `email` is filled for an owner only. */
+export type StaffMemberReply = { userId: string; role: VenueRole; displayName: string | null; email: string | null; joinedAt: string; you: boolean };
+
+/** An invite not yet used, for the owner's list. `expired` is judged on the server's clock. */
+export type PendingInviteReply = { inviteId: string; role: VenueRole; email: string | null; createdAt: string; expiresAt: string; expired: boolean };
+
+/**
+ * 200 to GET /api/v1/venues/:venueId/staff (any member): the caller's own
+ * role, the staff (owners first), and the open invites (owners only; empty
+ * for anyone else).
+ */
+export type StaffListReply = { venueId: string; role: VenueRole; staff: StaffMemberReply[]; invites: PendingInviteReply[] };
+
+/** POST /api/v1/invites/peek: what an invite link is for, before accepting. The token is in the body, never the address. */
+export const PeekInviteBody = z.strictObject({ token: z.string().max(200) });
+export type PeekInviteBody = z.infer<typeof PeekInviteBody>;
+
+/**
+ * 200 to POST /api/v1/invites/peek: the venue's name and role when the link
+ * is real, and whether the caller could accept it now ("open") or why not,
+ * in accept's words (`message`). A link that names no invite answers
+ * `state: "not-valid"` with no venue, the same for every bad link.
+ */
+export type PeekInviteReply =
+  | { state: "not-valid"; message: string }
+  | { state: "open" | "used" | "expired" | "wrong-email" | "already-staff"; venueName: string; role: VenueRole; message: string | null };
 
 /** POST /api/v1/invites/accept: the token from the invite link, in the body, never in the address. */
 export const AcceptInviteBody = z.strictObject({ token: z.string().max(200) });
@@ -270,3 +307,6 @@ export type StaffRoleReply = { userId: string; role: VenueRole };
 
 export const SAVE_ID_HEADER = "idempotency-key";
 export const REQUEST_ID_HEADER = "x-request-id";
+
+// Drills and practice (issue #293).
+export * from "./practice-contract.ts";

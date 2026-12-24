@@ -12,9 +12,14 @@
 import "server-only";
 import postgres from "postgres";
 import { StoreUnavailable, storeOver, type Connection, type Result, type Row, type Sql, type Statement, type Store } from "./store.ts";
+import { rankingsStoreOver, type RankingsStore } from "./rankings-store.ts";
+import { membershipsStoreOver, type MembershipsStore } from "./memberships-store.ts";
+export type { DrillRow, DrillWrite, LoggedScoreRow, PracticeStore, PracticeWriter, ScoreRow, SessionRow, SessionWrite } from "./practice.ts";
 
 export {
   StoreUnavailable,
+  type Connection,
+  type Sql,
   unavailableCode,
   type Counter,
   type LimitCheck,
@@ -40,6 +45,30 @@ export {
   type VenueSettingsWrite,
   type VenueWriter,
 } from "./store.ts";
+export type {
+  VenueDetailRow,
+  VenueEventRow,
+  VenueEventWrite,
+  VenueFinderStore,
+  VenueFoundRow,
+  VenueProfileRow,
+  VenueLinkStatus,
+  VenueProfileWrite,
+} from "./venue-finder-store.ts";
+export type { AccountConsentRow, AccountRow, AccountStore, AuditEntryRow, LinkResult, LinkedPlayerRow } from "./accounts-store.ts";
+export type { InvitePeekRow, InviteRow, MyVenueRow, StaffRow, VenueStaffStore } from "./venue-staff-store.ts";
+export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
+
+export {
+  membershipsStoreOver,
+  type HistoryAction,
+  type MemberListRow,
+  type MembershipRow,
+  type MembershipsStore,
+  type MembershipsTx,
+  type PlanChange,
+  type VenueEventRow as MembershipVenueEventRow,
+} from "./memberships-store.ts";
 
 /** The server's only database setting. Server-only: never NEXT_PUBLIC_, never in the repo. */
 export const DATABASE_URL_VARIABLE = "RUNOUT_DATABASE_URL";
@@ -97,7 +126,26 @@ export function reconnectBackoff(retries: number, random: () => number = Math.ra
  * A URL is read by connectionOptions (TLS on unless it says otherwise for this
  * machine) and throws when that refuses it; storeFromEnv checks first.
  */
-export function postgresStore(target: string | Options, { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {}): Store {
+export function postgresStore(target: string | Options, opts: { timeLimitMs?: number } = {}): Store {
+  return storeOver(postgresConnection(target, opts));
+}
+
+/** The rankings routes' store over its own pooled connection (one more, as the venue app's is). */
+export function postgresRankingsStore(target: string | Options, opts: { timeLimitMs?: number } = {}): RankingsStore {
+  return rankingsStoreOver(postgresConnection(target, opts));
+}
+
+/** The memberships routes' store over its own pooled connection, as the rankings routes' is. */
+export function membershipsStore(target: string | Options, opts: { timeLimitMs?: number } = {}): MembershipsStore {
+  return membershipsStoreOver(postgresConnection(target, opts));
+}
+
+/**
+ * The transactions postgresStore runs on, for stores kept in their own files
+ * (packages/db/src/league): one pooled client, the same time limit and
+ * reconnect rules. Throws, like postgresStore, on a string it can't use.
+ */
+export function postgresConnection(target: string | Options, { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {}): Connection {
   const options = { max: 1, prepare: false, idle_timeout: 20, connect_timeout: 5, backoff: reconnectBackoff, onnotice: () => {} } as const;
   let fromUrl: Options | undefined;
   if (typeof target === "string") {
@@ -175,7 +223,7 @@ export function postgresStore(target: string | Options, { timeLimitMs = TIME_LIM
       }
     },
   };
-  return storeOver(connection);
+  return connection;
 }
 
 // Characters a connection string may hold unescaped in its user and password:
@@ -290,6 +338,17 @@ let warned = false;
  * object, whose message or fields could quote it. Never throws, so a bad value
  * cannot break the module that loads it.
  */
+/** A Connection for RUNOUT_DATABASE_URL, or null where storeFromEnv would answer null (it logs why). */
+export function connectionFromEnv(env: Record<string, string | undefined> = process.env): Connection | null {
+  const url = env[DATABASE_URL_VARIABLE];
+  if (!url || !connectionOptions(url).ok) return null;
+  try {
+    return postgresConnection(url);
+  } catch {
+    return null;
+  }
+}
+
 export function storeFromEnv(env: Record<string, string | undefined> = process.env): Store | null {
   const url = env[DATABASE_URL_VARIABLE];
   const read = url ? connectionOptions(url) : null;
@@ -312,4 +371,30 @@ export function storeFromEnv(env: Record<string, string | undefined> = process.e
   }
   warned = true;
   return null;
+}
+
+/**
+ * The rankings routes' store from RUNOUT_DATABASE_URL, or null (the routes
+ * answer use-legacy). storeFromEnv already warns once about a missing or bad
+ * value, so this says nothing; it never throws and never logs the value.
+ */
+export function rankingsStoreFromEnv(env: Record<string, string | undefined> = process.env): RankingsStore | null {
+  const url = env[DATABASE_URL_VARIABLE];
+  if (!url || !connectionOptions(url).ok) return null;
+  try {
+    return postgresRankingsStore(url);
+  } catch {
+    return null;
+  }
+}
+
+/** The memberships routes' store from RUNOUT_DATABASE_URL, or null (the routes answer unavailable). Never throws, never logs the value. */
+export function membershipsStoreFromEnv(env: Record<string, string | undefined> = process.env): MembershipsStore | null {
+  const url = env[DATABASE_URL_VARIABLE];
+  if (!url || !connectionOptions(url).ok) return null;
+  try {
+    return membershipsStore(url);
+  } catch {
+    return null;
+  }
 }

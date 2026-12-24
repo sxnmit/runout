@@ -1,0 +1,174 @@
+// DMS8 team sign-up calls (contract: apps/mobile/tests/dms8-contract.md, part B). The same five
+// database functions the web calls (0226_team_signups.sql: team_signup_info, register_team,
+// set_team_signup, load_team_requests, set_team_request_status, through apps/events/lib/signup-api.ts
+// and @runout/api's team-signups.ts). Team sign-up has no /api/v1 route yet (decision 0039, D-T04),
+// and the app may not import @runout/api's database actions or a Supabase client (eslint.config.mjs),
+// so this calls them the way lib/my-signups-remote.ts calls my_signup: plain REST to
+// <project>/rest/v1/rpc/<function> with the publishable key. When routes land, only this file changes.
+// The director key goes only into p_key in a body; a captain's phone and email only into
+// register_team's body. Nothing here keeps or logs what it sends or gets back.
+
+import { EventId } from "@runout/api/contract";
+import { trimPhone } from "@runout/domain/signup";
+import { checkTeamSignup, cleanName, type TeamRequest, type TeamRequestStatus, type TeamSignupInput } from "@runout/domain/team-signup";
+import type { Config } from "./public-event.ts";
+
+/** @runout/api's TeamSignupInfo: what anyone with the event's link may see. Team names only. */
+export type TeamSignupInfo = { open: boolean; name: string; date: string; spotsLeft: number; requested: string[] };
+/** @runout/api's TeamSignupAdmin: the director's view, with captains' phones and emails. */
+export type TeamSignupAdmin = { open: boolean; requests: TeamRequest[] };
+/** @runout/api's TeamSignupReply. "listed": this phone has already asked (never how that went). */
+export type TeamSignupReply = { status: "requested" | "waitlisted" | "listed" };
+
+type FailureKind = "unreachable" | "not-set-up" | "not-director" | "not-connected" | "refused";
+
+/** How a call ended: the kinds the web's signup-api.ts and @runout/api's refusal() tell apart. */
+export type TeamCallResult<T> = { ok: true; value: T } | { ok: false; kind: FailureKind; message: string };
+
+/** The web's words (apps/events/lib/signup-api.ts and packages/api/src/db.ts). */
+export const TEAM_UNREACHABLE = "Could not reach the server. Check your connection and try again.";
+export const TEAM_NOT_SET_UP = "Sign-ups are not set up on the database yet.";
+export const TEAM_NOT_CONNECTED = "The database is not connected.";
+export const TEAM_WRONG_KEY = "That is not the director key for this event.";
+/** packages/api/src/team-signups.ts's words. */
+export const NO_SUCH_EVENT = "There is no event with that id.";
+export const NO_SUCH_REQUEST = "There is no such team request for this event.";
+
+export type TeamSignupServer = {
+  info(id: string): Promise<TeamCallResult<TeamSignupInfo | null>>;
+  register(id: string, team: TeamSignupInput): Promise<TeamCallResult<TeamSignupReply>>;
+  requests(id: string, key: string): Promise<TeamCallResult<TeamSignupAdmin>>;
+  setOpen(id: string, key: string, open: boolean): Promise<TeamCallResult<TeamSignupInfo>>;
+  setStatus(id: string, key: string, requestId: string, status: TeamRequestStatus): Promise<TeamCallResult<null>>;
+};
+
+/** How long one call may take (lib/my-signups-remote.ts's REQUEST_TIMEOUT_MS). */
+export const TEAM_CALL_TIMEOUT_MS = 8000;
+
+// As @runout/api's check.ts: keys Runout makes are 36 characters; save_tournament takes 16 or more.
+const MIN_KEY = 16;
+const MAX_KEY = 200;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// PostgREST's "no such function", and Postgres's.
+const NO_SUCH_FUNCTION = new Set(["PGRST202", "42883"]);
+
+const isId = (id: unknown): id is string => EventId.safeParse(id).success;
+const isUuid = (id: string) => UUID.test(id);
+
+/** As packages/api/src/db.ts: a database message as a sentence. */
+const sentence = (s: string) => {
+  const t = s.charAt(0).toUpperCase() + s.slice(1);
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+};
+
+const fail = (kind: FailureKind, message: string): { ok: false; kind: FailureKind; message: string } => ({ ok: false, kind, message });
+
+/** A failure when the id and key can't name an event a director may change (check.ts's checkRef), else null. */
+const checkRef = (id: string, key: string) => {
+  if (!isId(id)) return fail("refused", NO_SUCH_EVENT);
+  if (typeof key !== "string" || key.length < MIN_KEY || key.length > MAX_KEY) return fail("not-director", TEAM_WRONG_KEY);
+  return null;
+};
+
+/** The database's error body (PostgREST): its message and code, when it has them. */
+function readError(body: unknown): { message?: string; code?: string } {
+  if (typeof body !== "object" || body === null) return {};
+  const e = body as Record<string, unknown>;
+  return { message: typeof e.message === "string" ? e.message : undefined, code: typeof e.code === "string" ? e.code : undefined };
+}
+
+/** `config` null (no database in this build): every call answers not-connected and sends nothing. */
+export function createTeamSignupServer(opts: { config: Config | null; request?: typeof fetch; timeoutMs?: number }): TeamSignupServer {
+  const { config } = opts;
+  const timeoutMs = opts.timeoutMs ?? TEAM_CALL_TIMEOUT_MS;
+
+  /** One POST to <project>/rest/v1/rpc/<fn>, read the way @runout/api's refusal() reads a Supabase error. */
+  async function rpc<T>(c: Config, fn: string, args: Record<string, unknown>): Promise<TeamCallResult<T>> {
+    const request = opts.request ?? fetch;
+    // Venue wifi stalls more often than it fails, and a phone's fetch has no time limit of its own.
+    // A timer, as lib/api.ts, since AbortSignal.timeout isn't on every phone's JavaScript engine.
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((done) => {
+      timer = setTimeout(() => {
+        abort.abort();
+        done("late");
+      }, timeoutMs);
+    });
+    try {
+      const reply = (async () => {
+        const res = await request(`${c.url}/rest/v1/rpc/${fn}`, {
+          method: "POST",
+          headers: { apikey: c.key, Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify(args),
+          signal: abort.signal,
+          cache: "no-store",
+        });
+        return { res, text: await res.text() };
+      })();
+      const answer = await Promise.race([reply, late]);
+      if (answer === "late") return fail("unreachable", TEAM_UNREACHABLE);
+      const { res, text } = answer;
+      let body: unknown = null;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        // Not JSON: a proxy page or a crash, so no answer from the database.
+        return fail("unreachable", TEAM_UNREACHABLE);
+      }
+      // A 204 (a function that returns void) has no body: ok with null.
+      if (res.ok) return { ok: true, value: body as T };
+      const error = readError(body);
+      // No code: the request never reached the database.
+      if (!error.code || error.message === undefined) return fail("unreachable", TEAM_UNREACHABLE);
+      if (NO_SUCH_FUNCTION.has(error.code)) return fail("not-set-up", TEAM_NOT_SET_UP);
+      if (error.message === "wrong key") return fail("not-director", TEAM_WRONG_KEY);
+      return fail("refused", sentence(error.message));
+    } catch {
+      return fail("unreachable", TEAM_UNREACHABLE);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    async info(id) {
+      if (!config) return fail("not-connected", TEAM_NOT_CONNECTED);
+      if (!isId(id)) return { ok: true, value: null };
+      return rpc<TeamSignupInfo | null>(config, "team_signup_info", { p_event_id: id });
+    },
+    async register(id, team) {
+      if (!config) return fail("not-connected", TEAM_NOT_CONNECTED);
+      if (!isId(id)) return fail("refused", NO_SUCH_EVENT);
+      // The team size and SL cap are the event's: the database checks those.
+      const problems = checkTeamSignup(team, null);
+      if (problems.length > 0) return fail("refused", `${problems.join(". ")}.`);
+      return rpc<TeamSignupReply>(config, "register_team", {
+        p_event_id: id,
+        // Cleaned as the form checked them (Unicode NFC, spaces collapsed); the database cleans the spaces again.
+        p_team_name: cleanName(team.teamName),
+        p_captain_name: cleanName(team.captainName),
+        p_captain_phone: trimPhone(team.captainPhone),
+        p_email: team.email.trim() || null,
+        p_players: team.players.map((p) => ({ name: cleanName(p.name), sl: p.sl })),
+      });
+    },
+    async requests(id, key) {
+      if (!config) return fail("not-connected", TEAM_NOT_CONNECTED);
+      return checkRef(id, key) ?? rpc<TeamSignupAdmin>(config, "load_team_requests", { p_id: id, p_key: key });
+    },
+    async setOpen(id, key, open) {
+      if (!config) return fail("not-connected", TEAM_NOT_CONNECTED);
+      return checkRef(id, key) ?? rpc<TeamSignupInfo>(config, "set_team_signup", { p_id: id, p_key: key, p_open: open });
+    },
+    async setStatus(id, key, requestId, status) {
+      if (!config) return fail("not-connected", TEAM_NOT_CONNECTED);
+      const bad = checkRef(id, key);
+      if (bad) return bad;
+      if (!isUuid(requestId)) return fail("refused", NO_SUCH_REQUEST);
+      const result = await rpc<null>(config, "set_team_request_status", { p_id: id, p_key: key, p_request_id: requestId, p_status: status });
+      if (!result.ok && result.kind === "refused" && result.message === "No such request.") return fail("refused", NO_SUCH_REQUEST);
+      return result.ok ? { ok: true, value: null } : result;
+    },
+  };
+}

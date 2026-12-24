@@ -11,6 +11,8 @@ import TeamPublic from "@/components/team-public";
 import { MySignupsLink } from "@/components/my-signups";
 import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
+import { useTeamSignupInfo } from "@/lib/use-team-signup";
+import { FollowPlayer } from "@/components/follow";
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
@@ -18,13 +20,20 @@ export default function Live() {
 
   const team = event && isTeam(event) ? event : null;
   const t = event && !isTeam(event) ? event : null;
+  const signup = useTeamSignupInfo(team ? id : null);
+  const signupOpen = signup.info?.open === true;
 
   return (
     <main className="app wide">
       <header className="top">
         <Logo />
         <div className="top-actions">
-          {team && (team.cancelled ? <StatusDot status="cancelled" /> : <span className="live-dot">Sign-up open</span>)}
+          {team &&
+            (team.cancelled ? (
+              <StatusDot status="cancelled" />
+            ) : (
+              signup.info !== undefined && <span className={`live-dot${signupOpen ? "" : " off"}`}>{signupOpen ? "Sign-up open" : "Sign-up closed"}</span>
+            ))}
           {t && <StatusDot status={stageOf(t)} updatedAt={t.updatedAt} />}
           <MySignupsLink />
           <ThemeToggle />
@@ -34,7 +43,7 @@ export default function Live() {
         {deleted ? (
           <GoneNotice />
         ) : team ? (
-          <TeamPublic e={team} />
+          <TeamPublic e={team} signup={signup} />
         ) : !t ? (
           <p className="empty">{checked ? "This tournament hasn't been published yet. Check back in a moment." : "Loading"}</p>
         ) : (
@@ -60,6 +69,7 @@ function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw
   return (
     <>
       <RoundHead t={t} />
+      <FollowPlayer t={t} hidden={Boolean(playing)} />
       <Sights />
       {playing ? (
         <DrawReveal key={playing.key} view={playing} onDone={finish} />
