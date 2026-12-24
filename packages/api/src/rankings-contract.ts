@@ -89,6 +89,12 @@ export type RatedMatchReply = {
   corrected: boolean;
 };
 
+/**
+ * One appeal. GET /api/v1/rankings/appeals (a venue's open ones, for its owner
+ * or a manager) and GET /api/v1/rankings/me/appeals (the signed-in player's
+ * own, open or decided, newest first; there an opponent off public rankings is
+ * named Hidden player). `note` is the director's reason once it is decided.
+ */
 export type AppealReply = {
   id: string;
   matchId: string;

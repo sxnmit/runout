@@ -7,7 +7,8 @@
 //   - a signed-in player (the token's subject's player records in the
 //     accounts area's account_players; an account may hold several): hide or
 //     show themself (every linked record), see their own profile while
-//     hidden, appeal a match one of their records played within 14 days;
+//     hidden, appeal a match one of their records played within 14 days,
+//     and read their own appeals with each one's outcome and note;
 //   - a venue's owner or manager: correct or void a match played there, read
 //     and decide its appeals;
 //   - a venue's staff holding an event's director key: send the finished
@@ -81,6 +82,7 @@ type RouteName =
   | "POST /api/v1/rankings/matches/:matchId/corrections"
   | "POST /api/v1/rankings/matches/:matchId/appeals"
   | "GET /api/v1/rankings/appeals"
+  | "GET /api/v1/rankings/me/appeals"
   | "POST /api/v1/rankings/appeals/:appealId/decision"
   | "POST /api/v1/rankings/events/:eventId/results";
 
@@ -92,6 +94,7 @@ function route(method: string, path: string): Matched | null {
   let m: RegExpExecArray | null;
   if (p === "/leaderboard") return method === "GET" ? { name: "GET /api/v1/rankings/leaderboard" } : null;
   if (p === "/me") return method === "PATCH" ? { name: "PATCH /api/v1/rankings/me" } : null;
+  if (p === "/me/appeals") return method === "GET" ? { name: "GET /api/v1/rankings/me/appeals" } : null;
   if (p === "/appeals") return method === "GET" ? { name: "GET /api/v1/rankings/appeals" } : null;
   if ((m = /^\/players\/([^/]+)$/.exec(p))) return method === "GET" ? { name: "GET /api/v1/rankings/players/:playerId", id: m[1] } : null;
   if ((m = /^\/matches\/([^/]+)\/corrections$/.exec(p))) return method === "POST" ? { name: "POST /api/v1/rankings/matches/:matchId/corrections", id: m[1] } : null;
@@ -339,6 +342,47 @@ async function listAppeals(store: RankingsStore, url: URL, userId: string): Prom
   });
 }
 
+/**
+ * The signed-in player's own appeals, open or decided, newest first, with the
+ * director's note on a decided one. Read-only. An opponent who stays off public
+ * rankings shows as Hidden player, as on the profile. The deciding account is
+ * never named.
+ */
+async function myAppeals(store: RankingsStore, userId: string): Promise<{ appeals: AppealReply[] }> {
+  return store.run(async (tx) => {
+    const mine = await tx.playersOfAccount(userId);
+    const viewers = new Set(mine);
+    const rows = await tx.appealsBy(mine);
+    const out: AppealReply[] = [];
+    for (const a of rows) {
+      const m = await tx.match(a.matchId);
+      let match: RatedMatchReply | undefined;
+      if (m) {
+        const shown = new Map((await tx.players([m.a, m.b])).map((p) => [p.id, p.public || viewers.has(p.id)]));
+        const r = await matchReply(tx, m);
+        match = {
+          ...r,
+          a: shown.get(r.a.id) ? r.a : { id: r.a.id, name: HIDDEN_NAME },
+          b: shown.get(r.b.id) ? r.b : { id: r.b.id, name: HIDDEN_NAME },
+        };
+      }
+      const [p] = await tx.players([a.playerId]);
+      out.push({
+        id: a.id,
+        matchId: a.matchId,
+        status: a.status,
+        reason: a.reason,
+        openedAt: a.openedAt,
+        player: { id: a.playerId, name: p?.name ?? "" },
+        ...(a.decidedAt === undefined ? {} : { decidedAt: a.decidedAt }),
+        ...(a.note === undefined ? {} : { note: a.note }),
+        ...(match ? { match } : {}),
+      });
+    }
+    return { appeals: out };
+  });
+}
+
 async function decide(
   store: RankingsStore,
   rawId: string | undefined,
@@ -491,6 +535,9 @@ export async function handleRankings(request: Request, deps: RankingsDeps): Prom
         }
         case "GET /api/v1/rankings/appeals":
           data = await listAppeals(store, url, userId);
+          break;
+        case "GET /api/v1/rankings/me/appeals":
+          data = await myAppeals(store, userId);
           break;
         case "POST /api/v1/rankings/appeals/:appealId/decision": {
           const input = await body(request, DecisionBody, "A decision is upheld or rejected, with a note, and a winner when the result changes.");
