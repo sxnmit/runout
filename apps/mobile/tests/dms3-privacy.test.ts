@@ -113,11 +113,22 @@ function files(dir: string): string[] {
 }
 const rel = (f: string) => f.slice(here.length + 1);
 const appFiles = () => ["app", "components", "lib"].flatMap((d) => files(join(here, d)));
-/** The files DMS3 owns: the only ones that may hold or show sign-up contact details. */
+/**
+ * The files DMS3 owns, and DMS8's team sign-up files (tests/dms8-contract.md): the only ones that may
+ * hold or show sign-up contact details. DMS8's check-in files sit under components/director/signups/
+ * and lib/director/ but must not touch them (tests/dms8-privacy.test.ts checks).
+ */
 const isSignupsFile = (name: string) =>
   name === "app/director/[id]/signups.tsx" ||
   name.startsWith("components/director/signups/") ||
-  ["lib/director/signups.ts", "lib/director/signup-server.ts", "lib/director/use-signups.ts"].includes(name);
+  ["lib/director/signups.ts", "lib/director/signup-server.ts", "lib/director/use-signups.ts"].includes(name) ||
+  [
+    "lib/director/team-signups.ts",
+    "lib/director/use-team-signups.ts",
+    "app/director/team/[id]/signups.tsx",
+    "components/director/team/team-signups-context.tsx",
+    "components/director/team/request-card.tsx",
+  ].includes(name);
 
 test("P: only the director's sign-up code reads the director's sign-up list from the server", () => {
   const users = appFiles().filter((f) => /signupsFromServer|registrationStatusOnServer|signupSettingsOnServer/.test(readFileSync(f, "utf8")));

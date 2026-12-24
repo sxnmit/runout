@@ -2,6 +2,8 @@
 // that ride on open web drafts. They stay `todo` (reported, never failing the run) until the
 // draft merges into dev; then the Builder drops the todo flag and makes them pass. The rules
 // are looked up by name at run time so this file compiles before the drafts land.
+// D15 (agent/252-check-in, PR 264) is on dev since Dec 24: its todo flag is dropped by DMS8
+// (tests/dms8-contract.md), whose tests cover the check-in screen itself.
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Registration } from "@runout/domain/signup";
@@ -13,7 +15,6 @@ import { signupsView } from "../lib/director/signups.ts";
 import { directorKey, fakeServer, lives, memCopyStore, memKeyStore, saveIds } from "./dms1-fakes.ts";
 import { fakeSignupServer, person } from "./dms3-fakes.ts";
 
-const D15 = "waits on agent/252-check-in (D15) merging into dev";
 const F3 = "waits on D15 and on a field for a rating the director confirmed (F3, not in any draft yet)";
 const D18 = "waits on agent/166-duplicate-names (D18) merging into dev";
 
@@ -22,7 +23,7 @@ async function lookUp(spec: string, name: string): Promise<unknown> {
   return mod[name];
 }
 
-test("A5: a confirmed sign-up checks in offline through DMS1's queue, once, and the copy has no contact details", { todo: D15 }, async () => {
+test("A5: a confirmed sign-up checks in offline through DMS1's queue, once, and the copy has no contact details", async () => {
   const checkIn = (await lookUp("@runout/domain/signup", "checkIn")) as ((t: Tournament, r: Registration) => Tournament) | undefined;
   assert.equal(typeof checkIn, "function", "checkIn from agent/252-check-in");
   if (!checkIn) return;

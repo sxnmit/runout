@@ -44,8 +44,13 @@ export function isTeamEvent(t: Stored): t is TeamEvent & Stored {
 /** One tab of the team shell, in the web's order. */
 export type TeamTab = { name: "teams" | "money" | "settings"; label: string };
 
-/** "Teams (N)" (teams not withdrawn), "Money", "Settings". */
-export function teamTabs(e: TeamEvent): TeamTab[] {
+/**
+ * "Teams (N)" (teams not withdrawn), "Money", "Settings".
+ * DMS8 (tests/dms8-contract.md): `asking` is the number of team requests waiting; the Builder adds
+ * "Sign-ups" / "Sign-ups (N)" after Teams, as the web's team director now has. Unread until then.
+ */
+export function teamTabs(e: TeamEvent, asking = 0): TeamTab[] {
+  void asking;
   return [
     { name: "teams", label: `Teams (${e.teams.filter((t) => !t.withdrawn).length})` },
     { name: "money", label: "Money" },
