@@ -68,7 +68,7 @@ export function ClaimCode({ eventId, entryId, name, directorKey, server }: { eve
   }
 
   return (
-    <View className="gap-2 rounded-control border border-border border-l-4 border-l-primary bg-card p-3" aria-live="polite">
+    <View className="gap-2 rounded-control border border-primary bg-card p-3" aria-live="polite">
       {shown ? (
         <>
           <Text variant="muted">Claim code for {name}</Text>
