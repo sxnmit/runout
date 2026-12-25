@@ -48,7 +48,7 @@ export const STAFF_ACTIONS_PER_MINUTE = 120;
 export const UNSIGNED_STAFF_PER_MINUTE = 30;
 
 /**
- * Sign-in email changes (decision 0041): requests one account may send in an hour and in a
+ * Sign-in email changes (decision 0042): requests one account may send in an hour and in a
  * day, counted before anything else is checked, refused ones included. Supabase Auth's own
  * email limits apply on top.
  */

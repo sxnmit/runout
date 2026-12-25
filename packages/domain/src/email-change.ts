@@ -1,4 +1,4 @@
-// Changing the email a person signs in with (decision 0041). Supabase Auth runs the change:
+// Changing the email a person signs in with (decision 0042). Supabase Auth runs the change:
 // it emails a confirm link to the new address (and, with secure email change on, one to the
 // current address too) and swaps the address only once the links are opened. Runout's server
 // sends the request for the person (so it can count and audit it), and these rules decide

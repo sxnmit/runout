@@ -1,4 +1,4 @@
-// Changing the sign-in email (decision 0041): GET, POST and DELETE /api/v1/account/email
+// Changing the sign-in email (decision 0042): GET, POST and DELETE /api/v1/account/email
 // through handleAccount() against PGlite built from the real migrations, as runout_server,
 // with tokens signed the way Supabase signs them. Supabase Auth itself is a stand-in
 // (SignInEmailAuth): nothing here reaches a real project or sends an email. The second half

@@ -1,4 +1,4 @@
--- Changing the sign-in email (decision 0041). Supabase Auth runs the change
+-- Changing the sign-in email (decision 0042). Supabase Auth runs the change
 -- itself: the server sends the person's own request to Supabase Auth's user
 -- endpoint, Supabase emails the confirm link (to the new address, and to the
 -- current one when secure email change is on) and swaps the address only once
@@ -22,7 +22,7 @@
 --                                not-allowed, changing nothing, on a database
 --                                where this file's owner may not update
 --                                auth.users. Supabase Auth has no cancel of its
---                                own (decision 0041, D-E03)
+--                                own (decision 0042, D-E03)
 --
 -- Every request and every cancel is audited the same way whether or not the
 -- new address belongs to another account, so the audit log in a person's data

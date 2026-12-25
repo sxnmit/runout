@@ -101,7 +101,7 @@ const accountDeps: AccountDeps = {
   store: deps.store,
   limits: deps.limits,
   auth: staffAuthFromEnv(),
-  // Changing the sign-in email goes to Supabase Auth's own flow (decision 0041) with the
+  // Changing the sign-in email goes to Supabase Auth's own flow (decision 0042) with the
   // person's token, the project URL and its publishable key; without them it answers use-legacy.
   signInEmail: signInEmailAuthFromEnv(),
   // Method, route pattern, status, time and request id only.

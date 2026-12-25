@@ -1,4 +1,4 @@
-// The Account screen's "Sign-in email" card (decision 0041), the same as the web account
+// The Account screen's "Sign-in email" card (decision 0042), the same as the web account
 // page's: the address you sign in with, a field to change it, and a change waiting for its
 // confirm link with a way to cancel it. Supabase Auth sends the link and swaps the address
 // only once it's opened; the card says so plainly. EmailCard draws a state and calls back,

@@ -1,4 +1,4 @@
-// Changing the email a person signs in with (decision 0041), behind GET, POST and DELETE
+// Changing the email a person signs in with (decision 0042), behind GET, POST and DELETE
 // /api/v1/account/email. Supabase Auth runs the change: this server sends the person's own
 // request to Supabase Auth's user endpoint with their own token, the way supabase-js's
 // updateUser does, and Supabase emails the confirm link (to the new address, and to the

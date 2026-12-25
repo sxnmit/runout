@@ -1,4 +1,4 @@
-// The phone's sign-in email steps (decision 0041): the shared steps in
+// The phone's sign-in email steps (decision 0042): the shared steps in
 // @runout/domain/email-change over lib/api.ts's /account/email routes and the device's
 // secure store (the browser's storage on the web build), where the address this phone asked
 // to change to is kept until it's confirmed, cancelled or a day old

@@ -1,6 +1,6 @@
 "use client";
 
-// The account page's "Sign-in email" card (decision 0041): the address you sign in with, a
+// The account page's "Sign-in email" card (decision 0042): the address you sign in with, a
 // form to change it, and a change waiting for its confirm link with a way to cancel it.
 // Supabase Auth sends the link and swaps the address only once it's opened; this card says
 // so plainly. EmailCard draws a state and calls back, so tests press its buttons;

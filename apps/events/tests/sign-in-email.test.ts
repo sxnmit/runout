@@ -1,4 +1,4 @@
-// The account page's "Sign-in email" card (decision 0041): the wiring to the account client
+// The account page's "Sign-in email" card (decision 0042): the wiring to the account client
 // and this browser's storage (lib/sign-in-email.ts), and the card itself, drawn from a
 // transpiled copy of components/sign-in-email.tsx with a stand-in JSX runtime so its buttons
 // can be pressed in Node. Nothing here reaches a server or Supabase, or sends an email.

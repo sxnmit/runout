@@ -1,4 +1,4 @@
-// The Account screen's "Sign-in email" card on the phone (decision 0041): the wiring to the
+// The Account screen's "Sign-in email" card on the phone (decision 0042): the wiring to the
 // server's /account/email routes through the app's own Api and to the secure store
 // (lib/sign-in-email.ts), and the card itself, drawn from a transpiled copy of
 // components/account/sign-in-email.tsx with stand-ins for the kit and React, so its buttons

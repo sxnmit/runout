@@ -187,7 +187,7 @@ export function staffLimits(user: string, now: number): Limit[] {
 
 const EMAIL_MESSAGE = (wait: string) => `Too many email changes were asked for from this account. Nothing was changed. Try again ${wait}.`;
 
-/** The counters a sign-in email change request adds to (decision 0041): this account's requests this hour and this day. */
+/** The counters a sign-in email change request adds to (decision 0042): this account's requests this hour and this day. */
 export function emailChangeLimits(user: string, now: number): Limit[] {
   return [
     { bucket: `email-change-hour:${user}`, ...windowAt(now, HOUR_MS), max: EMAIL_CHANGES_PER_HOUR, message: EMAIL_MESSAGE },

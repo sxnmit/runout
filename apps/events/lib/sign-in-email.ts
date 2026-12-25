@@ -1,4 +1,4 @@
-// The web account page's sign-in email steps (decision 0041): the shared steps in
+// The web account page's sign-in email steps (decision 0042): the shared steps in
 // @runout/domain/email-change over this site's account client and this browser's storage,
 // where the address this browser asked to change to is kept until it's confirmed,
 // cancelled or a day old (docs/legal/retention.md). Pure, so Node tests run it.

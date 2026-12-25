@@ -1,4 +1,4 @@
-// The sign-in email change's shared rules (decision 0041): the new address's check, the
+// The sign-in email change's shared rules (decision 0042): the new address's check, the
 // device's note, and what the screen shows from the server's answer and that note, so a
 // taken address and a free one look the same on screen, before and after a reload.
 
