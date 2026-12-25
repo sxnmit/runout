@@ -309,6 +309,7 @@ export async function removePlayer(deps: LeagueDeps, ref: TeamRef, rosterId: str
     }
   }
   return { ok: true, data: undefined };
+}
 
 /**
  * The Playoffs tab's read: the season's bracket and its schedule again (both public reads), and
