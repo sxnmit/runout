@@ -153,6 +153,9 @@ test("the Rankings card opens the hall's leaderboard by its venue account, and i
 test("the hall page reads the leagues for its own id, drops an answer for another hall, and draws both cards", () => {
   const src = readFileSync(join(here, "app/venues/[id].tsx"), "utf8");
   assert.match(src, /fetchHallLeagues\(api, hallId, controller\.signal\)/);
+  // A read for a hall the screen has left (aborted) never sets the leagues, and leaving aborts it.
+  assert.match(src, /if \(!controller\.signal\.aborted\) setLeagues\(\{ hallId, tries: leagueTries, call \}\);/);
+  assert.match(src, /setLeagues\(\{ hallId, tries: leagueTries, call \}\);\s*\}\);\s*return \(\) => controller\.abort\(\);\s*\}, \[hallId, leagueTries\]\);/);
   assert.match(src, /leagues && leagues\.hallId === hallId && leagues\.tries === leagueTries \? leagues\.call : null/);
   assert.ok(src.includes("<HallLeaguesCard view={leaguesView} onRetry={() => setLeagueTries((n) => n + 1)} open={open} />"));
   assert.ok(src.includes("<HallRankingsCard venueAccountId={v.venueAccountId} name={v.name} open={open} />"));

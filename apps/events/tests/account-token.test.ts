@@ -98,6 +98,21 @@ test("an answer to the first read that comes after a change is dropped; a failed
   await settle();
   assert.equal(s.get(), SIGNED_OUT, "the older stored session doesn't undo the sign-out");
 
+  // An answer (or a failure) to the first read that comes after the last listener left is
+  // dropped too: the source is back to loading and reads again when someone listens.
+  const late = fakeAuth(as(ANN, "late"), { holdGet: true });
+  const u = signInSource(late.auth);
+  u.subscribe(() => {})();
+  late.release();
+  await settle();
+  assert.equal(u.get(), LOADING, "a late stored session after everyone left doesn't sign anyone in");
+  const lateFail = fakeAuth(as(ANN, "late"), { holdGet: true, failGet: true });
+  const v = signInSource(lateFail.auth);
+  v.subscribe(() => {})();
+  lateFail.release();
+  await settle();
+  assert.equal(v.get(), LOADING, "a late failed read after everyone left doesn't say signed out");
+
   const b = fakeAuth(as(ANN, "x"), { failGet: true });
   const t = signInSource(b.auth);
   t.subscribe(() => {});
@@ -258,6 +273,101 @@ test("the desk never shows one person's appeals to the next one signed in on thi
   assert.deepEqual(s.calls.map((c) => c.token), ["ann-1", "bob-1"], "Bob's sign-in reads the appeals again, with his token");
   assert.doesNotMatch(s.shown(), /The score was 5 to 3/, "Ann's late answer is dropped");
   assert.match(s.shown(), /Only this venue's owner or a manager/);
+});
+
+/** Types into the input that `pick` finds, as a person would. */
+function typeInto(s: { m: Mini }, pick: (x: El) => boolean, value: string) {
+  const box = nodes(s.m.tree).find((x) => x.type === "input" && pick(x));
+  assert.ok(box, "the input is on the page");
+  (box.props.onChange as (e: unknown) => void)({ target: { value } });
+}
+const inputs = (s: { m: Mini }) => nodes(s.m.tree).filter((x) => x.type === "input");
+const keyBox = (x: El) => x.props.type === "password";
+const lookupBox = (x: El) => x.props["aria-label"] === "Player's rankings link";
+const deskHistory = [
+  { matchId: "m-ann-1", won: true, opponent: { id: "e0000000-0000-4000-8000-0000000000e1", name: "Cara" }, at: 1, gameType: "9-ball", before: 500, after: 510, corrected: false },
+];
+const deskAnswers = (fn: string): Answer =>
+  fn === "appealsFromServer"
+    ? { ok: true, data: { appeals: [] } }
+    : fn === "profileFromServer"
+      ? { ok: true, data: { player: { id: PLAYER, name: "Dee" }, history: deskHistory } }
+      : fn === "sendResultsOnServer"
+        ? { ok: true, data: { recorded: 4, skipped: 0 } }
+        : { ok: true, data: {} };
+
+test("the desk: Find matches, Correct and Send results each send the newest token", async () => {
+  const a = fakeAuth(as(ANN, "ann-1"));
+  const s = await drawScreen("components/rankings/manage.tsx", { venueId: VENUE }, a, deskAnswers);
+  await settle();
+  a.emit("TOKEN_REFRESHED", as(ANN, "ann-2"));
+  await settle();
+
+  typeInto(s, lookupBox, `https://runout.example/rankings/players/${PLAYER}`);
+  (s.find("button", "Find matches").props.onClick as () => void)();
+  await settle();
+  const lookup = s.calls.find((c) => c.fn === "profileFromServer");
+  assert.ok(lookup, "Find matches reads the player");
+  assert.deepEqual([lookup.args[0], lookup.token], [PLAYER, "ann-2"], "the player lookup sends the newest token");
+  assert.match(s.shown(), /Dee beat Cara/);
+
+  (s.find("button", "Correct this result").props.onClick as () => void)();
+  (s.find("button", "Doesn't count").props.onClick as () => void)();
+  await settle();
+  const correct = s.calls.find((c) => c.fn === "correctOnServer");
+  assert.ok(correct, "Doesn't count sends the correction");
+  assert.deepEqual([correct.args[0], correct.token], ["m-ann-1", "ann-2"], "Correct sends the newest token");
+
+  typeInto(s, (x) => x.props.autoCapitalize === "none", "ABCD");
+  typeInto(s, keyBox, "dir-key-1");
+  const form = nodes(s.m.tree).find((x) => x.type === "form");
+  assert.ok(form);
+  (form.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+  await settle();
+  const send = s.calls.find((c) => c.fn === "sendResultsOnServer");
+  assert.ok(send, "Send results sends");
+  assert.equal(send.token, "ann-2", "Send results sends the newest token");
+  assert.equal(send.args[0], "abcd");
+  assert.match(s.shown(), /4 matches recorded/);
+});
+
+test("when Bob signs in from another tab, the desk drops Ann's looked-up matches, her typing and her director key", async () => {
+  const a = fakeAuth(as(ANN, "ann-1"));
+  let releaseLate: () => void = () => {};
+  let lookups = 0;
+  const s = await drawScreen("components/rankings/manage.tsx", { venueId: VENUE }, a, async (fn) => {
+    // Ann's second lookup is still on its way when Bob signs in.
+    if (fn === "profileFromServer" && ++lookups === 2) await new Promise<void>((r) => (releaseLate = r));
+    return deskAnswers(fn);
+  });
+  await settle();
+  typeInto(s, lookupBox, PLAYER);
+  (s.find("button", "Find matches").props.onClick as () => void)();
+  await settle();
+  assert.match(s.shown(), /Dee beat Cara/, "Ann sees the player's matches");
+  typeInto(s, (x) => x.props.autoCapitalize === "none", "abcd");
+  typeInto(s, keyBox, "ann-director-key");
+  assert.ok(inputs(s).some((x) => x.props.value === "ann-director-key"));
+  (s.find("button", "Find matches").props.onClick as () => void)();
+  await settle();
+
+  a.emit("SIGNED_IN", as(BOB, "bob-1"));
+  await settle();
+  assert.match(s.shown(), /Rankings desk/);
+  assert.doesNotMatch(s.shown(), /Dee beat Cara|Correct this result/, "Bob doesn't see the matches Ann looked up");
+  assert.ok(
+    inputs(s).every((x) => x.props.value === "" || x.props.value === undefined),
+    `every box is empty for Bob (values: ${JSON.stringify(inputs(s).map((x) => x.props.value))})`,
+  );
+  releaseLate();
+  await settle();
+  assert.doesNotMatch(s.shown(), /Dee beat Cara/, "Ann's lookup that answers after Bob signed in is never shown to him");
+
+  // A refreshed token for Bob is the same person: his typing stays.
+  typeInto(s, keyBox, "bob-key");
+  a.emit("TOKEN_REFRESHED", as(BOB, "bob-2"));
+  await settle();
+  assert.ok(inputs(s).some((x) => x.props.value === "bob-key"), "a token refresh doesn't wipe what Bob typed");
 });
 
 const PLAYER = "d0000000-0000-4000-8000-0000000000d1";

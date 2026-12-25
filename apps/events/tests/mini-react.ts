@@ -112,7 +112,8 @@ export class Mini {
     if (!isEl(node)) return node;
     if (typeof node.type === "function") {
       const fn = node.type as (p: Record<string, unknown>) => unknown;
-      const key = `${path}/${fn.name}`;
+      // A key changes who this is, as in React: a new key starts a new component, in a list or not.
+      const key = `${path}/${fn.name}${node.props.key !== undefined ? `#${String(node.props.key)}` : ""}`;
       seen.add(key);
       let inst = this.instances.get(key);
       if (!inst) this.instances.set(key, (inst = { slots: [], at: 0, alive: true }));

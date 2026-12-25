@@ -9,6 +9,7 @@
 //   useSignIn()       off, loading, signed-out, or in with the token and user id
 //   useAccountToken() the token, or null while loading or signed out
 //   tokenNow()        the newest token at the moment a button sends a call
+//   signInNow()       the whole state at that moment (key and token from one read)
 
 import { useSyncExternalStore } from "react";
 import { authClient } from "./auth.ts";
@@ -39,3 +40,6 @@ export function useAccountToken(): string | null {
 }
 
 export const tokenNow = (): string | null => source().token();
+
+/** Who is signed in at this moment, for a call whose answer is filed under that person. */
+export const signInNow = (): SignInState => source().get();

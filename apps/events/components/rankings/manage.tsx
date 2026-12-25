@@ -21,7 +21,7 @@ import {
 } from "@runout/api/rankings-client";
 import type { AppealReply, ProfileHistoryPoint } from "@runout/api/rankings";
 import type { GameType } from "@runout/domain/rating";
-import { signInKey, tokenNow, useSignIn } from "@/lib/account-token";
+import { signInKey, signInNow, tokenNow, useSignIn } from "@/lib/account-token";
 import { GAME_LABEL, GAME_OPTIONS, Page, when } from "./common";
 
 export default function Manage({ venueId }: { venueId: string }) {
@@ -57,10 +57,21 @@ export default function Manage({ venueId }: { venueId: string }) {
       <Link className="small" href={board}>
         This venue&apos;s leaderboard
       </Link>
-      <Appeals venueId={venueId} who={signInKey(signIn)} />
+      {/* Keyed on who is signed in: when someone else signs in (another tab), the whole desk
+          starts again, so Correct never shows the last person's looked-up matches and Send
+          results never keeps the director key they typed. A refreshed token keeps the key. */}
+      <Desk key={signInKey(signIn)} venueId={venueId} who={signInKey(signIn)} />
+    </Page>
+  );
+}
+
+function Desk({ venueId, who }: { venueId: string; who: string }) {
+  return (
+    <>
+      <Appeals venueId={venueId} who={who} />
       <SendResults venueId={venueId} />
       <Correct />
-    </Page>
+    </>
   );
 }
 
@@ -68,10 +79,17 @@ function Appeals({ venueId, who }: { venueId: string; who: string }) {
   // Each answer is kept under the person it was read for, so one read late for someone
   // signed in before is never shown to whoever is signed in now.
   const [answers, setAnswers] = useState<Record<string, RankingsResult<{ appeals: AppealReply[] }>>>({});
-  const load = useCallback(() => appealsFromServer(venueId, { token: tokenNow() }).then((r) => setAnswers((a) => ({ ...a, [`${who}|${venueId}`]: r }))), [venueId, who]);
+  const load = useCallback(() => {
+    // The key and the token come from one read, so an answer is never filed under someone
+    // other than the person whose token asked for it.
+    const now = signInNow();
+    const asked = `${signInKey(now)}|${venueId}`;
+    return appealsFromServer(venueId, { token: now.kind === "in" ? now.token : null }).then((r) => setAnswers((a) => ({ ...a, [asked]: r })));
+  }, [venueId]);
+  // Read again for each person (who), even without the desk's key above.
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, who]);
   const shown = answers[`${who}|${venueId}`] ?? null;
   return (
     <section className="stack" style={{ gap: 8 }}>
