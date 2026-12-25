@@ -9,12 +9,13 @@
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { Platform, Share } from "react-native";
+import { copyText } from "@/lib/copy-text";
 import type { ExportFile, FileSharer, ShareAnswer } from "./export-view";
 
 type Answer = ShareAnswer;
 
-/** The browser's share sheet and clipboard, in the web build only. */
-type WebNavigator = { share?: (data: { text?: string }) => Promise<void>; clipboard?: { writeText(text: string): Promise<void> } };
+/** The browser's share sheet, in the web build only (the clipboard is lib/copy-text.ts). */
+type WebNavigator = { share?: (data: { text?: string }) => Promise<void> };
 
 /** The web build: save the file through a temporary link, as the web director's Download. */
 function download(file: ExportFile): Answer {
@@ -42,13 +43,7 @@ async function shareTextOnWeb(text: string): Promise<Answer> {
       if (e instanceof Error && e.name === "AbortError") return "dismissed";
     }
   }
-  if (!nav?.clipboard) return "failed";
-  try {
-    await nav.clipboard.writeText(text);
-    return "copied";
-  } catch {
-    return "failed";
-  }
+  return copyText(text);
 }
 
 async function shareFile(file: ExportFile): Promise<Answer> {
