@@ -41,6 +41,7 @@ import {
   type SaveOutcome,
   type SignUpForm,
 } from "../lib/account.ts";
+import { createOperatorKeys } from "../components/leagues/operator-keys.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE = "https://runout-dev.vercel.app";
@@ -634,6 +635,29 @@ test("5: typed words delete the account, then sign out on this phone and forget 
   assert.equal(d.store.values.size, 0, "nothing of the account is left in the secure store");
   // Afterwards the Me tab is signed out.
   assert.deepEqual(await loadAccount(d), { kind: "signed-out" });
+});
+
+test("5: deleting the account forgets its league operator keys on this phone (read before the call), and leaves another account's", async () => {
+  const server = deleteServer(() => json(200, { data: { deleted: true, signInRemoved: true } }));
+  const a = fakeAuth();
+  const ANN = "11111111-1111-4111-8111-111111111111";
+  const BOB = "22222222-2222-4222-8222-222222222222";
+  const keys = createOperatorKeys(memoryStore());
+  await keys.put({ leagueId: "33333333-3333-4333-8333-333333333333", leagueName: "Ann's", key: `rk1_${"A".repeat(43)}`, accountId: ANN, at: "2026-12-22T19:00:00.000Z" });
+  await keys.put({ leagueId: "44444444-4444-4444-8444-444444444444", leagueName: "Bob's", key: `rk1_${"B".repeat(43)}`, accountId: BOB, at: "2026-12-22T19:00:00.000Z" });
+  const order: string[] = [];
+  const d = deps(server, a.auth);
+  // The account id is read once, before the delete call (afterwards nobody is signed in).
+  d.leagueKeys = { account: async () => (order.push(`account@${server.seen.length}`), ANN), forgetAccount: async (id) => (order.push("forget"), keys.forgetAccount(id)) };
+  assert.equal((await deleteMyAccount(d, DELETE_CONFIRMATION)).ok, true);
+  assert.deepEqual(order, ["account@0", "forget"]);
+  assert.deepEqual((await keys.list()).map((k) => k.leagueName), ["Bob's"]);
+  // Not deleted: nothing forgotten.
+  const refused = deps(deleteServer(() => apiError(503, "unavailable", "Down")), fakeAuth().auth);
+  const forgot: string[] = [];
+  refused.leagueKeys = { account: async () => ANN, forgetAccount: async (id) => void forgot.push(id) };
+  assert.equal((await deleteMyAccount(refused, DELETE_CONFIRMATION)).ok, false);
+  assert.deepEqual(forgot, []);
 });
 
 test("5: a sign-out that fails after the delete still reports the account as deleted", async () => {

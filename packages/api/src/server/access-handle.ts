@@ -13,11 +13,12 @@
 // for this caller. A thing that doesn't exist answers the same as a wrong key.
 //
 // Never logged or reported: a key, a device key, a token, a user id, a body or a name. Every
-// answer is no-store; recover's carries the new device keys and nothing else does.
+// answer is no-store; recover's carries the new device keys, and a claim with a device carries
+// that one device key (0234); nothing else does.
 
 import { randomUUID } from "node:crypto";
 import { parseDirectorKey } from "@runout/domain/access";
-import { StoreUnavailable, type AccessKind, type Store } from "@runout/db/server";
+import { StoreUnavailable, type AccessKind, type DeviceKind, type Store } from "@runout/db/server";
 import { ClaimBody, MAX_RECOVERED, RecoverBody, type AccessReply, type ClaimReply, type RecoverReply, type RecoveredThing, type RemoveDeviceReply } from "../access-contract.ts";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
@@ -132,8 +133,11 @@ async function wrongKey(store: Store, scope: string, caller: string, now: number
   return refuse({ code: "wrong-key", message: WRONG_THING_KEY, fields: [{ path: "key", message: WRONG_THING_KEY }] });
 }
 
-async function claim(store: Store, request: Request, userId: string, caller: string, now: number): Promise<ClaimReply> {
-  const input = await body(request, ClaimBody, "Send the kind (event, league or team), its id and the key this device holds for it, nothing else.");
+/** Recoveries and one-thing keys share this per-account hourly count: a script can't mint keys forever. */
+const hourlyKeys = (user: string, now: number): Limit[] => [{ bucket: `access-recover:${user}`, ...windowAt(now, HOUR_MS), max: RECOVERS_PER_HOUR, message: RECOVER_MESSAGE }];
+
+async function claim(deps: AccessDeps, store: Store, request: Request, userId: string, user: string, caller: string, now: number): Promise<ClaimReply> {
+  const input = await body(request, ClaimBody, "Send the kind (event, league or team), its id and the key this device holds for it, and which device this is if it should get its own key, nothing else.");
   const id = input.kind === "event" ? input.id : input.id.toLowerCase();
   const scope = scopeOf(input.kind, id);
   const { blockedUntil } = await store.limit(check(now, [], [keyBlockBucket(scope, caller)]));
@@ -146,7 +150,7 @@ async function claim(store: Store, request: Request, userId: string, caller: str
   switch (status) {
     case "claimed":
     case "already":
-      return { status };
+      return input.device ? { status, ...(await grantOne(deps, store, userId, user, now, input.device, input.deviceId?.toLowerCase() ?? null, input.kind, id)) } : { status };
     case "taken":
       return refuse({ code: "conflict", message: TAKEN, fields: [{ path: "id", message: TAKEN }] });
     case "no-account":
@@ -156,9 +160,34 @@ async function claim(store: Store, request: Request, userId: string, caller: str
   }
 }
 
+/**
+ * 0234: this device's own key for one thing the account now owns, after a claim. Only that thing's
+ * key on this device changes. Nothing (no key) if the thing went in the meantime.
+ */
+async function grantOne(deps: AccessDeps, store: Store, userId: string, user: string, now: number, device: DeviceKind, deviceId: string | null, kind: AccessKind, id: string): Promise<{ deviceId?: string; key?: string }> {
+  const hourly = hourlyKeys(user, now);
+  const over = overLimit(hourly, (await store.limit(check(now, hourly, []))).counts, now);
+  if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
+  const key = (deps.newKey ?? newDeviceKey)();
+  const result = await store.access!.grant(userId, deviceId, device, kind, id, hashKey(key as never));
+  switch (result.status) {
+    case "ok":
+      return { deviceId: result.deviceId, key };
+    case "too-many-devices":
+      return refuse({ code: "conflict", message: TOO_MANY_DEVICES(result.max), fields: [{ path: "deviceId", message: TOO_MANY_DEVICES(result.max) }] });
+    case "no-account":
+      return refuse({ code: "conflict", message: NO_ACCOUNT, fields: [{ path: "account", message: NO_ACCOUNT }] });
+    case "not-owner":
+      // Deleted between the claim and now: linked, but nothing to hand a key for.
+      return {};
+    default:
+      throw new Error("server_access_grant refused checked input");
+  }
+}
+
 async function recover(deps: AccessDeps, store: Store, request: Request, userId: string, user: string, now: number): Promise<RecoverReply> {
   const input = await body(request, RecoverBody, "Send which kind of device this is (phone or browser) and its id from an earlier recovery, if any, nothing else.");
-  const hourly: Limit[] = [{ bucket: `access-recover:${user}`, ...windowAt(now, HOUR_MS), max: RECOVERS_PER_HOUR, message: RECOVER_MESSAGE }];
+  const hourly = hourlyKeys(user, now);
   const over = overLimit(hourly, (await store.limit(check(now, hourly, []))).counts, now);
   if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
   const make = deps.newKey ?? newDeviceKey;
@@ -224,7 +253,7 @@ export async function handleAccess(request: Request, deps: AccessDeps): Promise<
 
     switch (found.name) {
       case "POST /api/v1/access/claim":
-        data = await claim(store, request, userId, caller, now);
+        data = await claim(deps, store, request, userId, user, caller, now);
         break;
       case "POST /api/v1/access/recover":
         data = await recover(deps, store, request, userId, user, now);

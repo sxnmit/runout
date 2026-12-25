@@ -9,6 +9,7 @@ import { api } from "./api.ts";
 import { authClient } from "./auth.ts";
 import { deviceStore } from "./device-store.ts";
 import { phoneEmailNote } from "./sign-in-email.ts";
+import { operatorKeys, signedInAccount } from "@/components/leagues/operator-app";
 
 /** supabase-js's auth, seen as the slice the account steps use. */
 export function accountAuth(): AccountAuthApi | null {
@@ -17,7 +18,13 @@ export function accountAuth(): AccountAuthApi | null {
 }
 
 export function accountDeps(): AccountDeps {
-  return { auth: accountAuth(), api, pending: createPendingProfiles(deviceStore()), emailNote: phoneEmailNote(deviceStore()) };
+  return {
+    auth: accountAuth(),
+    api,
+    pending: createPendingProfiles(deviceStore()),
+    emailNote: phoneEmailNote(deviceStore()),
+    leagueKeys: { account: signedInAccount, forgetAccount: (id) => operatorKeys().forgetAccount(id) },
+  };
 }
 
 /** The account's state, read when the screen comes into view and whenever the sign-in changes. */

@@ -1,7 +1,7 @@
 // Device access (migration 0232, docs/decisions/0041-get-my-events-back.md): who owns an event,
 // league or team, the devices an owner got their powers back on, and the lookup that lets a
-// device key work where the thing's own key works. Every call goes through one of 0232's
-// server_access_* functions; the server's login may run nothing else here. Every parameter is
+// device key work where the thing's own key works. Every call goes through one of 0232's (or
+// 0234's) server_access_* functions; the server's login may run nothing else here. Every parameter is
 // cast, because the deployed connection sends them all as text (server.ts, asText).
 
 import type { Row, Sql } from "./store.ts";
@@ -37,6 +37,12 @@ export type RecoverResult =
   | { status: "nothing" | "no-account" | "invalid" }
   | { status: "too-many-devices"; max: number };
 
+/** 0234: one device key for one thing the account owns; no other key on the device changes. */
+export type GrantResult =
+  | { status: "ok"; deviceId: string }
+  | { status: "not-owner" | "no-account" | "invalid" }
+  | { status: "too-many-devices"; max: number };
+
 export type DeviceRow = { id: string; kind: DeviceKind; createdAt: string; lastUsedAt: string; things: number };
 export type OwnedRow = { kind: AccessKind; id: string; name: string };
 export type AccessList = { devices: DeviceRow[]; owned: OwnedRow[] };
@@ -47,6 +53,8 @@ export interface AccessStore {
   claim(userId: string, kind: AccessKind, id: string, hash: string): Promise<ClaimResult>;
   /** `hashes`: one fresh key hash per thing this recovery may hand out (at most 200). */
   recover(userId: string, deviceId: string | null, kind: DeviceKind, hashes: string[]): Promise<RecoverResult>;
+  /** 0234: a key (`hash`) for one owned thing on this device, replacing only that thing's key here. */
+  grant(userId: string, deviceId: string | null, kind: DeviceKind, thing: AccessKind, id: string, hash: string): Promise<GrantResult>;
   list(userId: string): Promise<AccessList>;
   removeDevice(userId: string, deviceId: string): Promise<boolean>;
 }
@@ -87,6 +95,12 @@ export function accessStore(run: Run): AccessStore {
             "select public.server_access_recover($1::uuid, $2::uuid, $3::text, array(select pg_catalog.jsonb_array_elements_text($4::jsonb))) as r",
             [userId, deviceId, kind, JSON.stringify(hashes)],
           ),
+        ),
+      ),
+    grant: (userId, deviceId, kind, thing, id, hash) =>
+      run(async (sql) =>
+        json<GrantResult>(
+          await one(sql, "select public.server_access_grant($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text) as r", [userId, deviceId, kind, thing, id, hash]),
         ),
       ),
     list: (userId) =>

@@ -271,3 +271,85 @@ test("0232 the rankings and memberships transactions map a device key to the eve
   }
   await db.close();
 });
+
+// ---- 0234: one device key for one thing -------------------------------------------------------
+
+const ONE_FILE = readFileSync(new URL("../supabase/migrations/0234_device_access_one.sql", import.meta.url), "utf8");
+const grant = (db: PGlite, user: string, device: string | null, thing: string, id: string, hash: string, kind = "phone") =>
+  asServer<{ status: string; deviceId?: string; max?: number }>(db, "select public.server_access_grant($1, $2::uuid, $3, $4, $5, $6) as r", [user, device, kind, thing, id, hash]);
+
+test("0234 grant: a key for the one new league on this device; every other key this device and others hold keeps working", async () => {
+  const db = await database();
+  await claim(db, ANN, "event", "ev1abc", sha(EVENT_KEY));
+  await claim(db, ANN, "team", TEAM, sha(CAPTAIN_CODE));
+  const phone = await recover(db, ANN, null);
+  const other = await recover(db, ANN, null);
+  const eventKey = phone.keyOf("event", "ev1abc")!;
+  const teamKey = phone.keyOf("team", TEAM)!;
+  const otherEventKey = other.keyOf("event", "ev1abc")!;
+  // Ann makes a league on this phone: linked, then one key for it here.
+  assert.equal(await claim(db, ANN, "league", LEAGUE, sha(OPERATOR_KEY)), "claimed");
+  const leagueKey = freshKey();
+  const r = await grant(db, ANN, phone.deviceId!, "league", LEAGUE, sha(leagueKey));
+  assert.deepEqual(r, { status: "ok", deviceId: phone.deviceId });
+  assert.equal(await resolve(db, sha(leagueKey), null, LEAGUE), sha(OPERATOR_KEY), "the new league runs with it");
+  assert.equal(await resolve(db, sha(leagueKey), null, OTHER_LEAGUE), null, "and only that league");
+  assert.equal(await resolve(db, sha(eventKey), "ev1abc", null), sha(EVENT_KEY), "this phone's event key still works (a director link it shared too)");
+  assert.equal(await resolve(db, sha(teamKey), null, LEAGUE), sha(CAPTAIN_CODE), "this phone's captain key still works");
+  assert.equal(await resolve(db, sha(otherEventKey), "ev1abc", null), sha(EVENT_KEY), "another device's keys still work");
+  assert.equal((await db.query("select 1 from access.grants")).rows.length, 5, "two per device from the recoveries, plus the one");
+  // Again for the same league: only that league's key on this phone is replaced.
+  const again = freshKey();
+  assert.equal((await grant(db, ANN, phone.deviceId!, "league", LEAGUE, sha(again))).status, "ok");
+  assert.equal(await resolve(db, sha(leagueKey), null, LEAGUE), null, "the replaced league key is gone");
+  assert.equal(await resolve(db, sha(again), null, LEAGUE), sha(OPERATOR_KEY));
+  assert.equal(await resolve(db, sha(eventKey), "ev1abc", null), sha(EVENT_KEY), "still untouched");
+  assert.equal((await db.query("select 1 from access.grants")).rows.length, 5);
+  // Ids and counts only in the audit entry.
+  const entry = await db.query<{ detail: Record<string, unknown> }>("select detail from public.audit_log where action = 'access.recovered' order by id desc limit 1");
+  assert.deepEqual(entry.rows[0].detail, { deviceId: phone.deviceId, events: 0, leagues: 1, teams: 0 });
+  await db.close();
+});
+
+test("0234 grant: only for the caller's own thing and own device; a new device counts toward 10; bad input refused", async () => {
+  const db = await database();
+  await claim(db, ANN, "league", LEAGUE, sha(OPERATOR_KEY));
+  await claim(db, BOB, "event", "ev3abc", sha(EVENT_KEY + "3"));
+  assert.equal((await grant(db, BOB, null, "league", LEAGUE, sha(freshKey()))).status, "not-owner", "Bob can't get a key for Ann's league");
+  assert.equal((await grant(db, ANN, null, "league", OTHER_LEAGUE, sha(freshKey()))).status, "not-owner", "a league nobody linked");
+  assert.equal((await grant(db, ANN, null, "event", "nosuch1", sha(freshKey()))).status, "not-owner");
+  assert.equal((await grant(db, ANN, null, "league", "not-a-uuid", sha(freshKey()))).status, "not-owner");
+  assert.equal((await grant(db, ANN, null, "event", "ev3abc", sha(freshKey()))).status, "not-owner", "Bob's event");
+  assert.equal((await grant(db, NOBODY, null, "league", LEAGUE, sha(freshKey()))).status, "no-account");
+  assert.equal((await grant(db, ANN, null, "league", LEAGUE, "not hex")).status, "invalid");
+  assert.equal((await grant(db, ANN, null, "planet", LEAGUE, sha(freshKey()))).status, "invalid");
+  assert.equal((await grant(db, ANN, null, "league", LEAGUE, sha(freshKey()), "toaster")).status, "invalid");
+  assert.equal((await db.query("select 1 from access.devices")).rows.length, 0, "no device was made for any of those");
+  // Bob naming Ann's device gets his own, never a key on hers.
+  const ann = await grant(db, ANN, null, "league", LEAGUE, sha(freshKey()));
+  const bob = await grant(db, BOB, ann.deviceId!, "event", "ev3abc", sha(freshKey()));
+  assert.equal(bob.status, "ok");
+  assert.notEqual(bob.deviceId, ann.deviceId);
+  // Ann's 2nd to 10th devices, then the 11th is refused; her own device always works.
+  for (let i = 2; i <= 10; i++) assert.equal((await grant(db, ANN, null, "league", LEAGUE, sha(freshKey()))).status, "ok");
+  assert.deepEqual(await grant(db, ANN, null, "league", LEAGUE, sha(freshKey())), { status: "too-many-devices", max: 10 });
+  assert.equal((await grant(db, ANN, ann.deviceId!, "league", LEAGUE, sha(freshKey()))).status, "ok");
+  await db.close();
+});
+
+test("0234 only runout_server may run it, the store casts its parameters, and it runs twice", async () => {
+  const db = await database();
+  await claim(db, ANN, "league", LEAGUE, sha(OPERATOR_KEY));
+  for (const role of ["anon", "authenticated"]) {
+    await db.exec(`set role ${role}`);
+    await assert.rejects(db.query("select public.server_access_grant($1, null, 'phone', 'league', $2, $3)", [ANN, LEAGUE, sha("x")]), /permission denied/, role);
+    await db.exec("reset role");
+  }
+  await db.exec(ONE_FILE);
+  const store = pgliteStore(db).access!;
+  const r = await store.grant(ANN, null, "browser", "league", LEAGUE, sha(freshKey()));
+  assert.equal(r.status, "ok");
+  assert.equal((await store.list(ANN)).devices[0].kind, "browser");
+  assert.equal((await store.grant(ANN, null, "phone", "league", OTHER_LEAGUE, sha(freshKey()))).status, "not-owner");
+  await db.close();
+});
