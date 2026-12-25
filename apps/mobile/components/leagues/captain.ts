@@ -66,15 +66,29 @@ export function withdrawWords(status: SeasonStatus, teamName: string): { ask: st
 /**
  * The team page's Leave card. The leave code on this phone belongs to the last player who joined
  * on it, who may not be the person holding it (a captain who also joined a teammate), so it
- * names that player (when the roster is on screen) or says "the player who joined on this
- * phone", never "yourself" or "you", the same as the captain's Remove confirm.
+ * names that player or says "the player who joined on this phone", never "yourself" or "you",
+ * the same as the captain's Remove confirm. Its buttons say the same as its words.
  */
-export function leaveWords(teamName: string, playerName: string | null): { about: string; ask: string } {
+export function leaveWords(teamName: string, playerName: string | null): { about: string; ask: string; open: string; confirm: string; busy: string } {
   const who = playerName ?? "the player who joined on this phone";
   return {
     about: playerName ? `Take ${playerName} off this team's roster. ${playerName} joined on this phone.` : "Take the player who joined on this phone off this team's roster.",
     ask: `Take ${who} off ${teamName}?${playerName ? ` ${playerName} joined on this phone.` : ""} To come back they need a new invite from the captain.`,
+    open: playerName ? `Take ${playerName} off the team` : "Leave the team",
+    confirm: playerName ? `Take ${playerName} off ${teamName}` : `Leave ${teamName}`,
+    busy: playerName ? `Taking ${playerName} off` : "Leaving",
   };
+}
+
+/**
+ * Who the Leave card names: the leave code's roster row as the captain's roster shows it now
+ * (a shared phone with the captain code), else the name saved with the leave code when they
+ * joined, else no one (a code saved before names were kept).
+ */
+export function leavePlayer(held: Pick<TeamCode, "rosterId" | "playerName"> | null, roster: readonly RosterEntry[] | null): string | null {
+  if (!held) return null;
+  const onRoster = held.rosterId ? roster?.find((p) => p.id === held.rosterId)?.name : undefined;
+  return onRoster || held.playerName || null;
 }
 
 /** Whether a season takes new teams (the server refuses a new team in any other state). */

@@ -15,6 +15,8 @@ export type TeamCode = {
   captainCode?: string;
   rosterId?: string;
   leaveCode?: string;
+  /** The name the leave code's player joined with, kept beside it so the Leave card can name them. */
+  playerName?: string;
   /** The team's join code, kept by the captain who made it or made a new one here. */
   joinCode?: string;
   /** When it was saved here (ISO 8601). */
@@ -23,6 +25,8 @@ export type TeamCode = {
 
 /** Team names are cut to this many characters, so one entry stays well under the store's 2 KB guidance. */
 export const MAX_TEAM_NAME = 200;
+/** The same for the player's name kept with a leave code. */
+export const MAX_PLAYER_NAME = 100;
 
 const INDEX = "runout:league-teams";
 /** Ids are UUIDs; anything else could put a character the secure store refuses into a key. */
@@ -49,6 +53,9 @@ function clean(e: TeamCode): TeamCode {
   if (e.captainCode) out.captainCode = e.captainCode;
   if (e.rosterId) out.rosterId = e.rosterId;
   if (e.leaveCode) out.leaveCode = e.leaveCode;
+  // Only shown on the Leave card, so a name that isn't text is dropped, never a reason to lose the codes.
+  const player = typeof e.playerName === "string" ? e.playerName.trim().slice(0, MAX_PLAYER_NAME) : "";
+  if (player) out.playerName = player;
   if (e.joinCode) out.joinCode = e.joinCode;
   return out;
 }
@@ -98,7 +105,7 @@ function serial<T>(store: KeyStore, work: () => Promise<T>): Promise<T> {
 export type Updatable = Partial<Pick<TeamCode, "teamName" | "joinCode">>;
 
 /** What drop() may forget; the team's ids, name and time always stay. */
-export type Droppable = "captainCode" | "rosterId" | "leaveCode" | "joinCode";
+export type Droppable = "captainCode" | "rosterId" | "leaveCode" | "playerName" | "joinCode";
 
 export function createTeamCodes(store: KeyStore): {
   list(): Promise<TeamCode[]>;
