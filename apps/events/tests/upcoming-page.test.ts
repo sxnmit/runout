@@ -96,6 +96,11 @@ test("days are grouped in the hall's own time zone: today, tomorrow, then dates"
       ["Mon, Dec 21", ["Monday"]],
     ],
   );
+  // Started last night and still running: it stays under Today, not under yesterday's date.
+  assert.deepEqual(
+    byDay([event({ id: "z", title: "Since last night", startsAt: new Date(NOW - 22 * HOUR).toISOString() })], NOW).map((d) => d.title),
+    ["Today"],
+  );
   assert.equal(dayHeading("2026-12-25", NOW, "America/Toronto"), "Fri, Dec 25");
   assert.match(eventTime("2026-12-19T00:00:00Z", "America/Toronto"), /^7:00/);
   // A hall in Regina (UTC-6 all year) keeps its own clock.
@@ -189,6 +194,11 @@ test("privacy: the location is read only on the tap, rounded, never stored and n
   assert.equal(src.match(/navigator\.geolocation/g)?.length, 1);
   assert.match(src, /const nearMe = \(\) => \{[\s\S]*navigator\.geolocation\.getCurrentPosition/);
   assert.match(src, /latitude: roundCoordinate\(pos\.coords\.latitude\), longitude: roundCoordinate\(pos\.coords\.longitude\)/);
+  // The exact spot is touched only inside those two roundCoordinate calls (the behaviour is pinned
+  // by tests/upcoming-near-me.test.ts, which runs the component and logs every write).
+  assert.equal(src.match(/(?<![&\w])pos\b/g)?.length, 3, "pos is the callback's argument and the two rounded reads, nothing else");
+  assert.equal(src.match(/roundCoordinate\(pos\.coords\.(latitude|longitude)\)/g)?.length, 2);
+  assert.equal(src.match(/replaceState/g)?.length, 1);
   // Nothing written to storage but the typed city, and never through the location's names.
   assert.doesNotMatch(src, /(local|session)Storage\.setItem|\.setItem\(/);
   assert.equal(src.match(/rememberCity\(/g)?.length, 1);

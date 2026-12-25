@@ -124,7 +124,9 @@ test("the server render passes on only the visitor's address, and only ever a ci
     "accept-language": "en-CA",
   });
   const r = visitorRequest("Toronto", 30, START, incoming);
-  assert.deepEqual(names(r.headers), [...VISITOR_HEADERS].sort());
+  // The literal list, not VISITOR_HEADERS itself, so adding a header (a cookie) to it fails here.
+  assert.deepEqual(names(r.headers), ["x-forwarded-for", "x-real-ip"]);
+  assert.deepEqual([...VISITOR_HEADERS].sort(), ["x-forwarded-for", "x-real-ip"]);
   assert.equal(r.headers.get("x-real-ip"), "203.0.113.7");
   assert.equal(r.headers.get("x-forwarded-for"), "203.0.113.7, 10.0.0.1");
   assert.equal(r.method, "GET");
