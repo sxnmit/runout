@@ -117,7 +117,7 @@ test("rating history: each of the account's own records, the profile's numbers, 
   assert.equal(history[0].history.length, 6);
   assert.equal(history[1].history.length, 4);
   assert.ok(history[0].history.some((e) => e.before !== e.after), "ratings move");
-  // The rest of the rankings section is the database's (0230), passed through.
+  // The rest of the rankings section is the database's (0231), passed through.
   assert.equal(doc.rankings.matches.length, 10);
   assert.equal(JSON.stringify(history).includes(BEN), false, "no opponent id in the history");
   assert.equal(JSON.stringify(doc).includes(CY), false, "a match Ada didn't play is not in her file");

@@ -24,10 +24,10 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
  * is renumbered there), skipped by 0226 (team sign-ups) until they land.
  * 0227 and 0228 are the league finder's (#376) and the league hall's (#379),
  * skipped by 0229 (admin screens) until they land; 0229 is the admin
- * screens' (#384), skipped by 0230 (the complete account export) until it
- * lands. A number in it that is present changes nothing.
+ * screens' (#384) and 0230 the sign-up corrections', both skipped by 0231
+ * (the complete account export) until they land. A number in it that is present changes nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230"];
 
 /**
  * Blocks of numbers handed to teams building in parallel (wave 11: 0100

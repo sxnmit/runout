@@ -531,7 +531,7 @@ test("4: Account shows the name, email, roles, linked player records and consent
 });
 
 test("4: Download asks the server for the export and hands the exact JSON to the save or share sheet", async () => {
-  // The /2 file (migration 0230): every section passes through to the file untouched.
+  // The /2 file (migration 0231): every section passes through to the file untouched.
   const doc = {
     format: "runout-account-export/2",
     account: { displayName: "Ann Lee" },

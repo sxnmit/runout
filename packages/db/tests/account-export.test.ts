@@ -1,4 +1,4 @@
-// Migration 0230 on PGlite: Download my data (server_account_export) answers
+// Migration 0231 on PGlite: Download my data (server_account_export) answers
 // the caller's own memberships, league roster rows, rated matches, appeals,
 // leaderboard choice and practice data, next to 0100's account, consents,
 // sign-ups and audit entries, and nothing of anyone else's: no other
@@ -170,7 +170,7 @@ type Doc = {
 
 const exportOf = (db: PGlite, user: string) => asServer(db, () => one<Doc | null>(db, "select public.server_account_export($1) as r", [user]));
 
-test("0230 export: version 2, every /1 section still there, and the new sections", async () => {
+test("0231 export: version 2, every /1 section still there, and the new sections", async () => {
   const { db } = await database();
   const doc = (await exportOf(db, ANN))!;
   assert.equal(doc.format, "runout-account-export/2");
@@ -185,7 +185,7 @@ test("0230 export: version 2, every /1 section still there, and the new sections
   await db.close();
 });
 
-test("0230 export: memberships with plan, venue and history, no Stripe ids", async () => {
+test("0231 export: memberships with plan, venue and history, no Stripe ids", async () => {
   const { db } = await database();
   const doc = (await exportOf(db, ANN))!;
   assert.equal(doc.memberships.length, 1);
@@ -200,7 +200,7 @@ test("0230 export: memberships with plan, venue and history, no Stripe ids", asy
   await db.close();
 });
 
-test("0230 export: Ann's own league roster rows (current and left), never the captain's or teammates' rows or contacts", async () => {
+test("0231 export: Ann's own league roster rows (current and left), never the captain's or teammates' rows or contacts", async () => {
   const { db } = await database();
   const doc = (await exportOf(db, ANN))!;
   assert.deepEqual(
@@ -215,7 +215,7 @@ test("0230 export: Ann's own league roster rows (current and left), never the ca
   await db.close();
 });
 
-test("0230 export: rated matches from Ann's side, opponents named only when public or her own, corrections without the reason", async () => {
+test("0231 export: rated matches from Ann's side, opponents named only when public or her own, corrections without the reason", async () => {
   const { db } = await database();
   const doc = (await exportOf(db, ANN))!;
   const rows = doc.rankings.matches.map((m) => [m.matchId, m.playerId, m.won, m.yourScore, m.opponentScore, m.opponent.playerId, m.opponent.name]);
@@ -237,7 +237,7 @@ test("0230 export: rated matches from Ann's side, opponents named only when publ
   await db.close();
 });
 
-test("0230 export: Ann's appeals with the answer to her, and her leaderboard choice per record", async () => {
+test("0231 export: Ann's appeals with the answer to her, and her leaderboard choice per record", async () => {
   const { db } = await database();
   const doc = (await exportOf(db, ANN))!;
   assert.deepEqual(
@@ -255,7 +255,7 @@ test("0230 export: Ann's appeals with the answer to her, and her leaderboard cho
   await db.close();
 });
 
-test("0230 export: practice drills, sessions and scores, shared shown without the link's token", async () => {
+test("0231 export: practice drills, sessions and scores, shared shown without the link's token", async () => {
   const { db } = await database();
   const doc = (await exportOf(db, ANN))!;
   assert.deepEqual(doc.practice.drills.map((d) => [d.name, d.shared]), [["Ann's ladder", true]]);
@@ -267,7 +267,7 @@ test("0230 export: practice drills, sessions and scores, shared shown without th
   await db.close();
 });
 
-test("0230 export: nothing of anyone else's anywhere in Ann's file, and Bob's file holds none of Ann's", async () => {
+test("0231 export: nothing of anyone else's anywhere in Ann's file, and Bob's file holds none of Ann's", async () => {
   const { db } = await database();
   const text = JSON.stringify(await exportOf(db, ANN));
   for (const s of NOT_ANNS) assert.equal(text.includes(s), false, `Ann's file holds no ${s}`);
@@ -285,7 +285,7 @@ test("0230 export: nothing of anyone else's anywhere in Ann's file, and Bob's fi
   await db.close();
 });
 
-test("0230 export: an account with nothing else gets empty sections; an unknown user gets null", async () => {
+test("0231 export: an account with nothing else gets empty sections; an unknown user gets null", async () => {
   const { db } = await database();
   const bare = (await exportOf(db, EMPTY))!;
   assert.equal(bare.format, "runout-account-export/2");
@@ -301,9 +301,9 @@ test("0230 export: an account with nothing else gets empty sections; an unknown 
   await db.close();
 });
 
-test("0230 runs again safely and keeps the function the server's alone", async () => {
+test("0231 runs again safely and keeps the function the server's alone", async () => {
   const { db } = await database();
-  await db.exec(readFileSync(new URL("../supabase/migrations/0230_account_export_complete.sql", import.meta.url), "utf8"));
+  await db.exec(readFileSync(new URL("../supabase/migrations/0231_account_export_complete.sql", import.meta.url), "utf8"));
   assert.equal((await exportOf(db, ANN))!.format, "runout-account-export/2");
   const { rows } = await db.query<{ role: string; ok: boolean }>(
     `select r.rolname as role, has_function_privilege(r.rolname, 'public.server_account_export(uuid)', 'execute') as ok

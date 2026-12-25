@@ -1,7 +1,7 @@
 // The rating history part of Download my data (GET /api/v1/account/export).
 // Ratings are never stored: the rankings rule (@runout/domain/rating) works
 // them out again from every rated match, so the database's export (migration
-// 0230) can't hold them. This works out, for each player record linked to the
+// 0231) can't hold them. This works out, for each player record linked to the
 // account, the rating now and before and after each of its matches, the same
 // numbers the rankings profile shows the player. Only the account's own
 // records, and no opponent: the export's rankings.matches says who each match

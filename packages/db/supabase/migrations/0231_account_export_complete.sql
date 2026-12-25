@@ -33,11 +33,12 @@
 --                 link's token), practice sessions with notes, and each score.
 --
 -- Reads only; changes no row or grant. Security definer with an empty
--- search_path, runout_server's alone, like 0100's. Numbered 0230 in the 0221
--- block: 0227 to 0229 are on open pull requests (league finder, league hall,
--- admin screens), so packages/db/src/local.ts lets this skip them; it must
--- reach dev after 0229 (PR 384). Depends on 0005, 0100, 0120, 0121, 0140,
--- 0141, 0160 and 0180. Safe to run more than once.
+-- search_path, runout_server's alone, like 0100's. Numbered 0231 in the 0221
+-- block: 0227 to 0230 are on open pull requests (league finder, league hall,
+-- admin screens, sign-up corrections), so packages/db/src/local.ts lets this
+-- skip them; it must reach dev after 0229 (PR 384) and 0230. Depends on
+-- 0005, 0100, 0120, 0121, 0140, 0141, 0160 and 0180. Safe to run more than
+-- once.
 --
 -- To take it back: re-run 0100's create or replace of server_account_export
 -- (no row changes).

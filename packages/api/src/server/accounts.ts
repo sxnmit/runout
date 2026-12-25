@@ -160,7 +160,7 @@ export function unlinkPlayer(store: AccountStore, input: { userId: string; playe
 
 /**
  * Everything Runout keeps about the caller. Works before the profile is made too (the sign-in alone is data).
- * The database answers the rows (migration 0230); `ratingHistory` adds the ratings worked out from them
+ * The database answers the rows (migration 0231); `ratingHistory` adds the ratings worked out from them
  * (account-export.ts) as rankings.ratingHistory, first, so a failed read leaves no "exported" audit entry.
  * Without it (no rankings store) rankings.ratingHistory is null.
  */
