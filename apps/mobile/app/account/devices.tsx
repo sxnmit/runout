@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import type { AccessReply, DeviceView, RecoveredThing } from "@runout/api/access-contract";
 import { LinkRow, StatusLine } from "@/components/account/parts";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { api, route } from "@/lib/api";
-import { DEVICE_ID, linkAll, recoverHere } from "@/lib/device-access";
+import { DEVICE_ID, deviceName, linkAll, linkOne, OTHER_WARNING, ownedLine, recoverHere, type Other } from "@/lib/device-access";
 import { phoneAccessDeps } from "@/lib/device-access-app";
 import { copyStore } from "@/lib/director/device";
 import { directorPath } from "@/lib/director/events-here";
@@ -22,7 +22,7 @@ type Note = { ok: boolean; message: string } | null;
 
 const when = (iso: string) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 };
 
 const pathOf = (t: RecoveredThing) =>
@@ -39,6 +39,9 @@ export default function DevicesScreen() {
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [here, setHere] = useState<string | null>(null);
+  const [others, setOthers] = useState<Other[]>([]);
+  // One step at a time: busy state is stale inside a second quick tap, so a ref guards it.
+  const running = useRef(false);
   const ready = state.kind === "ready";
 
   const reload = useCallback(async () => {
@@ -55,13 +58,15 @@ export default function DevicesScreen() {
   }, [ready, reload]);
 
   const run = async (step: () => Promise<Note>) => {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setNote(null);
     try {
       setNote(await step());
       await reload();
     } finally {
+      running.current = false;
       setBusy(false);
     }
   };
@@ -72,7 +77,18 @@ export default function DevicesScreen() {
       if (r.ok) setGot([...r.events, ...r.teams]);
       return { ok: r.ok, message: r.message };
     });
-  const linkHere = () => run(async () => linkAll(deps));
+  const linkHere = () =>
+    run(async () => {
+      const r = await linkAll(deps);
+      setOthers(r.others);
+      return { ok: r.ok, message: r.message };
+    });
+  const linkThis = (o: Other) =>
+    run(async () => {
+      const r = await linkOne(deps, o.kind, o.id);
+      setOthers((all) => all.filter((x) => !(x.kind === o.kind && x.id === o.id)));
+      return r;
+    });
   const remove = (d: DeviceView) =>
     run(async () => {
       const r = await api.delete<{ removed: true }>(route`/access/devices/${d.id}`, undefined, { auth: "required" });
@@ -110,7 +126,7 @@ export default function DevicesScreen() {
         </CardHeader>
         <CardContent className="gap-3">
           <Text variant="muted">
-            {owned.length === 0 ? "Nothing is linked to your account yet." : `Linked to your account: ${owned.length} ${owned.length === 1 ? "thing" : "things"}.`}
+            {ownedLine(owned)}
           </Text>
           <Button disabled={busy} onPress={() => void getBack()}>
             <Text>Get my events back</Text>
@@ -119,6 +135,19 @@ export default function DevicesScreen() {
             <Text>Link this phone&apos;s events</Text>
           </Button>
           <StatusLine step={note} />
+          {others.length > 0 ? (
+            <View className="gap-3">
+              <Text variant="muted">{OTHER_WARNING}</Text>
+              {others.map((o) => (
+                <View key={`${o.kind}:${o.id}`} className="flex-row items-center justify-between gap-2">
+                  <Text className="flex-1">{o.name || (o.kind === "event" ? "Event" : "Team")}</Text>
+                  <Button variant="outline" size="sm" disabled={busy} onPress={() => void linkThis(o)}>
+                    <Text>Link</Text>
+                  </Button>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </CardContent>
         {got.map((t) => (
           <LinkRow key={`${t.kind}:${t.id}`} label={t.name || (t.kind === "event" ? "Event" : "Team")} href={pathOf(t)} detail={t.kind === "event" ? "Event" : `Team in ${t.leagueName ?? "a league"}`} />
@@ -133,21 +162,21 @@ export default function DevicesScreen() {
           <CardContent className="gap-4">
             {list.devices.map((d) => (
               <View key={d.id} className="gap-2">
-                <Text>
-                  {d.kind === "phone" ? "Phone" : "Browser"}
-                  {d.id === here ? " (this phone)" : ""}
-                </Text>
+                <Text>{deviceName(d, here)}</Text>
                 <Text variant="muted">
                   Added {when(d.createdAt)}, last used {when(d.lastUsedAt)}
                 </Text>
                 {removing === d.id ? (
-                  <View className="flex-row gap-2" role="group" aria-label="Remove this device?">
-                    <Button variant="destructive" size="sm" disabled={busy} onPress={() => void remove(d)}>
-                      <Text>Remove</Text>
-                    </Button>
-                    <Button variant="outline" size="sm" disabled={busy} onPress={() => setRemoving(null)}>
-                      <Text>Keep</Text>
-                    </Button>
+                  <View className="gap-2" role="group" aria-label={`Remove ${deviceName(d, here)}? Its keys stop working now.`}>
+                    <Text>Remove {deviceName(d, here)}? Its keys stop working now.</Text>
+                    <View className="flex-row gap-2">
+                      <Button variant="destructive" size="sm" disabled={busy} onPress={() => void remove(d)}>
+                        <Text>Remove</Text>
+                      </Button>
+                      <Button variant="outline" size="sm" disabled={busy} onPress={() => setRemoving(null)}>
+                        <Text>Keep</Text>
+                      </Button>
+                    </View>
                   </View>
                 ) : (
                   <Button variant="outline" size="sm" disabled={busy} onPress={() => setRemoving(d.id)}>

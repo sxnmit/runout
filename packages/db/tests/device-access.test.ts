@@ -243,6 +243,23 @@ test("0232 nobody but its functions reads the access tables, and it runs twice",
   await db.close();
 });
 
+test("0232 widens the audit check as it stands: an action another file added first (0233's) is kept, rows and all", async () => {
+  const db = await database();
+  const actions = async () => {
+    const { rows } = await db.query<{ d: string }>("select pg_catalog.pg_get_constraintdef(oid) as d from pg_catalog.pg_constraint where conname = 'audit_log_action_check'");
+    return [...rows[0].d.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort();
+  };
+  const before = await actions();
+  for (const a of ["access.claimed", "access.recovered", "access.device_removed"]) assert.ok(before.includes(a), a);
+  // As if 0233 had landed first: its action is in the check and an entry uses it.
+  await db.exec(`alter table public.audit_log drop constraint audit_log_action_check;
+    alter table public.audit_log add constraint audit_log_action_check check (action in (${[...before, "account.email_change_requested"].map((a) => `'${a}'`).join(", ")}));`);
+  await db.query("select public.account_audit($1, $1, 'account.email_change_requested', '{}'::jsonb)", [ANN]);
+  await db.exec(THIS_FILE);
+  assert.deepEqual(await actions(), [...before, "account.email_change_requested"].sort(), "nothing dropped, nothing doubled");
+  await db.close();
+});
+
 test("0232 the rankings and memberships transactions map a device key to the event's own key, and only there", async () => {
   const db = await database();
   await claim(db, ANN, "event", "ev1abc", sha(EVENT_KEY));

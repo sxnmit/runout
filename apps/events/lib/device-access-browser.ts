@@ -5,7 +5,7 @@ import { accessClient } from "@runout/api/access-client";
 import { accessToken, authClient } from "./auth.ts";
 import { fetchEvent, listLocal, loadLocal, saveLocal, type Stored } from "./store.ts";
 import { deviceStore, readSaved, saveLeague, saveTeam } from "./leagues/saved.ts";
-import { autoLink as link, markMadeHere, type Deps, type KV } from "./device-access.ts";
+import { autoLink as link, keepEventCopy, markMadeHere, type Deps, type KV } from "./device-access.ts";
 import type { AccessKind } from "@runout/api/access-contract";
 
 const kv = (): KV | null => {
@@ -38,12 +38,19 @@ export function browserDeps(): Deps {
         teams: saved.teams,
       };
     },
-    async keepEvent(id, key) {
-      const event = await fetchEvent(id, key);
-      const t = event?.priv;
-      if (!event || !t || t.id !== id) return false;
-      return saveLocal<Stored>({ t, key, undo: [], rev: event.rev, unsent: false });
-    },
+    keepEvent: (id, key) =>
+      keepEventCopy<Stored>(
+        {
+          async fetch(eventId, k) {
+            const event = await fetchEvent(eventId, k);
+            return event ? { t: (event.priv as Stored | null) ?? null, rev: event.rev } : null;
+          },
+          load: (eventId) => loadLocal<Stored>(eventId),
+          save: (saved) => saveLocal<Stored>(saved),
+        },
+        id,
+        key,
+      ),
     keepLeague: (l) => saveLeague(deviceStore(), l),
     keepTeam: (t) => saveTeam(deviceStore(), t),
   };

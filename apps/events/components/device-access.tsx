@@ -6,17 +6,17 @@
 // the account got its events back, each removable (its keys stop working at once).
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { accessClient } from "@runout/api/access-client";
 import type { AccessReply, DeviceView, RecoveredThing } from "@runout/api/access-contract";
 import { browserDeps } from "@/lib/device-access-browser";
-import { DEVICE_ID, linkAll, openPath, ownedLine, recoverHere } from "@/lib/device-access";
+import { DEVICE_ID, deviceName, linkAll, linkOne, openPath, OTHER_WARNING, ownedLine, recoverHere, type Other } from "@/lib/device-access";
 
 const KIND_WORD: Record<RecoveredThing["kind"], string> = { event: "Event", league: "League", team: "Team" };
 
 function when(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 export function DeviceAccess({ token }: { token: string }) {
@@ -26,11 +26,16 @@ export function DeviceAccess({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [here, setHere] = useState<string | null>(null);
+  const [others, setOthers] = useState<Other[]>([]);
+  const [off, setOff] = useState(false);
+  // One step at a time: a second tap before the first answers would make the first answer's keys useless.
+  const running = useRef(false);
 
   const reload = useCallback(async () => {
     const r = await accessClient(token).list();
     if (r.ok) setList(r.data);
-    else if (r.code !== "use-legacy") setSaid(r.message);
+    else if (r.code === "use-legacy") setOff(true);
+    else setSaid(r.message);
   }, [token]);
 
   useEffect(() => {
@@ -46,11 +51,14 @@ export function DeviceAccess({ token }: { token: string }) {
   }, [reload]);
 
   const run = async (step: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setSaid("");
     try {
       await step();
     } finally {
+      running.current = false;
       setBusy(false);
     }
   };
@@ -69,6 +77,15 @@ export function DeviceAccess({ token }: { token: string }) {
     run(async () => {
       const r = await linkAll(browserDeps());
       setSaid("error" in r ? r.error : r.message);
+      setOthers("error" in r ? [] : r.others);
+      await reload();
+    });
+
+  const linkThis = (o: Other) =>
+    run(async () => {
+      const r = await linkOne(browserDeps(), o.kind, o.id);
+      setSaid(r.message);
+      setOthers((all) => all.filter((x) => !(x.kind === o.kind && x.id === o.id)));
       await reload();
     });
 
@@ -81,6 +98,7 @@ export function DeviceAccess({ token }: { token: string }) {
       await reload();
     });
 
+  if (off) return null;
   return (
     <section className="card stack" aria-labelledby="devices-h">
       <h2 id="devices-h" className="account-h2">Your events on other devices</h2>
@@ -97,6 +115,22 @@ export function DeviceAccess({ token }: { token: string }) {
         </button>
       </div>
       <p className="small" role="status">{said}</p>
+      {others.length > 0 && (
+        <div className="stack">
+          <p className="small">{OTHER_WARNING}</p>
+          <ul className="list" aria-label="Held here, not made here">
+            {others.map((o) => (
+              <li key={`${o.kind}:${o.id}`} className="person account-row">
+                <span>{o.name || KIND_WORD[o.kind]}</span>
+                <span className="tag">{KIND_WORD[o.kind]}</span>
+                <button className="btn small" disabled={busy} onClick={() => void linkThis(o)}>
+                  Link {o.name || KIND_WORD[o.kind].toLowerCase()}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {got.length > 0 && (
         <ul className="list" aria-label="Back on this browser">
           {got.map((t) => (
@@ -114,11 +148,11 @@ export function DeviceAccess({ token }: { token: string }) {
             {list.devices.map((d) => (
               <li key={d.id} className="person account-row">
                 <span className="small">
-                  {d.kind === "phone" ? "Phone" : "Browser"}
-                  {d.id === here ? " (this browser)" : ""}, added {when(d.createdAt)}, last used {when(d.lastUsedAt)}
+                  {deviceName(d, here, "browser")}, added {when(d.createdAt)}, last used {when(d.lastUsedAt)}
                 </span>
                 {removing === d.id ? (
-                  <span className="btn-row" role="group" aria-label="Remove this device?">
+                  <span className="btn-row" role="group" aria-label={`Remove ${deviceName(d, here, "browser")}? Its keys stop working now.`}>
+                    <span className="small">Remove {deviceName(d, here, "browser")}? Its keys stop working now.</span>
                     <button className="btn small danger" disabled={busy} onClick={() => void remove(d)}>
                       Remove
                     </button>

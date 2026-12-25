@@ -31,10 +31,10 @@
 -- writes an audit entry with ids only.
 --
 -- The audit log's action check gains 'access.claimed', 'access.recovered' and
--- 'access.device_removed', on top of dev's list and the actions of 0228
--- (league.hall_*) and 0230 (signup.updated, team_request.updated), so the
--- list is whole whichever of them lands first. One of those landing after
--- this file must keep these three.
+-- 'access.device_removed'. The check is read as it stands and widened (as 0233
+-- does), never written as a fixed list, so whatever 0228, 0230, 0233 or any
+-- other file added before this one runs is kept. A file that writes a fixed
+-- list and lands after this one must keep these three.
 --
 -- Safe to run more than once. Depends on 0001, 0002, 0010, 0012, 0100 and 0120.
 --
@@ -44,6 +44,9 @@
 -- actions before narrowing the action check again.
 
 do $migration$
+declare
+  v_def text;
+  v_list text;
 begin
   create schema if not exists access;
   revoke all on schema access from public;
@@ -95,17 +98,23 @@ begin
   -- The audit log learns the three access actions
   -- -------------------------------------------------------------------------
 
-  alter table public.audit_log drop constraint if exists audit_log_action_check;
-  alter table public.audit_log add constraint audit_log_action_check check (action in (
-    'account.created', 'account.updated', 'account.exported', 'account.deleted',
-    'consent.changed', 'player.linked', 'player.unlinked',
-    'role.granted', 'role.revoked', 'audit.purged', 'account.deletion_unfinished',
-    'venue.invited', 'venue.invite_cancelled', 'venue.joined', 'venue.role_changed', 'venue.left',
-    'venue.profile_unlinked',
-    'league.hall_set', 'league.hall_cleared',
-    'signup.updated', 'team_request.updated',
-    'access.claimed', 'access.recovered', 'access.device_removed'
-  ));
+  -- Whatever the check allows now, plus this file's three, so 0232 is safe
+  -- before or after any other file that widens it (0228, 0230, 0233): a fixed
+  -- copy would drop an action that landed first and then fail on its rows.
+  select pg_catalog.pg_get_constraintdef(c.oid) into v_def
+    from pg_catalog.pg_constraint c
+   where c.conrelid = 'public.audit_log'::regclass and c.conname = 'audit_log_action_check';
+  if v_def is null then
+    raise exception '0232 needs 0100''s audit_log_action_check';
+  end if;
+  select pg_catalog.string_agg(pg_catalog.quote_literal(a), ', ' order by a) into v_list
+    from (
+      select r.m[1] as a from pg_catalog.regexp_matches(v_def, '''([^'']+)''', 'g') as r(m)
+      union
+      select unnest(array['access.claimed', 'access.recovered', 'access.device_removed'])
+    ) actions;
+  alter table public.audit_log drop constraint audit_log_action_check;
+  execute pg_catalog.format('alter table public.audit_log add constraint audit_log_action_check check (action in (%s))', v_list);
 
   -- -------------------------------------------------------------------------
   -- Device keys in the functions the apps call directly
