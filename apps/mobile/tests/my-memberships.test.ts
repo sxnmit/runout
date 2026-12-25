@@ -675,6 +675,56 @@ test("J1: a new sign-in drops the last person's rows before rereading, and a rea
   assert.equal(off.seen.length, 0);
 });
 
+test("J1-J4: a cancel, resume or remove still running at a sign-out and new sign-in never lands on the next account", async () => {
+  for (const step of ["cancel", "resume", "remove"] as const) {
+    for (const late of ["worked", "refused", "signed-out"] as const) {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      const theirs = mem({ id: "theirs", status: step === "resume" ? "cancelling" : step === "remove" ? "cancelled" : "active", cancelAt: step === "resume" ? END : null, periodEnd: step === "remove" ? PAST : END });
+      const next = mem({ id: "next-1", userId: "u-2", venueName: "Other Hall" });
+      const answer =
+        late === "worked"
+          ? ok({ membership: { ...theirs, status: step === "resume" ? "active" : "cancelling" } })
+          : late === "refused"
+            ? fail(409, "conflict", "This membership is already set to end.")
+            : fail(401, "not-signed-in", "Sign in first.");
+      const { c, seen } = screen([
+        ok({ memberships: [theirs] }),
+        async () => {
+          await gate;
+          return answer;
+        },
+        ok({ memberships: [next] }),
+        ok({ memberships: [next] }),
+      ]);
+      await c.load();
+      let running: Promise<void>;
+      if (step === "resume") running = c.resume("theirs");
+      else {
+        c.ask(step, "theirs");
+        running = c.confirm();
+      }
+      assert.equal(c.state().busy, step);
+      await c.reset(); // signed out, and the next person signed in
+      const why = `${step}, ${late}`;
+      assert.equal(c.state().busy, null, `${why}: the next account's buttons don't wait on the last one's call`);
+      assert.deepEqual(rowsOf(c.state())?.map((m) => m.id), ["next-1"], why);
+      release();
+      await running;
+      const st = c.state();
+      assert.equal(st.said, null, `${why}: no notice from the last account`);
+      assert.equal(st.error, null, `${why}: no error from the last account`);
+      assert.equal(st.busy, null, why);
+      assert.equal(st.ask, null, why);
+      assert.deepEqual(st.list, { kind: "ready", rows: [next], stale: null }, `${why}: the next account's list stays as read`);
+      assert.equal(seen.length, 3, `${why}: the late answer sends no reread`);
+      // The next person can use their own list straight away.
+      c.ask("cancel", "next-1");
+      assert.deepEqual(c.state().ask, { kind: "cancel", id: "next-1" }, why);
+    }
+  }
+});
+
 type HookWorld = {
   api: unknown;
   client: unknown;

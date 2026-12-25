@@ -301,7 +301,9 @@ export function createMemberships(deps: MembershipsDeps, emit: (s: ScreenState) 
     if (!deps.signInOn) return;
     gen += 1;
     reading = false;
-    set({ list: { kind: "loading" }, ask: null, error: null, said: null, refreshing: false });
+    // A cancel, resume or remove still running for the last account is dropped when it answers
+    // (see run), so its buttons don't wait on it.
+    set({ list: { kind: "loading" }, ask: null, busy: null, error: null, said: null, refreshing: false });
     await load();
   }
 
@@ -320,8 +322,12 @@ export function createMemberships(deps: MembershipsDeps, emit: (s: ScreenState) 
     const m = find(id);
     if (state.busy || !m) return;
     const now = deps.now();
+    const g = gen;
     set({ busy: kind, error: null, said: null });
     const reply = await send(deps.api, kind, id);
+    // Someone signed in or out while the call ran: its notice and rows were the last
+    // account's, so none of it lands on the next person's screen.
+    if (g !== gen) return;
     if (!reply.ok) {
       // A cancel or remove keeps its sheet open with the reason; a resume shows it above the list.
       set({ busy: null, error: reply.code === "not-signed-in" ? "Sign in again to do this." : reply.message });
