@@ -32,9 +32,22 @@ type El = { type: unknown; props: Record<string, unknown> };
 type Call = { name: string; args: unknown[] };
 type Answer = (args: unknown[]) => unknown;
 type Hooks = { slots: unknown[]; i: number };
-type World = { hooks: Hooks | null; calls: Call[]; answers: Record<string, Answer>; replaced: unknown[]; shared: unknown[] };
+type World = {
+  hooks: Hooks | null;
+  calls: Call[];
+  answers: Record<string, Answer>;
+  replaced: unknown[];
+  shared: unknown[];
+  /** Platform.OS for the next render ("ios" unless a test sets "web"). */
+  os: string;
+  /** When true, Share.share throws, as a browser with no share sheet does. */
+  noShareSheet: boolean;
+  /** What each copyText call got, and what it answers. */
+  copied: string[];
+  copyAnswer: "copied" | "failed";
+};
 
-const world: World = { hooks: null, calls: [], answers: {}, replaced: [], shared: [] };
+const world: World = { hooks: null, calls: [], answers: {}, replaced: [], shared: [], os: "ios", noShareSheet: false, copied: [], copyAnswer: "copied" };
 (globalThis as unknown as { __captainToolsTest: World }).__captainToolsTest = world;
 
 const W = "globalThis.__captainToolsTest";
@@ -48,7 +61,10 @@ const STUBS: Record<string, string> = {
 export function jsx(type, props) { return { type, props }; }
 export const jsxs = jsx;`,
   "react-native": `export const View = "View";
-export const Share = { share: async (m) => { ${W}.shared.push(m); } };`,
+export const Platform = { get OS() { return ${W}.os; } };
+export const Share = { share: async (m) => { if (${W}.noShareSheet) throw new Error("no share sheet"); ${W}.shared.push(m); } };`,
+  "@/components/finder/badge": `export function Badge() { return null; }`,
+  "@/lib/copy-text": `export async function copyText(t) { ${W}.copied.push(t); return ${W}.copyAnswer; }`,
   "expo-router": `export const router = { replace: (p) => { ${W}.replaced.push(p); } };`,
   "@/components/ui/button": `export function Button() { return null; }`,
   "@/components/ui/card": ["Card", "CardHeader", "CardTitle", "CardDescription", "CardContent", "CardFooter"].map((n) => `export function ${n}() { return null; }`).join("\n"),
@@ -146,6 +162,10 @@ function fresh(answers: Record<string, Answer> = {}) {
   world.answers = answers;
   world.replaced = [];
   world.shared = [];
+  world.os = "ios";
+  world.noShareSheet = false;
+  world.copied = [];
+  world.copyAnswer = "copied";
 }
 const failed = (message: string, code = "offline") => () => ({ ok: false, message, field: null, code });
 
@@ -349,4 +369,87 @@ test("the tools section has no shared result line above the roster any more", as
     all(tree).filter((e) => kind(e) === "Said"),
     [],
   );
+});
+
+// ---- league QA minors m5, m6, m8 (qa-next-b) ------------------------------------------------
+
+test("m8: each player's role is a badge (captain filled, player outlined), not bare text", async () => {
+  const { Roster } = await parts;
+  fresh();
+  const r = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), pl(R2, "Bo")]), seasonStatus: "running", myRosterId: null, onChanged: noop });
+  const badges = all(r.render()).filter((e) => kind(e) === "Badge");
+  assert.deepEqual(
+    badges.map((b) => [words(b.props.children), b.props.variant]),
+    [
+      ["Captain", "default"],
+      ["Player", "outline"],
+    ],
+  );
+});
+
+test("m8: Remove is a destructive button, on the row and in its confirm step", async () => {
+  const { Roster } = await parts;
+  fresh();
+  const r = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), pl(R2, "Bo")]), seasonStatus: "running", myRosterId: null, onChanged: noop });
+  const button = (label: string) => all(r.render()).find((e) => kind(e) === "Button" && words(e.props.children) === label);
+  assert.equal(button("Remove")?.props.variant, "destructive");
+  assert.equal(button("Make captain")?.props.variant, "outline", "the role change stays a plain outline button");
+  await r.press("Remove");
+  assert.equal(button("Remove Bo")?.props.variant, "destructive");
+});
+
+test("m5: the row this phone joined as says so by name; its confirm never says 'yourself' beside a name", async () => {
+  const { Roster } = await parts;
+  fresh({ removePlayer: () => ({ ok: true, data: undefined }) });
+  // A shared phone: the captain (Ana) also joined Bo here, so this phone's roster place is Bo's.
+  const r = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), pl(R2, "Bo")]), seasonStatus: "running", myRosterId: R2, onChanged: noop });
+  const text = () => words(r.render());
+  assert.match(text(), /Bo \(on this phone\)/);
+  assert.doesNotMatch(text(), /\(you\)/);
+  await r.press("Remove");
+  assert.deepEqual(r.labels(), ["Remove Bo", "Keep"]);
+  assert.match(text(), /Take Bo off Break Point\? Bo joined on this phone\./);
+  assert.match(text(), /The captain code stays on this phone\./);
+  assert.doesNotMatch(text(), /yourself/);
+  await r.press("Remove Bo");
+  assert.deepEqual(world.calls, [{ name: "removePlayer", args: ["app-deps", ref, R2] }]);
+});
+
+test("m6: the web build has a Copy link button that copies the join link and says so", async () => {
+  const { JoinLink } = await parts;
+  fresh();
+  world.os = "web";
+  const j = mount(JoinLink, { teamRef: ref, teamName: "Break Point", joinCode: "Abc_def-1234", onChanged: noop });
+  assert.deepEqual(j.labels(), ["Share link", "Copy link", "New link"]);
+  await j.press("Copy link");
+  assert.equal(world.copied.length, 1);
+  assert.match(world.copied[0], /^https:\/\/[^/]+\/leagues\/team\/join#Abc_def-1234$/);
+  assert.deepEqual(world.shared, [], "Copy never opens the share sheet");
+  assert.deepEqual(j.said().map((s) => s.props.text), ["Link copied. Paste it to your team."]);
+
+  world.copyAnswer = "failed";
+  await j.press("Copy link");
+  assert.deepEqual(j.said().map((s) => s.props.text), ["Couldn't copy it here. Select the link above and copy it."]);
+});
+
+test("m6: on the web, Share with no share sheet copies the link instead of only saying to", async () => {
+  const { JoinLink } = await parts;
+  fresh();
+  world.os = "web";
+  world.noShareSheet = true;
+  const j = mount(JoinLink, { teamRef: ref, teamName: "Break Point", joinCode: "Abc_def-1234", onChanged: noop });
+  await j.press("Share link");
+  assert.equal(world.copied.length, 1);
+  assert.match(world.copied[0], /#Abc_def-1234$/);
+  assert.deepEqual(j.said().map((s) => s.props.text), ["Link copied. Paste it to your team."]);
+});
+
+test("m6: a phone shows no Copy link (no clipboard without expo-clipboard); a fresh link is never copyable before it exists", async () => {
+  const { JoinLink } = await parts;
+  fresh();
+  const j = mount(JoinLink, { teamRef: ref, teamName: "Break Point", joinCode: "Abc_def-1234", onChanged: noop });
+  assert.deepEqual(j.labels(), ["Share link", "New link"]);
+  world.os = "web";
+  const none = mount(JoinLink, { teamRef: ref, teamName: "Break Point", joinCode: null, onChanged: noop });
+  assert.deepEqual(none.labels(), ["New link"]);
 });
