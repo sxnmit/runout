@@ -2,6 +2,7 @@ import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Share, View } from "react-native";
 import { CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
+import { SignInEmail } from "@/components/account/sign-in-email";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,7 +43,8 @@ const saveExport: Saver = async (fileName, json) => {
   return r.action === Share.sharedAction ? "shared" : "cancelled";
 };
 
-// /account (PH7): what Runout holds (the same as the web account page), Download my data,
+// /account (PH7): what Runout holds (the same as the web account page), the sign-in email
+// and changing it (components/account/sign-in-email.tsx), Download my data,
 // Sign out, Sign out on every device, and Delete my account with the typed confirm words.
 // Two taps from Me (Apple 5.1.1(v)). A signed-in person with no account yet finishes it here.
 export default function AccountScreen() {
@@ -144,6 +146,7 @@ export default function AccountScreen() {
         </CardContent>
       </Card>
     ),
+    email: <SignInEmail key="email" userId={account.userId} />,
     download: (
       <Card key="download">
         <CardHeader>

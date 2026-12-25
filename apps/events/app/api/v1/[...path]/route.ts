@@ -47,6 +47,7 @@ import {
   pushOn,
   pushTokensOn,
   senderFromEnv,
+  signInEmailAuthFromEnv,
   staffAuthFromEnv,
   STRIPE_WEBHOOK_SECRET_VARIABLE,
   type AccountDeps,
@@ -100,6 +101,9 @@ const accountDeps: AccountDeps = {
   store: deps.store,
   limits: deps.limits,
   auth: staffAuthFromEnv(),
+  // Changing the sign-in email goes to Supabase Auth's own flow (decision 0041) with the
+  // person's token, the project URL and its publishable key; without them it answers use-legacy.
+  signInEmail: signInEmailAuthFromEnv(),
   // Method, route pattern, status, time and request id only.
   log: (line) => console.log(JSON.stringify({ api: line })),
   report: ({ requestId, route, kind, code }) =>
