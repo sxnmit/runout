@@ -31,7 +31,7 @@ A director's power over an event is a secret key kept only on the device that ma
 ## Not done here
 
 - Unlinking a thing from an account (giving up ownership) and handing ownership to another account.
-- The complete account export (0231, still open) must list what the account owns (kind, id, name, when linked) and its devices (kind, added, last used), never a key or key hash. Until it does, the account page's own list is the only place they show. Retention and privacy notice rows: `docs/legal/retention.md`, `docs/legal/privacy-notice-draft.md`.
+- The complete account export lists what the account owns (kind, id, name, when linked) and its devices (kind, added, last used, and which owned things each holds a key for), never a key or key hash: migration 0236 adds them to the file as `access` (format still runout-account-export/2). Retention and privacy notice rows: `docs/legal/retention.md`, `docs/legal/privacy-notice-draft.md`.
 - Old-path saves and loads (`save_tournament`, `load_event`) don't take device keys (D-K04).
 - Rotating an event's own key (cutting off everyone holding the old director link) is a separate feature.
 
