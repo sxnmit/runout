@@ -120,6 +120,34 @@ test("after a password sign-in: back to a page on this site from ?next=, never a
   assert.match(form, /router\.push\(afterSignIn\(new URLSearchParams\(window\.location\.search\)\.get\("next"\)\)\)/, "the sign-in form goes where ?next= says");
 });
 
+test("?next= refuses links to another site with no dot in the host, and slash or backslash tricks", () => {
+  // Browsers read a leading // (or a backslash in place of a slash) as another host, so these must all land on /account.
+  const bad = [
+    "//2130706433",
+    "//2130706433/leagues",
+    "//localhost",
+    "//localhost/leagues/x/manage",
+    "///localhost",
+    "//",
+    "/\\localhost",
+    "\\\\localhost",
+    "\\/localhost",
+    "/%2F%2Flocalhost",
+    "/%5C%5Clocalhost",
+    "https://x",
+    "http:x",
+    "javascript:alert(1)",
+    "JavaScript:alert(1)",
+    " /leagues",
+    "/leagues\n",
+    "/leagues#x",
+  ];
+  for (const next of bad) assert.equal(afterSignIn(next), "/account", JSON.stringify(next));
+  assert.equal(afterSignIn("/leagues"), "/leagues");
+  assert.equal(afterSignIn("/leagues/6b0c7a8e-1d2f-4a3b-9c4d-5e6f7a8b9c0d/manage"), "/leagues/6b0c7a8e-1d2f-4a3b-9c4d-5e6f7a8b9c0d/manage");
+  assert.equal(afterSignIn("/"), "/");
+});
+
 test("linkable sign-ups: only ones this device holds a valid code for, newest first", () => {
   const entry = (eventId: string, signedUpAt: number): MySignupEntry => ({ eventId, eventName: `Event ${eventId}`, eventDate: "2026-12-20", name: "Ann", signedUpAt, reply: "confirmed" });
   const entries = [entry("aaaaaa1", 1), entry("bbbbbb2", 2), entry("cccccc3", 3)];
