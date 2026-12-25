@@ -1,6 +1,8 @@
 // /leagues/team/<league>/<season>/<team>: one team's page. Everyone sees its matches and the
 // next one; with the captain code on this phone, the roster and the result tools; with a
-// leave code, a way to leave. PL8 (tests/pl8-contract.md, lines 4, 5, 6, 9).
+// leave code, a way to leave. PL8 (tests/pl8-contract.md, lines 4, 5, 6, 9). Captains also get
+// the captain's tools (components/leagues/captain-tools.tsx): rename, join link, roles,
+// remove a player, withdraw.
 import { Link, router, useLocalSearchParams, type Href } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
@@ -10,15 +12,19 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Text } from "@/components/ui/text";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls, leaveTeam, saveCaptainCode, sendResult, type FixtureRef } from "@/components/leagues/calls";
+import { captainState, leavePlayer, leaveWords, type CaptainState } from "@/components/leagues/captain";
+import { CaptainTools } from "@/components/leagues/captain-tools";
 import type { TeamCode } from "@/components/leagues/codes";
 import { Field, Notice, Said } from "@/components/leagues/parts";
+import { Reveal } from "@/components/leagues/reveal-view";
 import { ResultForm } from "@/components/leagues/result-form";
 import { ScheduleList } from "@/components/leagues/schedule-list";
-import type { Fixture, ScheduleView, TeamView } from "@/components/leagues/types";
+import type { Fixture, ScheduleView } from "@/components/leagues/types";
+import { useCaptainEdits } from "@/components/leagues/use-captain-edits";
 import { useLoad } from "@/components/leagues/use-load";
 import { localToday, matchLine, resultActions, seasonPath, teamMatches, RESULT_WORDS } from "@/components/leagues/view";
 
-type TeamPage = { schedule: ScheduleView; held: TeamCode | null; roster: TeamView | null };
+type TeamPage = { schedule: ScheduleView; held: TeamCode | null; captain: CaptainState };
 
 export default function TeamScreen() {
   const { leagueId = "", seasonId = "", teamId = "" } = useLocalSearchParams<{ leagueId: string; seasonId: string; teamId: string }>();
@@ -29,8 +35,10 @@ export default function TeamScreen() {
     if (!schedule.ok) return schedule;
     // The roster is for the captain: only a captain code (or the operator key) reads it.
     const team = held?.captainCode ? await leagueCalls(deps.api).team({ leagueId, seasonId, teamId }, held.captainCode) : null;
-    return { ok: true, data: { schedule: schedule.data, held, roster: team?.ok ? team.data.team : null } };
+    return { ok: true, data: { schedule: schedule.data, held, captain: captainState(held, team) } };
   }, [leagueId, seasonId, teamId]);
+  // A captain's change shows at once from the server's answer; the page reads again behind it.
+  const edits = useCaptainEdits(load.state === "ready" && load.data.captain.kind === "tools" ? load.data.captain.team : null);
 
   if (load.state === "loading") return <Screen><Notice title="Loading the team" /></Screen>;
   if (load.state === "failed") {
@@ -41,7 +49,8 @@ export default function TeamScreen() {
       </Screen>
     );
   }
-  const { schedule, held, roster } = load.data;
+  const { schedule, held, captain: tools } = load.data;
+  const roster = tools.kind === "tools" ? (edits.team ?? tools.team) : null;
   const mine = teamMatches(schedule.fixtures, teamId);
   const fromSchedule = mine.map((f) => (f.home.id === teamId ? f.home.name : f.away?.name)).find(Boolean);
   const name = roster?.name ?? fromSchedule ?? held?.teamName ?? "Team";
@@ -63,24 +72,23 @@ export default function TeamScreen() {
 
       {captain && held?.captainCode ? <ResultTools fixtures={mine} schedule={schedule} teamId={teamId} captainCode={held.captainCode} onChanged={again} /> : null}
 
-      {roster ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Roster</CardTitle>
-          </CardHeader>
-          <CardContent className="gap-1">
-            {roster.roster.map((p) => (
-              <View key={p.id} className="min-h-11 flex-row items-center justify-between">
-                <Text>{p.name}</Text>
-                {p.role === "captain" ? <Text variant="caption">Captain</Text> : null}
-              </View>
-            ))}
-          </CardContent>
-        </Card>
+      {tools.kind === "tools" ? (
+        <CaptainTools
+          teamRef={ref}
+          team={edits.team ?? tools.team}
+          seasonStatus={schedule.season.status}
+          joinCode={held?.joinCode ?? null}
+          myRosterId={held?.rosterId ?? null}
+          onChanged={(change) => {
+            edits.apply(change);
+            again();
+          }}
+        />
       ) : null}
+      {tools.kind === "broken" ? <BrokenCode teamId={teamId} message={tools.message} codeGone={tools.codeGone} onRetry={again} /> : null}
 
       {captain ? null : <CaptainCode teamRef={{ ...ref, teamName: name }} onSaved={again} />}
-      {held?.leaveCode ? <Leave teamRef={ref} name={name} /> : null}
+      {held?.leaveCode ? <Leave teamRef={ref} name={name} player={leavePlayer(held, roster?.roster ?? null)} /> : null}
     </Screen>
   );
 }
@@ -159,6 +167,42 @@ function ResultTools({ fixtures, schedule, teamId, captainCode, onChanged }: { f
   );
 }
 
+/** The captain code is held but the roster couldn't be read: try again, or forget a code the server no longer takes. */
+function BrokenCode({ teamId, message, codeGone, onRetry }: { teamId: string; message: string; codeGone: boolean; onRetry(): void }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const forget = async () => {
+    try {
+      await appLeagueDeps().codes.drop(teamId, ["captainCode", "joinCode"]);
+      onRetry();
+    } catch {
+      setSaid("This phone couldn't forget the code. Try again.");
+    }
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{"Captain's tools"}</CardTitle>
+        <CardDescription aria-live="polite">{message}</CardDescription>
+      </CardHeader>
+      {said ? (
+        <CardContent>
+          <Said text={said} tone="error" />
+        </CardContent>
+      ) : null}
+      <CardFooter className="flex-wrap">
+        <Button variant="outline" onPress={onRetry}>
+          <Text>Try again</Text>
+        </Button>
+        {codeGone ? (
+          <Button variant="ghost" onPress={forget}>
+            <Text>Forget this captain code</Text>
+          </Button>
+        ) : null}
+      </CardFooter>
+    </Card>
+  );
+}
+
 /** A captain adds the captain code they were given when the team was made, to run it from this phone. */
 function CaptainCode({ teamRef, onSaved }: { teamRef: { leagueId: string; seasonId: string; teamId: string; teamName: string }; onSaved(): void }) {
   const [code, setCode] = useState("");
@@ -191,11 +235,16 @@ function CaptainCode({ teamRef, onSaved }: { teamRef: { leagueId: string; season
   );
 }
 
-/** Leaving takes a second tap, since only the captain can put you back. */
-function Leave({ teamRef, name }: { teamRef: { leagueId: string; seasonId: string; teamId: string }; name: string }) {
+/**
+ * Leaving takes a second tap, since only the captain can put the player back. Its words and
+ * buttons name the player who joined on this phone, not the person holding it (leaveWords: a
+ * shared phone; leavePlayer: the roster's name, else the one saved with the leave code).
+ */
+function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonId: string; teamId: string }; name: string; player: string | null }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const words = leaveWords(name, player);
   const leave = async () => {
     setBusy(true);
     const out = await leaveTeam(appLeagueDeps(), teamRef);
@@ -207,7 +256,7 @@ function Leave({ teamRef, name }: { teamRef: { leagueId: string; seasonId: strin
     <Card>
       <CardHeader>
         <CardTitle>Leave the team</CardTitle>
-        <CardDescription>{asking ? `Leave ${name}? To come back you need a new invite from your captain.` : "Take yourself off this team's roster."}</CardDescription>
+        <CardDescription>{asking ? words.ask : words.about}</CardDescription>
       </CardHeader>
       {error ? (
         <CardContent>
@@ -216,9 +265,9 @@ function Leave({ teamRef, name }: { teamRef: { leagueId: string; seasonId: strin
       ) : null}
       <CardFooter className="flex-wrap">
         {asking ? (
-          <>
+          <Reveal className="flex-row flex-wrap gap-2">
             <Button variant="destructive" onPress={leave} disabled={busy} aria-busy={busy}>
-              <Text>{busy ? "Leaving" : `Leave ${name}`}</Text>
+              <Text>{busy ? words.busy : words.confirm}</Text>
             </Button>
             <Button
               variant="ghost"
@@ -230,10 +279,10 @@ function Leave({ teamRef, name }: { teamRef: { leagueId: string; seasonId: strin
             >
               <Text>Stay</Text>
             </Button>
-          </>
+          </Reveal>
         ) : (
           <Button variant="outline" onPress={() => setAsking(true)}>
-            <Text>Leave the team</Text>
+            <Text>{words.open}</Text>
           </Button>
         )}
       </CardFooter>
