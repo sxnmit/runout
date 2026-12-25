@@ -6,8 +6,10 @@
 import type { ApiReply } from "./contract.ts";
 import type { VenueAccountReply } from "./venue-finder-contract.ts";
 import type {
+  AdminUnlinkReply,
   AuditFilter,
   AuditReply,
+  ClaimPlayerReply,
   CreateAccountBody,
   FindAccountsReply,
   DeleteAccountReply,
@@ -66,6 +68,11 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
   setConsent: (kind: string, granted: boolean) => call<GetAccountReply>(token, "PUT", `/api/v1/account/consents/${encodeURIComponent(kind)}`, { granted }, opts),
   linkPlayer: (eventId: string, code: string) => call<LinkPlayerReply>(token, "POST", "/api/v1/account/players", { eventId, code }, opts),
   unlinkPlayer: (playerId: string) => call<GetAccountReply>(token, "DELETE", `/api/v1/account/players/${encodeURIComponent(playerId)}`, undefined, opts),
+  /** The one-time code a director showed, as typed (decision 0046). */
+  claimPlayer: (code: string) => call<ClaimPlayerReply>(token, "POST", "/api/v1/account/claims", { code }, opts),
+  /** Admin: remove one account's link to one player record. */
+  adminUnlinkPlayer: (userId: string, playerId: string) =>
+    call<AdminUnlinkReply>(token, "DELETE", `/api/v1/admin/accounts/${encodeURIComponent(userId)}/players/${encodeURIComponent(playerId)}`, undefined, opts),
   signInEmail: () => call<SignInEmailReply>(token, "GET", "/api/v1/account/email", undefined, opts),
   changeEmail: (email: string) => call<SignInEmailReply>(token, "POST", "/api/v1/account/email", { email }, opts),
   cancelEmailChange: () => call<SignInEmailReply>(token, "DELETE", "/api/v1/account/email", undefined, opts),

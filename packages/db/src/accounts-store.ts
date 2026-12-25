@@ -31,6 +31,11 @@ export type LinkResult =
   | { status: "linked" | "already"; playerId: string; name: string }
   | { status: "taken" | "not-found" | "no-account" };
 
+/** A player's claim with a director's code (0239): the code's sha256 found a live code, or not. */
+export type PlayerClaimResult =
+  | { status: "linked" | "already"; playerId: string; name: string }
+  | { status: "taken" | "not-found" | "no-account" };
+
 export type AuditEntryRow = { id: number; at: string; actor: string | null; subject: string | null; action: string; detail: unknown };
 
 /** An audit entry with the display names of who acted and who it was done to, read now (null once that account is gone). 0229. */
@@ -55,6 +60,10 @@ export interface AccountStore {
   consent(userId: string, kind: string, version: string, granted: boolean): Promise<boolean>;
   linkPlayer(userId: string, eventId: string, code: string): Promise<LinkResult>;
   unlinkPlayer(userId: string, playerId: string): Promise<boolean>;
+  /** Links the player record whose live claim code hashes to `hash` (0239); the code goes once used. */
+  claimPlayer(userId: string, hash: string): Promise<PlayerClaimResult>;
+  /** An admin removes one account's link to one player record, however it was made (0239). */
+  adminUnlinkPlayer(actor: string, userId: string, playerId: string): Promise<"removed" | "not-linked" | "not-admin">;
   /** The export document, or null when Runout holds nothing about this user. */
   exportData(userId: string): Promise<Record<string, unknown> | null>;
   delete(userId: string): Promise<"deleted" | "queued" | "last-admin">;
@@ -121,6 +130,12 @@ export function accountStore(run: Run): AccountStore {
     linkPlayer: (userId, eventId, code) =>
       run(async (sql) => json<LinkResult>(await one(sql, "select public.server_account_link_player($1::uuid, $2::text, $3::text) as r", [userId, eventId, code]))),
     unlinkPlayer: (userId, playerId) => run((sql) => one<boolean>(sql, "select public.server_account_unlink_player($1::uuid, $2::uuid) as r", [userId, playerId])),
+    claimPlayer: (userId, hash) =>
+      run(async (sql) => json<PlayerClaimResult>(await one(sql, "select public.server_account_claim($1::uuid, $2::text) as r", [userId, hash]))),
+    adminUnlinkPlayer: (actor, userId, playerId) =>
+      run((sql) =>
+        one<"removed" | "not-linked" | "not-admin">(sql, "select public.server_admin_unlink_player($1::uuid, $2::uuid, $3::uuid) as r", [actor, userId, playerId]),
+      ),
     exportData: (userId) =>
       run(async (sql) => json<Record<string, unknown> | null>(await one(sql, "select public.server_account_export($1::uuid) as r", [userId]))),
     delete: (userId) => run((sql) => one<"deleted" | "queued" | "last-admin">(sql, "select public.server_account_delete($1::uuid) as r", [userId])),

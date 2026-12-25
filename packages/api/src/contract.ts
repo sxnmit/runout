@@ -237,6 +237,29 @@ export const TeamRequestDetailsBody = z.strictObject({
 export type TeamRequestDetailsBody = z.infer<typeof TeamRequestDetailsBody>;
 export type TeamRequestDetailsReply = { fields: ("teamName" | "captainName" | "phone" | "email" | "players")[] };
 
+/**
+ * A player's id in an event's list (the engine's uid: letters and digits), as
+ * the claim code routes name it (decision 0046).
+ */
+export const EntryId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+/**
+ * POST /api/v1/events/:id/players/:entryId/claim-code (director key): a
+ * one-time code that hands one typed-in walk-in's player record to whoever
+ * types it on their signed-in account, within 15 minutes. Shown to the player
+ * in person; Runout never sends it. No body. 200 answers the code, the name on
+ * the list and when it stops working. A new code for the same player stops
+ * the old one. 409 refused for a player added from a sign-up (they link from
+ * their own phone); 404 naming entryId when the player isn't saved yet.
+ */
+export type ClaimCodeReply = { code: string; name: string; expiresAt: string };
+/**
+ * DELETE /api/v1/events/:id/players/:entryId/account (director key): removes
+ * any account link, and any live code, from one typed-in walk-in. The same
+ * answer whether or not an account was linked.
+ */
+export type ClaimUndoReply = { removed: true };
+
 /** A registration id: a UUID, as Postgres writes it. */
 export const RegistrationId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 

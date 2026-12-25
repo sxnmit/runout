@@ -196,6 +196,9 @@ export type SignupLine = { confirmed: number; waiting: { id: string; at: number 
  * and reads the line, and `finish`, which promotes and commits. So the lock
  * is held for one round trip, not one per statement (issue #222).
  */
+/** What making a claim code answers (0239). expiresAt is an ISO time. */
+export type ClaimCodeIssue = { status: "issued"; name: string; expiresAt: string } | { status: "signed-up" | "not-found" };
+
 export interface SignupAdminWriter {
   /**
    * Locks the event's sign-up settings row, sets one sign-up's status and
@@ -234,6 +237,17 @@ export interface SignupAdminWriter {
     requestId: string,
     team: { teamName: string; captainName: string; captainPhone: string; email: string | null; players: { name: string; sl: number }[] },
   ): Promise<{ found: boolean; fields: string[] }>;
+  /**
+   * Makes a one-time claim code for one typed-in player of this event, named
+   * by its id in the event's list (0239's server_claim_code_issue, which
+   * replaces the player's older code and writes the audit entry). `hash` is
+   * the code's sha256; the code itself never reaches the database. signed-up:
+   * the entry came from a sign-up (it links from its own phone); not-found: no
+   * such entry in the event's saved rows.
+   */
+  issueClaimCode(entryId: string, hash: string, seconds: number): Promise<ClaimCodeIssue>;
+  /** Removes any account link, and any live code, from one typed-in player of this event (0239's server_claim_undo). */
+  undoClaim(entryId: string): Promise<"done" | "signed-up" | "not-found">;
   /**
    * Adds one to each counter in api_limits, in this transaction, and returns
    * each count after, in the counters' order (as LockedEventWriter.count).
@@ -733,6 +747,10 @@ const PUT_SIGNUP_SETTINGS = "update public.signup_settings set open = $2::boolea
 /** One sign-up's name, phone and email, with its audit entry (0230). Only a sign-up of this event, never a typed-in player. */
 const EDIT_DETAILS = "select public.server_signup_edit($1::text, $2::uuid, $3::text, $4::text, $5::text) as edited";
 
+/** A claim code for one typed-in player of this event, and its removal (0239). */
+const ISSUE_CLAIM_CODE = "select public.server_claim_code_issue($1::text, $2::text, $3::text, $4::integer) as r";
+const UNDO_CLAIM = "select public.server_claim_undo($1::text, $2::text) as r";
+
 /** One team request's details, with its audit entry (0230). Only a request of this event. */
 const EDIT_TEAM_REQUEST = "select public.server_team_request_edit($1::text, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::jsonb) as edited";
 
@@ -1032,6 +1050,9 @@ const lineOf = (row: LineRow | undefined): SignupLine => ({
   waiting: (row?.waiting ?? []).map((w) => ({ id: w.id, at: Number(w.at) })),
 });
 
+/** A jsonb answer as an object: postgres.js and PGlite parse jsonb; a string is parsed once. */
+const jsonOf = <T>(x: unknown): T | null => (typeof x === "string" ? (JSON.parse(x) as T) : ((x ?? null) as T | null));
+
 function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
   return {
     async setStatus(registrationId, status) {
@@ -1062,6 +1083,19 @@ function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
       return { found: answer.found === true, fields: Array.isArray(answer.fields) ? answer.fields : [] };
     },
     count: (counters) => count(sql, counters),
+    async issueClaimCode(entryId, hash, seconds) {
+      const { rows } = await sql.query<{ r: unknown }>(ISSUE_CLAIM_CODE, [id, entryId, hash, seconds]);
+      const r = jsonOf<{ status?: unknown; name?: unknown; expiresAt?: unknown }>(rows[0]?.r);
+      if (r?.status === "issued") return { status: "issued", name: String(r.name ?? ""), expiresAt: new Date(String(r.expiresAt)).toISOString() };
+      if (r?.status === "signed-up" || r?.status === "not-found") return { status: r.status };
+      throw new Error("making a claim code gave no answer");
+    },
+    async undoClaim(entryId) {
+      const { rows } = await sql.query<{ r: unknown }>(UNDO_CLAIM, [id, entryId]);
+      const status = jsonOf<{ status?: unknown }>(rows[0]?.r)?.status;
+      if (status === "done" || status === "signed-up" || status === "not-found") return status;
+      throw new Error("removing a claim gave no answer");
+    },
     async editTeamRequest(requestId, team) {
       const [edited] = await send(
         sql,

@@ -34,6 +34,9 @@ import {
 import { accountPageUrl } from "@/lib/account-auth";
 import { accountDeps, useAccount } from "@/lib/use-account";
 import { forgetUnlinked } from "@/lib/use-link-signups";
+import { claimPastResults } from "@/lib/claim";
+import { CLAIM_INTRO } from "@runout/domain/claims";
+import { Input } from "@/components/ui/input";
 
 type Note = { ok: boolean; message: string } | null;
 
@@ -376,13 +379,18 @@ function PlayersCard({ account, onDone }: EditProps) {
     const r = await edit(() => unlinkAndForget(deps.api, account.userId, player, forgetUnlinked));
     if (r) setAsking(null);
   };
+  const [code, setCode] = useState("");
+  const claim = async () => {
+    const r = await edit(() => claimPastResults(deps.api, code));
+    if (r?.ok) setCode("");
+  };
   return (
     <Card>
       <CardHeader>
         <CardTitle>Your player records</CardTitle>
         <CardDescription>
           {account.players.length === 0
-            ? "None linked yet. Sign-ups you made on this phone can be linked from My sign-ups."
+            ? "None linked yet. Sign-ups you made on this phone can be linked from My sign-ups, and a night you played as a walk-in can be claimed below."
             : "Sign-ups linked to your account, so your results follow you."}
         </CardDescription>
       </CardHeader>
@@ -411,6 +419,26 @@ function PlayersCard({ account, onDone }: EditProps) {
             </View>
           );
         })}
+        <View className="gap-2 border-t border-border pt-3">
+          <Text variant="h3">Claim past results</Text>
+          <Text variant="muted">{CLAIM_INTRO}</Text>
+          <Input
+            value={code}
+            onChangeText={setCode}
+            placeholder="ABCD-EFGH"
+            autoCapitalize="characters"
+            autoCorrect={false}
+            autoComplete="one-time-code"
+            textContentType="oneTimeCode"
+            maxLength={12}
+            accessibilityLabel="Claim code"
+            className="tracking-widest"
+            onSubmitEditing={() => void claim()}
+          />
+          <Button disabled={busy || code.trim() === "" || asking !== null} onPress={() => void claim()}>
+            <Text>{busy ? "Claiming" : "Claim"}</Text>
+          </Button>
+        </View>
         <StatusLine step={result ? { ok: result.ok, message: result.message } : null} />
       </CardContent>
     </Card>

@@ -1,0 +1,70 @@
+/* Claiming past results (decision 0046): the director's claim code on a
+   Players tab row (components/claim-code.tsx) and the player's claim form on
+   the account page (components/claim-past-results.tsx). Kept out of
+   globals.css so parallel branches merge cleanly. Colours are theme tokens. */
+
+.claim-panel {
+  flex-basis: 100%;
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--card);
+}
+
+.claim-for {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* Read across a table: big, spaced, tabular figures, never broken over two lines. */
+.claim-code {
+  margin: 0;
+  font-size: var(--type-display);
+  font-weight: 700;
+  line-height: var(--leading-heading);
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.claim-code:focus {
+  outline: none;
+}
+
+.claim-problem {
+  color: var(--warn);
+  margin: 0;
+}
+
+.claim-confirm {
+  display: grid;
+  gap: 8px;
+}
+
+.claim-form {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.claim-h3 {
+  font-size: var(--type-small);
+  font-weight: 600;
+  margin: 0;
+}
+
+.claim-input {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 380px) {
+  .claim-code {
+    font-size: var(--type-title);
+  }
+}
