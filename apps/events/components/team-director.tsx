@@ -7,6 +7,7 @@ import { MAX_DOLLARS } from "@runout/domain/money";
 import { DirectorShell, EventUnavailable } from "@/components/shell";
 import { TeamSignupsTab, useTeamRequests } from "@/components/team-signups";
 import { CancelledBanner, EventActions } from "@/components/event-actions";
+import { RunAgainCard } from "@/components/run-again-card";
 import { Sights, formatDate } from "@/components/ui";
 import {
   addTeam,
@@ -106,6 +107,7 @@ export default function TeamDirector() {
       {tab === "teams" && <TeamsTab e={e} apply={apply} say={say} />}
       {tab === "signups" && <TeamSignupsTab e={e} directorKey={saved.key} requests={requests} apply={apply} share={sharePage} say={say} />}
       {tab === "money" && <MoneyTab e={e} apply={apply} />}
+      {tab === "settings" && <RunAgainCard event={e} />}
       {tab === "settings" && (
         <SettingsTab
           e={e}
