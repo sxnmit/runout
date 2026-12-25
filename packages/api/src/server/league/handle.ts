@@ -16,7 +16,7 @@ import { z } from "zod";
 import { parseDirectorKey, type DirectorKey } from "@runout/domain/access";
 import { StoreUnavailable, type Store } from "@runout/db/server";
 import type { LeagueStore, LeagueTx, LockedLeague } from "@runout/db/league";
-import { ERROR_STATUS, type ApiError } from "../../contract.ts";
+import { ERROR_STATUS, LEAGUE_SIGN_IN_HEADER, type ApiError } from "../../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "../http.ts";
 import {
   callerOf,
@@ -44,6 +44,9 @@ import { SCHEDULE_ROUTES } from "./schedule.ts";
 import { RESULT_ROUTES } from "./results.ts";
 import { PLAYOFF_ROUTES } from "./playoffs.ts";
 import { PRIVACY_ROUTES } from "./privacy.ts";
+import { NEAR_ROUTES } from "./near.ts";
+import { HALL_ROUTES } from "./hall.ts";
+import { PUBLIC_READS_PER_MINUTE } from "../venue-finder-handle.ts";
 import { WrongCode } from "./wrong-code.ts";
 
 export { WrongCode };
@@ -75,8 +78,15 @@ export type LeagueContext = {
   league: LockedLeague | null;
   /** SHA-256 of the bearer key or code sent, for "code" routes, which check it themselves; null otherwise. */
   keyHash: string | null;
-  /** The signed-in user (token subject), for "account" routes; null otherwise. */
+  /** The signed-in user (token subject), for "account" routes and signIn routes that sent a good token; null otherwise. */
   userId: string | null;
+  /**
+   * A signIn route was sent a sign-in token that didn't verify (run out, or not ours). It was
+   * counted like any bad token; userId is null, and the route decides (a key-only step goes on).
+   */
+  signInFailed: boolean;
+  /** The address's query string (GET /api/v1/leagues/near reads its search from it). */
+  query: URLSearchParams;
   read<T>(schema: z.ZodType<T>, shape: string): Promise<T>;
   now: number;
 };
@@ -92,11 +102,28 @@ export type LeagueRoute = {
    * account: a Supabase sign-in is needed (401 without one); the route reads only that account's rows.
    */
   access: "public" | "operator" | "create" | "code" | "account";
+  /** A search or list read: each caller address may make PUBLIC_READS_PER_MINUTE a minute, as on the venue finder (429 past it). Public or signed-in. */
+  publicReads?: true;
+  /**
+   * An operator route that also reads who is signed in (setting the league's
+   * hall: only to a place that person owns or staffs). The operator key stays
+   * in Authorization; the sign-in token goes in SIGN_IN_HEADER as
+   * `Bearer <token>`. Optional: without it ctx.userId is null and the route
+   * decides. A token that doesn't verify is counted like the account routes
+   * (429 past the limit), then the route runs with userId null and
+   * ctx.signInFailed set, so a step the key alone allows still works with a
+   * token that has run out. Without sign-in keys (deps.auth) the route answers
+   * use-legacy.
+   */
+  signIn?: "optional";
   run(ctx: LeagueContext): Promise<{ status?: number; data: unknown }>;
 };
 
+/** Where an operator route with signIn reads the sign-in token (the operator key keeps Authorization). */
+export const SIGN_IN_HEADER = LEAGUE_SIGN_IN_HEADER;
+
 /** Every league route. L3 to L6 add their lists here (one line each). */
-export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES];
+export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES, ...NEAR_ROUTES, ...HALL_ROUTES];
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -177,7 +204,8 @@ async function wrongKey(store: Store, id: string, caller: string, now: number): 
 export async function handleLeague(request: Request, deps: LeagueDeps): Promise<Response> {
   const started = Date.now();
   const requestId = deps.requestId?.() ?? `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-  const path = new URL(request.url).pathname.replace(/\/+$/, "");
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "");
   const found = matchLeagueRoute(request.method, path);
   const routeName = found ? `${found.route.method} ${found.route.pattern}` : `${request.method} unknown`;
   const leagueId = found?.params.leagueId ?? null;
@@ -194,24 +222,35 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
     const caller = callerOf(request.headers, limits.secret);
 
     let userId: string | null = null;
-    if (route.access === "account") {
+    let signInFailed = false;
+    const signInFrom = route.access === "account" ? "authorization" : route.signIn ? SIGN_IN_HEADER : null;
+    const sent = signInFrom ? request.headers.get(signInFrom) : null;
+    if (signInFrom && (route.access === "account" || sent !== null)) {
       if (!deps.auth) refuse({ code: "use-legacy" });
-      const token = bearerToken(request.headers.get("authorization"));
+      const token = bearerToken(sent);
       const signedIn = token ? await verifyStaffToken(deps.auth, token, now) : null;
       if (!signedIn) {
         // Counted by address (hashed), as on the venue routes, so tokens can't be guessed at speed.
         const unsigned = unsignedStaffLimits(caller, now);
         const tooMany = overLimit(unsigned, (await store.limit(check(now, unsigned, []))).counts, now);
         if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
-        refuse({ code: "not-signed-in" });
-      }
-      userId = signedIn.userId;
+        if (route.access === "account") refuse({ code: "not-signed-in" });
+        signInFailed = true;
+      } else userId = signedIn.userId;
     }
 
     let key: DirectorKey | null = null;
+    if (route.signIn && !deps.auth) refuse({ code: "use-legacy" });
     if (route.access === "operator" || route.access === "code") {
       key = parseDirectorKey(request.headers.get("authorization"));
       if (!key) refuse({ code: "no-key" });
+    }
+    if (route.publicReads) {
+      const counted: Limit[] = [
+        { bucket: `league-near:${caller}`, ...windowAt(now, 60_000), max: PUBLIC_READS_PER_MINUTE, message: (wait) => `Too many league searches from this connection. Try again ${wait}.` },
+      ];
+      const over = overLimit(counted, (await store.limit(check(now, counted, []))).counts, now);
+      if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
     }
     if (route.method !== "GET") {
       const counted: Limit[] =
@@ -233,7 +272,7 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
       }
       return {
         wrong: false as const,
-        out: await route.run({ params, tx, league: locked, keyHash, userId, now, read: (schema, shape) => readBody(request, schema, shape) }),
+        out: await route.run({ params, tx, league: locked, keyHash, userId, now, query: url.searchParams, signInFailed, read: (schema, shape) => readBody(request, schema, shape) }),
       };
       });
     } catch (e) {

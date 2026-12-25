@@ -10,8 +10,9 @@
 //   /venues/manage       venue staff: your venues, list a new one
 //   /venues/manage/new   the form for a new venue
 //   /venues/manage/[id]  edit it, post and remove events, link the venue
-//                        account behind its membership plans, hide or show
-//                        it, delete it (type its name)
+//                        account behind its membership plans, take a league
+//                        that wrongly names it off it (owners only), hide or
+//                        show it, delete it (type its name)
 // Rules are the server's (/api/v1/finder, /api/v1/venue-profiles) and the
 // domain's (@runout/domain/venue-finder); this file only shows them.
 
@@ -31,6 +32,7 @@ import { venueEventLink } from "@/lib/venue-event-link";
 import { fetchEventStatus } from "@/lib/signup-api";
 import type { PublicStatus } from "@runout/domain/my-signups";
 import { linkChoices, linkedText, ownsLink, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
+import { HallLeagues } from "@/components/hall-leagues";
 import "@/app/venues.css";
 
 function Page({ eyebrow, title, children, back }: { eyebrow: string; title: string; children: React.ReactNode; back?: { href: string; label: string } }) {
@@ -812,6 +814,8 @@ export function EditVenue() {
       />
 
       <AccountLink venue={v} api={api} token={token} onChange={load} />
+
+      <HallLeagues hallId={v.id} token={token} />
 
       <EventsEditor venue={v} events={data.events} api={api} onChange={load} />
 
