@@ -58,7 +58,7 @@ import {
   type PushTokenDeps,
   type VenueDeps,
 } from "@runout/api/server";
-import { connectionFromEnv, membershipsStoreFromEnv, storeFromEnv } from "@runout/db/server";
+import { connectionFromEnv, membershipsStoreFromEnv, rankingsStoreFromEnv, storeFromEnv } from "@runout/db/server";
 import { leagueStoreOver } from "@runout/db/league";
 import { pushStoreOver } from "@runout/db/push";
 
@@ -100,6 +100,8 @@ const accountDeps: AccountDeps = {
   store: deps.store,
   limits: deps.limits,
   auth: staffAuthFromEnv(),
+  // Download my data's rating history is worked out from every rated match.
+  ratings: rankingsStoreFromEnv(),
   // Method, route pattern, status, time and request id only.
   log: (line) => console.log(JSON.stringify({ api: line })),
   report: ({ requestId, route, kind, code }) =>

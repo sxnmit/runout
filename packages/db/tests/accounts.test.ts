@@ -196,7 +196,7 @@ test("export: the account, consents, linked players with their sign-ups, and the
     "select public.server_account_export($1) as r",
     [ANN],
   );
-  assert.equal(doc.format, "runout-account-export/1");
+  assert.equal(doc.format, "runout-account-export/2");
   assert.deepEqual(doc.account && Object.keys(doc.account as object).sort(), ["createdAt", "displayName", "updatedAt"]);
   assert.equal((doc.consents as unknown[]).length, 3);
   assert.equal(doc.players[0].signups[0].event, "Friday 9-ball");
@@ -333,7 +333,7 @@ test("the store's accounts calls, as runout_server over PGlite", async () => {
   assert.deepEqual(await accounts.linkPlayer(ANN, "ev1", CODE), { status: "linked", playerId: "11111111-1111-4111-8111-111111111111", name: "Ann Lee" });
   assert.equal(await accounts.unlinkPlayer(ANN, "11111111-1111-4111-8111-111111111111"), true);
   const doc = await accounts.exportData(ANN);
-  assert.equal(doc?.format, "runout-account-export/1");
+  assert.equal(doc?.format, "runout-account-export/2");
   await asOwner(db);
   await makeAdmin(db, ANN);
   assert.equal(await accounts.setRole(ANN, ANN, "director", true), "changed");

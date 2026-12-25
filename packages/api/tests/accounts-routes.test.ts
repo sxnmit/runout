@@ -220,7 +220,7 @@ test("export journey: everything about you as JSON, none of anyone else's; works
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("cache-control"), "no-store");
   const doc = r.body.data as Record<string, unknown> & { players: { signups: unknown[] }[] };
-  assert.equal(doc.format, "runout-account-export/1");
+  assert.equal(doc.format, "runout-account-export/2");
   assert.equal(doc.userId, ANN);
   assert.equal(doc.players[0].signups.length, 1);
   assert.equal(JSON.stringify(doc).includes(BOB), false);
@@ -346,7 +346,7 @@ test("the browser client, over the real handler: the whole journey, and offline 
   assert.ok(linked.ok && linked.data.name === "Ann Lee");
   assert.ok((await client.unlinkPlayer(ANN_PLAYER)).ok);
   const exported = await client.exportData();
-  assert.ok(exported.ok && exported.data.format === "runout-account-export/1");
+  assert.ok(exported.ok && exported.data.format === "runout-account-export/2");
   const notAdmin = await client.audit(5);
   assert.ok(!notAdmin.ok && notAdmin.code === "forbidden");
   assert.ok(!(await client.setRole(BOB, "director", true)).ok);
