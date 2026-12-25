@@ -102,7 +102,7 @@ export type LeagueRoute = {
    * account: a Supabase sign-in is needed (401 without one); the route reads only that account's rows.
    */
   access: "public" | "operator" | "create" | "code" | "account";
-  /** A public search: each caller address may make PUBLIC_READS_PER_MINUTE a minute, as on the venue finder (429 past it). */
+  /** A search or list read: each caller address may make PUBLIC_READS_PER_MINUTE a minute, as on the venue finder (429 past it). Public or signed-in. */
   publicReads?: true;
   /**
    * An operator route that also reads who is signed in (setting the league's

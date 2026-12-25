@@ -26,7 +26,7 @@ const now = (over: Partial<LeagueHall> = {}): LeagueHall => ({ id: shy.id, kind:
 type Sent = { method: string; path: string; opts: { key?: string | null; signIn?: string | null; body?: unknown } };
 function fake(answers: Record<string, unknown>) {
   const sent: Sent[] = [];
-  const call: HallCall = async <T,>(method: "GET" | "POST", path: string, opts: Sent["opts"]) => {
+  const call: HallCall = async <T,>(method: "GET" | "POST" | "DELETE", path: string, opts: Sent["opts"]) => {
     sent.push({ method, path, opts });
     const a = answers[`${method} ${path}`];
     if (a instanceof Error) return { ok: false, error: { code: a.name as "forbidden", message: a.message, fields: [] } } as never;

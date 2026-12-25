@@ -154,3 +154,16 @@
   flex-direction: column;
   gap: 2px;
 }
+
+/* Leagues listed at your hall (components/hall-leagues.tsx): the Remove step opens under its league. */
+.venue-league {
+  gap: 8px;
+}
+
+.venue-league-confirm {
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-control);
+}
