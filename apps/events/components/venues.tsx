@@ -33,6 +33,7 @@ import { fetchEventStatus } from "@/lib/signup-api";
 import type { PublicStatus } from "@runout/domain/my-signups";
 import { linkChoices, linkedText, ownsLink, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
 import { HallLeagues } from "@/components/hall-leagues";
+import { DEFAULT_WINDOW_DAYS, pagePath } from "@/lib/upcoming-view";
 import "@/app/venues.css";
 
 function Page({ eyebrow, title, children, back }: { eyebrow: string; title: string; children: React.ReactNode; back?: { href: string; label: string } }) {
@@ -159,6 +160,9 @@ export function VenueFinder() {
       {found && <Results found={found} />}
       <p className="small muted">
         Run a pool hall? <Link href="/venues/manage">List your venue</Link>.
+      </p>
+      <p className="small muted">
+        Looking for a tournament? <Link href="/events">See upcoming events</Link>.
       </p>
     </Page>
   );
@@ -318,9 +322,16 @@ export function VenuePage() {
       )}
       {v.venueAccountId && <HallPlans hallId={v.id} venueAccountId={v.venueAccountId} onUnlinked={() => setTries((n) => n + 1)} />}
       <section className="card stack" aria-labelledby="events">
-        <h2 className="venues-h2" id="events">
-          Upcoming events
-        </h2>
+        <div className="venue-row">
+          <h2 className="venues-h2" id="events">
+            Upcoming events
+          </h2>
+          {v.city && (
+            <Link className="small" href={pagePath(v.city, DEFAULT_WINDOW_DAYS)}>
+              More events in {v.city}
+            </Link>
+          )}
+        </div>
         {events.length === 0 ? (
           <p className="small muted">Nothing posted yet.</p>
         ) : (

@@ -26,7 +26,7 @@ async function policyFor(path: string): Promise<string | undefined> {
   return value;
 }
 
-const pages = ["/", "/me", "/account", "/t/e1", "/join/e1", "/venues", "/venues/v1", "/venues/manage", "/venues/manage/v1"];
+const pages = ["/", "/me", "/account", "/t/e1", "/join/e1", "/events", "/venues", "/venues/v1", "/venues/manage", "/venues/manage/v1"];
 
 test("every page allows geolocation for this site only, so Use my location works after an in-app link", async () => {
   for (const path of pages) {
