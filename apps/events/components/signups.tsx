@@ -74,7 +74,7 @@ export function SignupsTab({
     signupCorrector({
       send: async (registrationId, details) => {
         const result = await editSignupDetails(id, directorKey, registrationId, details);
-        if (result.ok) return result.value.phoneOnAnotherRecord ? { ok: true, note: CORRECTION_WORDS.phoneOnAnotherRecord } : { ok: true };
+        if (result.ok) return result.value.fields.includes("phone") ? { ok: true, note: CORRECTION_WORDS.phoneChanged } : { ok: true };
         if (result.notDirector) refuse();
         return { ok: false, message: result.error };
       },

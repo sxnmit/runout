@@ -210,11 +210,13 @@ export const SignupDetailsBody = z.strictObject({
 });
 export type SignupDetailsBody = z.infer<typeof SignupDetailsBody>;
 /**
- * `phoneOnAnotherRecord`: the new phone is on another person's record. A
- * correction never moves a sign-up to another person or merges two, so the
- * sign-up stayed with the player who made it; the director is told so.
+ * The fields that changed, nothing else. A correction never moves a sign-up
+ * to another person or merges two, and the answer never says whether the new
+ * phone is on anyone else's record (that would make the route a phone
+ * lookup): it is the same for any phone. The tabs show one fixed line on
+ * every phone change instead (CORRECTION_WORDS.phoneChanged).
  */
-export type SignupDetailsReply = { fields: ("name" | "phone" | "email")[]; phoneOnAnotherRecord: boolean };
+export type SignupDetailsReply = { fields: ("name" | "phone" | "email")[] };
 
 /**
  * PUT /api/v1/events/:id/team-requests/:requestId/details (director key):

@@ -44,7 +44,7 @@ test("edit sends the details once to the server's route, then reads the list aga
   await s.signups.refresh();
   const ann = s.reg("Ann");
   const lists = s.fake.lists().length;
-  assert.deepEqual(await s.signups.edit(ann.id, { name: "Ann Lee", phone: "416-555-0199", email: "" }), { ok: true });
+  assert.deepEqual(await s.signups.edit(ann.id, { name: "Ann Lee", phone: "416-555-0199", email: "" }), { ok: true, phoneChanged: true }, "a phone change carries the fixed line's flag");
   const sent = s.fake.calls.filter((c) => c.kind === "details");
   assert.deepEqual(sent.map((c) => [c.registrationId, c.details]), [[ann.id, { name: "Ann Lee", phone: "416-555-0199", email: "" }]]);
   assert.equal(s.fake.lists().length, lists + 1, "the list is read again");
@@ -52,13 +52,14 @@ test("edit sends the details once to the server's route, then reads the list aga
   assert.deepEqual([shown?.name, shown?.phone, shown?.email], ["Ann Lee", "416-555-0199", null]);
 });
 
-test("a phone that is on another event's sign-up is saved on this sign-up and comes back with the note's flag; the other sign-up is untouched", async () => {
+test("every phone change comes back with the same flag, whether or not the phone is on another event's sign-up; the other sign-up is untouched", async () => {
   const s = players(["Ann"]);
   s.fake.seed("other001", directorKey(), { open: true, cap: null });
   s.fake.signUp("other001", { ...person("Bob"), phone: "416-555-0177" });
   await s.signups.refresh();
   const ann = s.reg("Ann");
-  assert.deepEqual(await s.signups.edit(ann.id, { name: "Ann", phone: "416-555-0177", email: ann.email ?? "" }), { ok: true, phoneOnAnotherRecord: true });
+  assert.deepEqual(await s.signups.edit(ann.id, { name: "Ann", phone: "416-555-0166", email: ann.email ?? "" }), { ok: true, phoneChanged: true }, "a phone nobody has");
+  assert.deepEqual(await s.signups.edit(ann.id, { name: "Ann", phone: "416-555-0177", email: ann.email ?? "" }), { ok: true, phoneChanged: true }, "Bob's phone: the same answer");
   assert.equal(s.fake.regs("other001")[0].phone, "416-555-0177");
   assert.equal(s.fake.regs("other001")[0].name, "Bob");
   assert.deepEqual(await s.signups.edit(ann.id, { name: "Ann Lee", phone: "416-555-0177", email: ann.email ?? "" }), { ok: true }, "no phone change: no flag");
@@ -294,7 +295,7 @@ test("the sheet has Edit details and shows the form in place of its actions; the
   assert.match(sheet, /corrector\.cancel\(\);\s+onClose\(\);/, "closing the sheet closes the form");
   const tab = read("app/director/[id]/signups.tsx");
   assert.match(tab, /if \(\(await corrector\.save\(\)\) !== "saved"\) return;\s+setSheetFor\(null\);\s+setMessage\(savedMessage\(name, corrector\.note\(\)\)\);/);
-  assert.match(tab, /"phoneOnAnotherRecord" in r && r\.phoneOnAnotherRecord \? \{ ok: true, note: CORRECTION_WORDS\.phoneOnAnotherRecord \} : \{ ok: true \}/);
+  assert.match(tab, /"phoneChanged" in r && r\.phoneChanged \? \{ ok: true, note: CORRECTION_WORDS\.phoneChanged \} : \{ ok: true \}/);
   assert.match(tab, /edit\.current\(registrationId, details\)/);
   const card = read("components/director/team/request-card.tsx");
   assert.match(card, /\{open \? \(\s+<TeamRequestEditForm/);

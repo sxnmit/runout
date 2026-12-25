@@ -39,6 +39,7 @@ import {
   callerOf,
   check,
   keyBlock,
+  correctionLimits,
   keyBlockBucket,
   overLimit,
   pastWrongKeyLimit,
@@ -476,6 +477,13 @@ async function registrationStatus(request: Request, rawId: string, rawRegistrati
   return refuse(noSuchSignup(outcome.message));
 }
 
+/** The right key's limit on corrections of this event (both correction routes share it), judged at the request's time. */
+function correctionsOf(ctx: Context, id: string) {
+  const now = ctx.now();
+  const limits = correctionLimits(id, now);
+  return { limits, judge: (counts: number[]) => overLimit(limits, counts, now) };
+}
+
 /** What a correction says when it is not the shape the route takes. */
 const DETAILS_SHAPE = "A correction is the sign-up's name, phone and email (blank when none), nothing else.";
 const UNSTORABLE_DETAILS = "That correction has a character that can't be saved. Nothing was changed.";
@@ -483,8 +491,10 @@ const UNSTORABLE_DETAILS = "That correction has a character that can't be saved.
 /**
  * Corrects one sign-up's name, phone and email (0230). As for a status
  * change: the key is checked before the id, then the details are checked
- * with the sign-up form's rule, and a 400 lists each problem. The answer
- * names the fields that changed; the details themselves never reach the
+ * with the sign-up form's rule, and a 400 lists each problem. The right key's
+ * calls are limited per event (correctionLimits), so a key holder can't
+ * probe phones by correcting a row again and again. The answer names only
+ * the fields that changed, the same whatever phone was typed; the details themselves never reach the
  * request log or the error report (a refusal's message never repeats them).
  */
 async function signupDetails(request: Request, rawId: string, rawRegistrationId: string, ctx: Context): Promise<SignupDetailsReply> {
@@ -497,13 +507,14 @@ async function signupDetails(request: Request, rawId: string, rawRegistrationId:
   const blockedUntil = await blockOn(ctx, id);
   let outcome;
   try {
-    outcome = await editSignupDetails(ctx.store, { id, key, registrationId, details });
+    outcome = await editSignupDetails(ctx.store, { id, key, registrationId, details, limits: correctionsOf(ctx, id) });
   } catch (e) {
     // As for a sign-up: text Postgres can't store is the caller's input, not a server fault.
     if (UNSTORABLE_TEXT.has(codeOf(e))) refuse({ code: "invalid", message: UNSTORABLE_DETAILS, fields: [{ path: "", message: UNSTORABLE_DETAILS }] });
     throw e;
   }
   if (outcome.ok) return outcome.reply;
+  if (outcome.code === "rate-limited") return rateLimited(outcome);
   if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
   if (outcome.code === "invalid") return refuse({ code: "invalid", message: outcome.message, fields: outcome.problems.map((message) => ({ path: "", message })) });
   if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });
@@ -530,12 +541,13 @@ async function teamRequestDetails(request: Request, rawId: string, rawRequestId:
   const blockedUntil = await blockOn(ctx, id);
   let outcome;
   try {
-    outcome = await editTeamRequestDetails(ctx.store, { id, key, requestId, team });
+    outcome = await editTeamRequestDetails(ctx.store, { id, key, requestId, team, limits: correctionsOf(ctx, id) });
   } catch (e) {
     if (UNSTORABLE_TEXT.has(codeOf(e))) refuse({ code: "invalid", message: UNSTORABLE_DETAILS, fields: [{ path: "", message: UNSTORABLE_DETAILS }] });
     throw e;
   }
   if (outcome.ok) return outcome.reply;
+  if (outcome.code === "rate-limited") return rateLimited(outcome);
   if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
   if (outcome.code === "invalid") return refuse({ code: "invalid", message: outcome.message, fields: outcome.problems.map((message) => ({ path: "", message })) });
   if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });

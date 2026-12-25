@@ -376,7 +376,7 @@ test("a correction is a PUT to the sign-up's details with the key in the header 
   const seen: Request[] = [];
   const details = { name: "Ann Lee", phone: "416-555-0101", email: "" };
   const got = await signupDetailsOnServer({ id: "abc12345", key: KEY, registrationId: REG_ID, ...details }, { origin: "http://localhost", fetch: answering(200, { data: { fields: ["name"] } }, seen) });
-  assert.deepEqual(got, { status: "changed", value: { fields: ["name"], phoneOnAnotherRecord: false } }, "an older server's answer without the note reads as no note");
+  assert.deepEqual(got, { status: "changed", value: { fields: ["name"] } });
   const [put] = seen;
   assert.deepEqual([put.method, put.url], ["PUT", `http://localhost/api/v1/events/abc12345/signups/${REG_ID}/details`]);
   assert.equal(put.headers.get("authorization"), `Bearer ${KEY}`);
@@ -384,9 +384,9 @@ test("a correction is a PUT to the sign-up's details with the key in the header 
   assert.ok(!put.url.includes("416") && !put.url.includes("Ann"), "no detail in the address");
   assert.deepEqual(await put.json(), details);
   const cases: [number, unknown, unknown][] = [
-    [200, { data: { fields: [] } }, { status: "changed", value: { fields: [], phoneOnAnotherRecord: false } }],
-    [200, { data: { fields: ["phone"], phoneOnAnotherRecord: true } }, { status: "changed", value: { fields: ["phone"], phoneOnAnotherRecord: true } }],
-    [200, { data: { fields: ["phone"], phoneOnAnotherRecord: "yes" } }, { status: "error" }],
+    [200, { data: { fields: [] } }, { status: "changed", value: { fields: [] } }],
+    // Only the fields are kept: anything else in the answer is dropped.
+    [200, { data: { fields: ["phone"], phoneOnAnotherRecord: true } }, { status: "changed", value: { fields: ["phone"] } }],
     [200, { data: { fields: ["fargoId"] } }, { status: "error" }],
     [200, { data: null }, { status: "error" }],
     [400, error("invalid"), { status: "refused", code: "invalid", message: "the invalid message" }],

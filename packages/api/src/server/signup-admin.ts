@@ -24,6 +24,7 @@ import { checkTeamSignup, cleanName, TEAM_REQUEST_FIELDS, type TeamRequestField,
 import type { Store } from "@runout/db/server";
 import type { SignupAdminReply, SignupDetailsReply, SignupSettingsBody, SignupSettingsReply, TeamRequestDetailsReply } from "../contract.ts";
 import { sentence } from "../db.ts";
+import { OverLimit, type Limit, type RateLimited } from "./limits.ts";
 import { hashKey, WRONG_KEY } from "./save-event.ts";
 import { raisedByDatabase } from "./save-event.ts";
 import { CANCELLED_SIGNUP, summaryOf } from "./signup.ts";
@@ -114,9 +115,31 @@ export async function setRegistrationStatus(
 export const PHONE_TAKEN = "Another sign-up for this event already has that phone number.";
 const PHONE_TAKEN_RAISED = "another sign-up for this event already has that phone";
 
+/**
+ * The limit a correction with the right key is counted against
+ * (limits.ts, correctionLimits): the event's corrections this minute.
+ * `judge` turns the counts into a refusal, or null.
+ */
+export type CorrectionLimits = { limits: Limit[]; judge(counts: number[]): RateLimited | null };
+
+/** A correction over its limit, in the outcome's shape. */
+type Limited = { ok: false; code: "rate-limited"; message: string; retryAfter: number };
+
+/**
+ * Counts one correction once the key is right, before the details are
+ * checked or anything is locked, so a correction over the limit waits on
+ * nobody; OverLimit rolls its count back with the transaction.
+ */
+async function countCorrection(write: { count(counters: Limit[]): Promise<number[]> }, limits: CorrectionLimits | undefined): Promise<void> {
+  if (!limits) return;
+  const refused = limits.judge(await write.count(limits.limits));
+  if (refused) throw new OverLimit(refused);
+}
+
 export type DetailsOutcome =
   | { ok: true; reply: SignupDetailsReply }
   | WrongKey
+  | Limited
   | { ok: false; code: "not-found" | "refused"; message: string }
   | { ok: false; code: "invalid"; message: string; problems: string[] };
 
@@ -132,21 +155,23 @@ export type DetailsOutcome =
  */
 export async function editSignupDetails(
   store: Store,
-  input: { id: string; key: DirectorKey; registrationId: string | null; details: SignupDetails },
+  input: { id: string; key: DirectorKey; registrationId: string | null; details: SignupDetails; limits?: CorrectionLimits },
 ): Promise<DetailsOutcome> {
   const { registrationId } = input;
   let outcome: DetailsOutcome | "refused" | null;
   try {
     outcome = await store.withSignupAdmin<DetailsOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
+      await countCorrection(write, input.limits);
       if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
       const problems = checkSignupDetails(input.details);
       if (problems.length > 0) return { ok: false, code: "invalid", message: problemsMessage(problems), problems };
       const { name, phone, email } = cleanSignupDetails(input.details);
       const edited = await write.editDetails(registrationId, { name, phone, email });
       if (!edited.found) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
-      return { ok: true, reply: { fields: edited.fields as SignupDetailField[], phoneOnAnotherRecord: edited.phoneOnAnotherRecord } };
+      return { ok: true, reply: { fields: edited.fields as SignupDetailField[] } };
     });
   } catch (e) {
+    if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
     if (raisedByDatabase(e, PHONE_TAKEN_RAISED)) return { ok: false, code: "refused", message: PHONE_TAKEN };
     throw e;
   }
@@ -159,6 +184,7 @@ export const NO_SUCH_TEAM_REQUEST = "There is no such team request for this even
 export type TeamDetailsOutcome =
   | { ok: true; reply: TeamRequestDetailsReply }
   | WrongKey
+  | Limited
   | { ok: false; code: "not-found" | "refused"; message: string }
   | { ok: false; code: "invalid"; message: string; problems: string[] };
 
@@ -176,12 +202,13 @@ const TEAM_FIELDS = new Set<string>(TEAM_REQUEST_FIELDS);
  */
 export async function editTeamRequestDetails(
   store: Store,
-  input: { id: string; key: DirectorKey; requestId: string | null; team: TeamSignupInput },
+  input: { id: string; key: DirectorKey; requestId: string | null; team: TeamSignupInput; limits?: CorrectionLimits },
 ): Promise<TeamDetailsOutcome> {
   const { requestId, team } = input;
   let outcome: TeamDetailsOutcome | "refused" | null;
   try {
     outcome = await store.withSignupAdmin<TeamDetailsOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
+      await countCorrection(write, input.limits);
       if (requestId === null) return { ok: false, code: "not-found", message: NO_SUCH_TEAM_REQUEST };
       const problems = checkTeamSignup(team, null);
       if (problems.length > 0) return { ok: false, code: "invalid", message: `${problems.join(". ")}.`, problems };
@@ -196,6 +223,7 @@ export async function editTeamRequestDetails(
       return { ok: true, reply: { fields: edited.fields.filter((f): f is TeamRequestField => TEAM_FIELDS.has(f)) } };
     });
   } catch (e) {
+    if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
     // The function's own refusals are raise exception (P0001) in plain words for the director.
     const err = e as { code?: unknown; message?: unknown } | null;
     if (err?.code === "P0001" && typeof err.message === "string") return { ok: false, code: "refused", message: sentence(err.message) };

@@ -125,11 +125,11 @@ export const CORRECTION_WORDS = {
   signupNote: "Fix what the player typed. Their Fargo rating, skill level and Fargo ID stay as they gave them.",
   inPlayers: "Already in the player list: the list keeps the name it was added with.",
   teamNote: "Fix what the captain typed. Skill levels stay as they gave them.",
-  phoneOnAnotherRecord:
-    "That phone number is also on another player's record. This sign-up stays with this player: nothing was moved or merged, and their results and ratings stay theirs.",
+  /** Shown on every saved phone change, the same whatever number was typed: the server never says whose a phone is. */
+  phoneChanged: "This sign-up stays with this player, even if the number is on another player's record: nothing is moved or merged.",
 } as const;
 
-/** The tab's line once a correction is saved: "Saved Ann Lee's details.", then the server's note if it gave one. */
+/** The tab's line once a correction is saved: "Saved Ann Lee's details.", then the note if there is one (phoneChanged on a phone change). */
 export const savedMessage = (name: string, note: string | null) => (note ? `${savedLine(name)} ${note}` : savedLine(name));
 
 /** "Saved Ann Lee's details." once the server took a correction. */

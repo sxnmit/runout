@@ -204,9 +204,10 @@ export type SignupsController = {
   /**
    * Corrects one sign-up's name, phone and email (the Edit form; checked before by its corrector,
    * and again by the server). Reads the list again once it went through. Never sent again on no answer.
-   * `phoneOnAnotherRecord`: the new phone is another person's on file; the sign-up stayed with this player.
+   * `phoneChanged`: the phone was among what changed, so the tab shows its fixed line (the server never
+   * says whose a phone is).
    */
-  edit(registrationId: string, details: SignupDetails): Promise<ChangeResult & { phoneOnAnotherRecord?: boolean }>;
+  edit(registrationId: string, details: SignupDetails): Promise<ChangeResult & { phoneChanged?: boolean }>;
 };
 
 /** Refusal codes that mean this phone's key is not the event's (see @runout/domain/director/refusal). */
@@ -363,7 +364,7 @@ export function createSignupsController(deps: { id: string; key: string; server:
       const result = answerOf(answer);
       // Read again after it went through; a refusal changed nothing, and the next poll reads anyway.
       if (result.ok) await reread();
-      return result.ok && answer.status === "changed" && answer.value.phoneOnAnotherRecord ? { ...result, phoneOnAnotherRecord: true } : result;
+      return result.ok && answer.status === "changed" && answer.value.fields.includes("phone") ? { ...result, phoneChanged: true } : result;
     },
   };
 }

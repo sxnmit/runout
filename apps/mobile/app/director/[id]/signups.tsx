@@ -75,7 +75,7 @@ export default function SignupsTab() {
       send: async (registrationId, details) => {
         const r = await edit.current(registrationId, details);
         if (!r.ok) return { ok: false, message: r.message };
-        return "phoneOnAnotherRecord" in r && r.phoneOnAnotherRecord ? { ok: true, note: CORRECTION_WORDS.phoneOnAnotherRecord } : { ok: true };
+        return "phoneChanged" in r && r.phoneChanged ? { ok: true, note: CORRECTION_WORDS.phoneChanged } : { ok: true };
       },
     }),
   );

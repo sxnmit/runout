@@ -60,7 +60,7 @@ $migration$;
 
 -- The values come checked and cleaned by the route (cleanSignupDetails:
 -- the name in NFC with its spaces collapsed, the phone trimmed, a blank email
--- as null). Answers { found, fields, phoneOnAnotherRecord }: found false when
+-- as null). Answers { found, fields }: found false when
 -- this event has no sign-up with that id (a typed-in player is not a
 -- sign-up); fields the names of the fields that changed, empty when nothing
 -- did (then nothing is written and nothing logged).
@@ -69,9 +69,10 @@ $migration$;
 -- else (decision 0040, D-C02). It never changes which person (players row)
 -- the sign-up belongs to, never merges two people and never deletes one, so
 -- the sign-up's event entry, results and ratings stay with the person who
--- signed up, whatever is typed. When the new phone is on another person's
--- record, the sign-up still stays where it is and phoneOnAnotherRecord is
--- true, so the director is told in plain words. Merging duplicate people is
+-- signed up, whatever is typed. The answer never says whether the new phone
+-- is on any other person's record: that would let anyone with an event key
+-- look up whether a phone has played in a Runout event. The director is shown
+-- the same fixed line on every phone change instead. Merging duplicate people is
 -- a separate admin step, for later. Refused when another sign-up for this
 -- event already has that phone (as typed on it, or as its person's phone),
 -- so an event still has one sign-up per phone.
@@ -86,7 +87,6 @@ declare
   v_new_key text := public.phone_key(p_phone);
   v_email text := nullif(btrim(coalesce(p_email, '')), '');
   v_fields text[] := '{}';
-  v_elsewhere boolean := false;
 begin
   if coalesce(btrim(p_name), '') = '' or length(p_name) > 60 then
     raise exception 'enter the player''s name';
@@ -99,14 +99,14 @@ begin
    where id = p_registration_id and event_id = p_event_id and source = 'signup'
    for update;
   if not found then
-    return jsonb_build_object('found', false, 'fields', '[]'::jsonb, 'phoneOnAnotherRecord', false);
+    return jsonb_build_object('found', false, 'fields', '[]'::jsonb);
   end if;
 
   if v_reg.name is distinct from p_name then v_fields := array_append(v_fields, 'name'); end if;
   if v_reg.phone is distinct from p_phone then v_fields := array_append(v_fields, 'phone'); end if;
   if v_reg.email is distinct from v_email then v_fields := array_append(v_fields, 'email'); end if;
   if cardinality(v_fields) = 0 then
-    return jsonb_build_object('found', true, 'fields', '[]'::jsonb, 'phoneOnAnotherRecord', false);
+    return jsonb_build_object('found', true, 'fields', '[]'::jsonb);
   end if;
 
   if 'phone' = any (v_fields) then
@@ -118,7 +118,6 @@ begin
        ) then
       raise exception 'another sign-up for this event already has that phone';
     end if;
-    v_elsewhere := exists (select 1 from public.players p where p.phone_key = v_new_key and p.id <> v_reg.player_id);
   end if;
 
   -- The sign-up's own fields only: player_id and the players row are never touched.
@@ -126,7 +125,7 @@ begin
   insert into public.audit_log (actor, subject, action, detail)
   values (null, null, 'signup.updated',
           jsonb_build_object('eventId', p_event_id, 'registrationId', v_reg.id, 'fields', to_jsonb(v_fields)));
-  return jsonb_build_object('found', true, 'fields', to_jsonb(v_fields), 'phoneOnAnotherRecord', v_elsewhere);
+  return jsonb_build_object('found', true, 'fields', to_jsonb(v_fields));
 end;
 $$;
 

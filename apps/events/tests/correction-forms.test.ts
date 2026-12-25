@@ -180,8 +180,8 @@ test("the Sign-ups tabs put an Edit button on every row, the form in place of th
   assert.match(players, /if \(\(await corrector\.save\(\)\) !== "saved"\) return;\s+say\(savedMessage\(name, corrector\.note\(\)\)\);\s+await refresh\(\);/);
   assert.match(
     players,
-    /if \(result\.ok\) return result\.value\.phoneOnAnotherRecord \? \{ ok: true, note: CORRECTION_WORDS\.phoneOnAnotherRecord \} : \{ ok: true \};/,
-    "the server's word that the phone is on another record becomes the tab's note",
+    /if \(result\.ok\) return result\.value\.fields\.includes\("phone"\) \? \{ ok: true, note: CORRECTION_WORDS\.phoneChanged \} : \{ ok: true \};/,
+    "every saved phone change gets the same fixed note, whatever the number",
   );
   assert.match(players, /if \(result\.notDirector\) refuse\(\);/, "a wrong key drops the list as the other changes do");
   assert.match(players, /Remove\s*<\/button>\s*\)\}\s*\{\/\* Last, so the main action leads\. \*\/\}\s*\{editButton\(e\)\}\s*<\/div>/, "Edit is last in a listed row");

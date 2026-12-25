@@ -363,12 +363,8 @@ export function registrationStatusOnServer(
 }
 
 const DETAIL_FIELDS = new Set(["name", "phone", "email"]);
-// phoneOnAnotherRecord may be missing from an older server: then it is false.
 const isDetailsReply = (x: unknown): x is SignupDetailsReply =>
-  isObject(x) &&
-  Array.isArray(x.fields) &&
-  x.fields.every((f) => typeof f === "string" && DETAIL_FIELDS.has(f)) &&
-  (x.phoneOnAnotherRecord === undefined || typeof x.phoneOnAnotherRecord === "boolean");
+  isObject(x) && Array.isArray(x.fields) && x.fields.every((f) => typeof f === "string" && DETAIL_FIELDS.has(f));
 
 /**
  * PUT /api/v1/events/:id/signups/:registrationId/details with the director
@@ -381,7 +377,8 @@ export async function signupDetailsOnServer(
 ): Promise<ServerSignupChange<SignupDetailsReply>> {
   const path = `/api/v1/events/${encodeURIComponent(request.id)}/signups/${encodeURIComponent(request.registrationId)}/details`;
   const answer = await change("PUT", path, request.key, { name: request.name, phone: request.phone, email: request.email }, isDetailsReply, opts);
-  return answer.status === "changed" ? { status: "changed", value: { fields: answer.value.fields, phoneOnAnotherRecord: answer.value.phoneOnAnotherRecord === true } } : answer;
+  // Only the fields are kept: anything else a server sends is dropped.
+  return answer.status === "changed" ? { status: "changed", value: { fields: answer.value.fields } } : answer;
 }
 
 const TEAM_DETAIL_FIELDS = new Set(["teamName", "captainName", "phone", "email", "players"]);

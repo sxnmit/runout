@@ -188,12 +188,12 @@ test("a save the server took with a note keeps the note for the tab's saved line
   c.open("r1", signupDraft(reg()));
   c.edit((d) => ({ ...d, phone: "416-555-0177" }));
   const first = c.save();
-  held.calls[0].answer({ ok: true, note: CORRECTION_WORDS.phoneOnAnotherRecord });
+  held.calls[0].answer({ ok: true, note: CORRECTION_WORDS.phoneChanged });
   assert.equal(await first, "saved");
-  assert.equal(c.note(), CORRECTION_WORDS.phoneOnAnotherRecord);
+  assert.equal(c.note(), CORRECTION_WORDS.phoneChanged);
   assert.equal(
     savedMessage("Ann Lee", c.note()),
-    "Saved Ann Lee's details. That phone number is also on another player's record. This sign-up stays with this player: nothing was moved or merged, and their results and ratings stay theirs.",
+    "Saved Ann Lee's details. This sign-up stays with this player, even if the number is on another player's record: nothing is moved or merged.",
   );
   c.open("r1", signupDraft(reg()));
   c.edit((d) => ({ ...d, name: "Ann B" }));
