@@ -124,6 +124,19 @@ export type RateView = {
   alreadyLine: string | null;
 };
 
+/**
+ * What a send does to an earlier one. The server updates the same rows on a resend (it never
+ * counts a match twice), and the game sent last is the one they count in, so the confirm says so
+ * every time: this device's note when it has one, and always, because another device may have
+ * sent them without leaving a note here.
+ */
+function resendLine(mark: RatedMark | null, game: string): string {
+  if (!mark) return `If these were rated before, from this or another device, sending updates them to ${game}; nothing counts twice.`;
+  const before = GAME_NAMES[mark.gameType];
+  if (before !== game) return `These were rated as ${before} before. Sending updates them to ${game}; nothing counts twice.`;
+  return "Sending again updates the earlier send; nothing counts twice.";
+}
+
 const venueName = (s: RateState) => (s.access.kind === "ready" ? (s.access.venues.find((v) => v.venueId === s.venueId)?.name ?? null) : null);
 
 /** Everything the card shows, from the event and the state. */
@@ -160,10 +173,7 @@ export function rateView(event: EventForResults, s: RateState): RateView {
     venues,
     confirming: s.step === "confirm",
     sending: s.step === "sending",
-    confirmLine:
-      count.ok && hall && game
-        ? `Rate ${matches(count.count)} as ${game} at ${hall}? Ratings will change for everyone who played in them.${s.mark ? " Sending again updates the earlier send; nothing counts twice." : ""}`
-        : null,
+    confirmLine: count.ok && hall && game ? `Rate ${matches(count.count)} as ${game} at ${hall}? Ratings will change for everyone who played in them. ${resendLine(s.mark, game)}` : null,
     resultLine: !s.result ? null : s.result.ok ? `Rated: ${matches(s.result.recorded)} sent to the rankings${leftOut(s.result.skipped)}.` : s.result.message,
     resultOk: s.result?.ok === true,
     alreadyLine:

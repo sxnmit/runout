@@ -15,9 +15,20 @@ import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import { copyStore } from "@/lib/director/device";
 import { rateCalls, rateKv } from "@/lib/director/rate-calls";
+import { useSession, type SessionState } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
 
+/**
+ * Who is signed in, as the card's restart key: null while the sign-in is still being read (the
+ * card waits), and a new value whenever someone signs in, out or as someone else. Token
+ * refreshes keep the same value, so they don't restart the card.
+ */
+export const signInKey = (s: SessionState): string | null => (s.status === "loading" ? null : s.status === "in" ? `in:${s.email ?? ""}` : s.status);
+
 export function RateMatches({ t, directorKey }: { t: Tournament; directorKey: string }) {
+  // The card's Sign in goes to the account screen and back; this screen stays mounted under it,
+  // so the card restarts when the sign-in changes and shows the rate step without a reopen.
+  const who = signInKey(useSession());
   const [state, setState] = useState<RateState>(START);
   const [steps, setSteps] = useState<Steps | null>(null);
   // The steps read the copy at each tap, so a result changed since the card opened counts.
@@ -26,8 +37,11 @@ export function RateMatches({ t, directorKey }: { t: Tournament; directorKey: st
     latest.current = t;
   }, [t]);
   useEffect(() => {
+    if (who === null) return;
     const made = createRateMatches({ calls: rateCalls(api), kv: rateKv(copyStore()), eventId: t.id, directorKey, event: () => latest.current }, setState);
     const first = setTimeout(() => {
+      // A restart shows "Checking your sign-in" again, not the last sign-in's words.
+      setState(START);
       setSteps(made);
       void made.start();
     }, 0);
@@ -35,7 +49,8 @@ export function RateMatches({ t, directorKey }: { t: Tournament; directorKey: st
       clearTimeout(first);
       made.stop();
     };
-  }, [t.id, directorKey]);
+    // A new copy of the same event keeps the card; the event, its key or who is signed in restarts it.
+  }, [t.id, directorKey, who]);
   if (t.status !== "done") return null;
   return <RateCard view={rateView(t, state)} act={steps} gameType={state.gameType} venueId={state.venueId} />;
 }

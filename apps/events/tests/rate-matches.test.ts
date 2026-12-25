@@ -21,11 +21,63 @@ const read = (p: string) => readFileSync(join(here, p), "utf8");
 
 type El = { type: unknown; props: Record<string, unknown> & { children?: unknown } };
 const dataUrl = (src: string) => `data:text/javascript,${encodeURIComponent(src)}`;
+// React's hooks, small enough to read: state, refs and memos keep their slot between renders, and
+// an effect runs after a render only when its deps changed (the last run's cleanup first), so a
+// test can see what restarts the card. setState only stores; the test renders again.
+type Slot = { v?: unknown; current?: unknown; deps?: unknown[]; cleanup?: () => void };
+function hooks() {
+  const slots: (Slot | undefined)[] = [];
+  let i = 0;
+  let effects: (() => void)[] = [];
+  const changed = (a: unknown[] | undefined, b: unknown[] | undefined) => !a || !b || a.length !== b.length || a.some((x, k) => !Object.is(x, b[k]));
+  const h = {
+    useState(init: unknown) {
+      const k = i++;
+      const slot = (slots[k] ??= { v: typeof init === "function" ? (init as () => unknown)() : init });
+      return [slot.v, (v: unknown) => (slot.v = typeof v === "function" ? (v as (x: unknown) => unknown)(slot.v) : v)];
+    },
+    useRef(v: unknown) {
+      const k = i++;
+      return (slots[k] ??= { current: v });
+    },
+    useMemo(f: () => unknown, deps: unknown[]) {
+      const k = i++;
+      if (!slots[k] || changed(slots[k]!.deps, deps)) slots[k] = { v: f(), deps };
+      return slots[k]!.v;
+    },
+    useEffect(f: () => unknown, deps?: unknown[]) {
+      const k = i++;
+      const was = slots[k];
+      if (was && !changed(was.deps, deps)) return;
+      effects.push(() => {
+        was?.cleanup?.();
+        const c = f();
+        slots[k] = { deps, cleanup: typeof c === "function" ? (c as () => void) : undefined };
+      });
+    },
+    render<T>(fn: () => T): T {
+      i = 0;
+      effects = [];
+      const out = fn();
+      for (const e of effects) e();
+      return out;
+    },
+  };
+  return h;
+}
+type Hooks = ReturnType<typeof hooks>;
+type WebFakes = { account: unknown; venues: (token: string) => Promise<unknown> };
+const g = globalThis as unknown as { __hooks: Hooks; __web: WebFakes };
+const viaHooks = ["useEffect", "useMemo", "useRef", "useState"].map((n) => `export const ${n} = (...a) => globalThis.__hooks.${n}(...a);`).join("\n");
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
 const STUBS: Record<string, string> = {
   "react/jsx-runtime": dataUrl("const el = (type, props) => ({ type, props }); export const jsx = el, jsxs = el; export const Fragment = 'fragment';"),
-  react: dataUrl("export const useEffect = () => {}, useMemo = (f) => f(), useRef = (v) => ({ current: v }), useState = (v) => [v, () => {}];"),
+  react: dataUrl(viaHooks),
   "next/link": dataUrl("export default function Link(props) { return { type: 'a', props }; }"),
-  "@/lib/use-account": dataUrl("export const useAccount = () => ({ state: { kind: 'loading' } });"),
+  "@/lib/use-account": dataUrl("export const useAccount = () => ({ state: globalThis.__web.account });"),
+  "@runout/api/venue-staff-client": dataUrl("export const venueStaffClient = (token) => ({ myVenues: () => globalThis.__web.venues(token) });"),
+  "@runout/api/rankings-client": dataUrl("export const sendResultsOnServer = async () => { throw new Error('nothing is sent'); };"),
 };
 
 async function loadCard() {
@@ -162,6 +214,68 @@ test("web: no game type picked or an event that can't count says why, with the b
   tree = draw(RateMatchesCard({ view: rateView(running, s.state()), act: s.steps, gameType: "9-ball", venueId: SHY.venueId, signIn: false }));
   assert.ok(tree.some((e) => text(e) === EVENT_REFUSALS.notFinished));
   assert.equal(button(tree, WORDS.button).props.disabled, true);
+});
+
+test("web: the card restarts when who is signed in changes, and shows the rate step after signing in", async () => {
+  const { RateMatches } = await loadCard();
+  const t = played();
+  const reads: string[] = [];
+  g.__web = {
+    account: { kind: "loading" },
+    venues: async (token) => {
+      reads.push(token);
+      return { ok: true, data: { venues: [SHY] } };
+    },
+  };
+  g.__hooks = hooks();
+  const tree = () => draw(g.__hooks.render(() => RateMatches({ t, directorKey: "k".repeat(24) })));
+  const sawText = (tr: El[], line: string) => tr.some((e) => text(e) === line);
+
+  assert.ok(sawText(tree(), WORDS.checking));
+  await tick();
+  assert.deepEqual(reads, [], "nothing is read while the account loads");
+
+  g.__web.account = { kind: "signed-out" };
+  tree();
+  await tick();
+  let now = tree();
+  assert.ok(sawText(now, WORDS.signedOut));
+  assert.ok(now.some((e) => e.type === "a" && text(e) === "Sign in"));
+
+  g.__web.account = { kind: "ready", token: "token-ann" };
+  tree();
+  await tick();
+  now = tree();
+  assert.deepEqual(reads, ["token-ann"], "the halls are read with the new sign-in");
+  assert.equal(sawText(now, WORDS.signedOut), false);
+  assert.equal(now.some((e) => e.type === "a" && text(e) === "Sign in"), false);
+  assert.ok(sawText(now, WORDS.pickGame), "the rate step: pick the game");
+
+  // The same sign-in read again keeps the card as it is.
+  g.__web.account = { kind: "ready", token: "token-ann" };
+  tree();
+  await tick();
+  assert.deepEqual(reads, ["token-ann"]);
+
+  // Someone else signs in: the card starts over with their sign-in.
+  g.__web.account = { kind: "ready", token: "token-bo" };
+  tree();
+  await tick();
+  assert.deepEqual(reads, ["token-ann", "token-bo"]);
+});
+
+test("web: taking the event off this device also forgets its Already rated note", async () => {
+  const items = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    value: { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v), removeItem: (k: string) => void items.delete(k) },
+    configurable: true,
+  });
+  const { removeLocal } = await import("../lib/store.ts");
+  items.set(rateMarkName("evt1"), "{}");
+  items.set(rateMarkName("evt2"), "{}");
+  removeLocal("evt1");
+  assert.equal(items.has(rateMarkName("evt1")), false);
+  assert.equal(items.get(rateMarkName("evt2")), "{}", "another event's note stays");
 });
 
 test("web: the card sends through the rankings desk's own sendResultsOnServer and shows only once the event is finished", () => {

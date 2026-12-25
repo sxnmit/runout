@@ -162,7 +162,10 @@ test("the tap only opens the confirm, which says ratings will change; one confir
   assert.equal(view().confirming, true);
   const count = rateCount(t);
   assert.ok(count.ok);
-  assert.equal(view().confirmLine, `Rate ${count.count} matches as 9-ball at Shy Lounge? Ratings will change for everyone who played in them.`);
+  assert.equal(
+    view().confirmLine,
+    `Rate ${count.count} matches as 9-ball at Shy Lounge? Ratings will change for everyone who played in them. If these were rated before, from this or another device, sending updates them to 9-ball; nothing counts twice.`,
+  );
   const first = c.confirm();
   const second = c.confirm();
   assert.equal(view().sending, true);
@@ -210,6 +213,60 @@ test("after a send the device remembers it: reopening says Already rated, and ra
   assert.match(again.view().confirmLine ?? "", /Sending again updates the earlier send; nothing counts twice\.$/);
   await again.c.confirm();
   assert.equal(f.sent.length, 2);
+});
+
+test("rated before under another game: the confirm says they were, and which game sending moves them to", async () => {
+  const t = playedEvent();
+  const f = fakes({ stored: JSON.stringify({ at: 1, recorded: 3, skipped: 0, venueId: SHY.venueId, venueName: "Shy Lounge", gameType: "9-ball" }) });
+  const { c, view } = open(t, f);
+  await c.start();
+  assert.equal(c.state().gameType, "9-ball");
+  c.pickGame("10-ball");
+  c.ask();
+  const count = rateCount(t);
+  assert.ok(count.ok);
+  assert.equal(
+    view().confirmLine,
+    `Rate ${count.count} matches as 10-ball at Shy Lounge? Ratings will change for everyone who played in them. These were rated as 9-ball before. Sending updates them to 10-ball; nothing counts twice.`,
+  );
+  await c.confirm();
+  assert.deepEqual(
+    f.sent.map((x) => x.body.gameType),
+    ["10-ball"],
+  );
+  // The note now says the new game, so the next confirm in the same game says only "again".
+  const again = open(t, f);
+  await again.c.start();
+  again.c.ask();
+  assert.match(again.view().confirmLine ?? "", /as 10-ball at Shy Lounge\? .* Sending again updates the earlier send; nothing counts twice\.$/);
+  assert.doesNotMatch(again.view().confirmLine ?? "", /rated as 9-ball before/);
+});
+
+test("a device with no note still says a send updates any earlier one, naming the game", async () => {
+  const t = playedEvent();
+  const f = fakes();
+  const { c, view } = open(t, f);
+  await c.start();
+  c.pickGame("8-ball");
+  c.ask();
+  assert.match(view().confirmLine ?? "", / If these were rated before, from this or another device, sending updates them to 8-ball; nothing counts twice\.$/);
+});
+
+test("the confirm reads the event again: one undone between the ask and the confirm sends nothing", async () => {
+  let t = playedEvent();
+  const f = fakes();
+  const c = createRateMatches({ calls: f.calls, kv: f.kv, eventId: "evt", directorKey: KEY, event: () => t, now: () => 1 }, () => {});
+  await c.start();
+  c.pickGame("9-ball");
+  c.ask();
+  assert.equal(c.state().step, "confirm");
+  // The director takes the finish back (Undo) while the confirm is open.
+  t = { ...t, status: "running" } as Tournament;
+  await c.confirm();
+  assert.equal(f.sent.length, 0, "an event that is no longer finished is not sent");
+  assert.equal(c.state().step, "idle");
+  assert.equal(f.kept.size, 0);
+  assert.equal(rateView(t, c.state()).problem, EVENT_REFUSALS.notFinished);
 });
 
 test("a broken or foreign stored mark reads as never rated", () => {

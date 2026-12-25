@@ -7,6 +7,7 @@
 import { UNDO_DEPTH, type Saved, type Stored } from "@runout/domain/director/save-state";
 import type { KeyStore } from "../session-store.ts";
 import { stillPlayingName } from "../../components/director/finish/left-running.ts";
+import { rateMarkName } from "@runout/api/rate-event";
 
 /** Plain device storage for event copies (a file per event on the phone, the browser storage on web). */
 export interface CopyStore {
@@ -186,6 +187,8 @@ export function createDirectorStore(deps: { copies: CopyStore; keys: KeyStore })
         await copies.removeItem(copyName(id));
         // The "Still playing" time (DMS5), as the web's removeLocal.
         await copies.removeItem(stillPlayingName(id));
+        // The "Already rated" note (Rate these matches); the ratings themselves stay on the server.
+        await copies.removeItem(rateMarkName(id));
         await keys.deleteItemAsync(keyName(id));
         await writeList((await readList()).filter((r) => r.id !== id));
       }),
