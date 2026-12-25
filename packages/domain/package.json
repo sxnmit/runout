@@ -23,6 +23,7 @@
     "./names": "./src/names.ts",
     "./my-signups": "./src/my-signups.ts",
     "./accounts": "./src/accounts.ts",
+    "./email-change": "./src/email-change.ts",
     "./drills": "./src/drills.ts",
     "./league": "./src/league.ts",
     "./league-near": "./src/league-near.ts",

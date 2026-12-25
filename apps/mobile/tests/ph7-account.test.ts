@@ -11,7 +11,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { AccountReply } from "@runout/api/account-contract";
 import { authErrorMessage, CURRENT_VERSIONS, DELETE_CONFIRMATION, LINK_SENT, SIGNUP_SENT } from "@runout/domain/accounts";
+import { EMAIL_NOTE_KEY } from "@runout/domain/email-change";
 import { createApi } from "../lib/api.ts";
+import { phoneEmailNote } from "../lib/sign-in-email.ts";
 import type { KeyStore } from "../lib/session-store.ts";
 import { appPath, LINK_HOST } from "../lib/links.ts";
 import { accountPageUrl, CONFIRM_LINK, LINK_ORIGIN, openAuthLink, readAuthLink, RESET_LINK, sendReset, setNewPassword, type AccountAuthApi } from "../lib/account-auth.ts";
@@ -32,6 +34,7 @@ import {
   ME_ROUTES,
   meView,
   settingsRows,
+  signOutHere,
   signUpProblems,
   type AccountDeps,
   type AccountState,
@@ -157,7 +160,7 @@ function fakeAuth(over: Partial<AccountAuthApi> & { session?: Session } = {}) {
 
 function deps(server: ReturnType<typeof fakeServer>, auth: AccountAuthApi | null, store = memoryStore()): AccountDeps & { store: typeof store } {
   const api = createApi({ baseUrl: BASE, fetch: server.fetch, getToken: async () => (auth ? ((await auth.getSession()).data.session?.access_token ?? null) : null) });
-  return { auth, api, pending: createPendingProfiles(store), store, now: () => Date.parse("2026-12-22T20:00:00Z") };
+  return { auth, api, pending: createPendingProfiles(store), emailNote: phoneEmailNote(store), store, now: () => Date.parse("2026-12-22T20:00:00Z") };
 }
 
 const accountServer = (state: { account: AccountReply | null }) =>
@@ -617,6 +620,7 @@ test("5: typed words delete the account, then sign out on this phone and forget 
   const a = fakeAuth();
   const d = deps(server, a.auth);
   await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, at: "2026-12-22T19:00:00.000Z" });
+  await d.store.setItemAsync(EMAIL_NOTE_KEY, JSON.stringify({ userId: "u1", email: "ann.new@example.com", at: "2026-12-22T19:30:00.000Z" }));
   const r = await deleteMyAccount(d, " Delete my account");
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(server.seen.length, 1);
@@ -626,6 +630,7 @@ test("5: typed words delete the account, then sign out on this phone and forget 
   assert.deepEqual(outs, [{ fn: "signOut", arg: "local" }]);
   assert.ok(a.calls.findIndex((c) => c.fn === "signOut") > a.calls.findIndex((c) => c.fn === "getSession"), "signed out after the delete, not before");
   assert.equal(await d.pending.get(EMAIL), null);
+  assert.equal(await d.store.getItemAsync(EMAIL_NOTE_KEY), null, "the sign-in email note is forgotten");
   assert.equal(d.store.values.size, 0, "nothing of the account is left in the secure store");
   // Afterwards the Me tab is signed out.
   assert.deepEqual(await loadAccount(d), { kind: "signed-out" });
@@ -809,4 +814,32 @@ test("no step's words ever hold the password or the token", async () => {
     assert.ok(!w.includes(PASSWORD), `a message shows the password: ${w}`);
     assert.ok(!w.includes(TOKEN), `a message shows the token: ${w}`);
   }
+});
+
+test("signing out here or everywhere forgets this phone's sign-in email note; a failed sign-out keeps it; a refused token forgets it too", async () => {
+  const note = JSON.stringify({ userId: "u1", email: "ann.new@example.com", at: "2026-12-22T19:30:00.000Z" });
+  const server = fakeServer(() => json(200, { data: {} }));
+  for (const everywhere of [false, true]) {
+    const a = fakeAuth();
+    const d = deps(server, a.auth);
+    await d.store.setItemAsync(EMAIL_NOTE_KEY, note);
+    const r = await signOutHere(d, everywhere);
+    assert.equal(r?.ok, true);
+    assert.deepEqual(a.calls.filter((c) => c.fn === "signOut"), [{ fn: "signOut", arg: everywhere ? "global" : "local" }]);
+    assert.equal(await d.store.getItemAsync(EMAIL_NOTE_KEY), null);
+  }
+  const failing = deps(server, fakeAuth({ signOut: async () => ({ error: { code: "unexpected_failure", status: 500 } }) }).auth);
+  await failing.store.setItemAsync(EMAIL_NOTE_KEY, note);
+  assert.equal((await signOutHere(failing))?.ok, false);
+  assert.equal(await failing.store.getItemAsync(EMAIL_NOTE_KEY), note, "still signed in, so the note stays");
+  assert.equal(await signOutHere(deps(server, null)), null);
+
+  const refused = deps(fakeServer(() => apiError(401, "not-signed-in", "Sign in again to do this.")), fakeAuth().auth);
+  await refused.store.setItemAsync(EMAIL_NOTE_KEY, note);
+  assert.deepEqual(await loadAccount(refused), { kind: "signed-out" });
+  assert.equal(await refused.store.getItemAsync(EMAIL_NOTE_KEY), null);
+
+  // The app's own deps keep the note in the device store, and the Account screen signs out through signOutHere.
+  assert.match(readFileSync(join(root, "lib/use-account.ts"), "utf8"), /emailNote: phoneEmailNote\(deviceStore\(\)\)/);
+  assert.match(readFileSync(join(root, "app/account/index.tsx"), "utf8"), /await signOutHere\(deps, everywhere\)/);
 });

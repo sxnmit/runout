@@ -14,6 +14,10 @@
 //   POST   /api/v1/admin/accounts/search          find accounts by exact email or part of a name (admin);
 //                                                  the words go in the body, never the address, so no
 //                                                  request log (ours or Vercel's) holds a searched email
+//   GET    /api/v1/account/email                  the sign-in email and a change waiting for its confirm link
+//   POST   /api/v1/account/email                  ask Supabase Auth to change it ({ email }); the same answer
+//                                                  whether or not another account has that address
+//   DELETE /api/v1/account/email                  cancel a waiting change
 //   PUT    /api/v1/admin/accounts/:userId/roles/:role     grant a role (admin)
 //   DELETE /api/v1/admin/accounts/:userId/roles/:role     take it away (admin)
 //   GET    /api/v1/admin/audit?limit=&before=&action=&account=
@@ -47,6 +51,13 @@ export type ConsentBody = z.infer<typeof ConsentBody>;
 
 export const LinkPlayerBody = z.strictObject({ eventId: EventId, code: z.string().max(64) });
 export type LinkPlayerBody = z.infer<typeof LinkPlayerBody>;
+
+/** Long enough for any typed address; the rule (254 characters, a real address shape) is the domain's. */
+export const ChangeEmailBody = z.strictObject({ email: z.string().max(400) });
+export type ChangeEmailBody = z.infer<typeof ChangeEmailBody>;
+
+/** The sign-in email, and a change waiting for its confirm link (address and when it was asked for), or null. */
+export type SignInEmailReply = { email: string; pending: { email: string; sentAt: string } | null };
 
 export type ConsentState = { kind: ConsentKind; version: string; granted: boolean; at: string; current: boolean };
 

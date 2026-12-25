@@ -63,9 +63,11 @@ export type {
   AuditFilter,
   AuditPageEntryRow,
   AuditPageRow,
+  EmailBegin,
   FoundAccountRow,
   LinkResult,
   LinkedPlayerRow,
+  SignInEmailRow,
 } from "./accounts-store.ts";
 export type { AccessKind, AccessList, AccessScope, AccessStore, ClaimResult, DeviceKind, DeviceRow, OwnedRow, RecoverResult, RecoveredThing } from "./access-store.ts";
 export type { InvitePeekRow, InviteRow, MyVenueRow, StaffRow, VenueStaffStore } from "./venue-staff-store.ts";
