@@ -198,6 +198,44 @@ export function cleanSignup(input: SignupInput): CleanSignup {
   };
 }
 
+/**
+ * The details a director may correct on a sign-up (the privacy notice's
+ * "ask the event's director"): the name, phone and email. The Fargo rating,
+ * skill level and Fargo ID stay as the player gave them.
+ */
+export type SignupDetails = { name: string; phone: string; email: string };
+
+/** The fields of a sign-up a correction can change, in the form's order. */
+export const SIGNUP_DETAIL_FIELDS = ["name", "phone", "email"] as const;
+export type SignupDetailField = (typeof SIGNUP_DETAIL_FIELDS)[number];
+
+/** The problems with corrected details, in the sign-up form's own words: checkSignup with nothing else changed. */
+export const checkSignupDetails = (d: SignupDetails): string[] => checkSignup({ ...d, fargoRating: null, skill: null, fargoId: "" });
+
+/** Corrected details as a sign-up stores them (cleanSignup's rules), once checkSignupDetails has passed. */
+export function cleanSignupDetails(d: SignupDetails): { name: string; phone: string; phoneKey: string; email: string | null } {
+  const { name, phone, phoneKey: key, email } = cleanSignup({ ...d, fargoRating: null, skill: null, fargoId: "" });
+  return { name, phone, phoneKey: key, email };
+}
+
+/** The details a sign-up holds now, as the edit form starts them (a missing email is blank). */
+export const detailsOf = (r: Pick<Registration, "name" | "phone" | "email">): SignupDetails => ({ name: r.name, phone: r.phone, email: r.email ?? "" });
+
+/**
+ * Which fields a correction changes, once both are cleaned: the audit log
+ * records these names and never the old or new values. Empty means the
+ * correction changes nothing and nothing is sent.
+ */
+export function changedSignupDetails(before: Pick<Registration, "name" | "phone" | "email">, after: SignupDetails): SignupDetailField[] {
+  const a = cleanSignupDetails(detailsOf(before));
+  const b = cleanSignupDetails(after);
+  const changed: SignupDetailField[] = [];
+  if (a.name !== b.name) changed.push("name");
+  if (a.phone !== b.phone) changed.push("phone");
+  if (a.email !== b.email) changed.push("email");
+  return changed;
+}
+
 /** The most sign-up rows one event takes, every status counted (register_player's limit). */
 export const MAX_SIGNUP_ROWS = 400;
 

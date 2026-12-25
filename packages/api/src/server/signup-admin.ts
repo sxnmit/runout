@@ -8,9 +8,23 @@
 // (packages/domain/src/signup.ts: settingsRefusal, toPromote).
 
 import { sameKey, type DirectorKey } from "@runout/domain/access";
-import { NO_SUCH_SIGNUP, settingsRefusal, toPromote, type RegistrationStatus } from "@runout/domain/signup";
+import {
+  trimPhone,
+  checkSignupDetails,
+  cleanSignupDetails,
+  NO_SUCH_SIGNUP,
+  problemsMessage,
+  settingsRefusal,
+  toPromote,
+  type RegistrationStatus,
+  type SignupDetailField,
+  type SignupDetails,
+} from "@runout/domain/signup";
+import { checkTeamSignup, cleanName, TEAM_REQUEST_FIELDS, type TeamRequestField, type TeamSignupInput } from "@runout/domain/team-signup";
 import type { Store } from "@runout/db/server";
-import type { SignupAdminReply, SignupSettingsBody, SignupSettingsReply } from "../contract.ts";
+import type { SignupAdminReply, SignupDetailsReply, SignupSettingsBody, SignupSettingsReply, TeamRequestDetailsReply } from "../contract.ts";
+import { sentence } from "../db.ts";
+import { OverLimit, type Limit, type RateLimited } from "./limits.ts";
 import { hashKey, WRONG_KEY } from "./save-event.ts";
 import { raisedByDatabase } from "./save-event.ts";
 import { CANCELLED_SIGNUP, summaryOf } from "./signup.ts";
@@ -93,6 +107,127 @@ export async function setRegistrationStatus(
     // trigger refuses it and the transaction is rolled back. Withdrawing and
     // the other changes still work while cancelled.
     if (raisedByDatabase(e, "this event was cancelled")) return { ok: false, code: "refused", message: CANCELLED_SIGNUP };
+    throw e;
+  }
+  return outcome === null || outcome === "refused" ? wrongKey : outcome;
+}
+
+/** What a correction is refused with when the new phone is another sign-up's for this event (0230). */
+export const PHONE_TAKEN = "Another sign-up for this event already has that phone number.";
+const PHONE_TAKEN_RAISED = "another sign-up for this event already has that phone";
+
+/**
+ * The limit a correction with the right key is counted against
+ * (limits.ts, correctionLimits): the event's corrections this minute.
+ * `judge` turns the counts into a refusal, or null.
+ */
+export type CorrectionLimits = { limits: Limit[]; judge(counts: number[]): RateLimited | null };
+
+/** A correction over its limit, in the outcome's shape. */
+type Limited = { ok: false; code: "rate-limited"; message: string; retryAfter: number };
+
+/**
+ * Counts one correction once the key is right, before the details are
+ * checked or anything is locked, so a correction over the limit waits on
+ * nobody; OverLimit rolls its count back with the transaction.
+ */
+async function countCorrection(write: { count(counters: Limit[]): Promise<number[]> }, limits: CorrectionLimits | undefined): Promise<void> {
+  if (!limits) return;
+  const refused = limits.judge(await write.count(limits.limits));
+  if (refused) throw new OverLimit(refused);
+}
+
+export type DetailsOutcome =
+  | { ok: true; reply: SignupDetailsReply }
+  | WrongKey
+  | Limited
+  | { ok: false; code: "not-found" | "refused"; message: string }
+  | { ok: false; code: "invalid"; message: string; problems: string[] };
+
+/**
+ * Corrects one sign-up's name, phone and email (0230's server_signup_edit,
+ * which also writes the audit entry with the changed fields' names). The key
+ * is checked first, then the details, with the sign-up form's own rule
+ * (checkSignupDetails), so only the director learns what is wrong with them.
+ * Nothing is locked for a wrong key or a bad detail. Not refused once the
+ * event is over or cancelled: the director's other sign-up changes still
+ * work then, and a correction is the player's right while the details are
+ * kept. `registrationId` null: as for setRegistrationStatus.
+ */
+export async function editSignupDetails(
+  store: Store,
+  input: { id: string; key: DirectorKey; keyHash?: string; registrationId: string | null; details: SignupDetails; limits?: CorrectionLimits },
+): Promise<DetailsOutcome> {
+  const { registrationId } = input;
+  let outcome: DetailsOutcome | "refused" | null;
+  try {
+    outcome = await store.withSignupAdmin<DetailsOutcome>(input.id, keyCheck(input), async (_event, write) => {
+      await countCorrection(write, input.limits);
+      if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+      const problems = checkSignupDetails(input.details);
+      if (problems.length > 0) return { ok: false, code: "invalid", message: problemsMessage(problems), problems };
+      const { name, phone, email } = cleanSignupDetails(input.details);
+      const edited = await write.editDetails(registrationId, { name, phone, email });
+      if (!edited.found) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+      return { ok: true, reply: { fields: edited.fields as SignupDetailField[] } };
+    });
+  } catch (e) {
+    if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
+    if (raisedByDatabase(e, PHONE_TAKEN_RAISED)) return { ok: false, code: "refused", message: PHONE_TAKEN };
+    throw e;
+  }
+  return outcome === null || outcome === "refused" ? wrongKey : outcome;
+}
+
+/** What a team request correction answers when this event has no request with that id. */
+export const NO_SUCH_TEAM_REQUEST = "There is no such team request for this event.";
+
+export type TeamDetailsOutcome =
+  | { ok: true; reply: TeamRequestDetailsReply }
+  | WrongKey
+  | Limited
+  | { ok: false; code: "not-found" | "refused"; message: string }
+  | { ok: false; code: "invalid"; message: string; problems: string[] };
+
+const TEAM_FIELDS = new Set<string>(TEAM_REQUEST_FIELDS);
+
+/**
+ * Corrects one team request's team name, captain's contact and players'
+ * names (0230's server_team_request_edit, which checks everything again as
+ * register_team does, takes the team sign-up locks and writes the audit
+ * entry). As for a sign-up's correction: the key is checked first (a wrong
+ * one counts toward the director routes' limit in the route), then the form's
+ * own checks (checkTeamSignup); the database's refusals (team size, SL cap,
+ * a taken name, player or phone, a team already added) come back in its
+ * plain words. `requestId` null: a malformed id, answered as no such request.
+ */
+export async function editTeamRequestDetails(
+  store: Store,
+  input: { id: string; key: DirectorKey; keyHash?: string; requestId: string | null; team: TeamSignupInput; limits?: CorrectionLimits },
+): Promise<TeamDetailsOutcome> {
+  const { requestId, team } = input;
+  let outcome: TeamDetailsOutcome | "refused" | null;
+  try {
+    outcome = await store.withSignupAdmin<TeamDetailsOutcome>(input.id, keyCheck(input), async (_event, write) => {
+      await countCorrection(write, input.limits);
+      if (requestId === null) return { ok: false, code: "not-found", message: NO_SUCH_TEAM_REQUEST };
+      const problems = checkTeamSignup(team, null);
+      if (problems.length > 0) return { ok: false, code: "invalid", message: `${problems.join(". ")}.`, problems };
+      const edited = await write.editTeamRequest(requestId, {
+        teamName: cleanName(team.teamName),
+        captainName: cleanName(team.captainName),
+        captainPhone: trimPhone(team.captainPhone),
+        email: team.email.trim() || null,
+        players: team.players.map((p) => ({ name: cleanName(p.name), sl: p.sl })),
+      });
+      if (!edited.found) return { ok: false, code: "not-found", message: NO_SUCH_TEAM_REQUEST };
+      return { ok: true, reply: { fields: edited.fields.filter((f): f is TeamRequestField => TEAM_FIELDS.has(f)) } };
+    });
+  } catch (e) {
+    if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
+    // The function's own refusals are raise exception (P0001) in plain words for the director.
+    const err = e as { code?: unknown; message?: unknown } | null;
+    if (err?.code === "P0001" && typeof err.message === "string") return { ok: false, code: "refused", message: sentence(err.message) };
     throw e;
   }
   return outcome === null || outcome === "refused" ? wrongKey : outcome;

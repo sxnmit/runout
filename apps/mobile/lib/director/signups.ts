@@ -11,7 +11,7 @@ import type { SignupAdminReply } from "@runout/api/contract";
 import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SettingsSaved, type SignupSettings } from "@runout/domain/director/signup-settings";
 import type { Tournament } from "@runout/domain/engine";
 import { parseWhole, type Typed } from "@runout/domain/money";
-import { cancelledByPlayers, MAX_CAP, spotsLeft as spotsLeftFor, type Registration, type RegistrationStatus } from "@runout/domain/signup";
+import { cancelledByPlayers, MAX_CAP, spotsLeft as spotsLeftFor, type Registration, type RegistrationStatus, type SignupDetails } from "@runout/domain/signup";
 import type { SignupServer } from "./signup-server.ts";
 
 /** How often an open Sign-ups tab reads the list: the web's POLL_MS (apps/events/lib/use-registrations.ts). No faster without a server check. */
@@ -201,6 +201,13 @@ export type SignupsController = {
   setSpots(spots: number): Promise<ChangeResult>;
   /** Confirm, waitlist or remove one sign-up by its id. One at a time; reads the list again after. */
   move(registrationId: string, status: RegistrationStatus): Promise<ChangeResult>;
+  /**
+   * Corrects one sign-up's name, phone and email (the Edit form; checked before by its corrector,
+   * and again by the server). Reads the list again once it went through. Never sent again on no answer.
+   * `phoneChanged`: the phone was among what changed, so the tab shows its fixed line (the server never
+   * says whose a phone is).
+   */
+  edit(registrationId: string, details: SignupDetails): Promise<ChangeResult & { phoneChanged?: boolean }>;
 };
 
 /** Refusal codes that mean this phone's key is not the event's (see @runout/domain/director/refusal). */
@@ -303,7 +310,7 @@ export function createSignupsController(deps: { id: string; key: string; server:
     return { ok: false, reason: "refused", message: result.error };
   };
 
-  const answerOf = (a: ServerSignupChange<null>): ChangeResult => {
+  const answerOf = (a: ServerSignupChange<unknown>): ChangeResult => {
     if (a.status === "changed") return { ok: true };
     if (a.status === "refused") {
       if (KEY_CODES.has(a.code)) {
@@ -348,6 +355,16 @@ export function createSignupsController(deps: { id: string; key: string; server:
       } finally {
         set({ moving: false });
       }
+    },
+    async edit(registrationId, details) {
+      const stop = before();
+      if (stop) return stop;
+      changes++;
+      const answer = await server.details({ id, key, registrationId, ...details });
+      const result = answerOf(answer);
+      // Read again after it went through; a refusal changed nothing, and the next poll reads anyway.
+      if (result.ok) await reread();
+      return result.ok && answer.status === "changed" && answer.value.fields.includes("phone") ? { ...result, phoneChanged: true } : result;
     },
   };
 }

@@ -292,8 +292,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     ]);
     assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...PUSH_FUNCTIONS, ...ACCESS_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
-      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions, 0200's push functions and 0232's device access functions: the other rules are in the server",
+      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...PUSH_FUNCTIONS, ...ACCESS_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code", "public.server_signup_edit", "public.server_team_request_edit"].sort(),
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions, 0200's push functions 0230's sign-up and team request corrections and 0232's device access functions: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }
@@ -571,6 +571,12 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
     ["0227_a.sql", "0228_b.sql", "0229_c.sql", "0230_d.sql", "0231_e.sql", "0232_device_access.sql"],
   );
   assert.throws(() => migrationOrder([...teams, "0233_next.sql"]), /0232 is missing/, "0232 itself is not waiting");
+  // 0230 (sign-up corrections) skips 0227 to 0229, open pull requests, until they land.
+  assert.deepEqual(migrationOrder([...teams, "0230_signup_corrections.sql"]).at(-1), "0230_signup_corrections.sql");
+  assert.deepEqual(
+    migrationOrder([...teams, "0227_a.sql", "0228_b.sql", "0229_c.sql", "0230_signup_corrections.sql"]).slice(-4),
+    ["0227_a.sql", "0228_b.sql", "0229_c.sql", "0230_signup_corrections.sql"],
+  );
 });
 
 test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {
@@ -587,7 +593,7 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
     // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions, 0190 the venue finder functions and 0200 the push functions: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...PUSH_FUNCTIONS, ...ACCESS_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...PUSH_FUNCTIONS, ...ACCESS_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code", "public.server_signup_edit", "public.server_team_request_edit"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);

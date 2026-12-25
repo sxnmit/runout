@@ -16,6 +16,6 @@
 ## Minimisation rules for new code
 
 - An account holds a display name, nothing else personal. Email stays in Supabase Auth. No phone, address or birth date on an account.
-- The audit log holds ids, role names, document versions and counts. Never a name, an email, a phone or free text someone typed.
+- The audit log holds ids, role names, document versions, counts and the names of fields a director corrected on a sign-up or a team request (`signup.updated`, `team_request.updated`, migration 0230). Never a name, an email, a phone or free text someone typed, and never the old or the new value of a corrected field.
 - Logs (request logs, Sentry) hold route patterns, statuses and request ids. Never a token, a user id, a code or a body. Sentry strips URL fragments, where sign-in links carry their tokens.
 - A new kind of personal data needs a row in this table and in the privacy notice in the same pull request.
