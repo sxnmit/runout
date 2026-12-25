@@ -2,7 +2,8 @@
 // players, see the places and money before the confirm, then Finish it. The picks, the engine's
 // refusal and the step are in components/director/finish/finish-view.ts (finishRefusal and
 // finishWith, the web's finish card words); the copy changes only through the open event's apply.
-// Undo in the shell takes a finish back, as on the web.
+// Undo in the shell takes a finish back, as on the web. Once finished, the screen offers "Rate
+// these matches" (components/director/finish/rate-card.tsx); nothing rates by itself.
 // Contract: apps/mobile/tests/dms5-contract.md.
 import type { Tournament } from "@runout/domain/engine";
 import { REASON_MAX } from "@runout/domain/lifecycle";
@@ -22,6 +23,7 @@ import {
   runnerUpLabel,
   winnerLabel,
 } from "@/components/director/finish/finish-view";
+import { RateMatches } from "@/components/director/finish/rate-card";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,6 +53,7 @@ export default function FinishScreen() {
         <Text variant="muted">
           {t.status === "done" ? "The result is on the Payouts tab." : "Only a running event that isn't cancelled can be finished by hand."}
         </Text>
+        {t.status === "done" && event.saved ? <RateMatches t={t} directorKey={event.saved.key} /> : null}
         <Button variant="outline" className="self-start" onPress={back}>
           <Text>Back to Payouts</Text>
         </Button>
@@ -67,7 +70,7 @@ export default function FinishScreen() {
     const done = await event.apply(finishStep(pick.winner, pick.runnerUp, note));
     setBusy(false);
     if (!done.ok) return setRefused(`${done.message}.`);
-    back();
+    // Stays here: the finished screen offers "Rate these matches" next, and Back to Payouts.
   };
 
   const choose = (set: (id: string | null) => void) => (playerId: string | null) => {
