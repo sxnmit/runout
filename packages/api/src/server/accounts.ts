@@ -27,7 +27,7 @@ import {
 } from "@runout/domain/accounts";
 import { isSignupCode } from "@runout/domain/signup";
 import type { AccountRow, AccountStore } from "@runout/db/server";
-import type { RatingHistorySource } from "./account-export.ts";
+import type { RatingHistorySource, VenueLinksSource } from "./account-export.ts";
 import type {
   AccountReply,
   AuditReply,
@@ -164,21 +164,23 @@ export function unlinkPlayer(store: AccountStore, input: { userId: string; playe
  * Everything Runout keeps about the caller. Works before the profile is made too (the sign-in alone is data).
  * The database answers the rows (migration 0231); `ratingHistory` adds the ratings worked out from them
  * (account-export.ts) as rankings.ratingHistory, first, so a failed read leaves no "exported" audit entry.
- * Without it (no rankings store) rankings.ratingHistory is null.
+ * Without it (no rankings store) rankings.ratingHistory is null. `venueLinks` adds the halls the account is on
+ * the staff of and the hall pages it owns as venues (account-export.ts), read first for the same reason; null without it.
  */
 export async function exportAccount(
   store: AccountStore,
   input: { userId: string },
   ratingHistory?: RatingHistorySource,
+  venueLinks?: VenueLinksSource,
 ): Promise<AccountOutcome<Record<string, unknown>>> {
-  const history = ratingHistory ? await ratingHistory(input.userId) : null;
+  const [history, venues] = await Promise.all([ratingHistory ? ratingHistory(input.userId) : null, venueLinks ? venueLinks(input.userId) : null]);
   const doc = await store.exportData(input.userId);
   if (!doc) return no("not-signed-in", GONE);
   const rankings = doc.rankings;
   if (rankings && typeof rankings === "object" && !Array.isArray(rankings)) {
-    return ok({ ...doc, rankings: { ...(rankings as Record<string, unknown>), ratingHistory: history } });
+    return ok({ ...doc, rankings: { ...(rankings as Record<string, unknown>), ratingHistory: history }, venues });
   }
-  return ok(doc);
+  return ok({ ...doc, venues });
 }
 
 /**

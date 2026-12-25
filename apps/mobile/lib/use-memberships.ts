@@ -23,10 +23,22 @@ export function useMemberships(): UseMemberships {
   useEffect(() => {
     const client = authClient();
     if (!client) return;
-    const { data } = client.auth.onAuthStateChange((event) => {
-      // Token refreshes change nothing on the list. A sign-in or out may be another person, so
-      // the old rows go before the reread.
-      if (event === "SIGNED_IN" || event === "SIGNED_OUT") void act.reset();
+    // Whose list is on screen: undefined until the first answer says who is signed in.
+    let shown: string | null | undefined;
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      const who = session?.user?.id ?? null;
+      if (event === "INITIAL_SESSION") {
+        shown = who;
+        return;
+      }
+      // Token refreshes change nothing on the list. On the web, supabase-js also sends SIGNED_IN
+      // for the same person each time they come back to the tab, so a sign-in resets only when
+      // it's someone else (or nobody was known yet); a running cancel or remove keeps its notice.
+      // A sign-out always drops the rows before the reread.
+      if (event === "SIGNED_OUT" || (event === "SIGNED_IN" && who !== shown)) {
+        shown = event === "SIGNED_OUT" ? null : who;
+        void act.reset();
+      }
     });
     return () => data.subscription.unsubscribe();
   }, [act]);

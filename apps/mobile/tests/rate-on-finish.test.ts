@@ -18,6 +18,7 @@ import { rateCalls, rateKv } from "../lib/director/rate-calls.ts";
 import { createDirectorStore } from "../lib/director/store.ts";
 import { directorKey, memCopyStore, memKeyStore } from "./dms1-fakes.ts";
 import { event, started } from "./dms5-fixtures.ts";
+import { signInKey } from "../lib/sign-in-key.ts";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => readFileSync(join(here, p), "utf8");
@@ -323,7 +324,7 @@ test("phone: signing in from the card restarts it on the new sign-in and shows t
   assert.equal(venueReads, 1);
 
   // Sign in on the account screen; this screen stayed mounted under it.
-  g.__session = { status: "in", email: "staff@example.com" };
+  g.__session = { status: "in", email: "staff@example.com", userId: "user-staff" };
   tree();
   await tick();
   now = tree();
@@ -337,15 +338,16 @@ test("phone: signing in from the card restarts it on the new sign-in and shows t
   (game.props.onPress as () => void)();
   assert.equal(button(tree(), WORDS.button).props.disabled, false);
 
-  // A token refresh (same person) changes nothing: no restart, the pick stays.
-  g.__session = { status: "in", email: "staff@example.com" };
+  // A token refresh (same person, even after changing their sign-in email) changes nothing: no
+  // restart, the pick stays. The card goes by the user id, not the email.
+  g.__session = { status: "in", email: "new-address@example.com", userId: "user-staff" };
   tree();
   await tick();
   assert.equal(venueReads, 2);
   assert.equal(button(tree(), WORDS.button).props.disabled, false);
 
-  // Someone else signs in on this phone: the card starts over for them.
-  g.__session = { status: "in", email: "other@example.com" };
+  // Someone else signs in on this phone (here even with that same email): the card starts over for them.
+  g.__session = { status: "in", email: "new-address@example.com", userId: "user-other" };
   tree();
   await tick();
   assert.equal(venueReads, 3);
@@ -365,6 +367,44 @@ test("phone: signing in from the card restarts it on the new sign-in and shows t
   await tick();
   assert.ok(tree().some((e) => text(e) === WORDS.signedOut));
   assert.equal(venueReads, 4);
+});
+
+test("phone: the sign-in restart key is the user id, never the email", () => {
+  const ann = signInKey({ status: "in", email: "ann@example.com", userId: "user-a" });
+  assert.equal(ann, "in:user-a");
+  assert.equal(signInKey({ status: "in", email: "ann.new@example.com", userId: "user-a" }), ann, "an email change is the same person");
+  assert.notEqual(signInKey({ status: "in", email: "ann@example.com", userId: "user-b" }), ann, "another account with that email is not");
+  assert.equal(signInKey({ status: "in", email: null, userId: "user-c" }) === signInKey({ status: "in", email: null, userId: "user-d" }), false, "two accounts with no email differ");
+  for (const k of [ann, signInKey({ status: "in", email: "x@y.z" })]) assert.equal(k?.includes("@"), false, String(k));
+  assert.deepEqual([signInKey({ status: "loading" }), signInKey({ status: "out" }), signInKey({ status: "off" })], [null, "out", "off"]);
+});
+
+test("phone: useSession hands on the user id with the email, so the key above has it", async () => {
+  type World = { states: unknown[]; effect: (() => unknown) | null; listener: ((event: string, session: unknown) => void) | null };
+  const w: World = { states: [], effect: null, listener: null };
+  (globalThis as unknown as { __us: World }).__us = w;
+  const stubs: Record<string, string> = {
+    react: "export const useState = (init) => [init, (x) => globalThis.__us.states.push(x)]; export const useEffect = (fn) => { globalThis.__us.effect = fn; };",
+    "./auth.ts": `const client = { auth: {
+      getSession: async () => ({ data: { session: { user: { id: "user-a", email: "a@example.com" } } } }),
+      onAuthStateChange: (cb) => { globalThis.__us.listener = cb; return { data: { subscription: { unsubscribe() {} } } }; },
+    } }; export const authClient = () => client;`,
+  };
+  const out = ts.transpileModule(readFileSync(join(here, "lib", "use-session.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const code = out.replace(/from "([^"]+)"/g, (_m, spec: string) => {
+    if (stubs[spec]) return `from "${dataUrl(stubs[spec])}"`;
+    if (spec === "./sign-in-key.ts") return `from "${pathToFileURL(join(here, "lib", "sign-in-key.ts")).href}"`;
+    throw new Error(`no stand-in for ${spec}`);
+  });
+  const { useSession } = (await import(dataUrl(code))) as typeof import("../lib/use-session.ts");
+  assert.deepEqual(useSession(), { status: "loading" });
+  w.effect?.();
+  await tick();
+  assert.deepEqual(w.states.at(-1), { status: "in", email: "a@example.com", userId: "user-a" });
+  w.listener?.("SIGNED_IN", { user: { id: "user-b", email: "a@example.com" } });
+  assert.deepEqual(w.states.at(-1), { status: "in", email: "a@example.com", userId: "user-b" });
+  w.listener?.("SIGNED_OUT", null);
+  assert.deepEqual(w.states.at(-1), { status: "out" });
 });
 
 test("phone: a good Finish stays on the finish screen, which then offers Rate these matches; nothing navigates away", async () => {

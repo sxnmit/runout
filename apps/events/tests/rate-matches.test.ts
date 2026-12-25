@@ -66,7 +66,7 @@ function hooks() {
   return h;
 }
 type Hooks = ReturnType<typeof hooks>;
-type WebFakes = { account: unknown; venues: (token: string) => Promise<unknown> };
+type WebFakes = { account: unknown; venues: (token: string) => Promise<unknown>; send?: (token: string) => Promise<unknown> };
 const g = globalThis as unknown as { __hooks: Hooks; __web: WebFakes };
 const viaHooks = ["useEffect", "useMemo", "useRef", "useState"].map((n) => `export const ${n} = (...a) => globalThis.__hooks.${n}(...a);`).join("\n");
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -77,7 +77,9 @@ const STUBS: Record<string, string> = {
   "next/link": dataUrl("export default function Link(props) { return { type: 'a', props }; }"),
   "@/lib/use-account": dataUrl("export const useAccount = () => ({ state: globalThis.__web.account });"),
   "@runout/api/venue-staff-client": dataUrl("export const venueStaffClient = (token) => ({ myVenues: () => globalThis.__web.venues(token) });"),
-  "@runout/api/rankings-client": dataUrl("export const sendResultsOnServer = async () => { throw new Error('nothing is sent'); };"),
+  "@runout/api/rankings-client": dataUrl(
+    "export const sendResultsOnServer = async (eventId, body, { token }) => { if (!globalThis.__web.send) throw new Error('nothing is sent'); return globalThis.__web.send(token); };",
+  ),
 };
 
 async function loadCard() {
@@ -242,7 +244,8 @@ test("web: the card restarts when who is signed in changes, and shows the rate s
   assert.ok(sawText(now, WORDS.signedOut));
   assert.ok(now.some((e) => e.type === "a" && text(e) === "Sign in"));
 
-  g.__web.account = { kind: "ready", token: "token-ann" };
+  const ANN = { userId: "user-ann" };
+  g.__web.account = { kind: "ready", token: "token-ann", account: ANN, userId: "user-ann" };
   tree();
   await tick();
   now = tree();
@@ -251,17 +254,49 @@ test("web: the card restarts when who is signed in changes, and shows the rate s
   assert.equal(now.some((e) => e.type === "a" && text(e) === "Sign in"), false);
   assert.ok(sawText(now, WORDS.pickGame), "the rate step: pick the game");
 
+  const game = () => {
+    const found = tree().filter((e) => e.type === "select" && text(e).includes("9-ball"));
+    assert.equal(found.length, 1);
+    return found[0];
+  };
+  (game().props.onChange as (e: unknown) => void)({ target: { value: "9-ball" } });
+  assert.equal(game().props.value, "9-ball");
+
   // The same sign-in read again keeps the card as it is.
-  g.__web.account = { kind: "ready", token: "token-ann" };
+  g.__web.account = { kind: "ready", token: "token-ann", account: ANN, userId: "user-ann" };
   tree();
   await tick();
   assert.deepEqual(reads, ["token-ann"]);
 
+  // A refreshed token for the same person (supabase-js sends SIGNED_IN on every return to the tab,
+  // and useAccount reads again): no restart, the pick stays, and a send uses the new token.
+  g.__web.account = { kind: "ready", token: "token-ann-2", account: ANN, userId: "user-ann" };
+  tree();
+  await tick();
+  assert.deepEqual(reads, ["token-ann"], "no restart on a refreshed token");
+  assert.equal(game().props.value, "9-ball", "the pick stays");
+  const sentWith: string[] = [];
+  g.__web.send = async (token) => {
+    sentWith.push(token);
+    return { ok: true, data: { recorded: 3, skipped: 0 } };
+  };
+  press(button(tree(), WORDS.button));
+  press(button(tree(), WORDS.yes));
+  await tick();
+  assert.deepEqual(sentWith, ["token-ann-2"], "the send goes with the newest token");
+  // A token refresh while the result line shows keeps it.
+  g.__web.account = { kind: "ready", token: "token-ann-3", account: ANN, userId: "user-ann" };
+  tree();
+  await tick();
+  assert.ok(tree().some((e) => e.props.role === "status" && text(e) === "Rated: 3 matches sent to the rankings."));
+
   // Someone else signs in: the card starts over with their sign-in.
-  g.__web.account = { kind: "ready", token: "token-bo" };
+  g.__web.account = { kind: "ready", token: "token-bo", account: { userId: "user-bo" }, userId: "user-bo" };
   tree();
   await tick();
   assert.deepEqual(reads, ["token-ann", "token-bo"]);
+  assert.equal(game().props.value, "", "the new person picks the game again");
+  g.__web.send = undefined;
 });
 
 test("web: taking the event off this device also forgets its Already rated note", async () => {
@@ -281,7 +316,7 @@ test("web: taking the event off this device also forgets its Already rated note"
 test("web: the card sends through the rankings desk's own sendResultsOnServer and shows only once the event is finished", () => {
   const card = read("components/rate-matches.tsx");
   assert.match(card, /import \{ sendResultsOnServer \} from "@runout\/api\/rankings-client"/);
-  assert.match(card, /send: \(eventId, body\) => sendResultsOnServer\(eventId, body, \{ token \}\)/);
+  assert.match(card, /sendResultsOnServer\(eventId, body, \{ token: tokenNow\.current \}\)/);
   assert.match(read("components/rankings/manage.tsx"), /sendResultsOnServer\(/, "the desk uses the same call");
   assert.match(card, /if \(t\.status !== "done"\) return null;/);
   for (const banned of ["fetch(", "made.confirm("]) assert.equal(card.includes(banned), false, banned);

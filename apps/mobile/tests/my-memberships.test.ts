@@ -725,12 +725,53 @@ test("J1-J4: a cancel, resume or remove still running at a sign-out and new sign
   }
 });
 
+test("J1-J4: the last account's late answer never frees the next account's own running call", async () => {
+  for (const late of ["worked", "refused"] as const) {
+    let releaseOld: () => void = () => {};
+    let releaseNew: () => void = () => {};
+    const oldGate = new Promise<void>((r) => (releaseOld = r));
+    const newGate = new Promise<void>((r) => (releaseNew = r));
+    const theirs = mem({ id: "theirs" });
+    const next = mem({ id: "next-1", userId: "u-2", venueName: "Other Hall" });
+    const { c, seen } = screen([
+      ok({ memberships: [theirs] }),
+      async () => {
+        await oldGate;
+        return late === "worked" ? ok({ membership: { ...theirs, status: "cancelling" } }) : fail(409, "conflict", "This membership is already set to end.");
+      },
+      ok({ memberships: [next] }),
+      async () => {
+        await newGate;
+        return ok({ membership: { ...next, status: "cancelling", cancelAt: END } });
+      },
+      ok({ memberships: [{ ...next, status: "cancelling", cancelAt: END }] }),
+    ]);
+    await c.load();
+    c.ask("cancel", "theirs");
+    const oldRun = c.confirm();
+    await c.reset(); // the next person signs in
+    c.ask("cancel", "next-1");
+    const newRun = c.confirm();
+    assert.equal(c.state().busy, "cancel", late);
+    releaseOld();
+    await oldRun;
+    assert.equal(c.state().busy, "cancel", `${late}: the next account's cancel still runs, so its buttons still wait`);
+    assert.deepEqual(c.state().ask, { kind: "cancel", id: "next-1" }, late);
+    await c.confirm(); // a double tap while it runs sends nothing
+    assert.equal(seen.length, 4, `${late}: one cancel each`);
+    releaseNew();
+    await newRun;
+    assert.equal(c.state().busy, null, late);
+    assert.match(c.state().said ?? "", /Cancelled/, late);
+  }
+});
+
 type HookWorld = {
   api: unknown;
   client: unknown;
   focus: (() => void)[];
   effects: (() => (() => void) | void)[];
-  listeners: ((event: string) => void)[];
+  listeners: ((event: string, session?: { user: { id: string } } | null) => void)[];
   unsubscribed: number;
   states: ScreenState[];
 };
@@ -747,7 +788,7 @@ export function useEffect(fn) { ${HW}.effects.push(fn); }`,
 };
 const fakeClient = () => ({
   auth: {
-    onAuthStateChange(cb: (event: string) => void) {
+    onAuthStateChange(cb: (event: string, session?: { user: { id: string } } | null) => void) {
       H.listeners.push(cb);
       return { data: { subscription: { unsubscribe: () => (H.unsubscribed += 1) } } };
     },
@@ -781,14 +822,14 @@ test("J7: the screen's hook reads when the screen comes into view and again on s
   assert.equal(s.seen.length, 1, "a token refresh rereads nothing");
 
   const mark = H.states.length;
-  H.listeners[0]("SIGNED_IN");
+  H.listeners[0]("SIGNED_IN", { user: { id: "u-1" } });
   await settle();
   assert.equal(s.seen.length, 2, "a sign-in rereads");
   assert.deepEqual(H.states[mark].list, { kind: "loading" }, "and drops the last person's rows first");
   assert.equal(H.states.at(-1)!.list.kind, "offline");
 
   s.box.token = null;
-  H.listeners[0]("SIGNED_OUT");
+  H.listeners[0]("SIGNED_OUT", null);
   await settle();
   assert.equal(H.states.at(-1)!.list.kind, "signed-out", "a sign-out rereads and asks to sign in");
   assert.equal(s.seen.length, 2, "signed out, the reread sends nothing");
@@ -808,6 +849,67 @@ test("J7: a build with no sign-in never reads and never listens", async () => {
   assert.equal(H.states.at(-1)?.list.kind, "off");
   assert.equal(H.effects[0](), undefined);
   assert.equal(H.listeners.length, 0);
+});
+
+test("J7: coming back to the tab (SIGNED_IN for the same person) keeps a running cancel and its notice; someone else resets", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const theirs = mem({ id: "mine" });
+  const s = server([
+    ok({ memberships: [theirs] }),
+    async () => {
+      await gate;
+      return ok({ membership: { ...theirs, status: "cancelling", cancelAt: END } });
+    },
+    ok({ memberships: [{ ...theirs, status: "cancelling", cancelAt: END }] }),
+    ok({ memberships: [mem({ id: "other", userId: "u-2" })] }),
+  ]);
+  freshHook(s.api, fakeClient());
+  const { useMemberships } = await loadHook();
+  const { act } = useMemberships() as unknown as { act: { ask: (k: string, id: string) => void; confirm: () => Promise<void> } };
+  H.effects[0]();
+  H.listeners[0]("INITIAL_SESSION", { user: { id: "u-1" } });
+  H.focus[0]();
+  await settle();
+  assert.equal(s.seen.length, 1);
+  act.ask("cancel", "mine");
+  const running = act.confirm();
+  assert.equal(H.states.at(-1)!.busy, "cancel");
+
+  // The web build's supabase-js sends SIGNED_IN for the same user on every return to the tab.
+  H.listeners[0]("SIGNED_IN", { user: { id: "u-1" } });
+  H.listeners[0]("TOKEN_REFRESHED", { user: { id: "u-1" } });
+  await settle();
+  assert.equal(s.seen.length, 2, "no reread: only the cancel was sent");
+  assert.equal(H.states.at(-1)!.busy, "cancel", "the running cancel keeps its sheet");
+  release();
+  await running;
+  await settle();
+  assert.match(H.states.at(-1)!.said ?? "", /Cancelled/, "and its notice lands");
+
+  // A different person signing in on this device does reset.
+  const mark = H.states.length;
+  H.listeners[0]("SIGNED_IN", { user: { id: "u-2" } });
+  await settle();
+  assert.deepEqual(H.states[mark].list, { kind: "loading" }, "the last person's rows go first");
+  assert.deepEqual(rowsOf(H.states.at(-1)!)?.map((m) => m.id), ["other"]);
+  assert.equal(H.states.at(-1)!.said, null);
+});
+
+test("J7: with no first answer about who is signed in, a sign-in still resets", async () => {
+  const s = server([ok({ memberships: [mem({ id: "first" })] }), ok({ memberships: [mem({ id: "second" })] })]);
+  freshHook(s.api, fakeClient());
+  const { useMemberships } = await loadHook();
+  useMemberships();
+  H.effects[0]();
+  H.focus[0]();
+  await settle();
+  H.listeners[0]("SIGNED_IN", { user: { id: "u-1" } });
+  await settle();
+  assert.equal(s.seen.length, 2, "unknown before, so it rereads");
+  H.listeners[0]("SIGNED_IN", { user: { id: "u-1" } });
+  await settle();
+  assert.equal(s.seen.length, 2, "the same person again rereads nothing");
 });
 
 test("J7: Me links to My memberships when signed in, finished or not", () => {
