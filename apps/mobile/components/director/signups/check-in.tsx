@@ -5,6 +5,9 @@
 // shows the name, rating and lives only, for a busy door. Every change goes through the open
 // event's apply, so it saves offline and Undo takes it back; Paid / Not paid is not undoable, as
 // the web. The rules and words are lib/director/check-in.ts's.
+// QA minor 1: Paid / Not paid wear the kit's success and neutral tones (paidTone) at one fixed
+// width, so "Not paid" doesn't read as an error and "Here" stays put when it flips. Minor 3: the
+// count takes the focus when check-in opens, as the web's checkin.tsx does.
 import type { Tournament } from "@runout/domain/engine";
 import type { Registration } from "@runout/domain/signup";
 import { useMemo, useState } from "react";
@@ -13,9 +16,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
-import { CHECK_IN, checkInStep, checkInView, createTapGuard, paidStep, type CheckInRowView } from "@/lib/director/check-in";
+import { CHECK_IN, checkInStep, checkInView, createTapGuard, paidStep, paidTone, type CheckInRowView } from "@/lib/director/check-in";
 import type { DirectorEvent } from "@/lib/director/use-director-event";
+import { useFocusNext } from "@/lib/use-focus-next";
 import { cn } from "@/lib/utils";
+
+/** The kit tones of the Paid / Not paid button: success edge and text once paid, the neutral field edge before. */
+const PAID_TONE = {
+  ok: { box: "border-status-ok", text: "text-status-ok" },
+  neutral: { box: "border-input", text: "text-muted-foreground" },
+} as const;
 
 type Apply = DirectorEvent<Tournament>["apply"];
 
@@ -44,12 +54,13 @@ function Row({ row, onTap, onPaid }: { row: CheckInRowView; onTap: (row: CheckIn
       {row.paid ? (
         <Button
           size="sm"
-          variant={row.paid.paid ? "outline" : "destructive"}
+          variant="outline"
+          className={cn("w-28", PAID_TONE[paidTone(row.paid.paid)].box)}
           accessibilityState={{ selected: row.paid.paid }}
           aria-label={`${row.name}: ${row.paid.label}`}
           onPress={() => onPaid(row)}
         >
-          <Text>{row.paid.label}</Text>
+          <Text className={PAID_TONE[paidTone(row.paid.paid)].text}>{row.paid.label}</Text>
         </Button>
       ) : null}
     </View>
@@ -76,6 +87,8 @@ export function CheckIn({
   // When each row was last tapped, so a double tap counts once instead of checking in and straight out.
   const guard = useMemo(() => createTapGuard(), []);
   const view = checkInView(t, registrations, query, showWaiting);
+  // Opening check-in swaps out the button that opened it: the count takes the focus, as on the web.
+  const { target } = useFocusNext<"count">("count");
 
   const tap = async (row: CheckInRowView) => {
     if (!guard.allow(row.registrationId, Date.now())) return;
@@ -97,9 +110,13 @@ export function CheckIn({
           <Text variant="label" className="text-muted-foreground">
             {CHECK_IN.title}
           </Text>
-          <Text variant="display" aria-live="polite" accessibilityLiveRegion="polite">
-            {view.count}
-          </Text>
+          {/* tabIndex -1: focusable by the code above only, never a tab stop. The heading role sits on the
+              accessible wrapper, since VoiceOver reads only the wrapper and would drop the inner Text's. */}
+          <View ref={target("count")} tabIndex={-1} accessible role="heading" aria-level={1}>
+            <Text variant="display" role={undefined} aria-level={undefined} aria-live="polite" accessibilityLiveRegion="polite">
+              {view.count}
+            </Text>
+          </View>
           <Text variant="muted">{view.help}</Text>
         </CardHeader>
         <CardContent className="flex-row gap-2">

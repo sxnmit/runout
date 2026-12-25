@@ -5,7 +5,7 @@
 // What the captain types is held by the form only: never kept on the phone or logged.
 // Plain .ts with no React Native or Expo import, so Node runs it.
 
-import { problemField, teamSignupProblems, type TakenTeam, type TeamSignupInput, type TeamSignupProblem } from "@runout/domain/team-signup";
+import { problemField, teamSignupProblems, type TakenTeam, type TeamSignupField, type TeamSignupInput, type TeamSignupProblem } from "@runout/domain/team-signup";
 import { teamSl, toPublic, type PublicTeamEvent, type TeamEvent } from "@runout/domain/teams";
 import type { TeamSignupInfo, TeamSignupReply, TeamSignupServer } from "./team-signup-server.ts";
 
@@ -156,16 +156,31 @@ export type JoinForm = {
   submitDisabled: boolean;
   /** JOIN.closed while sign-ups are closed. */
   closedNote: string | null;
-  /** The first problem, "(and N more above)" when there are more; null when the closed note already says it. */
+  /**
+   * The first problem, "(and N more above)" when there are more; null when the closed note already
+   * says it, or when the only problem is the combined skill level, whose line sits right above (QA minor 4).
+   */
   summary: string | null;
 };
+
+/** A problem as the form shows it: a whole sentence, with its full stop (the domain's words have none). */
+export function sentence(message: string): string {
+  const m = message.trim();
+  return /[.!?)]$/.test(m) ? m : `${m}.`;
+}
 
 export function joinForm(page: PublicTeamEvent, draft: TeamJoinDraft, problems: TeamSignupProblem[], closed: boolean, sending: boolean): JoinForm {
   const full = isFull(page);
   const total = teamSl(joinInput(draft));
   const first = problems[0];
   // The closed notice already says this once the page knows sign-ups closed.
-  const summary = first && !(closed && first.message === JOIN.closed) ? (problems.length > 1 ? `${first.message} (and ${problems.length - 1} more above)` : first.message) : null;
+  const repeatsAbove = problems.length === 1 && first?.field === "slTotal";
+  const summary =
+    first && !(closed && first.message === JOIN.closed) && !repeatsAbove
+      ? problems.length > 1
+        ? `${first.message} (and ${problems.length - 1} more above)`
+        : sentence(first.message)
+      : null;
   return {
     heading: full ? JOIN.joinWaiting : JOIN.register,
     playersNote: `All ${page.teamSize} players with their skill level (SL), the captain too if they play. Combined SL can be up to ${page.slCap}.`,
@@ -176,6 +191,43 @@ export function joinForm(page: PublicTeamEvent, draft: TeamJoinDraft, problems: 
     closedNote: closed ? JOIN.closed : null,
     summary,
   };
+}
+
+/** The problems a send found, with the form as it was sent. */
+export type ShownProblems = { problems: TeamSignupProblem[]; sent: TeamJoinDraft };
+
+/** What the form holds for one field, to tell whether the captain has changed it since the send. */
+function fieldValue(draft: TeamJoinDraft, field: TeamSignupField): string {
+  if (field === "slTotal") return draft.players.map((p) => p.sl).join(",");
+  const player = /^player-(\d+)-(name|sl)$/.exec(field);
+  if (player) {
+    const row = draft.players[Number(player[1]) - 1];
+    return row ? (player[2] === "sl" ? row.sl : row.name) : "";
+  }
+  return draft[field as "teamName" | "captainName" | "captainPhone" | "email"] ?? "";
+}
+
+/**
+ * The problems to show as the captain fixes them (QA minor 5), so a fixed problem doesn't stay on
+ * screen until the next Send. Each problem a send found is checked again on the form as it is now,
+ * with the domain's own rules: one that still holds shows in its new words ("is 17", not "is 18"),
+ * one that no longer holds goes, and nothing new is added while typing. A problem only the server
+ * found stays until its field is changed; one about the whole request (closed, the event's limit)
+ * stays until the next Send.
+ */
+export function liveProblems(page: PublicTeamEvent, shown: ShownProblems | null, draft: TeamJoinDraft): TeamSignupProblem[] {
+  if (!shown) return [];
+  const taken: TakenTeam[] = page.teams.map((t) => ({ name: t.name, players: t.players }));
+  const now = teamSignupProblems(joinInput(draft), page, taken);
+  const before = teamSignupProblems(joinInput(shown.sent), page, taken);
+  return shown.problems.flatMap((p) => {
+    if (p.field === null) return [p];
+    const field = p.field;
+    const fresh = now.find((x) => x.field === field);
+    if (fresh) return [fresh];
+    const foundHere = before.some((x) => x.field === field);
+    return !foundHere && fieldValue(draft, field) === fieldValue(shown.sent, field) ? [p] : [];
+  });
 }
 
 export type JoinResult =
