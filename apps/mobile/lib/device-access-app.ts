@@ -1,7 +1,9 @@
 // lib/device-access.ts's deps on this phone: the app's api (with the sign-in token), the
-// director store and server (lib/director/device.ts), and the league codes (secure store).
+// director store and server (lib/director/device.ts), the league codes (secure store), and the
+// league operator keys (device keys only, kept for the signed-in account: 0043).
 
 import { appLeagueDeps } from "@/components/leagues/app-deps";
+import { operatorKeys, signedInAccount } from "@/components/leagues/operator-app";
 import { api } from "./api.ts";
 import { copyStore, director } from "./director/device.ts";
 import { openWithKey } from "./director/events-here.ts";
@@ -28,6 +30,12 @@ export function phoneAccessDeps(): PhoneAccessDeps {
         const old = await codes.get(t.teamId);
         await codes.put({ ...(old ?? {}), leagueId: t.leagueId, seasonId: t.seasonId, teamId: t.teamId, teamName: t.teamName, role: "captain", captainCode: t.captainCode, at: new Date().toISOString() });
       },
+    },
+    async keepLeague(l) {
+      const accountId = await signedInAccount();
+      if (!accountId) return false;
+      await operatorKeys().put({ leagueId: l.leagueId, leagueName: l.leagueName, key: l.key, accountId, at: new Date().toISOString() });
+      return true;
     },
   };
 }

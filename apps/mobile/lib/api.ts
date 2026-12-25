@@ -56,6 +56,12 @@ export type CallOptions = {
   auth?: AuthMode;
   /** Extra headers, such as the idempotency key of a write. */
   headers?: Record<string, string>;
+  /**
+   * The header the sign-in token goes in, when not Authorization: a league operator step that
+   * needs a key and a sign-in keeps the key in Authorization and the token in x-runout-sign-in
+   * (LEAGUE_SIGN_IN_HEADER, docs/decisions/0043-league-operator-on-phone.md D-P06).
+   */
+  tokenHeader?: string;
   /** Stops the call, for a screen that closes while it is pending. */
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -161,7 +167,7 @@ export function createApi(options: ApiOptions) {
 
     const headers: Record<string, string> = { accept: "application/json", ...opts.headers };
     if (opts.body !== undefined) headers["content-type"] = "application/json";
-    if (token) headers.authorization = `Bearer ${token}`;
+    if (token) headers[opts.tokenHeader ?? "authorization"] = `Bearer ${token}`;
 
     // AbortSignal.timeout isn't on every phone's JavaScript engine: a timer does the same.
     const abort = new AbortController();

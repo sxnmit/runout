@@ -8,7 +8,7 @@ import { autoLink, CAPPED, DEVICE_ID, deviceName, linkAll, linkOne, markMadeHere
 
 const DEVICE_KEY = `rk1_${"D".repeat(43)}`;
 
-function world(opts: { events?: { id: string; name: string; key: string; rev: number }[]; teams?: { teamId: string; leagueId: string; seasonId: string; teamName: string; captainCode?: string }[]; answer?: (path: string, body: Record<string, unknown>) => unknown } = {}) {
+function world(opts: { events?: { id: string; name: string; key: string; rev: number }[]; teams?: { teamId: string; leagueId: string; seasonId: string; teamName: string; captainCode?: string }[]; answer?: (path: string, body: Record<string, unknown>) => unknown; keepLeague?: (l: { leagueId: string; leagueName: string; key: string }) => Promise<boolean> } = {}) {
   const notes = new Map<string, string>();
   const posts: [string, Record<string, unknown>, unknown][] = [];
   const kept: unknown[] = [];
@@ -23,6 +23,7 @@ function world(opts: { events?: { id: string; name: string; key: string; rev: nu
     events: async () => opts.events ?? [],
     keepEvent: async (id, key) => (kept.push(["event", id, key]), id !== "gone99"),
     teams: { list: async () => opts.teams ?? [], putCaptain: async (t) => void kept.push(["team", t]) },
+    keepLeague: async (l) => (kept.push(["league", l]), opts.keepLeague ? opts.keepLeague(l) : true),
   };
   return { deps, notes, posts, kept };
 }
@@ -86,7 +87,7 @@ test("words: the web's owned line, device names that tell two apart, and the 100
   assert.ok(r2.ok && !r2.message.includes(CAPPED));
 });
 
-test("recoverHere: keeps fresh keys where the phone keeps its own, never over a key it holds; leagues go to a browser", async () => {
+test("recoverHere: keeps fresh keys where the phone keeps its own, never over a key it holds; a league's device key is kept for running it here", async () => {
   const things: RecoveredThing[] = [
     { kind: "event", id: "ev0001", name: "Friday", key: `rk1_${"1".repeat(43)}`, eventKind: "lives" },
     { kind: "event", id: "ev0002", name: "Here already", key: `rk1_${"2".repeat(43)}` },
@@ -105,13 +106,35 @@ test("recoverHere: keeps fresh keys where the phone keeps its own, never over a 
     ["event", "ev0001", things[0].key],
     ["event", "gone99", things[2].key],
     ["team", { teamId: "T1", leagueId: "L1", seasonId: "S1", teamName: "Sharks", captainCode: things[3].key }],
+    ["league", { leagueId: "L1", leagueName: "Tuesday", key: things[4].key }],
   ]);
   assert.ok(r.ok);
   assert.deepEqual(r.events.map((e) => e.id), ["ev0001", "ev0002"]);
-  assert.equal(r.message, "Got back 2 events and 1 team on this phone. 1 event couldn't be loaded just now. Try again in a moment. Your league runs from a browser: sign in there and tap Get my events back.");
+  assert.ok(r.ok && r.leagues.length === 1 && r.leagues[0].id === "L1");
+  assert.equal(r.message, "Got back 2 events, 1 league and 1 team on this phone. 1 event couldn't be loaded just now. Try again in a moment.");
   await recoverHere(w.deps);
   assert.deepEqual(w.posts[1][1], { device: "phone", deviceId: "dev-7" }, "the same phone replaces its own keys");
   const refused = world({ answer: () => ({ ok: false, code: "conflict", message: "You already have 10 devices", field: "deviceId", status: 409 }) });
   assert.deepEqual(await recoverHere(refused.deps), { ok: false, message: "You already have 10 devices" });
   assert.equal(recoverMessage({ events: 0, teams: 0, leagues: 0, missed: 0 }), "Nothing is linked to your account yet. Link events from the phone or browser that has them.");
+});
+
+test("recoverHere: a league whose key this phone couldn't keep (nobody signed in, or the store refused) is counted as missed, not got back", async () => {
+  const things: RecoveredThing[] = [
+    { kind: "league", id: "L1", name: "Tuesday", key: `rk1_${"5".repeat(43)}` },
+    { kind: "league", id: "L2", name: "Thursday", key: `rk1_${"6".repeat(43)}` },
+  ];
+  const w = world({
+    answer: (path) => (path === "/access/recover" ? { ok: true, data: { deviceId: "dev-7", things }, status: 200 } : null),
+    keepLeague: async (l) => {
+      if (l.leagueId === "L2") throw new Error("store full");
+      return false;
+    },
+  });
+  const r = await recoverHere(w.deps);
+  assert.ok(r.ok);
+  assert.deepEqual(r.leagues, []);
+  assert.equal(r.message, "2 leagues couldn't be kept on this phone. Try again in a moment.");
+  assert.equal(recoverMessage({ events: 1, teams: 0, leagues: 2, missed: 0 }), "Got back 1 event and 2 leagues on this phone.");
+  assert.ok(!recoverMessage({ events: 0, teams: 0, leagues: 1, missed: 0 }).includes("browser"), "leagues no longer go to a browser");
 });

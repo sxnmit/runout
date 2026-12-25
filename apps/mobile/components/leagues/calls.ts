@@ -84,6 +84,9 @@ const failed = <T>(call: Extract<ApiCall<T>, { ok: false }>): Extract<Outcome<ne
 
 const nowIso = (deps: LeagueDeps) => (deps.now ? deps.now() : new Date()).toISOString();
 
+/** An operator key typed as a captain code: it isn't kept here; the way to run the league on this phone. */
+export const OPERATOR_KEY_TYPED = "That's the league's operator key, which this phone doesn't keep. Link the league to your account in a browser, then tap Get my events back here to run it from Leagues you run.";
+
 /** Words for a code this phone couldn't keep: the call worked, but the next screen needs the code. */
 const NOT_KEPT = "This phone couldn't save the team's code. Try again, and keep the team page open.";
 
@@ -116,8 +119,8 @@ export async function saveCaptainCode(deps: LeagueDeps, ref: TeamRef & { teamNam
     if (call.code === "wrong-key" || call.code === "no-key") return { ok: false, message: "That isn't this team's captain code.", field: "code", code: call.code };
     return failed(call);
   }
-  // The operator key works wherever a captain code does, but it runs the whole league: it stays off phones.
-  if (call.data.as !== "captain") return { ok: false, message: "That's the league's operator key. Run the league on the web.", field: "code", code: "operator-key" };
+  // The operator key works wherever a captain code does, but it runs the whole league: phones keep only device keys for it (0043).
+  if (call.data.as !== "captain") return { ok: false, message: OPERATOR_KEY_TYPED, field: "code", code: "operator-key" };
   try {
     const kept = await deps.codes.put({ ...ref, teamName: call.data.team.name || ref.teamName, role: "captain", captainCode: typed, at: nowIso(deps) });
     return { ok: true, data: { team: kept } };
