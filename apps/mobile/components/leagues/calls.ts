@@ -7,8 +7,9 @@ import { route, type Api, type ApiCall, type CallOptions } from "../../lib/api.t
 import { cleanName as cleanTeamName, LIMITS } from "@runout/domain/league";
 import { trimPhone } from "@runout/domain/signup";
 import type { TeamCode, TeamCodes } from "./codes.ts";
+import { bracketLayout, myTeamIds, type BracketLayout } from "./bracket-layout.ts";
 import { inviteCodeFrom, inviteLink } from "./invite.ts";
-import type { JoinReply, MyLeaguesReply, NewTeamReply, PublicLeague, ResultReply, ScheduleView, StandingsView, TeamView } from "./types.ts";
+import type { Fixture, JoinReply, MyLeaguesReply, NewTeamReply, PlayoffsView, PublicLeague, ResultReply, ScheduleView, StandingsView, TeamView } from "./types.ts";
 import { joinProblems, personProblems, teamPath } from "./view.ts";
 
 export type SeasonRef = { leagueId: string; seasonId: string };
@@ -20,6 +21,7 @@ export type LeagueCalls = {
   league(leagueId: string): Promise<ApiCall<{ league: PublicLeague }>>;
   schedule(leagueId: string, seasonId: string): Promise<ApiCall<ScheduleView>>;
   standings(leagueId: string, seasonId: string): Promise<ApiCall<StandingsView>>;
+  playoffs(leagueId: string, seasonId: string): Promise<ApiCall<PlayoffsView>>;
   team(ref: TeamRef, code: string): Promise<ApiCall<{ team: TeamView; as: "captain" | "operator" }>>;
   join(body: { code: string; name: string; phone: string; email?: string }): Promise<ApiCall<JoinReply>>;
   enterResult(ref: FixtureRef, captainCode: string, body: { homeGames: number; awayGames: number; rev?: number }): Promise<ApiCall<ResultReply>>;
@@ -51,6 +53,7 @@ export function leagueCalls(api: Api): LeagueCalls {
     league: (leagueId) => api.get(route`/leagues/${leagueId}`, PUBLIC),
     schedule: (leagueId, seasonId) => api.get(route`/leagues/${leagueId}/seasons/${seasonId}/schedule`, PUBLIC),
     standings: (leagueId, seasonId) => api.get(route`/leagues/${leagueId}/seasons/${seasonId}/standings`, PUBLIC),
+    playoffs: (leagueId, seasonId) => api.get(route`/leagues/${leagueId}/seasons/${seasonId}/playoffs`, PUBLIC),
     team: (ref, code) => api.get(teamAt(ref), withCode(code)),
     // A join needs no account: the join code is the permission.
     join: (body) => api.post("/leagues/join", body, PUBLIC),
@@ -306,4 +309,29 @@ export async function removePlayer(deps: LeagueDeps, ref: TeamRef, rosterId: str
     }
   }
   return { ok: true, data: undefined };
+
+/**
+ * The Playoffs tab's read: the season's bracket and its schedule again (both public reads), and
+ * which teams are this phone's, from the codes held here and the signed-in person's leagues.
+ * Scores come from the fresh schedule, so a retry shows a result counted since the page loaded;
+ * if that read fails, the page's `fixtures` stand in. Only the bracket read can fail it:
+ * your-team marks are a nicety, so a store or sign-in problem only drops them.
+ */
+export async function readPlayoffs(
+  deps: LeagueDeps,
+  ref: { leagueId: string; seasonId: string },
+  fixtures: readonly Fixture[],
+  today: string,
+): Promise<Outcome<BracketLayout>> {
+  const calls = leagueCalls(deps.api);
+  const [playoffs, schedule, saved, mine] = await Promise.all([
+    calls.playoffs(ref.leagueId, ref.seasonId),
+    calls.schedule(ref.leagueId, ref.seasonId).catch(() => null),
+    deps.codes.list().catch(() => []),
+    calls.mine().catch(() => null),
+  ]);
+  if (!playoffs.ok) return failed(playoffs);
+  const ids = myTeamIds(ref.seasonId, saved, mine?.ok ? mine.data : null);
+  const scores = schedule?.ok && Array.isArray(schedule.data?.fixtures) ? schedule.data.fixtures : fixtures;
+  return { ok: true, data: bracketLayout(playoffs.data, scores, ids, today) };
 }
