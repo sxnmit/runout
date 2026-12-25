@@ -23,6 +23,13 @@ We collect only what each feature needs (limiting collection).
 | Consent history (which document version you agreed to, when; marketing yes or no) | Account holders | Proof of consent; asking again when a document changes | Runout database |
 | Name, phone, optional email, optional Fargo ID and rating, skill | Players signing up for an event | The director runs the event, contacts players, seeds and handicaps | Runout database, visible to that event's director |
 | Team name; captain's name, phone and optional email; each teammate's name and skill level | The captain asking for a spot for a team, from the event's sign-up page on the web or in the Runout phone app (the captain types the teammates' names and skill levels for them) | The director contacts the captain, checks the team fits the event's size and skill cap, and adds the team | Runout database, visible to that event's director. The public sign-up page shows only the names of teams waiting for the host |
+| League team name and roster (display names, captain or player, when each joined or left) | Captains and players in a league | Running the season: schedule, results, standings | Runout database. League, team names and standings are public; roster names go to the operator and team members |
+| Name, phone and optional email of a league captain or player | Captains making a team, players joining one | The league operator contacts the team | Runout database, visible to the league operator only |
+| League match results and every change to them (who entered or changed a result, and when) | Captains and the league operator | Standings, and checking a disputed result | Runout database. Scores and standings are public |
+| Rated matches (players, venue, game type, winner, score, date), directors' corrections with their reason, your appeals with your reason and the director's answer, and whether you chose to be on public leaderboards | Directors who send results; players who appeal or choose | Working out ratings and leaderboards, and fixing mistakes | Runout database. Your name, rating and results are public only after you turn that on |
+| Your own drills, practice sessions, notes and scores | Account holders who log practice | Showing your progress | Runout database, visible to you only (a drill you share by link shows that drill's text) |
+| Your venue memberships: plan, status, price, dates, and the Stripe test-mode ids that tie them to a subscription | Account holders who join a venue's plan | Member prices, the venue's member list, matching Stripe's reports | Runout database. The venue's owners and managers see your display name, plan and status. Card details and what you type on Stripe's Checkout page are held by Stripe |
+| Your phone's push token for one event sign-up (only if you allow notifications in the phone app; saving is off until its retention is decided) | Players using the phone app | Telling you when you're called to a table | Runout database, used only by the server to send through Expo |
 | Links between your account and your past sign-ups | Account holders who link them | Your history in one place | Runout database |
 | Event results and standings | Directors | Running the event; the public live view | Runout database (public by design) |
 | Venue staff membership and roles | Venue owners | Who may work at a venue | Runout database |
@@ -45,8 +52,10 @@ We do not collect birth dates, home addresses, payment card numbers (payments, w
 
 - With the director of an event you sign up for (your name, phone, email and rating for that event).
 - With the director of a team event a captain asks to join: the captain's name, phone and email, and the names and skill levels of the teammates the captain listed. While the request waits, the team name is public on the sign-up page.
-- Publicly: names and results on an event's live view and TV board.
-- With service providers who host or process it for us: Supabase (database and sign-in), Vercel (hosting), Sentry (error reports), Stripe (payments, test mode only today). [Each provider's hosting region to be confirmed; see below.]
+- Publicly: names and results on an event's live view and TV board; league, season and team names, match scores and standings on league pages; your name, rating and results on leaderboards only if you turn that on.
+- With a league's operator: the phone and email of each captain and player on its teams.
+- With a venue's owners and managers: your display name, plan and membership status if you join their plan, and appeals you make about a match at their venue.
+- With service providers who host or process it for us: Supabase (database and sign-in), Vercel (hosting), Sentry (error reports), Stripe (payments, test mode only today), Expo (delivers phone notifications, given only the push token and the message). [Each provider's hosting region to be confirmed; see below.]
 - Never sold. Never used for advertising.
 
 **[Law 25]** Before personal information is communicated outside Quebec, a privacy impact assessment (PIA) is needed, and the information must get adequate protection there. Supabase, Vercel and Sentry may host outside Quebec and outside Canada.
@@ -59,6 +68,12 @@ Rules: `docs/legal/retention.md`, enforced in code.
 - Sign-in (email, password hash, sessions): removed when you delete your account.
 - Event sign-ups: kept with the event for its director's records. [Retention period after the event: open question.]
 - Team sign-up requests (declined ones too, so the director can restore them): kept with the event and deleted with it. [Retention period after the event: proposed, waiting on Sunny; open question 1.]
+- League teams, rosters and results: with the league. The operator can delete a season before it starts, or cancel a running season and then delete it, which removes its rosters, results and their history. A finished season can't be deleted, and a league with one is archived instead. A removed contact leaves the roster row with the typed name. [Retention period after a season ends: proposed, waiting on Sunny; open question 10.]
+- League captain and player phone and email: [no rule removes them today; proposed, waiting on Sunny; open question 10.]
+- Rated matches, corrections and appeals: [no retention rule today; they go when the venue is deleted, and a director sending an event's results again deletes that event's matches no longer in its results unless corrected or appealed; proposed, waiting on Sunny; open question 11.] Turning public leaderboards off hides you at once.
+- Practice: until you delete it or your account.
+- Memberships: while they run; deleting your account cancels any subscription first. [Retention period after a membership ends: proposed, waiting on Sunny; open question 12.]
+- Phone push tokens: until the sign-up is withdrawn, the event ends, or [at most 30 days: proposed, waiting on Sunny; open question 13].
 - Audit log: 2 years, then purged automatically. Ids only.
 - Request-limit counters: about an hour.
 - Data exports: built when you ask, never stored.
@@ -70,6 +85,8 @@ On the account page you can, yourself and at any time:
 - **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, audit entries about you). **[Law 25]** portability in a structured, commonly used technological format.
 - **Correct** your display name. To correct a sign-up's details, or a team request's (yours as captain, or your name on a team), ask the event's director.
 - **Withdraw** marketing consent.
+- **See, download and delete** your practice data, and turn public leaderboards on or off.
+- **Remove** a venue membership that has ended. To leave a league team, use your leave code or ask the captain or operator.
 - **Delete** your account. Your sign-ups stay with their events, unlinked, so directors keep results. Team requests are never linked to an account, so they are not in your export and stay with their events too. [Whether deletion must also blank past sign-ups' names and phones: open question.]
 
 You can also write to the person in charge of personal information. We answer within 30 days. You may complain to the Office of the Privacy Commissioner of Canada, and **[Law 25]** in Quebec to the Commission d'accès à l'information (CAI).
@@ -96,3 +113,7 @@ You can also write to the person in charge of personal information. We answer wi
 7. Whether 2 years is right for the audit log, and 1 hour for request counters.
 8. Terms of use: a separate draft is needed (the app's `/terms` page is a placeholder).
 9. Team sign-ups: a captain gives other people's names and skill levels without asking them, and those people get no notice. Whether the captain must confirm they have their teammates' consent, what the form should say, and how a teammate can ask to be removed.
+10. Leagues: how long rosters of former players and result history are kept after a season ends, and when a league captain's or player's phone and email are removed (no rule removes them today; suggested 90 days after their last season ends). Proposed, waiting on Sunny.
+11. Rankings: how long rated matches and the reasons in corrections and appeals are kept (suggested 5 years for matches, 2 years after the decision for reasons), and whether account deletion should remove a player's rated matches or only unlink them. Proposed, waiting on Sunny.
+12. Memberships: how long an ended membership and its history are kept (suggested 12 months after it ends), and whether account deletion should also delete the customer Stripe made at Checkout. Proposed, waiting on Sunny.
+13. Phone push tokens: whether 30 days is the right limit (F-3, decision 0035). Proposed, waiting on Sunny.
