@@ -522,7 +522,7 @@ test("every table has row security on, and the public roles' write policies can 
 });
 
 test("0012 may run before 0007 to 0010, which are waiting in open pull requests, 0016 skips the unused 0015, and 0018 skips #229's 0017; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225"]);
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230"]);
   const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql", "0011_signup_codes.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
   assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"].sort(), "some have landed");
@@ -554,6 +554,14 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
   assert.deepEqual(migrationOrder([...phone, "0221_a.sql", "0222_b.sql", "0226_team_signups.sql"]).slice(-3), ["0221_a.sql", "0222_b.sql", "0226_team_signups.sql"]);
   assert.throws(() => migrationOrder([...phone, "0227_next.sql"]), /0226 is missing/, "0226 itself is not waiting");
   assert.throws(() => migrationOrder([...phone, "0226_team_signups.sql"], WAITING_FOR.filter((n) => n < "0221")), /0221 is missing/, "without 0221 to 0225 waiting, the gap is refused");
+  // 0231 (the complete account export) skips 0227 to 0230 (league finder, league hall, admin screens, sign-up corrections) until they land, and runs after them once they do.
+  const teams = [...phone, "0226_team_signups.sql"];
+  assert.deepEqual(migrationOrder([...teams, "0231_account_export_complete.sql"]).at(-1), "0231_account_export_complete.sql");
+  assert.deepEqual(
+    migrationOrder([...teams, "0227_a.sql", "0228_b.sql", "0229_c.sql", "0230_d.sql", "0231_account_export_complete.sql"]).slice(-5),
+    ["0227_a.sql", "0228_b.sql", "0229_c.sql", "0230_d.sql", "0231_account_export_complete.sql"],
+  );
+  assert.throws(() => migrationOrder([...teams, "0232_next.sql"]), /0231 is missing/, "0231 itself is not waiting");
 });
 
 test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {
