@@ -1,0 +1,85 @@
+/* The admin pages (/admin/people, /admin/audit): components/admin.tsx. Kept
+   out of globals.css so parallel branches merge cleanly. Layout only: colours
+   come from the theme tokens through the shared classes. */
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.admin-nav a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.admin-nav a[aria-current="page"] {
+  color: var(--accent);
+}
+
+.admin-note:focus,
+.admin-list-h:focus {
+  outline: none;
+}
+
+.admin-people,
+.admin-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 10px;
+}
+
+.admin-person,
+.admin-entry {
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.admin-confirm {
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ground);
+}
+
+.admin-confirm p {
+  margin: 0;
+}
+
+.admin-who,
+.admin-detail {
+  margin: 0;
+}
+
+.admin-person-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* A refusal or a failed read: the warning colour rather than the accent, so it never reads as good news. */
+.banner.admin-warn {
+  background: transparent;
+  border-color: var(--warn);
+}
+
+.admin-note {
+  margin: 0;
+}

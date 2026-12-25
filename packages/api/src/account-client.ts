@@ -6,8 +6,10 @@
 import type { ApiReply } from "./contract.ts";
 import type { VenueAccountReply } from "./venue-finder-contract.ts";
 import type {
+  AuditFilter,
   AuditReply,
   CreateAccountBody,
+  FindAccountsReply,
   DeleteAccountReply,
   GetAccountReply,
   LinkPlayerReply,
@@ -65,10 +67,14 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
   unlinkPlayer: (playerId: string) => call<GetAccountReply>(token, "DELETE", `/api/v1/account/players/${encodeURIComponent(playerId)}`, undefined, opts),
   setRole: (userId: string, role: string, grant: boolean) =>
     call<RoleReply>(token, grant ? "PUT" : "DELETE", `/api/v1/admin/accounts/${encodeURIComponent(userId)}/roles/${encodeURIComponent(role)}`, undefined, opts),
-  audit: (limit?: number, before?: number) => {
+  // A POST so the words (often an email) never sit in a URL.
+  findAccounts: (query: string) => call<FindAccountsReply>(token, "POST", "/api/v1/admin/accounts/search", { query }, opts),
+  audit: (limit?: number, before?: number, filter: AuditFilter = {}) => {
     const q = new URLSearchParams();
     if (limit) q.set("limit", String(limit));
     if (before) q.set("before", String(before));
+    if (filter.action) q.set("action", filter.action);
+    if (filter.account) q.set("account", filter.account);
     const qs = q.toString();
     return call<AuditReply>(token, "GET", `/api/v1/admin/audit${qs ? `?${qs}` : ""}`, undefined, opts);
   },

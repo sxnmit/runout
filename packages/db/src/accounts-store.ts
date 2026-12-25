@@ -33,6 +33,15 @@ export type LinkResult =
 
 export type AuditEntryRow = { id: number; at: string; actor: string | null; subject: string | null; action: string; detail: unknown };
 
+/** An audit entry with the display names of who acted and who it was done to, read now (null once that account is gone). 0229. */
+export type AuditPageEntryRow = AuditEntryRow & { actorName: string | null; subjectName: string | null };
+/** One page of the audit log (0229): the entries, and every action the log holds, for a filter. */
+export type AuditPageRow = { entries: AuditPageEntryRow[]; actions: string[] };
+export type AuditFilter = { action: string | null; account: string | null };
+
+/** An account an admin found (0229): never its email or any contact detail. */
+export type FoundAccountRow = { userId: string; displayName: string; createdAt: string; roles: string[]; matchedBy: "email" | "name" };
+
 export interface AccountStore {
   get(userId: string): Promise<AccountRow | null>;
   /** True when made, false when it already existed, "no-user" when Supabase Auth has no such user. */
@@ -46,6 +55,10 @@ export interface AccountStore {
   delete(userId: string): Promise<"deleted" | "queued" | "last-admin">;
   setRole(actor: string, target: string, role: string, grant: boolean): Promise<"changed" | "unchanged" | "no-account" | "last-admin">;
   readAudit(actor: string, limit: number, before: number | null): Promise<AuditEntryRow[]>;
+  /** Accounts whose sign-in email is exactly `query`, or whose display name holds it (admins only, 0229). */
+  findAccounts(actor: string, query: string): Promise<FoundAccountRow[]>;
+  /** One page of the audit log, filtered by action and by account, with names (admins only, 0229). */
+  auditPage(actor: string, limit: number, before: number | null, filter: AuditFilter): Promise<AuditPageRow>;
   purgeAudit(actor: string | null, before: Date): Promise<number>;
 }
 
@@ -118,6 +131,36 @@ export function accountStore(run: Run): AccountStore {
           action: String(e.action),
           detail: e.detail ?? {},
         }));
+      }),
+    findAccounts: (actor, query) =>
+      run(async (sql) => {
+        const rows = json<Record<string, unknown>[]>(await one(sql, "select public.server_admin_find_accounts($1::uuid, $2::text) as r", [actor, query]));
+        return rows.map((a) => ({
+          userId: String(a.userId),
+          displayName: String(a.displayName),
+          createdAt: str(a.createdAt),
+          roles: (a.roles as unknown[]).map(String),
+          matchedBy: a.matchedBy === "email" ? "email" : "name",
+        }));
+      }),
+    auditPage: (actor, limit, before, filter) =>
+      run(async (sql) => {
+        const page = json<{ entries: Record<string, unknown>[]; actions: unknown[] }>(
+          await one(sql, "select public.server_admin_audit_page($1::uuid, $2::integer, $3::bigint, $4::text, $5::uuid) as r", [actor, limit, before, filter.action, filter.account]),
+        );
+        return {
+          entries: page.entries.map((e) => ({
+            id: Number(e.id),
+            at: str(e.at),
+            actor: (e.actor as string | null) ?? null,
+            subject: (e.subject as string | null) ?? null,
+            action: String(e.action),
+            detail: e.detail ?? {},
+            actorName: (e.actorName as string | null) ?? null,
+            subjectName: (e.subjectName as string | null) ?? null,
+          })),
+          actions: page.actions.map(String),
+        };
       }),
     purgeAudit: (actor, before) => run((sql) => one<number>(sql, "select public.server_audit_purge($1::uuid, $2::timestamptz) as r", [actor, before.toISOString()])),
   };

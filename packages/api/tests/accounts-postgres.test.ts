@@ -75,6 +75,13 @@ test("every accounts store call runs on real Postgres: casts on every parameter"
   const audit = await a.readAudit(U1, 10, null);
   assert.ok(audit.length > 3);
   assert.equal((await a.readAudit(U1, 10, audit[1].id)).length > 0, true);
+  // 0229's admin screens: a search by name (an email needs auth.users' real column, empty here) and the filtered page with nulls and values.
+  assert.deepEqual((await a.findAccounts(U1, "ben")).map((x) => [x.userId, x.roles]), [[U2, ["director"]]]);
+  assert.deepEqual(await a.findAccounts(U1, "nobody@example.com"), []);
+  const all = await a.auditPage(U1, 10, null, { action: null, account: null });
+  assert.equal(all.entries.length, audit.length);
+  const granted = await a.auditPage(U1, 10, all.entries[0].id + 1, { action: "role.granted", account: U2 });
+  assert.deepEqual(granted.entries.map((e) => [e.action, e.actorName, e.subjectName]), [["role.granted", "Ada L", "Ben"]]);
   assert.equal(await a.delete(U1), "last-admin");
   // The retention job purges with no actor; nothing is that old here.
   assert.equal(await a.purgeAudit(null, new Date(Date.now() - 800 * 24 * 60 * 60 * 1000)), 0);
