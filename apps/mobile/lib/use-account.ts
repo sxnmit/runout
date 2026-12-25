@@ -4,7 +4,7 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import type { AccountAuthApi } from "./account-auth.ts";
-import { createPendingProfiles, loadAccount, type AccountDeps, type AccountState } from "./account.ts";
+import { afterEdit, createPendingProfiles, loadAccount, reloadsAfter, type AccountDeps, type AccountState, type EditResult } from "./account.ts";
 import { api } from "./api.ts";
 import { authClient } from "./auth.ts";
 import { deviceStore } from "./device-store.ts";
@@ -20,7 +20,7 @@ export function accountDeps(): AccountDeps {
 }
 
 /** The account's state, read when the screen comes into view and whenever the sign-in changes. */
-export function useAccount(): { state: AccountState; reload: () => Promise<void> } {
+export function useAccount(): { state: AccountState; reload: () => Promise<void>; applyEdit: (r: EditResult) => void } {
   const [state, setState] = useState<AccountState>(() => (authClient() ? { kind: "loading" } : { kind: "off" }));
   const reload = useCallback(async () => {
     setState(await loadAccount(accountDeps()));
@@ -42,5 +42,14 @@ export function useAccount(): { state: AccountState; reload: () => Promise<void>
     return () => data.subscription.unsubscribe();
   }, [reload]);
 
-  return { state, reload };
+  /** After an edit: the account as the server's reply has it (unchanged on a failure), and a fresh read when the server says signed out or gone. */
+  const applyEdit = useCallback(
+    (r: EditResult) => {
+      setState((s) => afterEdit(s, r));
+      if (reloadsAfter(r)) void reload();
+    },
+    [reload],
+  );
+
+  return { state, reload, applyEdit };
 }
