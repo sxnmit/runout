@@ -34,12 +34,18 @@ const FIXTURE_WORDS: Record<Fixture["status"], string> = { scheduled: "", played
 export function joinProblems(form: JoinForm): Partial<Record<"name" | "phone" | "email" | "code", string>> {
   const out: Partial<Record<"name" | "phone" | "email" | "code", string>> = {};
   if (!inviteCodeFrom(form.code)) out.code = "This invite has no join code. Open the link your captain sent, or paste the code.";
+  return { ...out, ...personProblems(form) };
+}
+
+/** A person's name, phone and optional email, checked by the sign-up form's rules (joining, or a new team's captain). */
+export function personProblems(form: { name: string; phone: string; email: string }, reachedBy = "your captain"): Partial<Record<"name" | "phone" | "email", string>> {
+  const out: Partial<Record<"name" | "phone" | "email", string>> = {};
   const name = cleanName(form.name);
   if (!name) out.name = "Enter your name.";
   else if ([...name].length > MAX_NAME_LENGTH) out.name = "That name is too long.";
   else if (hasHiddenCharacters(name)) out.name = HIDDEN_CHARACTER_MESSAGE;
   const phone = trimPhone(form.phone);
-  if (!phone) out.phone = "Enter your phone number so your captain can reach you.";
+  if (!phone) out.phone = `Enter your phone number so ${reachedBy} can reach you.`;
   else if (!isPhone(phone)) out.phone = "That does not look like a phone number.";
   const email = form.email.trim();
   if (email && !isEmail(email)) out.email = "That does not look like an email address.";
@@ -198,4 +204,12 @@ export function myLeaguesView(reply: MyLeaguesReply | null, saved: readonly Team
       captainHere: !!s.captainCode,
     }));
   return { current, past, onThisPhone };
+}
+
+/** A form's errors without the one for a field being typed in (the same object when it has none). */
+export function withoutError<K extends string>(errors: Partial<Record<K, string>>, key: K): Partial<Record<K, string>> {
+  if (!(key in errors)) return errors;
+  const rest = { ...errors };
+  delete rest[key];
+  return rest;
 }
