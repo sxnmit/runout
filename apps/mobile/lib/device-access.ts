@@ -7,6 +7,7 @@
 //   linkAll     "Link this phone's events": the events this phone made. Anything else held here
 //               (an event opened from a director link, a captain code) comes back as `others`,
 //               each linked only by its own tap (linkOne) under OTHER_WARNING.
+//   claimHere   links one thing and gets this phone's key for it alone (0234), after making a league.
 //   recoverHere "Get my events back": fresh device keys, kept where the phone keeps its own
 //               (the director store's secure keys, the league codes, and for a league the
 //               operator key store, which keeps only device keys: docs/decisions/0043).
@@ -33,8 +34,10 @@ export type PhoneAccessDeps = {
     list(): Promise<{ teamId: string; leagueId: string; seasonId: string; teamName: string; captainCode?: string }[]>;
     putCaptain(entry: { teamId: string; leagueId: string; seasonId: string; teamName: string; captainCode: string }): Promise<void>;
   };
-  /** Keeps a league's device key for the signed-in account (components/leagues/operator-keys.ts). False when it couldn't. */
-  keepLeague: (league: { leagueId: string; leagueName: string; key: string }) => Promise<boolean>;
+  /** The Supabase user id signed in on this phone now, or null (components/leagues/operator-app.ts). */
+  account: () => Promise<string | null>;
+  /** Keeps a league's device key for the given account (components/leagues/operator-keys.ts). False when it couldn't. */
+  keepLeague: (league: { leagueId: string; leagueName: string; key: string; accountId: string }) => Promise<boolean>;
 };
 
 export const DEVICE_ID = "runout.access-device";
@@ -181,17 +184,34 @@ export function recoverMessage(r: { events: number; teams: number; leagues: numb
 
 export type Recovered = { ok: true; message: string; events: RecoveredThing[]; teams: RecoveredThing[]; leagues: RecoveredThing[] } | { ok: false; message: string };
 
+const keepDeviceId = async (notes: Notes, id: string | undefined | null) => {
+  if (!id) return;
+  try {
+    await notes.setItem(DEVICE_ID, id);
+  } catch {
+    // Not kept: the next recovery adds a device instead of replacing this one's keys.
+  }
+};
+
+/**
+ * Links one thing to the signed-in account with the key this phone holds, and has the server
+ * give this phone its own device key for that thing only (0234): no other key on this phone, and
+ * no other device's, changes. Used right after making a league here (docs/decisions/0043 D-P03).
+ */
+export async function claimHere(deps: Pick<PhoneAccessDeps, "api" | "notes">, kind: AccessKind, id: string, key: string): Promise<ApiCall<ClaimReply>> {
+  const r = await deps.api.post<ClaimReply>("/access/claim", { kind, id, key, device: "phone", deviceId: await note(deps.notes, DEVICE_ID) }, { auth: "required" });
+  if (r.ok) await keepDeviceId(deps.notes, r.data.deviceId);
+  return r;
+}
+
 /** "Get my events back" on this phone. */
 export async function recoverHere(deps: PhoneAccessDeps): Promise<Recovered> {
+  // The account is read before the call: league keys are kept only for it, and only if it is
+  // still the one signed in when they come back (0043 D-P02).
+  const accountId = await deps.account();
   const r = await deps.api.post<RecoverReply>("/access/recover", { device: "phone", deviceId: await note(deps.notes, DEVICE_ID) }, { auth: "required" });
   if (!r.ok) return { ok: false, message: r.message };
-  if (r.data.deviceId) {
-    try {
-      await deps.notes.setItem(DEVICE_ID, r.data.deviceId);
-    } catch {
-      // Not kept: the next recovery adds a device instead of replacing this one's keys.
-    }
-  }
+  await keepDeviceId(deps.notes, r.data.deviceId);
   const heldEvents = await deps.events();
   const heldTeams = await deps.teams.list();
   const events: RecoveredThing[] = [];
@@ -214,7 +234,8 @@ export async function recoverHere(deps: PhoneAccessDeps): Promise<Recovered> {
       // Always the fresh key: recovering again stopped the one this phone held (0041 D-K05).
       let kept = false;
       try {
-        kept = await deps.keepLeague({ leagueId: t.id, leagueName: t.name, key: t.key });
+        // Someone else signed in (or out) since the call: the key is dropped, never kept for them.
+        kept = accountId !== null && (await deps.account()) === accountId && (await deps.keepLeague({ leagueId: t.id, leagueName: t.name, key: t.key, accountId }));
       } catch {
         kept = false;
       }

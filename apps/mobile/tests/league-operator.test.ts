@@ -8,6 +8,7 @@ import test from "node:test";
 import { createApi } from "../lib/api.ts";
 import type { KeyStore } from "../lib/session-store.ts";
 import { createOperatorKeys, keyFor, runnable } from "../components/leagues/operator-keys.ts";
+import { claimHere } from "../lib/device-access.ts";
 import {
   ACTION_DONE,
   CONFIRM,
@@ -16,8 +17,12 @@ import {
   emptySeasonForm,
   finishLeague,
   fixtureButtons,
+  KEY_NOT_KEPT,
   KEY_STOPPED,
   makeLeague,
+  NOT_LINKED,
+  OTHER_ACCOUNT,
+  SIGN_IN_AGAIN,
   nightMovable,
   nights,
   openDates,
@@ -260,6 +265,15 @@ test("the hall signed out: pick sends nothing and says to sign in; the read keep
   assert.equal(seen.length, 0, "nothing sent without a sign-in");
 });
 
+test("the hall read answering wrong-key marks the key stopped, so the screen shows the Key stopped card", async () => {
+  const { api } = server((s) => (s.url === `${P}/hall` ? { status: 403, body: { error: { code: "wrong-key", message: "That key doesn't open this league.", fields: [] } } } : { status: 200, body: { data: { halls: [] } } }));
+  const read = await readHall(api, L, DEVICE_KEY);
+  assert.equal(read.stopped, true);
+  assert.equal(read.problem, KEY_STOPPED);
+  const other = server((s) => (s.url === `${P}/hall` ? { status: 503, body: { error: { code: "unavailable", message: "Down", fields: [] } } } : { status: 200, body: { data: { halls: [] } } }));
+  assert.equal((await readHall(other.api, L, DEVICE_KEY)).stopped, undefined, "an outage is not a stopped key");
+});
+
 // ---- the web's rules ------------------------------------------------------------------------
 
 test("season buttons by status, as the web shows them", () => {
@@ -336,60 +350,148 @@ test("a team for a captain: the create route with no key and no token; the codes
 
 // ---- making a league ------------------------------------------------------------------------
 
-function maker(answers: { create?: () => { status: number; body: unknown }; claim?: () => { status: number; body: unknown } } = {}, recover = { ok: true, message: "Got back 1 league on this phone." }, held = true) {
-  const recovers: number[] = [];
+const OTHER_L = "66666666-6666-4666-8666-666666666666";
+const NEW_DEVICE_KEY = `rk1_${"N".repeat(43)}`;
+const OLD_DEVICE_KEY = `rk1_${"O".repeat(43)}`;
+
+/**
+ * The make-a-league world: the real claimHere (lib/device-access.ts) and the real operator key
+ * store, which already holds another league's key for A and one for B, beside a director event's
+ * key and this phone's device id. `accounts` is who is signed in at each read, in turn.
+ */
+async function maker(answers: { create?: () => { status: number; body: unknown }; claim?: () => { status: number; body: unknown } } = {}, accounts: (string | null)[] = [ACCOUNT_A], keepFails = false) {
   const srv = server((s) => {
     if (s.url === "/leagues" && s.method === "POST") return answers.create?.() ?? { status: 201, body: { data: { league: { id: L, name: "Tuesday", archived: false, createdAt: "x", seasons: [] }, operatorKey: RAW_KEY } } };
-    if (s.url === "/access/claim") return answers.claim?.() ?? { status: 200, body: { data: { status: "claimed" } } };
+    if (s.url === "/access/claim") return answers.claim?.() ?? { status: 200, body: { data: { status: "claimed", deviceId: "dev-1", key: NEW_DEVICE_KEY } } };
     if (s.method === "DELETE") return { status: 200, body: { data: { deleted: true } } };
     return { status: 404, body: {} };
   });
-  const deps = { api: srv.api, recover: async () => (recovers.push(1), recover), held: async () => held };
-  return { ...srv, deps, recovers };
+  const store = memoryStore();
+  const keys = createOperatorKeys(store);
+  await keys.put({ leagueId: OTHER_L, leagueName: "Thursday", key: OLD_DEVICE_KEY, accountId: ACCOUNT_A, at: "2026-12-20T10:00:00Z" });
+  await keys.put({ leagueId: S, leagueName: "Bob's league", key: DEVICE_KEY, accountId: ACCOUNT_B, at: "2026-12-21T10:00:00Z" });
+  // The director store's event key and this phone's device id, which making a league must leave alone.
+  const notes = new Map<string, string>([["runout.access-device", "dev-1"], ["director.ev1abc", "director-key-0123456789"]]);
+  const before = { store: new Map(store.data), notes: new Map(notes) };
+  const who = [...accounts];
+  const deps = {
+    api: srv.api,
+    account: async () => (who.length > 1 ? (who.shift() as string | null) : who[0]),
+    async claim(leagueId: string, operatorKey: string) {
+      const r = await claimHere({ api: srv.api, notes: { getItem: async (k) => notes.get(k) ?? null, setItem: async (k, v) => void notes.set(k, v) } }, "league", leagueId, operatorKey);
+      return r.ok ? { ok: true as const, key: r.data.key ?? null } : { ok: false as const, code: r.code };
+    },
+    keep: async (e: { leagueId: string; leagueName: string; key: string; accountId: string }) => {
+      if (keepFails) throw new Error("store full");
+      return keys.put({ ...e, at: "2026-12-25T10:00:00Z" });
+    },
+  };
+  return { ...srv, deps, keys, store, notes, before };
 }
 
-test("making a league: made with no sign-in token, linked with the key it answered (in the body only), then this phone gets its own device key", async () => {
-  const m = maker();
+test("making a league: made with no sign-in token, linked with the key it answered (in the body only), and this phone gets its own key for this league alone", async () => {
+  const m = await maker();
   assert.deepEqual(await makeLeague(m.deps, " Tuesday "), { state: "done", leagueId: L, name: "Tuesday" });
-  assert.deepEqual(m.seen.map((s) => `${s.method} ${s.url}`), ["POST /leagues", "POST /access/claim"]);
+  assert.deepEqual(m.seen.map((s) => `${s.method} ${s.url}`), ["POST /leagues", "POST /access/claim"], "no recovery: no other key on the phone is replaced");
   assert.deepEqual(m.seen[0].body, { name: "Tuesday" });
   assert.ok(!JSON.stringify(m.seen[0].headers).includes(TOKEN), "the create call needs no account");
-  assert.deepEqual(m.seen[1].body, { kind: "league", id: L, key: RAW_KEY });
+  assert.deepEqual(m.seen[1].body, { kind: "league", id: L, key: RAW_KEY, device: "phone", deviceId: "dev-1" });
   assert.equal(m.seen[1].headers.authorization, `Bearer ${TOKEN}`);
   assert.ok(m.seen.every((s) => !s.url.includes(RAW_KEY)), "the key is never in an address");
-  assert.equal(m.recovers.length, 1);
+  assert.deepEqual(await m.keys.get(L), { leagueId: L, leagueName: "Tuesday", key: NEW_DEVICE_KEY, accountId: ACCOUNT_A, at: "2026-12-25T10:00:00.000Z" });
 });
 
-test("making a league: a bad name sends nothing; a refused make says why", async () => {
-  const m = maker();
+test("making a league: every other key on the phone survives, the director's and other leagues' for this account and another's", async () => {
+  const m = await maker();
+  await makeLeague(m.deps, "Tuesday");
+  const entries = [...m.before.store].filter(([k]) => /^runout_league-operator\.[0-9a-f-]{36}$/.test(k));
+  assert.equal(entries.length, 2);
+  for (const [k, v] of entries) assert.equal(m.store.data.get(k), v, `${k} untouched`);
+  assert.equal((await m.keys.get(OTHER_L))?.key, OLD_DEVICE_KEY, "A's other league still runs here");
+  assert.equal((await m.keys.get(S))?.key, DEVICE_KEY, "B's league is still kept for B");
+  assert.deepEqual((await m.keys.list()).map((k) => k.leagueId).sort(), [L, OTHER_L, S].sort());
+  assert.deepEqual(m.notes, m.before.notes, "the director's event key and the device id are unchanged");
+  // A league key that comes back as nothing is never written over what is held.
+  const none = await maker({ claim: () => ({ status: 200, body: { data: { status: "already" } } }) });
+  const out = await makeLeague(none.deps, "Tuesday");
+  assert.equal(out.state === "pending" && out.message, KEY_NOT_KEPT);
+  assert.equal(await none.keys.get(L), null);
+  assert.equal((await none.keys.list()).length, 2);
+});
+
+test("making a league: a bad name or nobody signed in sends nothing; a refused make says why", async () => {
+  const m = await maker();
   assert.deepEqual(await makeLeague(m.deps, "  "), { state: "failed", message: "Give the league a name.", field: "name" });
   assert.equal(m.seen.length, 0);
-  const r = maker({ create: () => ({ status: 429, body: { error: { code: "rate-limited", message: "Too many new leagues.", fields: [] } } }) });
+  const out = await maker({}, [null]);
+  assert.equal((await makeLeague(out.deps, "Tuesday")).state, "failed");
+  assert.equal(out.seen.length, 0, "the account is read before anything is sent");
+  const r = await maker({ create: () => ({ status: 429, body: { error: { code: "rate-limited", message: "Too many new leagues.", fields: [] } } }) });
   assert.deepEqual(await makeLeague(r.deps, "Tuesday"), { state: "failed", message: "Too many new leagues.", field: null });
-  assert.equal(r.recovers.length, 0);
+  assert.equal(r.seen.length, 1);
 });
 
-test("making a league: a link or recovery that fails keeps the key in memory for Try again or Discard; Discard deletes the empty league with it", async () => {
-  const noLink = maker({ claim: () => ({ status: 503, body: { error: { code: "unavailable", message: "Down", fields: [] } } }) });
+test("making a league: the key is kept only for the account that pressed Make; a switch before or during the link drops it", async () => {
+  // A presses Make; B is signed in by the time the link would go: nothing is linked or kept.
+  const before = await maker({}, [ACCOUNT_A, ACCOUNT_B]);
+  const first = await makeLeague(before.deps, "Tuesday");
+  assert.ok(first.state === "pending" && first.message === OTHER_ACCOUNT && first.accountId === ACCOUNT_A);
+  assert.deepEqual(before.seen.map((s) => s.url), ["/leagues"], "no link under B's sign-in");
+  assert.equal(await before.keys.get(L), null);
+  // B signs in while the link step runs: the answer is dropped, never kept for B (or A).
+  const during = await maker({}, [ACCOUNT_A, ACCOUNT_A, ACCOUNT_B]);
+  const second = await makeLeague(during.deps, "Tuesday");
+  assert.ok(second.state === "pending" && second.message === OTHER_ACCOUNT);
+  assert.equal(await during.keys.get(L), null);
+  assert.deepEqual((await during.keys.list()).filter((k) => k.accountId === ACCOUNT_B).map((k) => k.leagueId), [S], "B gets nothing new");
+  // Signed out meanwhile: dropped too.
+  const out = await maker({}, [ACCOUNT_A, ACCOUNT_A, null]);
+  assert.equal((await makeLeague(out.deps, "Tuesday")).state, "pending");
+  assert.equal(await out.keys.get(L), null);
+  // Try again under B keeps refusing; back as A it finishes, for A.
+  const again = await maker({}, [ACCOUNT_B]);
+  const made = { leagueId: L, name: "Tuesday", operatorKey: RAW_KEY, accountId: ACCOUNT_A };
+  const refused = await finishLeague(again.deps, made);
+  assert.ok(refused.state === "pending" && refused.message === OTHER_ACCOUNT);
+  assert.equal(again.seen.length, 0);
+  const back = await maker({}, [ACCOUNT_A]);
+  assert.deepEqual(await finishLeague(back.deps, made), { state: "done", leagueId: L, name: "Tuesday" });
+  assert.equal((await back.keys.get(L))?.accountId, ACCOUNT_A);
+});
+
+test("making a league: a link that fails, or a key the phone can't keep, keeps the raw key in memory for Try again or Discard, with a plain message", async () => {
+  const noLink = await maker({ claim: () => ({ status: 503, body: { error: { code: "unavailable", message: "Down", fields: [] } } }) });
   const first = await makeLeague(noLink.deps, "Tuesday");
-  assert.equal(first.state, "pending");
-  assert.ok(first.state === "pending" && first.operatorKey === RAW_KEY);
-  assert.equal(noLink.recovers.length, 0, "no recovery before the link");
-  const noBack = maker({}, { ok: false, message: "You already have 10 devices" });
-  const second = await makeLeague(noBack.deps, "Tuesday");
-  assert.deepEqual(second.state === "pending" && second.message, "You already have 10 devices");
-  const notHeld = maker({}, { ok: true, message: "ok" }, false);
-  assert.equal((await makeLeague(notHeld.deps, "Tuesday")).state, "pending", "recovered but no key kept here: still pending");
-  // Try again: only the link and recovery steps, not a second league.
-  const again = maker();
-  assert.deepEqual(await finishLeague(again.deps, { leagueId: L, name: "Tuesday", operatorKey: RAW_KEY }), { state: "done", leagueId: L, name: "Tuesday" });
+  assert.ok(first.state === "pending" && first.operatorKey === RAW_KEY && first.message === NOT_LINKED);
+  const signedOut = await maker({ claim: () => ({ status: 401, body: { error: { code: "not-signed-in", message: "Sign in", fields: [] } } }) });
+  const second = await makeLeague(signedOut.deps, "Tuesday");
+  assert.equal(second.state === "pending" && second.message, SIGN_IN_AGAIN);
+  const full = await maker({}, [ACCOUNT_A], true);
+  const third = await makeLeague(full.deps, "Tuesday");
+  assert.equal(third.state === "pending" && third.message, KEY_NOT_KEPT, "a key that fails to save says so");
+  assert.equal(await full.keys.get(L), null);
+  // Try again: only the link step, not a second league.
+  const again = await maker();
+  assert.deepEqual(await finishLeague(again.deps, { leagueId: L, name: "Tuesday", operatorKey: RAW_KEY, accountId: ACCOUNT_A }), { state: "done", leagueId: L, name: "Tuesday" });
   assert.deepEqual(again.seen.map((s) => `${s.method} ${s.url}`), ["POST /access/claim"]);
-  const gone = maker();
+  const gone = await maker();
   assert.deepEqual(await discardLeague(gone.api, { leagueId: L, operatorKey: RAW_KEY }), { ok: true, data: undefined, said: "The league was discarded." });
   assert.equal(gone.seen[0].method, "DELETE");
   assert.equal(gone.seen[0].url, P);
   assert.equal(gone.seen[0].headers.authorization, `Bearer ${RAW_KEY}`);
   assert.ok(!JSON.stringify(gone.seen[0].headers).includes(TOKEN));
+});
+
+test("operator keys: forgetAccount drops only that account's leagues (the account was deleted here)", async () => {
+  const store = memoryStore();
+  const keys = createOperatorKeys(store);
+  await keys.put({ leagueId: L, leagueName: "A one", key: DEVICE_KEY, accountId: ACCOUNT_A, at: "2026-12-25T10:00:00Z" });
+  await keys.put({ leagueId: OTHER_L, leagueName: "A two", key: OLD_DEVICE_KEY, accountId: ACCOUNT_A, at: "2026-12-25T11:00:00Z" });
+  await keys.put({ leagueId: S, leagueName: "B one", key: NEW_DEVICE_KEY, accountId: ACCOUNT_B, at: "2026-12-25T12:00:00Z" });
+  assert.equal(await keys.forgetAccount(ACCOUNT_A), 2);
+  assert.deepEqual((await keys.list()).map((k) => k.leagueId), [S]);
+  assert.ok(![...store.data.values()].some((v) => v.includes(DEVICE_KEY) || v.includes(OLD_DEVICE_KEY)), "A's keys and names are gone from the store");
+  assert.equal(await keys.forgetAccount(ACCOUNT_A), 0);
 });
 
 // ---- lib/api.ts tokenHeader -----------------------------------------------------------------

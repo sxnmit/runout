@@ -41,7 +41,10 @@ export default function RunLeague() {
     if (!key) return;
     let stop = false;
     void readHall(appLeagueDeps().api, leagueId, key).then((h) => {
-      if (!stop) setHall(h);
+      if (stop) return;
+      setHall(h);
+      // The hall read is the one read here that carries the key: a wrong-key answer means it stopped (D-P05).
+      if (h.stopped) setStopped(true);
     });
     return () => {
       stop = true;

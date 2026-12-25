@@ -383,12 +383,23 @@ type CaptainBody = { name: string; divisionId: string; captain: { name: string; 
  * A team made for a captain while the season takes teams. The codes are shown this once, to
  * pass on, and kept nowhere on this phone: the operator isn't the team's captain.
  */
-export function TeamForCaptain({ season, make }: { season: LeagueSeason; make(body: CaptainBody): Promise<StepOutcome<NewTeamReply>> }) {
+export function TeamForCaptain({
+  season,
+  make,
+  made,
+  onMade,
+}: {
+  season: LeagueSeason;
+  make(body: CaptainBody): Promise<StepOutcome<NewTeamReply>>;
+  /** The codes shown once, held by the screen so a failed reload after this can't lose them. */
+  made: NewTeamReply | null;
+  onMade(made: NewTeamReply | null): void;
+}) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ name: "", divisionId: season.divisions[0]?.id ?? "", captain: "", phone: "", email: "" });
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
-  const [made, setMade] = useState<NewTeamReply | null>(null);
+  const setMade = onMade;
   const set = (k: keyof typeof f) => (v: string) => setF((old) => ({ ...old, [k]: v }));
   if (season.status !== "open" || season.divisions.length === 0) return null;
   const send = async () => {
@@ -442,6 +453,21 @@ export function TeamForCaptain({ season, make }: { season: LeagueSeason; make(bo
         </CardFooter>
       )}
       <CardNote note={note} />
+    </Card>
+  );
+}
+
+/**
+ * The codes card on its own, for when the season can't be shown (its reload failed): the codes
+ * were shown once and must not go before the operator taps Done.
+ */
+export function CaptainCodesCard({ made, onClose }: { made: NewTeamReply; onClose(): void }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Team made</CardTitle>
+      </CardHeader>
+      <MadeCodes made={made} onClose={onClose} />
     </Card>
   );
 }

@@ -111,6 +111,23 @@ export function createOperatorKeys(store: KeyStore) {
       });
     },
 
+    /** Forgets every league kept here for an account (the account was deleted on this phone). Others' stay. */
+    forgetAccount(accountId: string): Promise<number> {
+      return serial(store, async () => {
+        const list = await ids();
+        const gone: string[] = [];
+        for (const id of list) {
+          const held = await get(id);
+          if (held?.accountId === accountId) {
+            await store.deleteItemAsync(entryKey(id));
+            gone.push(id);
+          }
+        }
+        if (gone.length) await index.setItem(INDEX, JSON.stringify(list.filter((id) => !gone.includes(id))));
+        return gone.length;
+      });
+    },
+
     /** Every league held here, newest first. Missing or broken entries are left out. */
     async list(): Promise<OperatorKey[]> {
       const found = await Promise.all((await ids()).map(get));

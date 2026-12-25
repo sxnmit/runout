@@ -195,6 +195,69 @@ test("a league operator and a team captain get their powers back, each only in i
   assert.equal((await lg<{ as: string }>("GET", one.T, league.key)).body.data.as, "operator");
 });
 
+test("making a league on a phone (0234): the claim with a device answers this device's key for the new league alone; the phone's other keys keep working", async () => {
+  const { as, ev, makeEvent, lg, pg } = await setup();
+  const t = await makeEvent(KEY);
+  const first = await makeLeague(lg);
+  assert.equal((await as(ANN, "POST", "/api/v1/access/claim", { kind: "event", id: t.id, key: KEY })).status, 200);
+  assert.equal((await as(ANN, "POST", "/api/v1/access/claim", { kind: "league", id: first.leagueId, key: first.operatorKey })).status, 200);
+  const back = await as<RecoverReply>(ANN, "POST", "/api/v1/access/recover", { device: "phone" });
+  const phone = back.body.data.deviceId!;
+  const eventKey = back.body.data.things.find((x) => x.kind === "event")!.key;
+  const firstKey = back.body.data.things.find((x) => x.kind === "league")!.key;
+
+  // A new league made on this phone, linked with the device named.
+  const made = await makeLeague(lg);
+  const linked = await as<{ status: string; deviceId?: string; key?: string }>(ANN, "POST", "/api/v1/access/claim", { kind: "league", id: made.leagueId, key: made.operatorKey, device: "phone", deviceId: phone });
+  assert.equal(linked.status, 200, linked.text);
+  assert.equal(linked.body.data.status, "claimed");
+  assert.equal(linked.body.data.deviceId, phone, "the same phone");
+  const key = linked.body.data.key!;
+  assert.ok(isDeviceKey(key));
+  assert.equal(linked.headers.get("cache-control"), "no-store");
+  assert.equal((await lg("PATCH", made.L, key, { name: "Wednesday" })).status, 200, "the new league runs with it");
+  assert.equal((await lg("PATCH", first.L, key, { name: "Taken over" })).status, 403, "and only that league");
+  // Nothing else on the phone changed: its event key (and so a director link it shared) and its first league's key.
+  assert.equal((await ev("GET", `/api/v1/events/${t.id}`, eventKey)).status, 200);
+  assert.equal((await lg("PATCH", first.L, firstKey, { name: "Tuesday still" })).status, 200);
+  // Again (Try again): "already", a fresh key for that league here, the old one for it stops.
+  const again = await as<{ status: string; key?: string }>(ANN, "POST", "/api/v1/access/claim", { kind: "league", id: made.leagueId, key: made.operatorKey, device: "phone", deviceId: phone });
+  assert.equal(again.body.data.status, "already");
+  assert.equal((await lg("PATCH", made.L, key, { name: "x" })).status, 403);
+  assert.equal((await lg("PATCH", made.L, again.body.data.key!, { name: "Wednesday again" })).status, 200);
+  assert.equal((await ev("GET", `/api/v1/events/${t.id}`, eventKey)).status, 200, "still");
+  // Without device the claim answers no key, as before.
+  const plain = await as<{ status: string; key?: string }>(ANN, "POST", "/api/v1/access/claim", { kind: "league", id: made.leagueId, key: made.operatorKey });
+  assert.deepEqual(plain.body.data, { status: "already" });
+  // A new phone (no device id yet) gets a device of its own.
+  const fresh = await as<{ deviceId?: string; key?: string }>(ANN, "POST", "/api/v1/access/claim", { kind: "league", id: made.leagueId, key: made.operatorKey, device: "phone", deviceId: null });
+  assert.notEqual(fresh.body.data.deviceId, phone);
+  // Another account never gets a key: the league is taken, and Ann's device id doesn't help.
+  const bob = await as<{ key?: string }>(BOB, "POST", "/api/v1/access/claim", { kind: "league", id: made.leagueId, key: made.operatorKey, device: "phone", deviceId: phone });
+  assert.equal(bob.status, 409);
+  assert.ok(!bob.text.includes("rk1_"));
+  // A key in the answer only: the database holds hashes.
+  const stored = await pg.query<{ key_hash: string }>("select key_hash from access.grants");
+  assert.ok(!stored.rows.some((r) => r.key_hash.includes("rk1_")));
+  // Bad device fields are refused before anything happens.
+  assert.equal((await as(ANN, "POST", "/api/v1/access/claim", { kind: "league", id: made.leagueId, key: made.operatorKey, device: "toaster" })).status, 400);
+  assert.equal((await as(ANN, "POST", "/api/v1/access/claim", { kind: "league", id: made.leagueId, key: made.operatorKey, device: "phone", deviceId: "nope" })).status, 400);
+});
+
+test("0234's keys share recovery's hourly count; ten devices are the most, as for a recovery", async () => {
+  const { as, lg } = await setup();
+  const made = await makeLeague(lg);
+  const body = { kind: "league", id: made.leagueId, key: made.operatorKey, device: "phone" };
+  for (let i = 1; i <= 10; i++) assert.equal((await as(ANN, "POST", "/api/v1/access/claim", body)).status, 200, `device ${i}`);
+  const eleventh = await as<{ key?: string }>(ANN, "POST", "/api/v1/access/claim", body);
+  assert.equal(eleventh.status, 409);
+  assert.equal(eleventh.body.error?.fields[0]?.path, "deviceId");
+  // 11 so far this hour; 9 more recoveries or one-thing keys, then the 21st is refused.
+  for (let i = 0; i < 9; i++) await as(ANN, "POST", "/api/v1/access/recover", { device: "phone" });
+  const over = await as(ANN, "POST", "/api/v1/access/claim", body);
+  assert.equal(over.status, 429);
+});
+
 test("privacy: another account gets nothing and learns nothing about what exists", async () => {
   const { as, ev, makeEvent, lg } = await setup();
   const t = await makeEvent(KEY);

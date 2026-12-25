@@ -14,11 +14,11 @@ import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls } from "@/components/leagues/calls";
 import { nightMovable, nights, runLeaguePath, runStep, seasonForm, seasonPlayed, teamForCaptain, type Step } from "@/components/leagues/operator";
 import { gateScreen } from "@/components/leagues/operator-gate";
-import { DivisionsCard, MatchRow, NightTools, SeasonCard, SeasonEditor, TeamForCaptain, TeamsCard } from "@/components/leagues/operator-tools";
+import { CaptainCodesCard, DivisionsCard, MatchRow, NightTools, SeasonCard, SeasonEditor, TeamForCaptain, TeamsCard } from "@/components/leagues/operator-tools";
 import { Choice, Notice, Said } from "@/components/leagues/parts";
 import { PlayoffsTab } from "@/components/leagues/playoffs-tab";
 import { StandingsTable } from "@/components/leagues/standings-table";
-import type { LeagueSeason, PublicLeague, ScheduleView, StandingsView } from "@/components/leagues/types";
+import type { LeagueSeason, NewTeamReply, PublicLeague, ScheduleView, StandingsView } from "@/components/leagues/types";
 import { useLoad } from "@/components/leagues/use-load";
 import { useOperatorKey } from "@/components/leagues/use-operator";
 import { seasonPath } from "@/components/leagues/view";
@@ -35,6 +35,8 @@ export default function RunSeason() {
   const [tab, setTab] = useState<Tab | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [said, setSaid] = useState<{ tone: "info" | "error"; text: string } | null>(null);
+  // A team made for a captain: its codes are shown once, so they stay here even if the reload fails.
+  const [codes, setCodes] = useState<NewTeamReply | null>(null);
   const { load, again } = useLoad<Page | null>(async () => {
     if (!key) return { ok: true, data: null };
     const calls = leagueCalls(appLeagueDeps().api);
@@ -66,6 +68,7 @@ export default function RunSeason() {
     return (
       <Screen>
         <Text variant="h1">Run your league</Text>
+        {codes ? <CaptainCodesCard made={codes} onClose={() => setCodes(null)} /> : null}
         <Notice title={load.code === "not-found" ? "This season isn't on Runout any more" : "Couldn't load the season"} text={load.message} onRetry={load.code === "not-found" ? undefined : again} />
         <Link href={runLeaguePath(leagueId) as Href} className="min-h-11 py-2 text-body text-primary">
           Back to the league
@@ -123,6 +126,8 @@ export default function RunSeason() {
           <TeamsCard season={season} send={send} />
           <TeamForCaptain
             season={season}
+            made={codes}
+            onMade={setCodes}
             make={async (body) => {
               const out = await teamForCaptain(appLeagueDeps().api, leagueId, seasonId, body);
               if (out.ok) again();

@@ -16,15 +16,19 @@ export function useAccountId(): string | null | undefined {
   return s.status === "in" ? (s.userId ?? null) : null;
 }
 
-/** This league's key on this phone for the signed-in account. `forget` drops it here (D-P05). */
+/**
+ * This league's key on this phone for the signed-in account. `forget` drops it here (D-P05).
+ * Each answer remembers the account it was read for: after a switch or a sign-out, the old
+ * account's key is never handed to a render, which sees loading until the new read lands.
+ */
 export function useOperatorKey(leagueId: string): { access: Access; forget(): Promise<void> } {
   const account = useAccountId();
-  const [access, setAccess] = useState<Access>({ state: "loading" });
+  const [read, setRead] = useState<{ account: string | null; leagueId: string; access: Access } | null>(null);
   useEffect(() => {
     if (account === undefined) return;
     let stopped = false;
     const show = (a: Access) => {
-      if (!stopped) setAccess(a);
+      if (!stopped) setRead({ account, leagueId, access: a });
     };
     // Signed out reads nothing: no key is even looked at.
     (account ? operatorKeys().get(leagueId) : Promise.resolve(null)).then(
@@ -43,30 +47,44 @@ export function useOperatorKey(leagueId: string): { access: Access; forget(): Pr
     await operatorKeys()
       .remove(leagueId)
       .catch(() => undefined);
-    setAccess({ state: "none" });
-  }, [leagueId]);
-  return { access: account === undefined ? { state: "loading" } : access, forget };
+    setRead({ account: account ?? null, leagueId, access: { state: "none" } });
+  }, [account, leagueId]);
+  return { access: answerFor(read, account, leagueId), forget };
 }
 
-/** The leagues the signed-in account may run here (none signed out). */
+/** The answer for the account and league now, or loading while it is still being read (pure, for tests). */
+export function answerFor(read: { account: string | null; leagueId: string; access: Access } | null, account: string | null | undefined, leagueId: string): Access {
+  if (account === undefined || !read || read.account !== account || read.leagueId !== leagueId) return { state: "loading" };
+  return read.access;
+}
+
+/** The leagues the signed-in account may run here (none signed out), never another account's list. */
 export function useRunnable(): { account: string | null | undefined; leagues: OperatorKey[] | null } {
   const account = useAccountId();
-  const [leagues, setLeagues] = useState<OperatorKey[] | null>(null);
+  const [read, setRead] = useState<{ account: string; leagues: OperatorKey[] } | null>(null);
   useEffect(() => {
-    if (account === undefined) return;
+    if (!account) return;
     let stopped = false;
-    // Signed out reads nothing: the list isn't even looked at.
-    (account ? operatorKeys().list() : Promise.resolve([])).then(
+    operatorKeys()
+      .list()
+      .then(
         (all) => {
-          if (!stopped) setLeagues(runnable(all, account));
+          if (!stopped) setRead({ account, leagues: runnable(all, account) });
         },
         () => {
-          if (!stopped) setLeagues([]);
+          if (!stopped) setRead({ account, leagues: [] });
         },
       );
     return () => {
       stopped = true;
     };
   }, [account]);
-  return { account, leagues: account === undefined ? null : account === null ? [] : leagues };
+  return { account, leagues: listFor(read, account) };
+}
+
+/** The list for the account now: empty signed out, null while it is still being read (pure, for tests). */
+export function listFor(read: { account: string; leagues: OperatorKey[] } | null, account: string | null | undefined): OperatorKey[] | null {
+  if (account === undefined) return null;
+  if (account === null) return [];
+  return read && read.account === account ? read.leagues : null;
 }

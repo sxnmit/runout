@@ -31,10 +31,10 @@ export function phoneAccessDeps(): PhoneAccessDeps {
         await codes.put({ ...(old ?? {}), leagueId: t.leagueId, seasonId: t.seasonId, teamId: t.teamId, teamName: t.teamName, role: "captain", captainCode: t.captainCode, at: new Date().toISOString() });
       },
     },
+    account: signedInAccount,
+    // The account is the one read before the recovery call (recoverHere), never read again here.
     async keepLeague(l) {
-      const accountId = await signedInAccount();
-      if (!accountId) return false;
-      await operatorKeys().put({ leagueId: l.leagueId, leagueName: l.leagueName, key: l.key, accountId, at: new Date().toISOString() });
+      await operatorKeys().put({ leagueId: l.leagueId, leagueName: l.leagueName, key: l.key, accountId: l.accountId, at: new Date().toISOString() });
       return true;
     },
   };

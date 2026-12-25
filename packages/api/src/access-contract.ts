@@ -2,7 +2,8 @@
 // account links what it holds the key for, and on a new phone or browser gets its powers back.
 // Safe for browsers: no server code, no database, no secrets.
 //
-//   POST   /api/v1/access/claim               link a thing to the signed-in account (key in the body)
+//   POST   /api/v1/access/claim               link a thing to the signed-in account (key in the body);
+//                                              with a device, also this device's key for it (0234)
 //   POST   /api/v1/access/recover             "Get my events back": fresh device keys for this device
 //   GET    /api/v1/access                     this account's devices and what it owns (names only)
 //   DELETE /api/v1/access/devices/:deviceId   remove a device; its keys stop working at once
@@ -30,6 +31,13 @@ export const ClaimBody = z
     id: z.string().min(1).max(64),
     /** The thing's key as this device holds it: the director key, operator key or captain code. */
     key: z.string().min(8).max(200),
+    /**
+     * 0234: also give this device its own key for this one thing (and no other key on it changes),
+     * as a phone does right after making a league (docs/decisions/0043 D-P03).
+     */
+    device: z.enum(DEVICE_KINDS).optional(),
+    /** With device: this device's id from an earlier recovery or claim, so its other keys stay with it. */
+    deviceId: Uuid.nullable().optional(),
   })
   .strict();
 export type ClaimBody = z.infer<typeof ClaimBody>;
@@ -43,8 +51,12 @@ export const RecoverBody = z
   .strict();
 export type RecoverBody = z.infer<typeof RecoverBody>;
 
-/** claimed: now this account's. already: it was. */
-export type ClaimReply = { status: "claimed" | "already" };
+/**
+ * claimed: now this account's. already: it was. With `device` in the body, also this device's id
+ * and its own key for the thing (once, in this no-store answer); both are missing if the server
+ * couldn't give one.
+ */
+export type ClaimReply = { status: "claimed" | "already"; deviceId?: string; key?: string };
 
 export type RecoveredThing = {
   kind: AccessKind;

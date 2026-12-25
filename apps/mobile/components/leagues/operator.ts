@@ -407,7 +407,8 @@ export async function teamForCaptain(api: Api, leagueId: string, seasonId: strin
 export type HallChoice = { id: string; kind: "hall" | "venue"; name: string; city: string | null; listed: boolean };
 /** The league's hall now (packages/db/src/league/hall.ts LeagueHall). */
 export type LeagueHall = { id: string; kind: "hall" | "venue" | null; name: string | null; city: string | null; listed: boolean; missing: boolean };
-export type HallState = { current: LeagueHall | null; choices: HallChoice[] | null; problem: string | null };
+/** stopped: the hall read answered wrong-key, so this phone's key stopped working (D-P05). */
+export type HallState = { current: LeagueHall | null; choices: HallChoice[] | null; problem: string | null; stopped?: boolean };
 
 export const HALL_SIGNED_OUT = "Your sign-in has run out. Sign in again to pick a hall.";
 
@@ -418,7 +419,8 @@ export async function readHall(api: Api, leagueId: string, key: string): Promise
     api.get<{ halls: HallChoice[] }>("/leagues/me/halls", { auth: "required" }),
   ]);
   const problem = !now.ok ? failed(now).message : !mine.ok ? (mine.code === "not-signed-in" ? HALL_SIGNED_OUT : mine.message) : null;
-  return { current: now.ok ? now.data.hall : null, choices: mine.ok ? mine.data.halls : null, problem };
+  const stopped = !now.ok && failed(now).code === "wrong-key";
+  return { current: now.ok ? now.data.hall : null, choices: mine.ok ? mine.data.halls : null, problem, ...(stopped ? { stopped } : {}) };
 }
 
 /** Sets the hall to one of the picker's places: the key in Authorization, the sign-in token in LEAGUE_SIGN_IN_HEADER. */
@@ -451,41 +453,69 @@ export function hallNote(current: LeagueHall | null): string {
 
 // ---- making a league ------------------------------------------------------------------------
 
-/** What making a league needs: the api, and Get my events back on this phone (lib/device-access.ts recoverHere). */
+/**
+ * What making a league needs (D-P03): the api, who is signed in, the link step that also hands
+ * this phone its own key for the one new league (lib/device-access.ts claimHere: no other key on
+ * the phone changes), and the store that keeps that key for an account (operator-keys.ts put).
+ */
 export type MakeDeps = {
   api: Api;
-  recover: () => Promise<{ ok: boolean; message: string }>;
-  /** Whether this phone now holds a device key for the league for the signed-in account. */
-  held: (leagueId: string) => Promise<boolean>;
+  /** The Supabase user id signed in on this phone now, or null. */
+  account: () => Promise<string | null>;
+  /** POST /access/claim with this phone as the device: the league's device key for this phone, or null if none came. */
+  claim: (leagueId: string, operatorKey: string) => Promise<{ ok: true; key: string | null } | { ok: false; code: string }>;
+  /** Keeps a league's device key for the account. Throws when the store couldn't. */
+  keep: (entry: { leagueId: string; leagueName: string; key: string; accountId: string }) => Promise<unknown>;
 };
 
-/** Where making a league got to. `pending` holds the raw key in memory only, for Try again or Discard (D-P03). */
+/**
+ * Where making a league got to. `pending` holds the raw key in memory only, for Try again or
+ * Discard, and the account it was made under, so a Try again never keeps its key for another.
+ */
 export type Made =
   | { state: "done"; leagueId: string; name: string }
-  | { state: "pending"; leagueId: string; name: string; operatorKey: string; message: string }
+  | { state: "pending"; leagueId: string; name: string; operatorKey: string; accountId: string; message: string }
   | { state: "failed"; message: string; field: string | null };
 
-const NOT_LINKED = "The league is made, but it couldn't be linked to your account yet, so this phone can't run it. Try again, or discard it.";
+export const NOT_LINKED = "The league is made, but it couldn't be linked to your account yet, so this phone can't run it. Try again, or discard it.";
+export const SIGN_IN_AGAIN = "Sign in again, then try again.";
+export const OTHER_ACCOUNT = "You're signed in as someone else now, so the league wasn't kept on this phone. Sign back in to the account you made it with, then try again, or discard it.";
+export const KEY_NOT_KEPT = "The league is made and linked to your account, but this phone couldn't keep its key. Try again. Nothing else on this phone changed.";
+const SIGNED_OUT = "Sign in to make a league.";
 
 /**
  * Makes a league while signed in: POST /leagues, then links it to the account with the key it
- * answered, then Get my events back for this phone's device key. The raw key is never kept.
+ * answered, and this phone gets its own key for this league only (every other key on the phone
+ * stays as it was). The account is read before anything is sent and the key is kept only for it.
+ * The raw key is never kept.
  */
 export async function makeLeague(deps: MakeDeps, name: string): Promise<Made> {
   const why = nameProblem(name, "league");
   if (why) return { state: "failed", message: why, field: "name" };
+  const accountId = await deps.account();
+  if (!accountId) return { state: "failed", message: SIGNED_OUT, field: null };
   // Making a league needs no account on the server; the screen only offers it signed in, since the link step does.
   const made = await deps.api.post<{ league: PublicLeague; operatorKey: string }>("/leagues", { name: name.trim() }, { auth: "none" });
   if (!made.ok) return { state: "failed", message: made.message, field: made.field === "name" ? "name" : null };
-  return finishLeague(deps, { leagueId: made.data.league.id, name: made.data.league.name, operatorKey: made.data.operatorKey });
+  return finishLeague(deps, { leagueId: made.data.league.id, name: made.data.league.name, operatorKey: made.data.operatorKey, accountId });
 }
 
-/** The link and recovery steps of makeLeague, again after a failure (Try again). */
-export async function finishLeague(deps: MakeDeps, made: { leagueId: string; name: string; operatorKey: string }): Promise<Made> {
-  const claim = await deps.api.post<{ status: string }>("/access/claim", { kind: "league", id: made.leagueId, key: made.operatorKey }, { auth: "required" });
-  if (!claim.ok) return { state: "pending", ...made, message: claim.code === "not-signed-in" ? "Sign in again, then try again." : NOT_LINKED };
-  const back = await deps.recover();
-  if (!back.ok || !(await deps.held(made.leagueId))) return { state: "pending", ...made, message: back.ok ? NOT_LINKED : back.message };
+/** The link and keep steps of makeLeague, again after a failure (Try again), for the account it was made under. */
+export async function finishLeague(deps: MakeDeps, made: { leagueId: string; name: string; operatorKey: string; accountId: string }): Promise<Made> {
+  const pending = (message: string): Made => ({ state: "pending", leagueId: made.leagueId, name: made.name, operatorKey: made.operatorKey, accountId: made.accountId, message });
+  const now = await deps.account();
+  if (!now) return pending(SIGN_IN_AGAIN);
+  if (now !== made.accountId) return pending(OTHER_ACCOUNT);
+  const claim = await deps.claim(made.leagueId, made.operatorKey);
+  if (!claim.ok) return pending(claim.code === "not-signed-in" ? SIGN_IN_AGAIN : NOT_LINKED);
+  // Someone else signed in while the link step ran: the answer is dropped, never kept for them.
+  if ((await deps.account()) !== made.accountId) return pending(OTHER_ACCOUNT);
+  if (!claim.key) return pending(KEY_NOT_KEPT);
+  try {
+    await deps.keep({ leagueId: made.leagueId, leagueName: made.name, key: claim.key, accountId: made.accountId });
+  } catch {
+    return pending(KEY_NOT_KEPT);
+  }
   return { state: "done", leagueId: made.leagueId, name: made.name };
 }
 

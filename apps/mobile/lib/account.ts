@@ -40,6 +40,8 @@ export type AccountDeps = {
   pending: PendingProfiles;
   /** The sign-in email note in the secure store (lib/sign-in-email.ts), forgotten on sign-out and delete. */
   emailNote?: { remove(): Promise<void> };
+  /** The league operator keys kept on this phone for an account (0043), forgotten when the account is deleted. */
+  leagueKeys?: { account(): Promise<string | null>; forgetAccount(accountId: string): Promise<unknown> };
   now?: () => number;
 };
 
@@ -373,14 +375,23 @@ const NOT_DELETED: Record<string, string> = {
   timeout: "Your account wasn't deleted, or Runout's answer didn't reach the phone in time. Try again in a moment.",
 };
 
-/** Delete my account. Signs out on this phone and forgets the waiting profile and the sign-in email note once the server says it's gone. */
+/** Delete my account. Signs out on this phone and forgets the waiting profile, the sign-in email note and the account's league keys once the server says it's gone. */
 export async function deleteMyAccount(
   deps: AccountDeps,
   typed: string,
 ): Promise<{ ok: true; message: string } | { ok: false; message: string; field: "confirm" | null }> {
   if (!canDelete(typed)) return { ok: false, message: `Type "${DELETE_CONFIRMATION}" to confirm.`, field: "confirm" };
+  // Read before the call, so the league keys forgotten after it are this account's and no one else's.
+  const who = deps.leagueKeys ? await deps.leagueKeys.account().catch(() => null) : null;
   const r = await deps.api.delete<{ deleted: true }>("/account", { confirm: typed }, { auth: "required" });
   if (!r.ok) return { ok: false, message: NOT_DELETED[r.code] ?? r.message, field: null };
+  if (who) {
+    try {
+      await deps.leagueKeys?.forgetAccount(who);
+    } catch {
+      // The keys stopped working on the server with the account; only their names stay here.
+    }
+  }
   try {
     await deps.auth?.signOut({ scope: "local" });
   } catch {

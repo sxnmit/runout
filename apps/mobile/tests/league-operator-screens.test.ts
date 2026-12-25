@@ -308,7 +308,9 @@ test("a team for a captain: shows its codes once to pass on, keeps nothing, and 
   const { TeamForCaptain } = await parts;
   const reply: NewTeamReply = { team: { id: T, seasonId: S, divisionId: D2, name: "Sharks", withdrawn: false, roster: [] }, captainCode: "captain-code-0123456789", joinCode: "join-code-0123456789", leaveCode: "leave-code-0123456789" };
   const made: unknown[] = [];
-  const part = mount(TeamForCaptain, { season: season("open"), make: async (b: unknown) => (made.push(b), { ok: true, data: reply, said: "Sharks is in. Pass the codes on to its captain." }) });
+  // The screen holds the shown-once codes (so a failed reload can't lose them); the props stand in for it.
+  const props: Record<string, unknown> = { season: season("open"), made: null, onMade: (r: unknown) => void (props.made = r), make: async (b: unknown) => (made.push(b), { ok: true, data: reply, said: "Sharks is in. Pass the codes on to its captain." }) };
+  const part = mount(TeamForCaptain, props);
   await part.press("Add a team");
   part.type("Team name", "Sharks");
   await part.press("Make the team");
@@ -321,8 +323,10 @@ test("a team for a captain: shows its codes once to pass on, keeps nothing, and 
   assert.deepEqual(made, [{ name: "Sharks", divisionId: D2, captain: { name: "Bo", phone: "416 555 0101" } }]);
   const codes = all(part.render()).find((e) => kind(e) === "MadeCodes") as El;
   assert.equal((codes.props.made as NewTeamReply).captainCode, reply.captainCode);
+  (codes.props.onClose as () => void)();
+  assert.equal(props.made, null, "Done hands them back to the screen to drop");
   assert.doesNotMatch(source, /codes\.put|appLeagueDeps|deviceStore|operatorKeys/, "the tools keep no code or key anywhere");
-  assert.equal(mount(TeamForCaptain, { season: season("running"), make: async () => assert.fail() }).render(), null, "only while the season takes teams");
+  assert.equal(mount(TeamForCaptain, { season: season("running"), made: null, onMade: () => {}, make: async () => assert.fail() }).render(), null, "only while the season takes teams");
 });
 
 // ---- nights and matches ---------------------------------------------------------------------

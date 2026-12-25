@@ -60,7 +60,7 @@ export function useEffect(f) { ${W}.effects.push(f); }`,
 export const appLeagueDeps = () => ({ api: { get: rec("GET"), post: rec("POST"), patch: rec("PATCH"), delete: rec("DELETE") }, codes: { list: async () => [], get: async () => null } });`,
   "@/components/leagues/operator-app": `export const operatorKeys = () => ({ rename: async () => null, get: async () => null, list: async () => [], remove: async () => {} });`,
   "@/components/leagues/operator-gate": `export function gateScreen(access, stopped) { return access.state === "ready" && !stopped ? null : { type: "Gate", props: { state: access.state } }; }`,
-  "@/components/leagues/operator-tools": component(["HallCard", "LeagueCard", "SeasonEditor", "SeasonCard", "DivisionsCard", "TeamsCard", "TeamForCaptain", "NightTools", "MatchRow"]),
+  "@/components/leagues/operator-tools": component(["HallCard", "LeagueCard", "SeasonEditor", "SeasonCard", "DivisionsCard", "TeamsCard", "TeamForCaptain", "CaptainCodesCard", "NightTools", "MatchRow"]),
   "@/components/leagues/parts": component(["Notice", "Said", "Choice"]),
   "@/components/leagues/playoffs-tab": component(["PlayoffsTab"]),
   "@/components/leagues/standings-table": component(["StandingsTable"]),
@@ -249,6 +249,10 @@ test("a raw operator key never lands on this phone: only operator-keys.ts writes
     const src = readFileSync(join(here, file), "utf8");
     assert.doesNotMatch(src, /setItemAsync|deviceStore\(\)\.set/, `${file} writes nothing to the store`);
   }
+  // Making a league keeps only the device key the link step answered (operator.ts finishLeague
+  // passes claim.key to keep; league-operator.test.ts checks what lands in the store), never the raw one.
   const makeSrc = readFileSync(join(here, "app/leagues/run/new.tsx"), "utf8");
-  assert.doesNotMatch(makeSrc, /operatorKeys\(\)\.put|\.put\(/, "making a league keeps the answered key nowhere");
+  assert.equal(makeSrc.match(/\.put\(/g)?.length, 1, "one put, in keep");
+  assert.match(makeSrc, /keep: \(e\) => operatorKeys\(\)\.put\(\{ \.\.\.e, at: /);
+  assert.doesNotMatch(makeSrc, /\boperatorKey\b[^\n]*\.put\(|\.put\([^\n]*\boperatorKey\b/, "the raw key is never kept");
 });
