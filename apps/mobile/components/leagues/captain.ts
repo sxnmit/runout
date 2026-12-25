@@ -71,13 +71,29 @@ export function withdrawWords(status: SeasonStatus, teamName: string): { ask: st
  */
 export function leaveWords(teamName: string, playerName: string | null): { about: string; ask: string; open: string; confirm: string; busy: string } {
   const who = playerName ?? "the player who joined on this phone";
+  // Buttons don't wrap well and the sentence above them names the team and the whole name, so the
+  // buttons carry a short form: the confirm leaves the team out and a long name is cut.
+  const short = playerName === null ? null : buttonName(playerName);
   return {
     about: playerName ? `Take ${playerName} off this team's roster. ${playerName} joined on this phone.` : "Take the player who joined on this phone off this team's roster.",
     ask: `Take ${who} off ${teamName}?${playerName ? ` ${playerName} joined on this phone.` : ""} To come back they need a new invite from the captain.`,
-    open: playerName ? `Take ${playerName} off the team` : "Leave the team",
-    confirm: playerName ? `Take ${playerName} off ${teamName}` : `Leave ${teamName}`,
-    busy: playerName ? `Taking ${playerName} off` : "Leaving",
+    open: short ? `Take ${short} off the team` : "Leave the team",
+    confirm: short ? `Take ${short} off` : `Leave ${buttonName(teamName)}`,
+    busy: short ? `Taking ${short} off` : "Leaving",
   };
+}
+
+/** The most characters of a name a button shows. */
+export const BUTTON_NAME_MAX = 24;
+
+/** A name cut to fit a button, ending in an ellipsis when cut. Counts characters, not UTF-16 units. */
+export function buttonName(name: string): string {
+  const chars = Array.from(name.trim());
+  if (chars.length <= BUTTON_NAME_MAX) return chars.join("");
+  return `${chars
+    .slice(0, BUTTON_NAME_MAX - 1)
+    .join("")
+    .trimEnd()}\u2026`;
 }
 
 /**

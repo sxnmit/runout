@@ -36,12 +36,23 @@ export function RateMatches({ t, directorKey }: { t: Tournament; directorKey: st
   const { state: account } = useAccount();
   const token = account.kind === "ready" || account.kind === "new" ? account.token : null;
   const settled = account.kind !== "loading";
+  // Who is signed in, as the card's restart key: the user id, so a refreshed token for the same
+  // person (supabase-js sends SIGNED_IN on every return to the tab) keeps the pick and a running
+  // send's result line. A missing id falls back to the token, which restarts rather than shares.
+  const who = account.kind === "ready" || account.kind === "new" ? `in:${account.userId ?? (account.kind === "ready" ? account.account.userId : account.token)}` : account.kind;
+  // The calls read the newest token when they run, so they need no restart for a refresh.
+  const tokenNow = useRef(token);
+  useEffect(() => {
+    tokenNow.current = token;
+  }, [token]);
   const calls = useMemo<RateCalls>(() => {
-    if (account.kind === "off") return offCalls;
-    if (!token) return signedOutCalls;
-    const staff = venueStaffClient(token);
-    return { venues: () => staff.myVenues(), send: (eventId, body) => sendResultsOnServer(eventId, body, { token }) };
-  }, [account.kind, token]);
+    if (who === "off") return offCalls;
+    if (!who.startsWith("in:")) return signedOutCalls;
+    return {
+      venues: () => (tokenNow.current ? venueStaffClient(tokenNow.current).myVenues() : signedOutCalls.venues()),
+      send: (eventId, body) => (tokenNow.current ? sendResultsOnServer(eventId, body, { token: tokenNow.current }) : signedOutCalls.send(eventId, body)),
+    };
+  }, [who]);
   const [state, setState] = useState<RateState>(START);
   const [steps, setSteps] = useState<Steps | null>(null);
   // The steps read the copy at each tap, so a result changed since the card opened counts.
@@ -61,7 +72,8 @@ export function RateMatches({ t, directorKey }: { t: Tournament; directorKey: st
       clearTimeout(first);
       made.stop();
     };
-    // A new copy of the same event keeps the card; only who is signed in, the event or its key restarts it.
+    // A new copy of the same event, or a refreshed token, keeps the card; only who is signed in, the
+    // event or its key restarts it.
   }, [settled, calls, t.id, directorKey]);
 
   if (t.status !== "done") return null;

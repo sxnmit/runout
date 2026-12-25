@@ -8,7 +8,7 @@
 // was against, under the leaderboard choice rule.
 
 import { isGameType, profileStats, type RatedMatch } from "@runout/domain/rating";
-import type { RankingsStore } from "@runout/db/server";
+import type { RankingsStore, VenueFinderStore, VenueStaffStore } from "@runout/db/server";
 
 export type RatingHistoryEntry = {
   matchId: string;
@@ -53,4 +53,28 @@ export function ratingHistoryOf(store: RankingsStore): RatingHistorySource {
         };
       });
     });
+}
+
+// The venues part of Download my data: the account's links to halls, read through the same
+// server functions the staff and "my halls" screens use (0102's server_my_venues, 0190's
+// server_venue_profiles_owned), each checking the caller itself. Only the link (which hall, what
+// role) is the account's data; the hall's own address, hours and photos are the hall's, so they
+// stay out. Each part is null on a database without its reads.
+
+/** A hall's staff the account is on, and its role there (owner, manager, staff). */
+export type VenueStaffLink = { venueId: string; name: string; role: string };
+/** A hall page (the finder's listing) the account owns; venueId is the venue account it's linked to, if any. */
+export type HallPageLink = { hallPageId: string; name: string; hidden: boolean; venueId: string | null };
+export type VenueLinks = { staff: VenueStaffLink[] | null; hallPages: HallPageLink[] | null };
+
+export type VenueLinksSource = (userId: string) => Promise<VenueLinks>;
+
+export function venueLinksOf(staff: VenueStaffStore | undefined, pages: VenueFinderStore | undefined): VenueLinksSource {
+  return async (userId) => {
+    const [mine, owned] = await Promise.all([staff ? staff.myVenues(userId) : null, pages ? pages.owned(userId) : null]);
+    return {
+      staff: mine ? mine.map((v) => ({ venueId: v.venueId, name: v.name, role: v.role })) : null,
+      hallPages: owned ? owned.map((p) => ({ hallPageId: p.id, name: p.name, hidden: p.hidden, venueId: p.venueId })) : null,
+    };
+  };
 }
