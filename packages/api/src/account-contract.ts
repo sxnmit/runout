@@ -11,9 +11,12 @@
 //   PUT    /api/v1/account/consents/:kind         give or withdraw one consent (marketing; terms and privacy only on)
 //   POST   /api/v1/account/players                link a player record by a sign-up's private code
 //   DELETE /api/v1/account/players/:playerId      unlink one
+//   GET    /api/v1/admin/accounts?q=              find accounts by exact email or part of a name (admin)
 //   PUT    /api/v1/admin/accounts/:userId/roles/:role     grant a role (admin)
 //   DELETE /api/v1/admin/accounts/:userId/roles/:role     take it away (admin)
-//   GET    /api/v1/admin/audit?limit=&before=     the newest audit entries (admin)
+//   GET    /api/v1/admin/audit?limit=&before=&action=&account=
+//                                                  the newest audit entries, filtered by one action
+//                                                  and by one account (who acted or to whom) (admin)
 //   POST   /api/v1/admin/audit/purge              run retention now (admin)
 //   DELETE /api/v1/admin/venue-profiles/:id/account   clear a hall page's link to a venue account
 //                                                  (admin; logged; venue-finder-contract.ts's VenueAccountReply)
@@ -62,6 +65,26 @@ export type GetAccountReply = { account: AccountReply | null };
 export type LinkPlayerReply = { playerId: string; name: string; already: boolean };
 export type DeleteAccountReply = { deleted: true; signInRemoved: boolean };
 export type RoleReply = { userId: string; role: GrantableRole; granted: boolean; changed: boolean };
-export type AuditEntry = { id: number; at: string; actor: string | null; subject: string | null; action: string; detail: unknown };
-export type AuditReply = { entries: AuditEntry[]; nextBefore: number | null };
+/** actorName and subjectName: the account's display name now, or null once it is gone (the log holds ids only). */
+export type AuditEntry = {
+  id: number;
+  at: string;
+  actor: string | null;
+  subject: string | null;
+  action: string;
+  detail: unknown;
+  actorName: string | null;
+  subjectName: string | null;
+};
+/** actions: every action the log holds, for a filter. */
+export type AuditReply = { entries: AuditEntry[]; nextBefore: number | null; actions: string[] };
+export type AuditFilter = { action?: string | null; account?: string | null };
+
+/** An account an admin found: no email or other contact detail, even when it matched by email. */
+export type FoundAccount = { userId: string; displayName: string; createdAt: string; roles: Role[]; matchedBy: "email" | "name" };
+export type FindAccountsReply = { accounts: FoundAccount[] };
+
+/** The shortest and longest search an admin may send. */
+export const FIND_MIN = 2;
+export const FIND_MAX = 200;
 export type PurgeReply = { purged: number; before: string };

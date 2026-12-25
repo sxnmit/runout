@@ -26,6 +26,7 @@ import {
   createAccount,
   deleteAccount,
   exportAccount,
+  findAccounts,
   getAccount,
   linkPlayer,
   purgeAudit,
@@ -69,6 +70,7 @@ export type AccountRouteName =
   | "PUT /api/v1/account/consents/:kind"
   | "POST /api/v1/account/players"
   | "DELETE /api/v1/account/players/:playerId"
+  | "GET /api/v1/admin/accounts"
   | "PUT /api/v1/admin/accounts/:userId/roles/:role"
   | "DELETE /api/v1/admin/accounts/:userId/roles/:role"
   | "GET /api/v1/admin/audit"
@@ -79,6 +81,7 @@ type Matched = { name: AccountRouteName; a?: string; b?: string };
 
 const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players)(?:\/([^/]+))?)?$/;
 const ROLE_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/roles\/([^/]+)$/;
+const FIND_PATH = /^\/api\/v1\/admin\/accounts$/;
 const AUDIT_PATH = /^\/api\/v1\/admin\/audit(\/purge)?$/;
 const HALL_LINK_PATH = /^\/api\/v1\/admin\/venue-profiles\/([^/]+)\/account$/;
 
@@ -86,6 +89,7 @@ const HALL_LINK_PATH = /^\/api\/v1\/admin\/venue-profiles\/([^/]+)\/account$/;
 export const isAccountPath = (path: string): boolean => /^\/api\/v1\/(account|admin)(\/|$)/.test(path.replace(/\/+$/, ""));
 
 function route(method: string, path: string): Matched | null {
+  if (FIND_PATH.test(path)) return method === "GET" ? { name: "GET /api/v1/admin/accounts" } : null;
   const role = ROLE_PATH.exec(path);
   if (role) {
     if (method === "PUT") return { name: "PUT /api/v1/admin/accounts/:userId/roles/:role", a: role[1], b: role[2] };
@@ -157,6 +161,25 @@ function numberParam(url: URL, name: string, max: number): number | null {
     refuse({ code: "invalid", message: `${name} must be a whole number from 1 to ${max}.`, fields: [{ path: name, message: "not a whole number in range" }] });
   }
   return Number(raw);
+}
+
+/** An audit filter's action: a name like role.granted, or null when absent; anything else is a 400. */
+function actionParam(url: URL): string | null {
+  const raw = url.searchParams.get("action");
+  if (raw === null || raw === "") return null;
+  if (!/^[a-z][a-z_]{0,30}\.[a-z][a-z_]{0,40}$/.test(raw)) {
+    refuse({ code: "invalid", message: "action must be an audit action, like role.granted.", fields: [{ path: "action", message: "not an audit action" }] });
+  }
+  return raw;
+}
+
+/** An audit filter's account: a user id, or null when absent; anything else is a 400. */
+function accountParam(url: URL): string | null {
+  const raw = url.searchParams.get("account");
+  if (raw === null || raw === "") return null;
+  const id = idOf(raw);
+  if (!id) refuse({ code: "invalid", message: "account must be an account's id.", fields: [{ path: "account", message: "not an id" }] });
+  return id;
 }
 
 function settle<T>(outcome: AccountOutcome<T>): T {
@@ -232,12 +255,23 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
       case "DELETE /api/v1/account/players/:playerId":
         data = settle(await unlinkPlayer(accounts, { userId, playerId: idOf(found.a) }));
         break;
+      case "GET /api/v1/admin/accounts":
+        data = settle(await findAccounts(accounts, { userId, query: url.searchParams.get("q") }));
+        break;
       case "PUT /api/v1/admin/accounts/:userId/roles/:role":
       case "DELETE /api/v1/admin/accounts/:userId/roles/:role":
         data = settle(await setRole(accounts, { userId, targetId: idOf(found.a), role: found.b ?? null, grant: request.method === "PUT" }));
         break;
       case "GET /api/v1/admin/audit":
-        data = settle(await readAudit(accounts, { userId, limit: numberParam(url, "limit", 200), before: numberParam(url, "before", Number.MAX_SAFE_INTEGER) }));
+        data = settle(
+          await readAudit(accounts, {
+            userId,
+            limit: numberParam(url, "limit", 200),
+            before: numberParam(url, "before", Number.MAX_SAFE_INTEGER),
+            action: actionParam(url),
+            account: accountParam(url),
+          }),
+        );
         break;
       case "POST /api/v1/admin/audit/purge":
         data = settle(await purgeAudit(accounts, { userId, now }));

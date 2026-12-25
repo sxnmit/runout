@@ -21,10 +21,12 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
  * numbers always skip them. 0017 is #229's (slice 5, venue access), skipped by
  * #137's 0018 (the sign-up route's private code) until #229 lands. 0221 to
  * 0225 are the venue point of sale's (0221 to 0224) and #76's (0225, if it
- * is renumbered there), skipped by 0226 (team sign-ups) until they land. A
- * number in it that is present changes nothing.
+ * is renumbered there), skipped by 0226 (team sign-ups) until they land.
+ * 0227 and 0228 are the league finder's (#376) and the league hall's (#379),
+ * skipped by 0229 (admin screens) until they land. A number in it that is
+ * present changes nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228"];
 
 /**
  * Blocks of numbers handed to teams building in parallel (wave 11: 0100
