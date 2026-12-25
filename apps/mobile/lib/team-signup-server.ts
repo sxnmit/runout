@@ -5,9 +5,11 @@
 // and the app may not import @runout/api's database actions or a Supabase client (eslint.config.mjs),
 // so this calls them the way lib/my-signups-remote.ts calls my_signup: plain REST to
 // <project>/rest/v1/rpc/<function> with the publishable key. When routes land, only this file changes.
-// The director key goes only into p_key in a body; a captain's phone and email only into
+// The one route so far is a director's correction of a request (0230), on the app's server.
+// The director key goes only into p_key in a body (the route: only its Authorization header); a captain's phone and email only into
 // register_team's body. Nothing here keeps or logs what it sends or gets back.
 
+import { teamRequestDetailsOnServer } from "@runout/api/client";
 import { EventId } from "@runout/api/contract";
 import { trimPhone } from "@runout/domain/signup";
 import { checkTeamSignup, cleanName, type TeamRequest, type TeamRequestStatus, type TeamSignupInput } from "@runout/domain/team-signup";
@@ -40,6 +42,12 @@ export type TeamSignupServer = {
   requests(id: string, key: string): Promise<TeamCallResult<TeamSignupAdmin>>;
   setOpen(id: string, key: string, open: boolean): Promise<TeamCallResult<TeamSignupInfo>>;
   setStatus(id: string, key: string, requestId: string, status: TeamRequestStatus): Promise<TeamCallResult<null>>;
+  /**
+   * PUT /api/v1/events/:id/team-requests/:requestId/details (0230) on the app's server: the team name,
+   * captain's contact and players' names, checked again there. The key goes only in the Authorization
+   * header. Answers the changed fields' names.
+   */
+  edit(id: string, key: string, requestId: string, team: TeamSignupInput): Promise<TeamCallResult<{ fields: string[] }>>;
 };
 
 /** How long one call may take (lib/my-signups-remote.ts's REQUEST_TIMEOUT_MS). */
@@ -77,9 +85,25 @@ function readError(body: unknown): { message?: string; code?: string } {
   return { message: typeof e.message === "string" ? e.message : undefined, code: typeof e.code === "string" ? e.code : undefined };
 }
 
-/** `config` null (no database in this build): every call answers not-connected and sends nothing. */
-export function createTeamSignupServer(opts: { config: Config | null; request?: typeof fetch; timeoutMs?: number }): TeamSignupServer {
+/** The director's correction routes' answers to a key that isn't the event's (lib/director/signups.ts's KEY_CODES). */
+const KEY_CODES = new Set(["no-key", "wrong-key", "rate-limited"]);
+/** apps/events/lib/signup-api.ts's words when the server's routes are off: a correction has no old way. */
+export const NO_CORRECTIONS_HERE = "This server can't take corrections yet. Nothing was changed.";
+
+/**
+ * `config` null (no database in this build): every database call answers not-connected and sends nothing.
+ * `origin`: the app's server (lib/api.ts's apiBaseFromEnv), for the one call that is a route (edit);
+ * missing or null, edit answers not-connected and sends nothing. `fetch` is that route's.
+ */
+export function createTeamSignupServer(opts: {
+  config: Config | null;
+  request?: typeof fetch;
+  timeoutMs?: number;
+  origin?: string | null;
+  fetch?: typeof fetch;
+}): TeamSignupServer {
   const { config } = opts;
+  const origin = opts.origin ?? null;
   const timeoutMs = opts.timeoutMs ?? TEAM_CALL_TIMEOUT_MS;
 
   /** One POST to <project>/rest/v1/rpc/<fn>, read the way @runout/api's refusal() reads a Supabase error. */
@@ -169,6 +193,35 @@ export function createTeamSignupServer(opts: { config: Config | null; request?: 
       const result = await rpc<null>(config, "set_team_request_status", { p_id: id, p_key: key, p_request_id: requestId, p_status: status });
       if (!result.ok && result.kind === "refused" && result.message === "No such request.") return fail("refused", NO_SUCH_REQUEST);
       return result.ok ? { ok: true, value: null } : result;
+    },
+    async edit(id, key, requestId, team) {
+      // The server's route only (wrong keys are counted and limited there, as for a sign-up's correction).
+      if (!origin) return fail("not-connected", TEAM_NOT_CONNECTED);
+      const bad = checkRef(id, key);
+      if (bad) return bad;
+      if (!isUuid(requestId)) return fail("refused", NO_SUCH_REQUEST);
+      // The form's checks; the team size, the SL cap and the other teams are the server's.
+      const problems = checkTeamSignup(team, null);
+      if (problems.length > 0) return fail("refused", `${problems.join(". ")}.`);
+      const answer = await teamRequestDetailsOnServer(
+        {
+          id,
+          key,
+          requestId,
+          team: {
+            teamName: cleanName(team.teamName),
+            captainName: cleanName(team.captainName),
+            captainPhone: trimPhone(team.captainPhone),
+            email: team.email.trim(),
+            players: team.players.map((p) => ({ name: cleanName(p.name), sl: p.sl })),
+          },
+        },
+        { origin, timeoutMs, ...(opts.fetch ? { fetch: opts.fetch } : {}) },
+      );
+      if (answer.status === "changed") return { ok: true, value: answer.value };
+      if (answer.status === "refused") return fail(KEY_CODES.has(answer.code) ? "not-director" : "refused", answer.message);
+      if (answer.status === "use-legacy") return fail("refused", NO_CORRECTIONS_HERE);
+      return fail("unreachable", TEAM_UNREACHABLE);
     },
   };
 }

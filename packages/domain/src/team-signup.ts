@@ -164,3 +164,36 @@ export function isOnTeamList(e: Pick<TeamEvent, "teams">, r: TeamRequest): boole
       .join("\n");
   return e.teams.some((t) => !t.withdrawn && nameKey(t.name) === nameKey(r.teamName) && names(t.players) === names(r.players));
 }
+
+/** The fields of a team request a director's correction can change, in the form's order. */
+export const TEAM_REQUEST_FIELDS = ["teamName", "captainName", "phone", "email", "players"] as const;
+export type TeamRequestField = (typeof TEAM_REQUEST_FIELDS)[number];
+
+/**
+ * A request as the director's edit form starts it: the team name, the
+ * captain's name, phone and email (blank when none) and each player's name.
+ * Skill levels are not edited: they come along as the captain gave them.
+ */
+export const requestInput = (r: Pick<TeamRequest, "teamName" | "captainName" | "phone" | "email" | "players">): TeamSignupInput => ({
+  teamName: r.teamName,
+  captainName: r.captainName,
+  captainPhone: r.phone,
+  email: r.email ?? "",
+  players: r.players.map((p) => ({ name: p.name, sl: p.sl })),
+});
+
+/**
+ * Which fields a correction changes, once both are cleaned as a request is
+ * stored. The audit log records these names and never the values. Empty
+ * means nothing changes and nothing is sent.
+ */
+export function changedTeamRequest(before: Pick<TeamRequest, "teamName" | "captainName" | "phone" | "email" | "players">, after: TeamSignupInput): TeamRequestField[] {
+  const changed: TeamRequestField[] = [];
+  if (cleanName(before.teamName) !== cleanName(after.teamName)) changed.push("teamName");
+  if (cleanName(before.captainName) !== cleanName(after.captainName)) changed.push("captainName");
+  if (trimPhone(before.phone) !== trimPhone(after.captainPhone)) changed.push("phone");
+  if ((before.email ?? "").trim() !== after.email.trim()) changed.push("email");
+  const roster = (players: TeamPlayer[]) => JSON.stringify(players.map((p) => [cleanName(p.name), p.sl]));
+  if (roster(before.players) !== roster(after.players)) changed.push("players");
+  return changed;
+}

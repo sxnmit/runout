@@ -9,6 +9,9 @@ import {
   type LoadEventReply,
   type SaveEventReply,
   type SignupAdminReply,
+  type SignupDetailsReply,
+  type TeamRequestDetailsBody,
+  type TeamRequestDetailsReply,
   type SignupBody,
   type SignupReply,
   type SignupSummary,
@@ -328,8 +331,13 @@ async function change<T>(method: "PUT" | "PATCH", path: string, key: string, bod
     reply = null;
   }
   const error = reply && "error" in reply ? reply.error : null;
-  // A 404 that names the sign-up is this route's own answer (no such sign-up here), not a missing route.
-  if (response.status === 404 && error?.code === "not-found" && Array.isArray(error.fields) && error.fields.some((f) => f?.path === "registrationId")) {
+  // A 404 that names the sign-up (or team request) is this route's own answer (no such one here), not a missing route.
+  if (
+    response.status === 404 &&
+    error?.code === "not-found" &&
+    Array.isArray(error.fields) &&
+    error.fields.some((f) => f?.path === "registrationId" || f?.path === "requestId")
+  ) {
     return { status: "refused", code: error.code, message: error.message };
   }
   if (isUseLegacy(response, reply)) return { status: "use-legacy" };
@@ -352,4 +360,42 @@ export function registrationStatusOnServer(
 ): Promise<ServerSignupChange<null>> {
   const path = `/api/v1/events/${encodeURIComponent(request.id)}/signups/${encodeURIComponent(request.registrationId)}`;
   return change("PATCH", path, request.key, { status: request.status }, isNull, opts);
+}
+
+const DETAIL_FIELDS = new Set(["name", "phone", "email"]);
+const isDetailsReply = (x: unknown): x is SignupDetailsReply =>
+  isObject(x) && Array.isArray(x.fields) && x.fields.every((f) => typeof f === "string" && DETAIL_FIELDS.has(f));
+
+/**
+ * PUT /api/v1/events/:id/signups/:registrationId/details with the director
+ * key: corrects one sign-up's name, phone and email. The details go only in
+ * the body. Never throws.
+ */
+export async function signupDetailsOnServer(
+  request: { id: string; key: string; registrationId: string; name: string; phone: string; email: string },
+  opts: Options = {},
+): Promise<ServerSignupChange<SignupDetailsReply>> {
+  const path = `/api/v1/events/${encodeURIComponent(request.id)}/signups/${encodeURIComponent(request.registrationId)}/details`;
+  const answer = await change("PUT", path, request.key, { name: request.name, phone: request.phone, email: request.email }, isDetailsReply, opts);
+  // Only the fields are kept: anything else a server sends is dropped.
+  return answer.status === "changed" ? { status: "changed", value: { fields: answer.value.fields } } : answer;
+}
+
+const TEAM_DETAIL_FIELDS = new Set(["teamName", "captainName", "phone", "email", "players"]);
+const isTeamDetailsReply = (x: unknown): x is TeamRequestDetailsReply =>
+  isObject(x) && Array.isArray(x.fields) && x.fields.every((f) => typeof f === "string" && TEAM_DETAIL_FIELDS.has(f));
+
+/**
+ * PUT /api/v1/events/:id/team-requests/:requestId/details with the director
+ * key: corrects one team request's team name, captain's contact and players'
+ * names. The details go only in the body. Never throws.
+ */
+export function teamRequestDetailsOnServer(
+  request: { id: string; key: string; requestId: string; team: TeamRequestDetailsBody },
+  opts: Options = {},
+): Promise<ServerSignupChange<TeamRequestDetailsReply>> {
+  const path = `/api/v1/events/${encodeURIComponent(request.id)}/team-requests/${encodeURIComponent(request.requestId)}/details`;
+  const { teamName, captainName, captainPhone, email, players } = request.team;
+  const body = { teamName, captainName, captainPhone, email, players: players.map((p) => ({ name: p.name, sl: p.sl })) };
+  return change("PUT", path, request.key, body, isTeamDetailsReply, opts);
 }

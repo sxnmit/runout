@@ -6,11 +6,14 @@
 // DMS8: "Check in at the door" (N of M here) opens check-in in place of the tab, on the same list,
 // so it works offline from the list loaded here; ?view=check-in opens it directly (the Round tab's
 // "Back to check-in"). The event's cancelled: no button, as the web.
+// Edit details (in a row's sheet) corrects the sign-up's name, phone and email through the tab's
+// corrector (@runout/domain/director/correction, the web's one copy), held in memory only.
+import { CORRECTION_WORDS, savedMessage, signupCorrector } from "@runout/domain/director/correction";
 import type { Tournament } from "@runout/domain/engine";
-import { addRegistrations } from "@runout/domain/signup";
+import { addRegistrations, cleanName } from "@runout/domain/signup";
 import { router, useLocalSearchParams } from "expo-router";
 import { ChevronRight } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { SignupActions } from "@/components/director/signups/actions";
@@ -24,6 +27,7 @@ import { Text } from "@/components/ui/text";
 import { checkInEntry } from "@/lib/director/check-in";
 import { directorPath } from "@/lib/director/events-here";
 import { LOADING, type ChangeResult, type SignupRow as Row } from "@/lib/director/signups";
+import { useCorrector } from "@/lib/director/use-correction";
 import type { DirectorEvent } from "@/lib/director/use-director-event";
 import { useSignups } from "@/lib/director/use-signups";
 
@@ -60,6 +64,21 @@ export default function SignupsTab() {
   // Check-in is open when the address says so, so "Back to check-in" from the Round tab lands in it.
   const { view: shown } = useLocalSearchParams<{ view?: string }>();
   const checkingIn = shown === "check-in";
+  // The sheet's Edit details form: one open at a time, sent through the sign-ups controller (which reads the list again after).
+  // The newest controller's edit (a new key starts a new one), for the corrector made once.
+  const edit = useRef(signups.edit);
+  useEffect(() => {
+    edit.current = signups.edit;
+  });
+  const [corrector, correction] = useCorrector(() =>
+    signupCorrector({
+      send: async (registrationId, details) => {
+        const r = await edit.current(registrationId, details);
+        if (!r.ok) return { ok: false, message: r.message };
+        return "phoneChanged" in r && r.phoneChanged ? { ok: true, note: CORRECTION_WORDS.phoneChanged } : { ok: true };
+      },
+    }),
+  );
 
   const say = (result: ChangeResult) => setMessage(result.ok ? null : result.message);
 
@@ -93,6 +112,14 @@ export default function SignupsTab() {
   const all = [...view.confirmed, ...view.waiting, ...view.cancelled, ...view.removed];
   const sheetRow = sheetFor ? (all.find((r) => r.registration.id === sheetFor) ?? null) : null;
   const nobody = view.confirmed.length + view.waiting.length + view.cancelled.length + view.removed.length === 0;
+
+  /** Save on the open form: once the server took it, the sheet closes and the tab says so. */
+  const saveCorrection = async () => {
+    const name = correction ? cleanName(correction.draft.name) : "";
+    if ((await corrector.save()) !== "saved") return;
+    setSheetFor(null);
+    setMessage(savedMessage(name, corrector.note()));
+  };
 
   const addAll = async () => {
     const toAdd = view.toAdd;
@@ -159,6 +186,9 @@ export default function SignupsTab() {
         move={signups.move}
         onDone={setMessage}
         onClose={() => setSheetFor(null)}
+        correction={correction}
+        corrector={corrector}
+        onSaveCorrection={() => void saveCorrection()}
       />
     </Screen>
   );

@@ -14,6 +14,8 @@ import {
   EventId,
   RegistrationId,
   RegistrationStatusBody,
+  SignupDetailsBody,
+  TeamRequestDetailsBody,
   REV_CACHE_CONTROL,
   SAVE_ID_HEADER,
   SaveEventBody,
@@ -25,6 +27,8 @@ import {
   type EventRevReply,
   type LoadEventReply,
   type SignupAdminReply,
+  type SignupDetailsReply,
+  type TeamRequestDetailsReply,
   type SignupReply,
   type SignupSettingsReply,
   type SignupSummary,
@@ -35,6 +39,7 @@ import {
   callerOf,
   check,
   keyBlock,
+  correctionLimits,
   keyBlockBucket,
   overLimit,
   pastWrongKeyLimit,
@@ -49,7 +54,7 @@ import { WRONG_KEY_BLOCK_MS } from "./limit-numbers.ts";
 import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
 import { signUp, signupSummary, type SignupOutcome } from "./signup.ts";
-import { loadSignups, setRegistrationStatus, setSignupSettings } from "./signup-admin.ts";
+import { editSignupDetails, editTeamRequestDetails, loadSignups, setRegistrationStatus, setSignupSettings } from "./signup-admin.ts";
 import type { Notifier } from "./push-triggers.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
@@ -91,7 +96,9 @@ type RouteName =
   | "POST /api/v1/events/:id/signups"
   | "GET /api/v1/events/:id/signups"
   | "PUT /api/v1/events/:id/signup-settings"
-  | "PATCH /api/v1/events/:id/signups/:registrationId";
+  | "PATCH /api/v1/events/:id/signups/:registrationId"
+  | "PUT /api/v1/events/:id/signups/:registrationId/details"
+  | "PUT /api/v1/events/:id/team-requests/:requestId/details";
 
 /** The routes, by method and the path after the event id. */
 const ROUTES: { method: string; rest: string; name: RouteName }[] = [
@@ -103,10 +110,19 @@ const ROUTES: { method: string; rest: string; name: RouteName }[] = [
   { method: "GET", rest: "/signups", name: "GET /api/v1/events/:id/signups" },
   { method: "PUT", rest: "/signup-settings", name: "PUT /api/v1/events/:id/signup-settings" },
   { method: "PATCH", rest: "/signups/:registrationId", name: "PATCH /api/v1/events/:id/signups/:registrationId" },
+  { method: "PUT", rest: "/signups/:registrationId/details", name: "PUT /api/v1/events/:id/signups/:registrationId/details" },
+  { method: "PUT", rest: "/team-requests/:requestId/details", name: "PUT /api/v1/events/:id/team-requests/:requestId/details" },
 ];
-const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signup-settings|\/signups(?:\/([^/]+))?)?$/;
-/** The path after the event id as ROUTES names it: a registration id becomes its placeholder. */
-const restOf = (match: RegExpExecArray) => (match[3] === undefined ? (match[2] ?? "") : "/signups/:registrationId");
+const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signup-settings|\/signups(?:\/([^/]+)(\/details)?)?|\/team-requests\/([^/]+)\/details)?$/;
+/** The path after the event id as ROUTES names it: a registration or request id becomes its placeholder. */
+const restOf = (match: RegExpExecArray) =>
+  match[5] !== undefined
+    ? "/team-requests/:requestId/details"
+    : match[3] === undefined
+      ? (match[2] ?? "")
+      : match[4] === undefined
+        ? "/signups/:registrationId"
+        : "/signups/:registrationId/details";
 
 const MESSAGES: Partial<Record<ErrorCode, string>> = {
   "no-key": "This needs the event's director key.",
@@ -157,10 +173,14 @@ const ROUTE_MESSAGES: Partial<Record<RouteName, Partial<Record<ErrorCode, string
   "GET /api/v1/events/:id/signups": SUMMARY_MESSAGES,
   "PUT /api/v1/events/:id/signup-settings": SIGNUP_ADMIN_MESSAGES,
   "PATCH /api/v1/events/:id/signups/:registrationId": SIGNUP_ADMIN_MESSAGES,
+  "PUT /api/v1/events/:id/signups/:registrationId/details": SIGNUP_ADMIN_MESSAGES,
+  "PUT /api/v1/events/:id/team-requests/:requestId/details": SIGNUP_ADMIN_MESSAGES,
 };
 
 /** The most a settings or status change reads, in bytes of request body. Either is well under 100. */
 const MAX_SIGNUP_ADMIN_BYTES = 1_024;
+/** A team request's correction: up to 20 players' names. 20 names of 60 four-byte characters fit. */
+const MAX_TEAM_DETAILS_BYTES = 8_192;
 
 /**
  * Postgres's codes for text it can't store: 22021 (a byte sequence that is not
@@ -376,9 +396,10 @@ async function changeBody<T>(
   request: Request,
   schema: { safeParse(x: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } },
   explain: (paths: string[]) => string,
+  maxBytes = MAX_SIGNUP_ADMIN_BYTES,
 ): Promise<T> {
   if (!isJson(request.headers.get("content-type"))) refuse({ code: "unsupported-media-type" });
-  const text = await readLimited(request, MAX_SIGNUP_ADMIN_BYTES);
+  const text = await readLimited(request, maxBytes);
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -454,6 +475,83 @@ async function registrationStatus(request: Request, rawId: string, rawRegistrati
   if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
   if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });
   return refuse(noSuchSignup(outcome.message));
+}
+
+/** The right key's limit on corrections of this event (both correction routes share it), judged at the request's time. */
+function correctionsOf(ctx: Context, id: string) {
+  const now = ctx.now();
+  const limits = correctionLimits(id, now);
+  return { limits, judge: (counts: number[]) => overLimit(limits, counts, now) };
+}
+
+/** What a correction says when it is not the shape the route takes. */
+const DETAILS_SHAPE = "A correction is the sign-up's name, phone and email (blank when none), nothing else.";
+const UNSTORABLE_DETAILS = "That correction has a character that can't be saved. Nothing was changed.";
+
+/**
+ * Corrects one sign-up's name, phone and email (0230). As for a status
+ * change: the key is checked before the id, then the details are checked
+ * with the sign-up form's rule, and a 400 lists each problem. The right key's
+ * calls are limited per event (correctionLimits), so a key holder can't
+ * probe phones by correcting a row again and again. The answer names only
+ * the fields that changed, the same whatever phone was typed; the details themselves never reach the
+ * request log or the error report (a refusal's message never repeats them).
+ */
+async function signupDetails(request: Request, rawId: string, rawRegistrationId: string, ctx: Context): Promise<SignupDetailsReply> {
+  const id = eventId(rawId);
+  const key = directorKey(request);
+  const noSuchSignup = (message: string): Failure => ({ code: "not-found", message, fields: [{ path: "registrationId", message }] });
+  const details = await changeBody(request, SignupDetailsBody, () => DETAILS_SHAPE);
+  const parsed = RegistrationId.safeParse(rawRegistrationId);
+  const registrationId = parsed.success ? parsed.data.toLowerCase() : null;
+  const blockedUntil = await blockOn(ctx, id);
+  let outcome;
+  try {
+    outcome = await editSignupDetails(ctx.store, { id, key, registrationId, details, limits: correctionsOf(ctx, id) });
+  } catch (e) {
+    // As for a sign-up: text Postgres can't store is the caller's input, not a server fault.
+    if (UNSTORABLE_TEXT.has(codeOf(e))) refuse({ code: "invalid", message: UNSTORABLE_DETAILS, fields: [{ path: "", message: UNSTORABLE_DETAILS }] });
+    throw e;
+  }
+  if (outcome.ok) return outcome.reply;
+  if (outcome.code === "rate-limited") return rateLimited(outcome);
+  if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
+  if (outcome.code === "invalid") return refuse({ code: "invalid", message: outcome.message, fields: outcome.problems.map((message) => ({ path: "", message })) });
+  if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });
+  return refuse(noSuchSignup(outcome.message));
+}
+
+/** What a team request's correction says when it is not the shape the route takes. */
+const TEAM_DETAILS_SHAPE =
+  "A team request's correction is its team name, captain's name, phone and email (blank when none) and each player's name and skill level, nothing else.";
+
+/**
+ * Corrects one team request's details (0230's server_team_request_edit), as
+ * a sign-up's correction is: the key before the id, wrong keys counted
+ * toward the director routes' limit, then the form's checks, then the
+ * database's. A refusal names no detail it was sent.
+ */
+async function teamRequestDetails(request: Request, rawId: string, rawRequestId: string, ctx: Context): Promise<TeamRequestDetailsReply> {
+  const id = eventId(rawId);
+  const key = directorKey(request);
+  const noSuchRequest = (message: string): Failure => ({ code: "not-found", message, fields: [{ path: "requestId", message }] });
+  const team = await changeBody(request, TeamRequestDetailsBody, () => TEAM_DETAILS_SHAPE, MAX_TEAM_DETAILS_BYTES);
+  const parsed = RegistrationId.safeParse(rawRequestId);
+  const requestId = parsed.success ? parsed.data.toLowerCase() : null;
+  const blockedUntil = await blockOn(ctx, id);
+  let outcome;
+  try {
+    outcome = await editTeamRequestDetails(ctx.store, { id, key, requestId, team, limits: correctionsOf(ctx, id) });
+  } catch (e) {
+    if (UNSTORABLE_TEXT.has(codeOf(e))) refuse({ code: "invalid", message: UNSTORABLE_DETAILS, fields: [{ path: "", message: UNSTORABLE_DETAILS }] });
+    throw e;
+  }
+  if (outcome.ok) return outcome.reply;
+  if (outcome.code === "rate-limited") return rateLimited(outcome);
+  if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
+  if (outcome.code === "invalid") return refuse({ code: "invalid", message: outcome.message, fields: outcome.problems.map((message) => ({ path: "", message })) });
+  if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });
+  return refuse(noSuchRequest(outcome.message));
 }
 
 /**
@@ -551,6 +649,8 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     else if (found.name === "GET /api/v1/events/:id/signups") body = { data: await signupList(request, match[1], ctx) };
     else if (found.name === "PUT /api/v1/events/:id/signup-settings") body = { data: await signupSettings(request, match[1], ctx) };
     else if (found.name === "PATCH /api/v1/events/:id/signups/:registrationId") body = { data: await registrationStatus(request, match[1], match[3], ctx) };
+    else if (found.name === "PUT /api/v1/events/:id/signups/:registrationId/details") body = { data: await signupDetails(request, match[1], match[3], ctx) };
+    else if (found.name === "PUT /api/v1/events/:id/team-requests/:requestId/details") body = { data: await teamRequestDetails(request, match[1], match[5], ctx) };
     else {
       body = { data: await rev(request, match[1], ctx) };
       cacheControl = REV_CACHE_CONTROL;
