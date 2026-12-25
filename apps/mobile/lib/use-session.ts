@@ -1,6 +1,7 @@
 // The signed-in person's email, kept current as Supabase Auth signs in, refreshes and out.
 import { useEffect, useState } from "react";
 import { authClient } from "./auth.ts";
+import { signInKey } from "./sign-in-key.ts";
 
 export type SessionState = { status: "off" } | { status: "loading" } | { status: "out" } | { status: "in"; email: string | null };
 
@@ -21,4 +22,9 @@ export function useSession(): SessionState {
     };
   }, [client]);
   return state;
+}
+
+/** useSession as a restart key (lib/sign-in-key.ts): changes only when who is signed in changes. */
+export function useSignInKey(): string | null {
+  return signInKey(useSession());
 }

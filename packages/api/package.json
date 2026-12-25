@@ -21,7 +21,8 @@
     "./server": "./src/server/index.ts",
     "./rankings": "./src/rankings-contract.ts",
     "./rankings-client": "./src/rankings-client.ts",
-    "./venue-staff-client": "./src/venue-staff-client.ts"
+    "./venue-staff-client": "./src/venue-staff-client.ts",
+    "./rate-event": "./src/rate-event.ts"
   },
   "scripts": {
     "lint": "eslint",
