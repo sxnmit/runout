@@ -160,6 +160,8 @@ async function loadScreens(h: { current: Harness | null }, state: () => AccountS
     "@/lib/admin/people": file("lib/admin/people.ts"),
     "@/lib/admin/audit": file("lib/admin/audit.ts"),
     "@/app/admin.css": mod(""),
+    // Pressed on its own in claims-screens.test.ts.
+    "@/components/remove-link": mod(`export function RemoveLink(p) { return { type: "remove-link", props: p }; }`),
   };
   const wired = js.replace(/(from\s+|import\s+)"([^"]+)"/g, (_whole, lead: string, spec: string) => {
     assert.ok(spec in stubs, `admin.tsx imports ${spec}, which the harness doesn't know`);
