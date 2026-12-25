@@ -84,3 +84,30 @@ test("0235 with pg_cron that refuses a job fails, rather than leaving retention 
   await assert.rejects(db.exec(M0235), /can only create jobs/);
   await db.close();
 });
+
+/** 0235's SQL with every -- comment removed, spaces folded: the header comment repeats Supabase's statements, so a pin must read the code alone. */
+function code(sql: string): string {
+  return sql
+    .split("\n")
+    .map((line) => line.replace(/--.*$/, ""))
+    .join("\n")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+test("0235 turns pg_cron on with Supabase's documented SQL: the create extension in pg_catalog and both grants to postgres, each in its own caught block", () => {
+  // PGlite can't make pg_cron, so the "without pg_cron" test passes whether or not the file tries. This pins the statements themselves (docs: Cron > Install).
+  const sql = code(M0235);
+  const create = "begin create extension if not exists pg_cron with schema pg_catalog; exception when others then v_why := sqlerrm; end;";
+  const grants = "begin grant usage on schema cron to postgres; grant all privileges on all tables in schema cron to postgres; exception when others then";
+  assert.ok(sql.includes(create), "the create extension, in schema pg_catalog, inside a block that catches its error");
+  assert.equal(sql.match(/create extension (if not exists )?\w/g)?.length, 1, "exactly one create extension statement (the notice text also says 'create extension')");
+  assert.equal(sql.match(/with schema/g)?.length, 1, "pg_cron goes in no other schema");
+  assert.ok(sql.includes(grants), "both grants to postgres, inside their own block that catches a refusal");
+  assert.equal(sql.match(/grant /g)?.length, 2, "exactly the two grants");
+  // Order: turn it on, then check cron.schedule, then grant, then schedule.
+  const at = (s: string) => sql.indexOf(s);
+  assert.ok(at(create) < at("to_regprocedure('cron.schedule(text,text,text)')"), "the create comes before the check for cron.schedule");
+  assert.ok(at("to_regprocedure('cron.schedule(text,text,text)')") < at(grants), "the grants come after pg_cron is known to be on");
+  assert.ok(at(grants) < at("select cron.schedule("), "the grants come before the jobs are scheduled");
+});
