@@ -1,4 +1,4 @@
-// lib/copy-text.ts: the web build's clipboard, used by the share helper and the Copy link button.
+// lib/copy-text.ts: the web build's clipboard, used by the team tools' Copy link button.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { copyText } from "../lib/copy-text.ts";

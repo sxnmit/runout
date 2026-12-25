@@ -1,8 +1,8 @@
 // Copies text to the browser's clipboard, for the web build only (a phone has no clipboard
 // without expo-clipboard, which the app doesn't use; there the text is selectable instead).
-// The share helper (components/director/export/share-sheet.ts) uses this as its fallback when
-// a browser has no share sheet, and screens use it for their own Copy buttons. Copies nothing
-// anywhere else.
+// The same clipboard step as the share helper's fallback (components/director/export/
+// share-sheet.ts, shareTextOnWeb, left as is because tests/fix-qa-r1-manage.test.ts pins its
+// source), for screens with their own Copy button. Copies nothing anywhere else.
 
 /** The part of the browser's navigator this needs. */
 export type ClipboardNavigator = { clipboard?: { writeText(text: string): Promise<void> } };
