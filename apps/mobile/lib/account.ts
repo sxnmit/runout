@@ -26,6 +26,7 @@ export const ME_ROUTES = {
   account: "/account",
   settings: "/account/settings",
   signups: "/me/signups",
+  memberships: "/me/memberships",
 } as const;
 
 export type SignUpForm = { displayName: string; email: string; password: string; terms: boolean; privacy: boolean; marketing: boolean };
@@ -261,6 +262,7 @@ export async function finishProfile(
 
 const SETTINGS_LINK = { label: "Settings", href: ME_ROUTES.settings };
 const SIGNUPS_LINK = { label: "My sign-ups", href: ME_ROUTES.signups };
+const MEMBERSHIPS_LINK = { label: "My memberships", href: ME_ROUTES.memberships };
 
 export function meView(state: AccountState): MeView {
   switch (state.kind) {
@@ -282,14 +284,14 @@ export function meView(state: AccountState): MeView {
         heading: "Finish your account",
         detail: `Signed in as ${state.email}. Add your name and agree to the terms to finish.`,
         signedIn: true,
-        links: [{ label: "Finish your account", href: ME_ROUTES.account }, SIGNUPS_LINK, SETTINGS_LINK],
+        links: [{ label: "Finish your account", href: ME_ROUTES.account }, SIGNUPS_LINK, MEMBERSHIPS_LINK, SETTINGS_LINK],
       };
     case "ready":
       return {
         heading: state.account.displayName,
         detail: `Signed in as ${state.email}`,
         signedIn: true,
-        links: [SIGNUPS_LINK, { label: "Account", href: ME_ROUTES.account }, SETTINGS_LINK],
+        links: [SIGNUPS_LINK, MEMBERSHIPS_LINK, { label: "Account", href: ME_ROUTES.account }, SETTINGS_LINK],
       };
   }
 }

@@ -12,6 +12,10 @@ export type ConfirmSheetProps = {
   body: string;
   /** The button that does it, such as "Cancel sign-up". */
   confirm: string;
+  /** That button's words while the call runs. Default "Cancelling". */
+  busyLabel?: string;
+  /** The way back. Default "Keep it". */
+  keep?: string;
   /** While the call runs: both buttons wait. */
   busy: boolean;
   /** Why the last try didn't work, if it didn't. */
@@ -20,7 +24,7 @@ export type ConfirmSheetProps = {
   onClose: () => void;
 };
 
-export function ConfirmSheet({ open, title, body, confirm, busy, error, onConfirm, onClose }: ConfirmSheetProps) {
+export function ConfirmSheet({ open, title, body, confirm, busyLabel = "Cancelling", keep = "Keep it", busy, error, onConfirm, onClose }: ConfirmSheetProps) {
   const insets = useSafeAreaInsets();
   const close = () => {
     if (!busy) onClose();
@@ -42,10 +46,10 @@ export function ConfirmSheet({ open, title, body, confirm, busy, error, onConfir
             </Text>
           )}
           <Button variant="destructive" disabled={busy} onPress={onConfirm}>
-            <Text>{busy ? "Cancelling" : confirm}</Text>
+            <Text>{busy ? busyLabel : confirm}</Text>
           </Button>
           <Button variant="outline" disabled={busy} onPress={close}>
-            <Text>Keep it</Text>
+            <Text>{keep}</Text>
           </Button>
         </View>
       </View>
