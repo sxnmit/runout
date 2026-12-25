@@ -16,7 +16,8 @@
     "./league/playoffs": "./src/league/playoffs.ts",
     "./league/privacy": "./src/league/privacy.ts",
     "./league/near": "./src/league/near.ts",
-    "./league/hall": "./src/league/hall.ts"
+    "./league/hall": "./src/league/hall.ts",
+    "./league/carry": "./src/league/carry.ts"
   },
   "scripts": {
     "lint": "eslint",

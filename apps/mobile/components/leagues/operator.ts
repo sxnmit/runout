@@ -7,6 +7,7 @@
 // in, so Node tests run every step.
 
 import { LEAGUE_SIGN_IN_HEADER } from "@runout/api/contract";
+import type { CarrySkip, CarryTeam } from "@runout/domain/league-carry";
 import { DEFAULT_SETTINGS, GAME_TYPES, LIMITS, PLAYOFF_SIZES, cleanName, statusChangeRefusal, type SeasonSettings, type SeasonStatus } from "@runout/domain/league";
 import { route, type Api, type ApiCall, type CallOptions } from "../../lib/api.ts";
 import type { Division, Fixture, LeagueSeason, NewTeamReply, PublicLeague, Season } from "./types.ts";
@@ -20,6 +21,8 @@ const enc = encodeURIComponent;
 export const RUN_HOME = "/leagues/run";
 export const runLeaguePath = (leagueId: string) => `/leagues/run/${enc(leagueId)}`;
 export const runSeasonPath = (leagueId: string, seasonId: string) => `/leagues/run/${enc(leagueId)}/${enc(seasonId)}`;
+/** Start next season from this season (decision 0048). */
+export const runNextPath = (leagueId: string, seasonId: string) => `/leagues/run/${enc(leagueId)}/next?from=${enc(seasonId)}`;
 export const NEW_LEAGUE_PATH = "/leagues/run/new";
 export const DEVICES_PATH = "/account/devices";
 
@@ -260,6 +263,7 @@ export type Step =
   | { kind: "archive"; archived: boolean }
   | { kind: "delete-league" }
   | { kind: "new-season"; body: SeasonSettings }
+  | { kind: "next-season"; seasonId: string; body: NextBody }
   | { kind: "edit-season"; seasonId: string; body: SeasonSettings }
   | { kind: "season"; seasonId: string; action: Exclude<SeasonAction, "edit"> }
   | { kind: "add-division"; seasonId: string; name: string; sort: number }
@@ -314,6 +318,8 @@ export function stepCall(leagueId: string, step: Step): Call {
       return { method: "POST", path: `${L}/seasons`, body: step.body, done: "Season made. Add divisions, then open it for teams." };
     case "edit-season":
       return { method: "PATCH", path: S(step.seasonId), body: step.body, done: "Season settings saved." };
+    case "next-season":
+      return { method: "POST", path: `${S(step.seasonId)}/next`, body: step.body, done: "Next season made." };
     case "season":
       return seasonCall(S(step.seasonId), step.action);
     case "add-division":
@@ -523,4 +529,19 @@ export async function finishLeague(deps: MakeDeps, made: { leagueId: string; nam
 export async function discardLeague(api: Api, made: { leagueId: string; operatorKey: string }): Promise<StepOutcome> {
   const call = await api.delete(leagueAt(made.leagueId), undefined, withKey(made.operatorKey));
   return call.ok ? { ok: true, data: undefined, said: "The league was discarded." } : failed(call);
+}
+
+// ---- start next season (decision 0048) ------------------------------------------------------
+
+/** GET .../seasons/:seasonId/next: last season, the settings the next one gets, its divisions and teams (no phone, email or code). */
+export type CarryView = { from: { id: string; name: string; status: SeasonStatus }; settings: SeasonSettings; divisions: { id: string; name: string; sort: number }[]; teams: CarryTeam[] };
+/** What the phone sends: the new season's name, first night and league night, and who is left out. */
+export type NextBody = { name: string; startsOn: string; weekday: number; skipTeams: CarrySkip["teams"]; skipPlayers: CarrySkip["players"] };
+/** The answer: the new season and the teams that came. No code of any kind. */
+export type CarryReply = { season: LeagueSeason; teams: { id: string; name: string; from: string; players: number }[] };
+
+/** The picker's read, with this phone's device key for the league. */
+export async function readNextSeason(api: Api, leagueId: string, key: string, seasonId: string): Promise<StepOutcome<CarryView>> {
+  const call = await api.get<CarryView>(`${seasonAt(leagueId, seasonId)}/next`, withKey(key));
+  return call.ok ? { ok: true, data: call.data, said: "" } : failed(call);
 }

@@ -21,10 +21,12 @@ import { ResultForm } from "@/components/leagues/result-form";
 import { ScheduleList } from "@/components/leagues/schedule-list";
 import type { Fixture, ScheduleView } from "@/components/leagues/types";
 import { useCaptainEdits } from "@/components/leagues/use-captain-edits";
+import { latestOf, type LaterTeam } from "@/components/leagues/next-season";
+import { NextSeasonTeamCard } from "@/components/leagues/next-season-card";
 import { useLoad } from "@/components/leagues/use-load";
 import { localToday, matchLine, resultActions, seasonPath, teamMatches, RESULT_WORDS } from "@/components/leagues/view";
 
-type TeamPage = { schedule: ScheduleView; held: TeamCode | null; captain: CaptainState };
+type TeamPage = { schedule: ScheduleView; held: TeamCode | null; captain: CaptainState; later: LaterTeam | null };
 
 export default function TeamScreen() {
   const { leagueId = "", seasonId = "", teamId = "" } = useLocalSearchParams<{ leagueId: string; seasonId: string; teamId: string }>();
@@ -35,7 +37,9 @@ export default function TeamScreen() {
     if (!schedule.ok) return schedule;
     // The roster is for the captain: only a captain code (or the operator key) reads it.
     const team = held?.captainCode ? await leagueCalls(deps.api).team({ leagueId, seasonId, teamId }, held.captainCode) : null;
-    return { ok: true, data: { schedule: schedule.data, held, captain: captainState(held, team) } };
+    // Start next season (decision 0048): the same team in a later season opens with this code.
+    const later = team?.ok && team.data.as === "captain" ? latestOf(team.data.later) : null;
+    return { ok: true, data: { schedule: schedule.data, held, captain: captainState(held, team), later } };
   }, [leagueId, seasonId, teamId]);
   // A captain's change shows at once from the server's answer; the page reads again behind it.
   const edits = useCaptainEdits(load.state === "ready" && load.data.captain.kind === "tools" ? load.data.captain.team : null);
@@ -49,7 +53,7 @@ export default function TeamScreen() {
       </Screen>
     );
   }
-  const { schedule, held, captain: tools } = load.data;
+  const { schedule, held, captain: tools, later } = load.data;
   const roster = tools.kind === "tools" ? (edits.team ?? tools.team) : null;
   const mine = teamMatches(schedule.fixtures, teamId);
   const fromSchedule = mine.map((f) => (f.home.id === teamId ? f.home.name : f.away?.name)).find(Boolean);
@@ -64,6 +68,8 @@ export default function TeamScreen() {
           Season schedule and standings
         </Link>
       </View>
+
+      {later && held ? <NextSeasonTeamCard held={held} later={later} /> : null}
 
       <View className="gap-2">
         <Text variant="h2">Matches</Text>

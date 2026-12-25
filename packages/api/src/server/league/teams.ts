@@ -35,6 +35,7 @@ import {
   type LockedTeam,
   type RosterRow,
 } from "@runout/db/league/teams";
+import { laterTeams } from "@runout/db/league/carry";
 import { refuse } from "../http.ts";
 import { hashKey } from "../save-event.ts";
 import type { LeagueContext, LeagueRoute } from "./handle.ts";
@@ -123,7 +124,8 @@ export const TEAM_ROUTES: LeagueRoute[] = [
     access: "code",
     async run(ctx) {
       const { team, who } = await teamFor(ctx);
-      return { data: { team: await teamView(ctx.tx, team, who), as: who } };
+      // The same team in a later season (Start next season, decision 0048): it opens with the same code.
+      return { data: { team: await teamView(ctx.tx, team, who), as: who, later: await laterTeams(ctx.tx, ctx.params.leagueId, team.id) } };
     },
   },
   {

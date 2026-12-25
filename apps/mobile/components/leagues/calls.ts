@@ -9,6 +9,7 @@ import { trimPhone } from "@runout/domain/signup";
 import type { TeamCode, TeamCodes } from "./codes.ts";
 import { bracketLayout, myTeamIds, type BracketLayout } from "./bracket-layout.ts";
 import { inviteCodeFrom, inviteLink } from "./invite.ts";
+import type { LaterTeam } from "./next-season.ts";
 import type { Fixture, JoinReply, MyLeaguesReply, NewTeamReply, PlayoffsView, PublicLeague, ResultReply, ScheduleView, StandingsView, TeamView } from "./types.ts";
 import { joinProblems, personProblems, teamPath } from "./view.ts";
 
@@ -22,7 +23,7 @@ export type LeagueCalls = {
   schedule(leagueId: string, seasonId: string): Promise<ApiCall<ScheduleView>>;
   standings(leagueId: string, seasonId: string): Promise<ApiCall<StandingsView>>;
   playoffs(leagueId: string, seasonId: string): Promise<ApiCall<PlayoffsView>>;
-  team(ref: TeamRef, code: string): Promise<ApiCall<{ team: TeamView; as: "captain" | "operator" }>>;
+  team(ref: TeamRef, code: string): Promise<ApiCall<{ team: TeamView; as: "captain" | "operator"; later?: LaterTeam[] }>>;
   join(body: { code: string; name: string; phone: string; email?: string }): Promise<ApiCall<JoinReply>>;
   enterResult(ref: FixtureRef, captainCode: string, body: { homeGames: number; awayGames: number; rev?: number }): Promise<ApiCall<ResultReply>>;
   confirm(ref: FixtureRef, captainCode: string): Promise<ApiCall<ResultReply>>;

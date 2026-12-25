@@ -1,0 +1,121 @@
+// Starting a league's next season with last season's teams (docs/decisions/0048-next-season.md).
+// Pure rules, shared by the server route (packages/api/src/server/league/carry.ts) and both
+// operator screens. What comes across: the season's settings unchanged (format, game, points,
+// roster limits, playoffs), its divisions by name, and the teams the operator keeps, with their
+// names, captains and the players the operator keeps. Never a result, a fixture or a standing.
+// A team keeps its captain code, so its captain runs it in the new season with the code or the
+// device key they already hold (decision 0041); no new code is made or shown for it.
+
+import { cleanName, type SeasonSettings, type SeasonStatus } from "./league.ts";
+
+/** Seasons a next season can start from: ones that have started, so their teams can't be deleted later. */
+export const CARRY_FROM: readonly SeasonStatus[] = ["running", "playoffs", "done"];
+
+export const CARRY_WORDS = {
+  title: "Start next season",
+  intro: "Bring back last season's teams and players. Results and standings stay with last season. Nobody gets a message.",
+  notStarted: "A next season starts from one that has started. Start or finish this one first.",
+  settingsKept: "Same settings as last season: game, format, points, team sizes and playoffs. Change them in the new season before it starts.",
+  captainsKeep: "Each captain runs their team in the new season with the code or phone they already use.",
+  offRecord: "No longer on record, so can't come back",
+  withdrawn: "Withdrew last season, so doesn't come back",
+  needsCaptain: (team: string) => `${team} needs one of its captains to come back, or leave the whole team out.`,
+  done: (teams: number) =>
+    teams === 0 ? "Next season made with no teams. Open it so captains can make teams." : `Next season made with ${teams === 1 ? "1 team" : `${teams} teams`}. Check it, then open it for teams.`,
+  noTeams: "No teams to bring back.",
+} as const;
+
+export type CarryPlayer = { id: string; name: string; role: "captain" | "player"; onRecord: boolean };
+export type CarryTeam = { id: string; name: string; divisionId: string; withdrawn: boolean; players: CarryPlayer[] };
+
+/** What the operator leaves out. Everything else on record comes back (all by default). */
+export type CarrySkip = { teams: readonly string[]; players: readonly string[] };
+
+export type CarryPlan = { teams: { team: CarryTeam; players: CarryPlayer[] }[] };
+
+export function carryFromRefusal(status: SeasonStatus): string | null {
+  return CARRY_FROM.includes(status) ? null : CARRY_WORDS.notStarted;
+}
+
+/** Whether a team can come back at all (a withdrawn one doesn't). */
+export const teamCanCome = (t: Pick<CarryTeam, "withdrawn">) => !t.withdrawn;
+/** Whether a player can come back: only while their player record is still there. */
+export const playerCanCome = (p: Pick<CarryPlayer, "onRecord">) => p.onRecord;
+
+/**
+ * The teams and players that come back, or the problems that stop it. An id in `skip` that
+ * isn't one of last season's teams or players is refused, so a stale screen can't pass.
+ */
+export function carryPlan(teams: readonly CarryTeam[], skip: CarrySkip): { ok: true; plan: CarryPlan } | { ok: false; problems: { path: string; message: string }[] } {
+  const problems: { path: string; message: string }[] = [];
+  const teamIds = new Set(teams.map((t) => t.id));
+  const playerIds = new Set(teams.flatMap((t) => t.players.map((p) => p.id)));
+  if (skip.teams.some((id) => !teamIds.has(id))) problems.push({ path: "skipTeams", message: "A team left out isn't one of last season's. Load the list again." });
+  if (skip.players.some((id) => !playerIds.has(id))) problems.push({ path: "skipPlayers", message: "A player left out isn't on last season's teams. Load the list again." });
+  const skipTeams = new Set(skip.teams);
+  const skipPlayers = new Set(skip.players);
+  const out: CarryPlan["teams"] = [];
+  for (const team of teams) {
+    if (!teamCanCome(team) || skipTeams.has(team.id)) continue;
+    const players = team.players.filter((p) => playerCanCome(p) && !skipPlayers.has(p.id));
+    if (!players.some((p) => p.role === "captain")) problems.push({ path: `team:${team.id}`, message: CARRY_WORDS.needsCaptain(team.name) });
+    out.push({ team, players });
+  }
+  return problems.length ? { ok: false, problems } : { ok: true, plan: { teams: out } };
+}
+
+/** The new season's settings: last season's, with the new name, first night and league night. Nights off don't carry. */
+export function nextSettings(last: SeasonSettings, next: { name: string; startsOn: string; weekday?: number }): SeasonSettings {
+  return { ...last, name: next.name, startsOn: next.startsOn, weekday: next.weekday ?? last.weekday, skipDates: [] };
+}
+
+/** A name for the next season the screens offer: "<last> (next)" cut to fit, which the operator changes. */
+export function suggestedName(last: string): string {
+  const base = cleanName(last) ?? "Season";
+  const out = `${base} (next)`;
+  return out.length <= 80 ? out : `${base.slice(0, 80 - 7).trimEnd()} (next)`;
+}
+
+// ---- the picker, as both operator screens hold it ---------------------------------------------
+
+/** The picker's state: what's left out. Starts empty (everyone who can come is in). */
+export type CarryPick = { teams: string[]; players: string[] };
+export const emptyPick = (): CarryPick => ({ teams: [], players: [] });
+
+export function teamIn(pick: CarryPick, t: CarryTeam): boolean {
+  return teamCanCome(t) && !pick.teams.includes(t.id);
+}
+export function playerIn(pick: CarryPick, t: CarryTeam, p: CarryPlayer): boolean {
+  return teamIn(pick, t) && playerCanCome(p) && !pick.players.includes(p.id);
+}
+export function toggleTeam(pick: CarryPick, t: CarryTeam): CarryPick {
+  if (!teamCanCome(t)) return pick;
+  return pick.teams.includes(t.id) ? { ...pick, teams: pick.teams.filter((id) => id !== t.id) } : { ...pick, teams: [...pick.teams, t.id] };
+}
+export function togglePlayer(pick: CarryPick, t: CarryTeam, p: CarryPlayer): CarryPick {
+  if (!teamIn(pick, t) || !playerCanCome(p)) return pick;
+  return pick.players.includes(p.id) ? { ...pick, players: pick.players.filter((id) => id !== p.id) } : { ...pick, players: [...pick.players, p.id] };
+}
+
+/** The body the screens send: only ids of teams that could come and players on them who could. */
+export function skipBody(pick: CarryPick, teams: readonly CarryTeam[]): CarrySkip {
+  const can = teams.filter(teamCanCome);
+  return {
+    teams: can.filter((t) => pick.teams.includes(t.id)).map((t) => t.id),
+    players: can.filter((t) => !pick.teams.includes(t.id)).flatMap((t) => t.players.filter((p) => playerCanCome(p) && pick.players.includes(p.id)).map((p) => p.id)),
+  };
+}
+
+/** One line under the picker: how many teams and players come back. */
+export function pickSummary(pick: CarryPick, teams: readonly CarryTeam[]): string {
+  const coming = teams.filter((t) => teamIn(pick, t));
+  const players = coming.reduce((n, t) => n + t.players.filter((p) => playerIn(pick, t, p)).length, 0);
+  if (coming.length === 0) return "No teams come back. The new season starts empty.";
+  return `${coming.length === 1 ? "1 team" : `${coming.length} teams`} and ${players === 1 ? "1 player" : `${players} players`} come back.`;
+}
+
+/** Teams the picker would send with no captain coming back, by the server's own rule, for the screen to say before sending. */
+export function pickProblems(pick: CarryPick, teams: readonly CarryTeam[]): { teamId: string; message: string }[] {
+  const r = carryPlan(teams, skipBody(pick, teams));
+  return r.ok ? [] : r.problems.filter((p) => p.path.startsWith("team:")).map((p) => ({ teamId: p.path.slice(5), message: p.message }));
+}

@@ -11,6 +11,7 @@ import { fixturePath, leagueCall, leaguePath, teamPath } from "@/lib/leagues/api
 import { deviceStore, forgetTeam, readSaved, saveTeam, teamOf, type SavedTeam } from "@/lib/leagues/saved";
 import type { Fixture, LeagueSeason, PublicLeague, ResultReply, TeamView } from "@/lib/leagues/types";
 import { RESULT_WORDS, STATUS_WORDS, dayLabel, enteredByTeam, joinLink, scoreBody, scoreLabel, sideOf, teamFixtures } from "@/lib/leagues/view";
+import { carriedTeam, latestOf, teamPagePath, type LaterTeam } from "@/lib/leagues/next-season";
 import { CopyButton, LeagueFrame, Problem, StandingsTables, useLeagueRead, useSeasonViews } from "../shared";
 
 export default function TeamPage({ leagueId, seasonId, teamId }: { leagueId: string; seasonId: string; teamId: string }) {
@@ -116,14 +117,18 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
   const path = teamPath(league.id, season.id, saved.teamId);
   const key = saved.captainCode as string;
   const [team, setTeam] = useState<TeamView | null>(null);
+  const [later, setLater] = useState<LaterTeam | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [name, setName] = useState(saved.name);
   const [asking, setAsking] = useState(false);
 
   const load = useCallback(async () => {
-    const r = await leagueCall<{ team: TeamView }>("GET", path, { key });
-    if (r.ok) setTeam(r.data.team);
+    const r = await leagueCall<{ team: TeamView; later?: LaterTeam[] }>("GET", path, { key });
+    if (r.ok) {
+      setTeam(r.data.team);
+      setLater(latestOf(r.data.later));
+    }
     setProblem(r.ok ? null : r.error.message);
   }, [path, key]);
   useEffect(() => {
@@ -156,6 +161,7 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
         {note}
       </p>
       <Problem text={problem} />
+      {later && <NextSeasonTeam saved={saved} later={later} />}
       {!over && !team?.withdrawn && (
         <section className="card stack" aria-label="Join link">
           <h2 className="lg-sub">Invite players</h2>
@@ -456,6 +462,25 @@ function LeaveTeam({ path, code, started, onLeft }: { path: string; code: string
         </div>
       )}
       <Problem text={error} />
+    </section>
+  );
+}
+
+/** Start next season brought this team back (decision 0048): the same captain code opens it, so this device keeps it for the new team too. */
+export function NextSeasonTeam({ saved, later }: { saved: SavedTeam; later: LaterTeam }) {
+  const next = carriedTeam(saved, later);
+  if (!next) return null;
+  return (
+    <section className="card stack" aria-label="Your team next season">
+      <h2 className="lg-sub">You&apos;re back for {later.seasonName}</h2>
+      <p className="small">
+        {later.teamName} is on the list for {later.seasonName} ({STATUS_WORDS[later.seasonStatus]}). You run it with the same captain code. Make a new join link there for anyone new.
+      </p>
+      <div className="btn-row">
+        <Link href={teamPagePath(next.leagueId, next.seasonId, next.teamId)} className="btn small primary" onClick={() => saveTeam(deviceStore(), next)}>
+          Open {later.seasonName}
+        </Link>
+      </div>
     </section>
   );
 }

@@ -171,6 +171,7 @@ const STEPS: [Step, string, string, unknown, string][] = [
   [{ kind: "delete-league" }, "DELETE", P, undefined, "League deleted."],
   [{ kind: "new-season", body: settings }, "POST", `${P}/seasons`, settings, "Season made. Add divisions, then open it for teams."],
   [{ kind: "edit-season", seasonId: S, body: settings }, "PATCH", SP, settings, "Season settings saved."],
+  [{ kind: "next-season", seasonId: S, body: { name: "Spring", startsOn: "2027-04-06", weekday: 3, skipTeams: [T], skipPlayers: [] } }, "POST", `${SP}/next`, { name: "Spring", startsOn: "2027-04-06", weekday: 3, skipTeams: [T], skipPlayers: [] }, "Next season made."],
   [{ kind: "season", seasonId: S, action: "open" }, "POST", `${SP}/status`, { status: "open" }, ACTION_DONE.open],
   [{ kind: "season", seasonId: S, action: "draft" }, "POST", `${SP}/status`, { status: "draft" }, ACTION_DONE.draft],
   [{ kind: "season", seasonId: S, action: "cancel" }, "POST", `${SP}/status`, { status: "cancelled" }, ACTION_DONE.cancel],

@@ -30,6 +30,8 @@ import {
 } from "@/lib/leagues/view";
 import { MadeTeam, NewTeamForm } from "../new-team";
 import { HallPicker } from "./hall-picker";
+import { NextSeason } from "./next-season";
+import { CARRY_WORDS, carryFromRefusal } from "@runout/domain/league-carry";
 import { Bracket, CopyButton, LeagueFrame, Problem, ScheduleList, StandingsTables, useLeagueRead, useSeasonViews } from "../shared";
 
 type Act = (method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown, done?: string) => Promise<LeagueResult<unknown>>;
@@ -155,7 +157,7 @@ export default function ManageLeague({ leagueId }: { leagueId: string }) {
       </p>
       <Problem text={problem} />
       <HallPicker leagueId={league.id} operatorKey={key} archived={league.archived} />
-      <Seasons league={league} act={act} refresh={reload} />
+      <Seasons league={league} act={act} refresh={reload} operatorKey={key} />
       <LeagueSettings
         league={league}
         act={act}
@@ -254,9 +256,10 @@ function LeagueSettings({ league, act, onDeleted }: { league: PublicLeague; act:
   );
 }
 
-function Seasons({ league, act, refresh }: { league: PublicLeague; act: Act; refresh: () => Promise<void> }) {
+function Seasons({ league, act, refresh, operatorKey }: { league: PublicLeague; act: Act; refresh: () => Promise<void>; operatorKey: string }) {
   const live = league.seasons.filter((s) => s.status !== "cancelled");
   const [picked, setPicked] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
   const [adding, setAdding] = useState(false);
   const season = league.seasons.find((s) => s.id === picked) ?? live.at(-1) ?? league.seasons.at(-1) ?? null;
   return (
@@ -294,7 +297,32 @@ function Seasons({ league, act, refresh }: { league: PublicLeague; act: Act; ref
         />
       )}
       {!season && !adding && <p className="empty">No seasons yet. Make one to start taking teams.</p>}
-      {season && <SeasonPanel key={season.id} leagueId={league.id} season={season} act={act} refresh={refresh} />}
+      {said && (
+        <p className="banner" role="status">
+          {said}
+        </p>
+      )}
+      {season && (
+        <SeasonPanel
+          key={season.id}
+          leagueId={league.id}
+          season={season}
+          act={act}
+          refresh={refresh}
+          next={
+            !league.archived && carryFromRefusal(season.status) === null
+              ? {
+                  operatorKey,
+                  onMade: async (id, text) => {
+                    await refresh();
+                    setPicked(id);
+                    setSaid(text);
+                  },
+                }
+              : null
+          }
+        />
+      )}
     </section>
   );
 }
@@ -392,9 +420,12 @@ function SeasonEditor({ title, start, onSave, onCancel }: { title: string; start
   );
 }
 
-function SeasonPanel({ leagueId, season, act, refresh }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void> }) {
+type NextProps = { operatorKey: string; onMade: (seasonId: string, said: string) => Promise<void> } | null;
+
+function SeasonPanel({ leagueId, season, act, refresh, next }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void>; next: NextProps }) {
   const base = seasonPath(leagueId, season.id);
   const [editing, setEditing] = useState(false);
+  const [nexting, setNexting] = useState(false);
   const [asking, setAsking] = useState<SeasonAction | null>(null);
   const played = season.status === "running" || season.status === "playoffs" || season.status === "done";
   const views = useSeasonViews(leagueId, played ? season.id : null);
@@ -464,6 +495,11 @@ function SeasonPanel({ leagueId, season, act, refresh }: { leagueId: string; sea
                 {ACTION_LABELS[a]}
               </button>
             ))}
+            {next && !nexting && (
+              <button type="button" className="btn small primary" onClick={() => setNexting(true)}>
+                {CARRY_WORDS.title}
+              </button>
+            )}
           </div>
         )}
         {asking && (
@@ -480,6 +516,7 @@ function SeasonPanel({ leagueId, season, act, refresh }: { leagueId: string; sea
           </div>
         )}
       </section>
+      {next && nexting && <NextSeason leagueId={leagueId} seasonId={season.id} operatorKey={next.operatorKey} onCancel={() => setNexting(false)} onMade={(id, text) => void next.onMade(id, text)} />}
       <Divisions leagueId={leagueId} season={season} act={act} />
       <Teams leagueId={leagueId} season={season} act={act} refresh={refresh} />
       {played && (
