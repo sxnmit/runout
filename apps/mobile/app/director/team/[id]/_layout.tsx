@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { directorPath } from "@/lib/director/events-here";
-import { askingCount } from "@/lib/director/team-signups";
+import { askingCount, teamSignupsKey } from "@/lib/director/team-signups";
 import { useDirectorEvent } from "@/lib/director/use-director-event";
 import { useTeamSignups } from "@/lib/director/use-team-signups";
 import { cn } from "@/lib/utils";
@@ -32,7 +32,9 @@ export default function TeamEventLayout() {
   const pathname = usePathname();
   const [note, setNote] = useState<string | null>(null);
   // Only a team event's key reads team requests: a lives event that lands here is sent on below.
-  const teamKey = event.saved && isTeamEvent(event.saved.t) ? event.saved.key : null;
+  // A new event's key reads them only once its first save lands (teamSignupsKey); the sync's
+  // listener rereads the copy then, so the reads start with no reload.
+  const teamKey = event.saved && isTeamEvent(event.saved.t) ? teamSignupsKey(event.saved) : null;
   const signups = useTeamSignups(id, teamKey);
 
   if (event.status === "loading") {

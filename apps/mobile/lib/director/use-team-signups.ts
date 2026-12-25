@@ -22,6 +22,8 @@ import {
 } from "./team-signups.ts";
 
 export type TeamSignups = {
+  /** False while there is no key to read with (no event, or its first save hasn't landed). */
+  ready: boolean;
   state: TeamSignupsState;
   refresh: () => Promise<unknown>;
   toggle: () => Promise<TeamChange>;
@@ -34,7 +36,9 @@ const EMPTY: TeamSignupsState = { admin: null, problem: null, notDirector: false
 const NO_KEY: TeamChange = { ok: false, reason: "loading", message: TEAM_SIGNUP_WORDS.loading };
 
 export function useTeamSignups(id: string, key: string | null): TeamSignups {
-  // One controller per event and key. A new key (the director link opened again) starts fresh.
+  // One controller per event and key. A new key (the director link opened again) starts fresh. The
+  // shell passes null until the event's first save lands (teamSignupsKey), so the first read never
+  // meets a server that doesn't know the key yet.
   const controller: TeamSignupsController | null = useMemo(
     () => (id && key ? createTeamSignupsController({ id, key, server: createTeamSignupServer({ config: configFromEnv() }) }) : null),
     [id, key],
@@ -65,5 +69,5 @@ export function useTeamSignups(id: string, key: string | null): TeamSignups {
     }),
     [controller],
   );
-  return { state, ...actions };
+  return { ready: controller !== null, state, ...actions };
 }
