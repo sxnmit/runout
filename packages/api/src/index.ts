@@ -37,6 +37,7 @@ export {
   type SignupReply,
 } from "./signups.ts";
 export {
+  editTeamRequest,
   loadTeamRequests,
   registerTeam,
   setTeamRequestStatus,
@@ -44,5 +45,6 @@ export {
   teamSignupInfo,
   type TeamSignupAdmin,
   type TeamSignupInfo,
+  type TeamRequestEdit,
   type TeamSignupReply,
 } from "./team-signups.ts";

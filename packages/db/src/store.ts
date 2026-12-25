@@ -206,6 +206,16 @@ export interface SignupAdminWriter {
     registrationId: string,
     status: "confirmed" | "waitlisted" | "withdrawn",
   ): Promise<{ settings: { open: boolean; cap: number | null } | null; changed: boolean; line: SignupLine }>;
+  /**
+   * Locks the event's sign-up settings row and the event as setStatus does,
+   * corrects one sign-up's name, phone and email (0230's server_signup_edit,
+   * which writes the audit entry) and commits, in one round trip. The details
+   * come checked and cleaned. `found` is false when the event has no sign-up
+   * with that id; `fields` names what changed (empty: nothing was written).
+   * Throws the database's refusal when another sign-up for the event has
+   * the new phone; the transaction is rolled back then.
+   */
+  editDetails(registrationId: string, details: { name: string; phone: string; email: string | null }): Promise<{ found: boolean; fields: string[] }>;
   /** Makes the settings row if there is none, locks it, sets both values and reads the line after, in one round trip. */
   putSettings(open: boolean, cap: number | null): Promise<SignupLine>;
   /**
@@ -693,6 +703,9 @@ const ADD_SIGNUP_SETTINGS = "insert into public.signup_settings (event_id, open,
 
 const PUT_SIGNUP_SETTINGS = "update public.signup_settings set open = $2::boolean, cap = $3::int where event_id = $1::text";
 
+/** One sign-up's name, phone and email, with its audit entry (0230). Only a sign-up of this event, never a typed-in player. */
+const EDIT_DETAILS = "select public.server_signup_edit($1::text, $2::uuid, $3::text, $4::text, $5::text) as edited";
+
 /** One sign-up's status. Only a sign-up of this event: an id from another event, or a typed-in player, changes nothing. */
 const SET_STATUS = "update public.registrations set status = $3::text where id = $2::uuid and event_id = $1::text and source = 'signup'";
 
@@ -1003,6 +1016,20 @@ function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
         changed: set.count === 1,
         line: lineOf(line.rows[0] as LineRow | undefined),
       };
+    },
+    async editDetails(registrationId, details) {
+      const [, , edited] = await send(
+        sql,
+        [
+          { text: LOCK_SIGNUP_SETTINGS, params: [id] },
+          { text: LOCK_EVENT_FOR_SIGNUP, params: [id] },
+          { text: EDIT_DETAILS, params: [id, registrationId, details.name, details.phone, details.email] },
+        ],
+        true,
+      );
+      const answer = (edited.rows[0] as { edited: { found: boolean; fields: string[] } } | undefined)?.edited;
+      if (!answer) throw new Error("the sign-up correction gave no answer");
+      return { found: answer.found === true, fields: Array.isArray(answer.fields) ? answer.fields : [] };
     },
     async putSettings(open, cap) {
       const [, , , put, line] = await send(sql, [

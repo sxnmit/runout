@@ -27,7 +27,7 @@ We collect only what each feature needs (limiting collection).
 | Event results and standings | Directors | Running the event; the public live view | Runout database (public by design) |
 | Venue staff membership and roles | Venue owners | Who may work at a venue | Runout database |
 | A one-way hash of your network address, counted per minute | Everyone using the server routes | Stopping abuse (request limits); the address itself is never stored | Runout database, deleted an hour after its window |
-| An audit log of sensitive account actions (made, changed, exported, deleted, roles, consent) with ids only | Account holders, admins | Security and accountability | Runout database, 2 years |
+| An audit log of sensitive account actions (made, changed, exported, deleted, roles, consent), and of a director's corrections to a sign-up or a team request (which fields changed, never their values), with ids only | Account holders, admins | Security and accountability | Runout database, 2 years |
 | Error reports (no page fragments, which is where sign-in links carry tokens) | Everyone | Fixing bugs | Sentry |
 
 We do not collect birth dates, home addresses, payment card numbers (payments, when live, go to Stripe) or location.
@@ -68,7 +68,7 @@ Rules: `docs/legal/retention.md`, enforced in code.
 On the account page you can, yourself and at any time:
 
 - **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, audit entries about you). **[Law 25]** portability in a structured, commonly used technological format.
-- **Correct** your display name. To correct a sign-up's details, or a team request's (yours as captain, or your name on a team), ask the event's director.
+- **Correct** your display name. To correct a sign-up's details, or a team request's (yours as captain, or your name on a team), ask the event's director: they can change a sign-up's name, phone and email, and a request's team name, captain's name, phone and email and players' names, from the Sign-ups tab on the web or the phone app. A team already added to the event is corrected on its Teams tab.
 - **Withdraw** marketing consent.
 - **Delete** your account. Your sign-ups stay with their events, unlinked, so directors keep results. Team requests are never linked to an account, so they are not in your export and stay with their events too. [Whether deletion must also blank past sign-ups' names and phones: open question.]
 

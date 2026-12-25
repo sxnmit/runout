@@ -5,9 +5,11 @@ import { NumberField, type FieldHandle } from "@/components/fields";
 import { formatWhen } from "@/components/ui";
 import { removePlayer, type Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
+import { CORRECTION_WORDS, savedLine, signupCorrector, signupDraft } from "@runout/domain/director/correction";
 import {
   addRegistrations,
   cancelledByPlayers,
+  cleanName,
   checkInCount,
   hereLabel,
   MAX_CAP,
@@ -16,7 +18,8 @@ import {
   type RegistrationStatus,
 } from "@runout/domain/signup";
 import { CheckIn } from "@/components/checkin";
-import { saveSignup, setRegistrationStatus } from "@/lib/signup-api";
+import { SignupEditForm, useCorrector } from "@/components/correction-forms";
+import { editSignupDetails, saveSignup, setRegistrationStatus } from "@/lib/signup-api";
 import { capFromSpots, settingsSender, spotsRefused, toggleOpen, type SignupSettings } from "@/lib/signup-settings";
 import { cloudEnabled } from "@/lib/store";
 import type { Apply, ShareLink } from "@/lib/use-event";
@@ -66,6 +69,17 @@ export function SignupsTab({
   // Back to sign-ups puts the focus back on the button that opened check-in.
   const checkInButton = useRef<HTMLButtonElement>(null);
   const backFromCheckIn = useRef(false);
+  // Edit on a row: one form open at a time, held in memory only (it holds a player's phone and email).
+  const [corrector, correction] = useCorrector(() =>
+    signupCorrector({
+      send: async (registrationId, details) => {
+        const result = await editSignupDetails(id, directorKey, registrationId, details);
+        if (result.ok) return { ok: true };
+        if (result.notDirector) refuse();
+        return { ok: false, message: result.error };
+      },
+    }),
+  );
   useEffect(() => {
     if (!backFromCheckIn.current || !checkInButton.current) return;
     backFromCheckIn.current = false;
@@ -174,6 +188,24 @@ export function SignupsTab({
     }
   };
 
+  /** Save on the open form: once the server took it, the tab says so and reads the list again. */
+  const saveCorrection = async () => {
+    const name = correction ? cleanName(correction.draft.name) : "";
+    if ((await corrector.save()) !== "saved") return;
+    say(savedLine(name));
+    await refresh();
+  };
+
+  const editButton = (e: Registration) => (
+    <button className="btn small" disabled={correction?.saving} aria-label={`${CORRECTION_WORDS.edit} ${e.name}`} onClick={() => corrector.open(e.id, signupDraft(e))}>
+      {CORRECTION_WORDS.edit}
+    </button>
+  );
+
+  /** The open Edit form in place of a row's buttons, or null when this row has none open. */
+  const editForm = (e: Registration, added: boolean) =>
+    correction?.id === e.id ? <SignupEditForm name={e.name} state={correction} corrector={corrector} inPlayers={added} onSave={() => void saveCorrection()} /> : null;
+
   const line = (e: Registration) =>
     [e.phone, e.email, e.fargoRating != null && `Fargo ${e.fargoRating}`, e.skill != null && `Skill ${e.skill}`, e.fargoId && `ID ${e.fargoId}`]
       .filter(Boolean)
@@ -188,28 +220,31 @@ export function SignupsTab({
           {added && <span className="small muted">In the player list</span>}
         </div>
         <span className="small muted">{line(e)}</span>
-        <div className="person-actions">
-          {e.status === "confirmed" && !added && !locked && (
-            <button className="btn small" onClick={() => apply((x) => addRegistrations(x, [e]))}>
-              Add to players
-            </button>
-          )}
-          {e.status === "waitlisted" && (
-            <button className="btn small" disabled={saving} onClick={() => move(e, "confirmed")}>
-              Confirm
-            </button>
-          )}
-          {e.status === "withdrawn" && (
-            <button className="btn small" disabled={saving} onClick={() => move(e, "waitlisted")}>
-              Restore
-            </button>
-          )}
-          {e.status !== "withdrawn" && !added && (
-            <button className="btn small danger" disabled={saving} onClick={() => move(e, "withdrawn")}>
-              Remove
-            </button>
-          )}
-        </div>
+        {editForm(e, added) ?? (
+          <div className="person-actions">
+            {editButton(e)}
+            {e.status === "confirmed" && !added && !locked && (
+              <button className="btn small" onClick={() => apply((x) => addRegistrations(x, [e]))}>
+                Add to players
+              </button>
+            )}
+            {e.status === "waitlisted" && (
+              <button className="btn small" disabled={saving} onClick={() => move(e, "confirmed")}>
+                Confirm
+              </button>
+            )}
+            {e.status === "withdrawn" && (
+              <button className="btn small" disabled={saving} onClick={() => move(e, "waitlisted")}>
+                Restore
+              </button>
+            )}
+            {e.status !== "withdrawn" && !added && (
+              <button className="btn small danger" disabled={saving} onClick={() => move(e, "withdrawn")}>
+                Remove
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   };
@@ -283,6 +318,7 @@ export function SignupsTab({
                     <span className="small muted">Cancelled {formatWhen(e.cancelledAt ?? 0)}</span>
                   </div>
                   <span className="small muted">{line(e)}</span>
+                  {editForm(e, inList != null) ?? <div className="person-actions">{editButton(e)}</div>}
                   {inList && (
                     <div className="person-actions">
                       <span className="small tag warn">Still in the player list</span>

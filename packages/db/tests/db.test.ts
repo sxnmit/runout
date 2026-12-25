@@ -593,6 +593,8 @@ test("the public role can run the app's functions and no others", async () => {
     [
       "cancel_signup",
       "delete_event",
+      // 0230: a director corrects a team request (needs the key, like the other team sign-up functions).
+      "edit_team_request",
       "event_deleted",
       "load_event",
       "load_private",

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 import { AppState } from "react-native";
 import type { Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
-import type { RegistrationStatus } from "@runout/domain/signup";
+import type { RegistrationStatus, SignupDetails } from "@runout/domain/signup";
 import { apiBaseFromEnv } from "../api.ts";
 import { createSignupServer } from "./signup-server.ts";
 import {
@@ -29,6 +29,7 @@ export type Signups = {
   toggle: (shownOpen: boolean, typed: Typed | null) => Promise<ChangeResult>;
   setSpots: (spots: number) => Promise<ChangeResult>;
   move: (registrationId: string, status: RegistrationStatus) => Promise<ChangeResult>;
+  edit: (registrationId: string, details: SignupDetails) => Promise<ChangeResult>;
 };
 
 const EMPTY: SignupsState = { list: null, problem: null, notDirector: false, moving: false };
@@ -74,5 +75,6 @@ export function useSignups(id: string, key: string | null, t: Tournament | null)
     toggle: (shownOpen, typed) => (controller ? controller.toggle(shownOpen, typed) : Promise.resolve(NO_KEY)),
     setSpots: (spots) => (controller ? controller.setSpots(spots) : Promise.resolve(NO_KEY)),
     move: (registrationId, status) => (controller ? controller.move(registrationId, status) : Promise.resolve(NO_KEY)),
+    edit: (registrationId, details) => (controller ? controller.edit(registrationId, details) : Promise.resolve(NO_KEY)),
   };
 }

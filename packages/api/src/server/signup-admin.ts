@@ -8,9 +8,19 @@
 // (packages/domain/src/signup.ts: settingsRefusal, toPromote).
 
 import { sameKey, type DirectorKey } from "@runout/domain/access";
-import { NO_SUCH_SIGNUP, settingsRefusal, toPromote, type RegistrationStatus } from "@runout/domain/signup";
+import {
+  checkSignupDetails,
+  cleanSignupDetails,
+  NO_SUCH_SIGNUP,
+  problemsMessage,
+  settingsRefusal,
+  toPromote,
+  type RegistrationStatus,
+  type SignupDetailField,
+  type SignupDetails,
+} from "@runout/domain/signup";
 import type { Store } from "@runout/db/server";
-import type { SignupAdminReply, SignupSettingsBody, SignupSettingsReply } from "../contract.ts";
+import type { SignupAdminReply, SignupDetailsReply, SignupSettingsBody, SignupSettingsReply } from "../contract.ts";
 import { hashKey, WRONG_KEY } from "./save-event.ts";
 import { raisedByDatabase } from "./save-event.ts";
 import { CANCELLED_SIGNUP, summaryOf } from "./signup.ts";
@@ -92,6 +102,49 @@ export async function setRegistrationStatus(
     // trigger refuses it and the transaction is rolled back. Withdrawing and
     // the other changes still work while cancelled.
     if (raisedByDatabase(e, "this event was cancelled")) return { ok: false, code: "refused", message: CANCELLED_SIGNUP };
+    throw e;
+  }
+  return outcome === null || outcome === "refused" ? wrongKey : outcome;
+}
+
+/** What a correction is refused with when the new phone is another sign-up's for this event (0230). */
+export const PHONE_TAKEN = "Another sign-up for this event already has that phone number.";
+const PHONE_TAKEN_RAISED = "another sign-up for this event already has that phone";
+
+export type DetailsOutcome =
+  | { ok: true; reply: SignupDetailsReply }
+  | WrongKey
+  | { ok: false; code: "not-found" | "refused"; message: string }
+  | { ok: false; code: "invalid"; message: string; problems: string[] };
+
+/**
+ * Corrects one sign-up's name, phone and email (0230's server_signup_edit,
+ * which also writes the audit entry with the changed fields' names). The key
+ * is checked first, then the details, with the sign-up form's own rule
+ * (checkSignupDetails), so only the director learns what is wrong with them.
+ * Nothing is locked for a wrong key or a bad detail. Not refused once the
+ * event is over or cancelled: the director's other sign-up changes still
+ * work then, and a correction is the player's right while the details are
+ * kept. `registrationId` null: as for setRegistrationStatus.
+ */
+export async function editSignupDetails(
+  store: Store,
+  input: { id: string; key: DirectorKey; registrationId: string | null; details: SignupDetails },
+): Promise<DetailsOutcome> {
+  const { registrationId } = input;
+  let outcome: DetailsOutcome | "refused" | null;
+  try {
+    outcome = await store.withSignupAdmin<DetailsOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
+      if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+      const problems = checkSignupDetails(input.details);
+      if (problems.length > 0) return { ok: false, code: "invalid", message: problemsMessage(problems), problems };
+      const { name, phone, email } = cleanSignupDetails(input.details);
+      const edited = await write.editDetails(registrationId, { name, phone, email });
+      if (!edited.found) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
+      return { ok: true, reply: { fields: edited.fields as SignupDetailField[] } };
+    });
+  } catch (e) {
+    if (raisedByDatabase(e, PHONE_TAKEN_RAISED)) return { ok: false, code: "refused", message: PHONE_TAKEN };
     throw e;
   }
   return outcome === null || outcome === "refused" ? wrongKey : outcome;

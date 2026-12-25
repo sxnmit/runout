@@ -1,6 +1,6 @@
-// DMS8 team sign-up calls (contract: apps/mobile/tests/dms8-contract.md, part B). The same five
+// DMS8 team sign-up calls (contract: apps/mobile/tests/dms8-contract.md, part B). The same six
 // database functions the web calls (0226_team_signups.sql: team_signup_info, register_team,
-// set_team_signup, load_team_requests, set_team_request_status, through apps/events/lib/signup-api.ts
+// set_team_signup, load_team_requests, set_team_request_status, and 0230's edit_team_request, through apps/events/lib/signup-api.ts
 // and @runout/api's team-signups.ts). Team sign-up has no /api/v1 route yet (decision 0039, D-T04),
 // and the app may not import @runout/api's database actions or a Supabase client (eslint.config.mjs),
 // so this calls them the way lib/my-signups-remote.ts calls my_signup: plain REST to
@@ -40,6 +40,8 @@ export type TeamSignupServer = {
   requests(id: string, key: string): Promise<TeamCallResult<TeamSignupAdmin>>;
   setOpen(id: string, key: string, open: boolean): Promise<TeamCallResult<TeamSignupInfo>>;
   setStatus(id: string, key: string, requestId: string, status: TeamRequestStatus): Promise<TeamCallResult<null>>;
+  /** edit_team_request (0230): the team name, captain's contact and players' names, checked again there. Answers the changed fields' names. */
+  edit(id: string, key: string, requestId: string, team: TeamSignupInput): Promise<TeamCallResult<{ fields: string[] }>>;
 };
 
 /** How long one call may take (lib/my-signups-remote.ts's REQUEST_TIMEOUT_MS). */
@@ -169,6 +171,27 @@ export function createTeamSignupServer(opts: { config: Config | null; request?: 
       const result = await rpc<null>(config, "set_team_request_status", { p_id: id, p_key: key, p_request_id: requestId, p_status: status });
       if (!result.ok && result.kind === "refused" && result.message === "No such request.") return fail("refused", NO_SUCH_REQUEST);
       return result.ok ? { ok: true, value: null } : result;
+    },
+    async edit(id, key, requestId, team) {
+      if (!config) return fail("not-connected", TEAM_NOT_CONNECTED);
+      const bad = checkRef(id, key);
+      if (bad) return bad;
+      if (!isUuid(requestId)) return fail("refused", NO_SUCH_REQUEST);
+      // The form's checks; the team size, the SL cap and the other teams are the database's.
+      const problems = checkTeamSignup(team, null);
+      if (problems.length > 0) return fail("refused", `${problems.join(". ")}.`);
+      const result = await rpc<{ fields: string[] }>(config, "edit_team_request", {
+        p_id: id,
+        p_key: key,
+        p_request_id: requestId,
+        p_team_name: cleanName(team.teamName),
+        p_captain_name: cleanName(team.captainName),
+        p_captain_phone: trimPhone(team.captainPhone),
+        p_email: team.email.trim() || null,
+        p_players: team.players.map((p) => ({ name: cleanName(p.name), sl: p.sl })),
+      });
+      if (!result.ok && result.kind === "refused" && result.message === "No such request.") return fail("refused", NO_SUCH_REQUEST);
+      return result;
     },
   };
 }

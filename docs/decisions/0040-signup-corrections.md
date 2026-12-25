@@ -1,0 +1,18 @@
+# 0040: A director corrects a sign-up's or a team request's details
+
+Status: assumed (medium and small), by the Builder on Dec 25. The privacy notice draft (`docs/legal/privacy-notice-draft.md`, "Correct") tells players and captains to ask the event's director to correct their sign-up details, but a director could only confirm, waitlist, remove, add, decline or restore. This adds the correction on the web and phone Sign-ups tabs, with migration `0230_signup_corrections.sql`.
+
+## Decisions
+
+- Medium D-C01: a correction is not locked once the event is over or cancelled. The director's other sign-up changes (Move up, Remove, Restore, Decline) still work then, only the public sign-up shuts, and a correction is the player's right for as long as the details are kept (`docs/legal/retention.md`: with the event). If Sunny wants corrections to stop at the finish, it is one check in `server_signup_edit` and `edit_team_request`.
+- Medium D-C02: a new phone moves the sign-up to the person that phone belongs to (one person per phone since 0002), made from the corrected details when the phone is new. Without it, the "already on the list" check and one sign-up per person per event would keep following the wrong phone, and its real owner could not sign up. A phone another sign-up for the event already has is refused. The old phone's person is deleted when nothing refers to them any more (no sign-up for any event, no account link, no row in any table with a key to `players`), as `delete_event` deletes people on no list; otherwise they stay, and any rating history from games already played stays with them.
+- Small D-C03: each correction writes one audit entry, `signup.updated` or `team_request.updated`, with the event id, the sign-up or request id and the names of the fields that changed. Never the old or the new values. Actor and subject are empty: a director key belongs to no account. A correction that changes nothing writes nothing and logs nothing.
+- Small D-C04: only what the privacy notice names is corrected: a sign-up's name, phone and email; a request's team name, captain's name, phone and email, and players' names. Fargo rating, skill level, Fargo ID and players' skill levels stay as given (the SL cap is still checked, since the levels come along).
+- Small D-C05: a team request already added to the event is refused, with "To change its details, edit it in the Teams tab": its team (captain's contact included) is a copy inside the event, which the Teams tab edits.
+- Small D-C06: correcting the name of a sign-up already in the player list does not rename the player: the engine has no rename, and the list keeps the name it was added with. The form says so.
+- Small D-C07: a player sign-up's correction is a server route only (`PUT /api/v1/events/:id/signups/:registrationId/details`), checked with the sign-up form's rule after the key; with the server path off it is refused, since there is no old function to fall back to. A team request's correction is a database function (`edit_team_request`), like the rest of team sign-up today (0039, D-T04), and checks everything again as `register_team` does.
+- Small D-C08: 0230 skips 0227 to 0229, open pull requests (`WAITING_FOR`). Its audit action list carries 0228's two league actions, so it can land before or after 0228. If 0228 lands after 0230, 0228's list must also carry `signup.updated` and `team_request.updated`, or its `add constraint` fails once a correction is logged.
+
+## Not done here
+
+- Browser screenshots: this machine has no browser. The web and phone forms are drawn and pressed in Node tests; UI QA's walk on `runout-dev` covers the look.

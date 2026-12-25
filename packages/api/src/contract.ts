@@ -195,6 +195,22 @@ export const RegistrationStatusBody = z.strictObject({
 });
 export type RegistrationStatusBody = z.infer<typeof RegistrationStatusBody>;
 
+/**
+ * PUT /api/v1/events/:id/signups/:registrationId/details (director key):
+ * correct one sign-up's name, phone and email (the privacy notice's "ask the
+ * event's director"). Checked as a sign-up is (checkSignup); a blank email
+ * clears it. 200 answers `{ fields }`, the names of the fields that changed
+ * (empty when nothing did); the list is read again for the new values. Each
+ * change is written to the audit log with those names only, never a value.
+ */
+export const SignupDetailsBody = z.strictObject({
+  name: z.string().max(200),
+  phone: z.string().max(100),
+  email: z.string().max(200),
+});
+export type SignupDetailsBody = z.infer<typeof SignupDetailsBody>;
+export type SignupDetailsReply = { fields: ("name" | "phone" | "email")[] };
+
 /** A registration id: a UUID, as Postgres writes it. */
 export const RegistrationId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 

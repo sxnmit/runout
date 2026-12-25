@@ -2,7 +2,7 @@
 // packages/db/supabase/migrations/0226_team_signups.sql, which checks
 // everything again; these actions check first so a mistake comes back in plain words.
 
-import { checkTeamSignup, cleanName, type TeamRequest, type TeamRequestStatus, type TeamSignupInput } from "@runout/domain/team-signup";
+import { checkTeamSignup, cleanName, type TeamRequest, type TeamRequestField, type TeamRequestStatus, type TeamSignupInput } from "@runout/domain/team-signup";
 import { trimPhone } from "@runout/domain/signup";
 import { call, fail, ok, type Db, type Result } from "./db.ts";
 import { checkRef, isId, isUuid, type EventRef } from "./check.ts";
@@ -96,4 +96,44 @@ export async function setTeamRequestStatus(db: Db, input: EventRef & { requestId
   });
   if (!result.ok && result.error === "No such request.") return fail("not-found", "There is no such team request for this event.");
   return result.ok ? ok(null) : result;
+}
+
+/** What a correction answers: the names of the fields that changed, empty when none did. */
+export type TeamRequestEdit = { fields: TeamRequestField[] };
+
+/**
+ * Corrects a team request's team name, captain's name, phone and email, and
+ * its players' names (0230's edit_team_request, which checks everything again
+ * as register_team does and writes the audit entry with the changed fields'
+ * names only). Skill levels come along as they are. Needs the key. Refused
+ * for a team already added to the event: its details are changed on the Teams tab.
+ */
+export async function editTeamRequest(db: Db, input: EventRef & { requestId: string; team: TeamSignupInput }): Promise<Result<TeamRequestEdit>> {
+  const bad = checkRef(input);
+  if (bad) return bad;
+  if (!isUuid(input.requestId)) return fail("not-found", "There is no such team request for this event.");
+  const t = input.team;
+  const shaped =
+    t &&
+    typeof t.teamName === "string" &&
+    typeof t.captainName === "string" &&
+    typeof t.captainPhone === "string" &&
+    typeof t.email === "string" &&
+    Array.isArray(t.players) &&
+    t.players.every((p) => p && typeof p.name === "string" && typeof p.sl === "number");
+  if (!shaped) return fail("invalid", "A team request needs a team name, captain's name, phone, email (blank when not given) and each player's name and skill level.");
+  const problems = checkTeamSignup(t, null);
+  if (problems.length) return fail("invalid", `${problems.join(". ")}.`);
+  const result = await call(db, "edit_team_request", {
+    p_id: input.id,
+    p_key: input.key,
+    p_request_id: input.requestId,
+    p_team_name: cleanName(t.teamName),
+    p_captain_name: cleanName(t.captainName),
+    p_captain_phone: trimPhone(t.captainPhone),
+    p_email: t.email.trim() || null,
+    p_players: t.players.map((p) => ({ name: cleanName(p.name), sl: p.sl })),
+  });
+  if (!result.ok && result.error === "No such request.") return fail("not-found", "There is no such team request for this event.");
+  return result as Result<TeamRequestEdit>;
 }

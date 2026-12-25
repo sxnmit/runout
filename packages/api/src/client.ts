@@ -9,6 +9,7 @@ import {
   type LoadEventReply,
   type SaveEventReply,
   type SignupAdminReply,
+  type SignupDetailsReply,
   type SignupBody,
   type SignupReply,
   type SignupSummary,
@@ -352,4 +353,21 @@ export function registrationStatusOnServer(
 ): Promise<ServerSignupChange<null>> {
   const path = `/api/v1/events/${encodeURIComponent(request.id)}/signups/${encodeURIComponent(request.registrationId)}`;
   return change("PATCH", path, request.key, { status: request.status }, isNull, opts);
+}
+
+const DETAIL_FIELDS = new Set(["name", "phone", "email"]);
+const isDetailsReply = (x: unknown): x is SignupDetailsReply =>
+  isObject(x) && Array.isArray(x.fields) && x.fields.every((f) => typeof f === "string" && DETAIL_FIELDS.has(f));
+
+/**
+ * PUT /api/v1/events/:id/signups/:registrationId/details with the director
+ * key: corrects one sign-up's name, phone and email. The details go only in
+ * the body. Never throws.
+ */
+export function signupDetailsOnServer(
+  request: { id: string; key: string; registrationId: string; name: string; phone: string; email: string },
+  opts: Options = {},
+): Promise<ServerSignupChange<SignupDetailsReply>> {
+  const path = `/api/v1/events/${encodeURIComponent(request.id)}/signups/${encodeURIComponent(request.registrationId)}/details`;
+  return change("PUT", path, request.key, { name: request.name, phone: request.phone, email: request.email }, isDetailsReply, opts);
 }

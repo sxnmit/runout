@@ -216,6 +216,40 @@ export function fakeTeamDb(config: Config = CONFIG) {
       r.status = status;
       return null;
     },
+    // As 0230's edit_team_request: checked again, one request per phone, a new one against the other teams.
+    edit_team_request(a) {
+      const ev = events.get(String(a.p_id));
+      director(ev, a.p_key);
+      const e = ev as Ev;
+      const team = cleanName(String(a.p_team_name ?? ""));
+      const captainName = cleanName(String(a.p_captain_name ?? ""));
+      const phone = String(a.p_captain_phone ?? "").trim();
+      const email = String(a.p_email ?? "").trim() || null;
+      if (!team) throw new Raise("enter your team's name");
+      if (!captainName) throw new Raise("enter the captain's name");
+      if (phone.replace(/\D/g, "").length < 7) throw new Raise("enter a phone number the host can reach the captain on");
+      const r = e.requests.find((x) => x.id === a.p_request_id);
+      if (!r) throw new Raise("no such request");
+      if (r.status === "added") throw new Raise("this team is already on your team list. To change its details, edit it in the Teams tab");
+      const b = boardOf(e);
+      const players = (Array.isArray(a.p_players) ? a.p_players : []) as { name: string; sl: number }[];
+      if (players.length !== b?.teamSize) throw new Raise(`a team needs exactly ${b?.teamSize} players`);
+      if (e.requests.some((x) => x.id !== r.id && x.phoneKey === phoneKey(phone))) throw new Raise("another team request for this event already has that phone");
+      if (r.status === "new") {
+        const problem = conflict(e, team, players, r.id);
+        if (problem) throw new Raise(problem);
+      }
+      const next = { teamName: team, captainName, phone, phoneKey: phoneKey(phone), email, players: players.map((p) => ({ name: cleanName(p.name), sl: p.sl })) };
+      const fields = [
+        r.teamName !== next.teamName && "teamName",
+        r.captainName !== next.captainName && "captainName",
+        r.phone !== next.phone && "phone",
+        r.email !== next.email && "email",
+        JSON.stringify(r.players) !== JSON.stringify(next.players) && "players",
+      ].filter(Boolean);
+      Object.assign(r, next);
+      return { fields };
+    },
   };
 
   const json = (status: number, body: unknown) =>
