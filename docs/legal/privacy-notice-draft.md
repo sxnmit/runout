@@ -67,7 +67,7 @@ Rules: `docs/legal/retention.md`, enforced in code.
 
 On the account page you can, yourself and at any time:
 
-- **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, audit entries about you). **[Law 25]** portability in a structured, commonly used technological format.
+- **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, memberships and their history, your league team rows, your rated matches and rating history, your rating appeals and the answers to them, your leaderboard choice, your drills and practice sessions, and audit entries about you; other players' contact details and directors' private notes are never in it; an opponent is named only if they chose to be on public leaderboards). **[Law 25]** portability in a structured, commonly used technological format.
 - **Correct** your display name. To correct a sign-up's details, or a team request's (yours as captain, or your name on a team), ask the event's director.
 - **Withdraw** marketing consent.
 - **Delete** your account. Your sign-ups stay with their events, unlinked, so directors keep results. Team requests are never linked to an account, so they are not in your export and stay with their events too. [Whether deletion must also blank past sign-ups' names and phones: open question.]

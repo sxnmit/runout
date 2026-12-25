@@ -15,7 +15,7 @@
 // id, a code or a body.
 
 import { randomUUID } from "node:crypto";
-import { StoreUnavailable, type Store } from "@runout/db/server";
+import { StoreUnavailable, type RankingsStore, type Store } from "@runout/db/server";
 import { ConsentBody, CreateAccountBody, DeleteAccountBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
@@ -36,6 +36,7 @@ import {
   type AccountOutcome,
 } from "./accounts.ts";
 import { adminUnlinkVenueAccount } from "./venue-finder.ts";
+import { ratingHistoryOf } from "./account-export.ts";
 
 export type AccountRequestLog = { method: string; route: string; status: number; ms: number; requestId: string };
 export type AccountErrorReport = { requestId: string; route: string; kind: "unavailable" | "internal"; code: string };
@@ -54,6 +55,11 @@ export type AccountDeps = {
    * as it is (StoreUnavailable answers unavailable).
    */
   beforeDelete?: (userId: string) => Promise<unknown>;
+  /**
+   * The rankings store, for the rating history in Download my data (account-export.ts). Without it the
+   * export's rankings.ratingHistory is null; a failed read answers unavailable, like the rest of the export.
+   */
+  ratings?: RankingsStore | null;
   now?: () => number;
   log?: (line: AccountRequestLog) => void;
   report?: (error: AccountErrorReport) => void;
@@ -217,7 +223,7 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
         break;
       }
       case "GET /api/v1/account/export":
-        data = settle(await exportAccount(accounts, { userId }));
+        data = settle(await exportAccount(accounts, { userId }, deps.ratings ? ratingHistoryOf(deps.ratings) : undefined));
         break;
       case "PUT /api/v1/account/consents/:kind": {
         const { granted } = await body(request, ConsentBody, "A consent change is { granted: true } or { granted: false }.");

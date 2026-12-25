@@ -531,7 +531,22 @@ test("4: Account shows the name, email, roles, linked player records and consent
 });
 
 test("4: Download asks the server for the export and hands the exact JSON to the save or share sheet", async () => {
-  const doc = { account: { displayName: "Ann Lee" }, consents: [{ kind: "terms" }], players: [] };
+  // The /2 file (migration 0230): every section passes through to the file untouched.
+  const doc = {
+    format: "runout-account-export/2",
+    account: { displayName: "Ann Lee" },
+    consents: [{ kind: "terms" }],
+    players: [],
+    memberships: [{ membershipId: "m1", venue: { name: "Shy Lounge" }, history: [{ action: "joined", byYou: true }] }],
+    leagues: [{ rosterId: "r1", displayName: "Ann Lee", team: { name: "Break Room" } }],
+    rankings: {
+      visibility: [{ playerId: "p1", public: false, chosen: true }],
+      matches: [{ matchId: "x1", won: true, opponent: { playerId: null, name: "Hidden player" } }],
+      appeals: [{ appealId: "a1", reason: "I won that rack", answer: null }],
+      ratingHistory: [{ playerId: "p1", rating: 512, history: [{ matchId: "x1", before: 500, after: 512 }] }],
+    },
+    practice: { drills: [{ name: "Ladder", shared: false }], sessions: [{ notes: "Break felt good", scores: [{ value: 6.5 }] }] },
+  };
   const server = fakeServer((s) => (s.path === "/api/v1/account/export" ? json(200, { data: doc }) : apiError(404, "not-found", "x")));
   const api = createApi({ baseUrl: BASE, fetch: server.fetch, getToken: async () => TOKEN });
   for (const outcome of ["saved", "shared"] as SaveOutcome[]) {
