@@ -2,26 +2,36 @@
 
 // A player's rankings page (/rankings/players/:id): rating, record, form,
 // rating history and every rated match. The player themself (signed in) can
-// leave or rejoin public leaderboards and appeal a match within 14 days.
+// leave or rejoin public leaderboards and appeal a match within 14 days. The
+// sign-in is this browser's Supabase session (lib/account-token.ts): the page
+// reads again when someone signs in, out or as someone else, not when only the
+// token is refreshed, and each button sends the newest token.
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { appealOnServer, profileFromServer, setPublicOnServer, type RankingsResult } from "@runout/api/rankings-client";
 import type { ProfileHistoryPoint, ProfileReply } from "@runout/api/rankings";
-import { useAccountToken } from "@/lib/account-token";
+import { signInKey, tokenNow, useSignIn } from "@/lib/account-token";
 import { useNow } from "@/components/ui";
 import { GAME_LABEL, NOT_FARGO, Page, pct, PROVISIONAL_NOTE, when } from "./common";
 
 export default function Profile({ playerId }: { playerId: string }) {
-  const token = useAccountToken();
+  const signIn = useSignIn();
+  const who = signInKey(signIn);
+  const signedIn = signIn.kind === "in";
   const now = useNow();
-  const [result, setResult] = useState<RankingsResult<ProfileReply> | null>(null);
+  // Each answer is kept under the person it was read for, so one read late for someone
+  // signed in before is never shown to whoever is signed in now.
+  const [answers, setAnswers] = useState<Record<string, RankingsResult<ProfileReply>>>({});
   const load = useCallback(
-    (signal?: AbortSignal) =>
-      profileFromServer(playerId, { token, signal }).then((r) => {
-        if (!signal?.aborted) setResult(r);
-      }),
-    [playerId, token],
+    (signal?: AbortSignal) => {
+      // Until the session is read, a hidden player's own page would answer 404: wait for it.
+      if (who === "loading") return Promise.resolve();
+      return profileFromServer(playerId, { token: tokenNow(), signal }).then((r) => {
+        if (!signal?.aborted) setAnswers((a) => ({ ...a, [`${who}|${playerId}`]: r }));
+      });
+    },
+    [playerId, who],
   );
   useEffect(() => {
     const ask = new AbortController();
@@ -29,17 +39,24 @@ export default function Profile({ playerId }: { playerId: string }) {
     return () => ask.abort();
   }, [load]);
 
-  if (result === null) return <Page eyebrow="Player" title="Loading">{null}</Page>;
-  if (!result.ok) {
+  const r = answers[`${who}|${playerId}`];
+  if (!r) return <Page eyebrow="Player" title="Loading">{null}</Page>;
+  if (!r.ok) {
+    const here = `/rankings/players/${encodeURIComponent(playerId)}`;
     return (
-      <Page eyebrow="Player" title={result.status === 404 ? "No rankings here" : "Couldn't load this player"}>
+      <Page eyebrow="Player" title={r.status === 404 ? "No rankings here" : "Couldn't load this player"}>
         <p className="banner" role="status">
-          {result.status === 404 ? "This player has no rated matches, or has chosen to stay off public rankings." : result.message}
+          {r.status === 404 ? "This player has no rated matches, or has chosen to stay off public rankings." : r.message}
         </p>
+        {r.status === 404 && signIn.kind === "signed-out" && (
+          <p className="small">
+            If this is you, <Link href={`/account/sign-in?next=${encodeURIComponent(here)}`}>sign in</Link> to see your own page.
+          </p>
+        )}
       </Page>
     );
   }
-  const p = result.data;
+  const p = r.data;
   return (
     <Page eyebrow="Player" title={p.player.name}>
       <section className="card stack" style={{ padding: 16, gap: 6 }} aria-label="Rating">
@@ -51,7 +68,7 @@ export default function Profile({ playerId }: { playerId: string }) {
         {p.provisional && <p className="small muted">{PROVISIONAL_NOTE}</p>}
       </section>
 
-      {p.mine && <Privacy isPublic={p.public} token={token} onChange={() => load()} />}
+      {p.mine && <Privacy isPublic={p.public} signedIn={signedIn} onChange={() => load()} />}
 
       <section className="rk-stats" aria-label="Record">
         <Stat label="Played" value={p.stats.played} />
@@ -94,7 +111,7 @@ export default function Profile({ playerId }: { playerId: string }) {
         ) : (
           <ol className="card rk-history">
             {p.history.map((h) => (
-              <Match key={h.matchId} h={h} mine={p.mine} token={token} now={now} />
+              <Match key={h.matchId} h={h} mine={p.mine} signedIn={signedIn} now={now} />
             ))}
           </ol>
         )}
@@ -137,7 +154,7 @@ function Chart({ history }: { history: ProfileHistoryPoint[] }) {
   );
 }
 
-function Match({ h, mine, token, now }: { h: ProfileHistoryPoint; mine: boolean; token: string | null; now: number }) {
+function Match({ h, mine, signedIn, now }: { h: ProfileHistoryPoint; mine: boolean; signedIn: boolean; now: number }) {
   const [open, setOpen] = useState(false);
   const moved = h.after - h.before;
   const appealable = mine && now <= h.appealUntil;
@@ -164,7 +181,7 @@ function Match({ h, mine, token, now }: { h: ProfileHistoryPoint; mine: boolean;
       </span>
       {appealable &&
         (open ? (
-          <AppealForm matchId={h.matchId} token={token} onClose={() => setOpen(false)} />
+          <AppealForm matchId={h.matchId} signedIn={signedIn} onClose={() => setOpen(false)} />
         ) : (
           <button type="button" className="link-btn small" onClick={() => setOpen(true)} style={{ justifySelf: "start" }}>
             Something wrong with this result?
@@ -174,18 +191,18 @@ function Match({ h, mine, token, now }: { h: ProfileHistoryPoint; mine: boolean;
   );
 }
 
-function AppealForm({ matchId, token, onClose }: { matchId: string; token: string | null; onClose: () => void }) {
+function AppealForm({ matchId, signedIn, onClose }: { matchId: string; signedIn: boolean; onClose: () => void }) {
   const [reason, setReason] = useState("");
   const [state, setState] = useState<{ busy: boolean; error: string | null; done: boolean }>({ busy: false, error: null, done: false });
   if (state.done) return <p className="small" role="status">Appeal sent. The venue&apos;s manager will look at it.</p>;
-  if (!token) return <p className="small muted">Sign in to appeal a result.</p>;
+  if (!signedIn) return <p className="small muted">Sign in to appeal a result.</p>;
   return (
     <form
       className="rk-form-box"
       onSubmit={async (e) => {
         e.preventDefault();
         setState({ busy: true, error: null, done: false });
-        const r = await appealOnServer(matchId, reason, { token });
+        const r = await appealOnServer(matchId, reason, { token: tokenNow() });
         setState({ busy: false, error: r.ok ? null : r.message, done: r.ok });
       }}
     >
@@ -210,7 +227,7 @@ function AppealForm({ matchId, token, onClose }: { matchId: string; token: strin
   );
 }
 
-function Privacy({ isPublic, token, onChange }: { isPublic: boolean; token: string | null; onChange: () => void }) {
+function Privacy({ isPublic, signedIn, onChange }: { isPublic: boolean; signedIn: boolean; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -223,10 +240,10 @@ function Privacy({ isPublic, token, onChange }: { isPublic: boolean; token: stri
       <button
         type="button"
         className="btn small"
-        disabled={busy || !token}
+        disabled={busy || !signedIn}
         onClick={async () => {
           setBusy(true);
-          const r = await setPublicOnServer(!isPublic, { token });
+          const r = await setPublicOnServer(!isPublic, { token: tokenNow() });
           setBusy(false);
           setError(r.ok ? null : r.message);
           if (r.ok) onChange();

@@ -17,6 +17,7 @@ import type { MyVenuesReply, PeekInviteReply, StaffListReply } from "@runout/api
 import { venueStaffClient, type VenueStaffClient } from "@runout/api/venue-staff-client";
 import { useAccount, type AccountState } from "@/lib/use-account";
 import { dropInvite, inviteFrom, keepInvite } from "@/lib/venue-invite";
+import { mayUseRankingsDesk, rankingsDeskPath, staffRankingsLinks } from "@/lib/venue-rankings";
 import { OFF, Page } from "./account";
 import "@/app/account.css";
 
@@ -115,7 +116,17 @@ function MyVenues({ token }: { token: string }) {
             {venues.map((v) => (
               <li key={v.venueId} className="person account-row">
                 <Link href={`/account/venues/${v.venueId}`}>{v.name}</Link>
-                <span className="small muted">{roleLabel(v.role)}</span>
+                <span className="small muted">
+                  {roleLabel(v.role)}
+                  {mayUseRankingsDesk(v.role) && (
+                    <>
+                      {" · "}
+                      <Link href={rankingsDeskPath(v.venueId)} aria-label={`Rankings desk for ${v.name}`}>
+                        Rankings desk
+                      </Link>
+                    </>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
@@ -364,6 +375,11 @@ function Staff({ token, venueId }: { token: string; venueId: string }) {
         </section>
       )}
       <Link className="small" href={`/memberships/manage/${venueId}`}>Memberships at this venue</Link>
+      {staffRankingsLinks(venueId, view.role).map((l) => (
+        <Link key={l.href} className="small" href={l.href}>
+          {l.label}
+        </Link>
+      ))}
       <Link className="small" href="/account/venues">All your venues</Link>
     </>
   );

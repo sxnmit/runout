@@ -78,3 +78,14 @@ export const leaguesNear = (tx: LeagueTx, latitude: number, longitude: number, r
 /** Leagues whose hall is in the city (the finder's city key), by hall then league name, `limit` from `offset`. */
 export const leaguesInCity = (tx: LeagueTx, cityKey: string, limit: number, offset: number) =>
   list(tx, "select public.server_league_find_city($1::text, $2::integer, $3::integer) as r", [cityKey, limit, offset]);
+
+/** The most leagues a hall's public page lists (0237 caps it the same). */
+export const MAX_LEAGUES_AT_HALL = 50;
+
+/**
+ * The leagues played at a hall page, for its public page (0237): the ones
+ * "Leagues near you" would show for it, by name, with no distance. A hidden or
+ * unknown hall page gives an empty list, like a hall with none.
+ */
+export const leaguesPlayedAt = (tx: LeagueTx, hallId: string) =>
+  list(tx, "select public.server_league_find_hall($1::uuid, $2::integer) as r", [hallId, MAX_LEAGUES_AT_HALL]);
