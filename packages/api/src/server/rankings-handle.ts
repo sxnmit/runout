@@ -57,7 +57,7 @@ import {
 } from "../rankings-contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
-import { hashKey } from "./save-event.ts";
+import { presentedHashWith } from "./device-keys.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
 
 export type RankingsRequestLog = { method: string; route: string; status: number; ms: number; requestId: string };
@@ -399,7 +399,8 @@ async function sendResults(store: RankingsStore, rawId: string | undefined, user
   return store.run(async (tx) => {
     const role = await tx.venueRole(venueId, userId);
     if (!role) forbidden("Only the venue's staff can send results to its rankings.");
-    const presented = hashKey(key!);
+    // A device key (0232) stands for this event's own key.
+    const presented = await presentedHashWith(tx.deviceKeyHash?.bind(tx), key!, eventId);
     const stored = await tx.loadEvent(eventId, (h) => sameKey(h, presented));
     if (stored === null || stored === "refused") return forbidden("That director key isn't this event's.");
     const copy = directorCopy(eventId, stored);

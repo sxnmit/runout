@@ -76,6 +76,8 @@ export interface RankingsTx {
   openAppeals(venueId: string): Promise<AppealRow[]>;
   /** The event's private copy if `mayRead` accepts its key hash; "refused" or null (no such event) otherwise. */
   loadEvent(id: string, mayRead: (keyHash: string | null) => boolean): Promise<LoadedEvent | "refused" | null>;
+  /** The stored key hash a device key's hash stands for at this event (0232), or null. Optional so stand-in stores need not carry it. */
+  deviceKeyHash?(hash: string, eventId: string): Promise<string | null>;
   /** The event's players: its JSON player id to the database player, from the event's registrations. */
   eventPlayers(eventId: string): Promise<Map<string, string>>;
   /** The venue the event's results were first sent to, or null if never sent. */
@@ -268,6 +270,10 @@ function rankingsTx(sql: Sql): RankingsTx {
         [venueId],
       );
       return rows.map(appealOf);
+    },
+    async deviceKeyHash(hash, eventId) {
+      const { rows } = await sql.query<{ r: string | null }>("select public.server_access_resolve($1::text, $2::text, null::uuid) as r", [hash, eventId]);
+      return typeof rows[0]?.r === "string" ? rows[0].r : null;
     },
     async loadEvent(id, mayRead) {
       const keyed = await sql.query<{ key_hash: string | null }>("select key_hash from public.tournament_keys where id = $1::text", [id]);

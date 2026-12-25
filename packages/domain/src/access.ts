@@ -45,3 +45,13 @@ export function sameKey(storedHash: string | null, presentedHash: string): boole
   for (let i = 0; i < storedHash.length; i++) diff |= storedHash.charCodeAt(i) ^ presentedHash.charCodeAt(i);
   return diff === 0;
 }
+
+/**
+ * A device key: what "Get my events back" gives a new phone or browser for one event, league or
+ * team its account owns (migration 0232, docs/decisions/0041-get-my-events-back.md). It works
+ * where that thing's own key works. The prefix lets the server look one up only when a key could
+ * be one; 32 random bytes follow, base64url.
+ */
+export const DEVICE_KEY_PREFIX = "rk1_";
+const DEVICE_KEY = /^rk1_[A-Za-z0-9_-]{43}$/;
+export const isDeviceKey = (key: unknown): key is string => typeof key === "string" && DEVICE_KEY.test(key);

@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { adopt } from "./adopt";
+import { linkSoon } from "./device-access-browser.ts";
 import {
   cloudEnabled,
   deleteCloud,
@@ -373,6 +374,14 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
     removeLocal(id);
     return true;
   }, [id, say]);
+
+  // Once the database has the event, link it to the signed-in account if this browser made it
+  // (lib/device-access.ts autoLink: once, quietly, never for an event opened from a link).
+  const onServer = (saved?.rev ?? 0) > 0;
+  const savedKey = saved?.key ?? null;
+  useEffect(() => {
+    if (onServer && savedKey) linkSoon("event", id, savedKey);
+  }, [id, onServer, savedKey]);
 
   // A change that reached the database is safe even if this device could not store it.
   const shownSync: Sync = storedHere || sync === "live" ? sync : "unsaved";

@@ -19,16 +19,17 @@ type WrongKey = { ok: false; code: "wrong-key"; message: string };
 const wrongKey: WrongKey = { ok: false, code: "wrong-key", message: WRONG_KEY };
 
 /** The key check the store runs before anything else is read: an unknown event and a wrong key get the same answer, as require_director gives. */
-const keyCheck = (key: DirectorKey) => {
-  const presented = hashKey(key);
+const keyCheck = (input: { key: DirectorKey; keyHash?: string }) => {
+  // keyHash: a device key's stands for the event's own key (device-keys.ts).
+  const presented = input.keyHash ?? hashKey(input.key);
   return (keyHash: string | null) => keyHash !== null && sameKey(keyHash, presented);
 };
 
 export type SignupListOutcome = { ok: true; reply: SignupAdminReply } | WrongKey;
 
 /** The director's list of sign-ups, with phones and emails (load_registrations). */
-export async function loadSignups(store: Store, input: { id: string; key: DirectorKey }): Promise<SignupListOutcome> {
-  const list = await store.loadSignups(input.id, keyCheck(input.key));
+export async function loadSignups(store: Store, input: { id: string; key: DirectorKey; keyHash?: string }): Promise<SignupListOutcome> {
+  const list = await store.loadSignups(input.id, keyCheck(input));
   if (list === null || list === "refused") return wrongKey;
   return { ok: true, reply: list };
 }
@@ -44,9 +45,9 @@ export type SettingsOutcome = { ok: true; reply: SignupSettingsReply; promoted: 
  * off the waiting list if the cap went up. Answers the public summary after
  * the change, as set_signup did.
  */
-export async function setSignupSettings(store: Store, input: { id: string; key: DirectorKey; settings: SignupSettingsBody }): Promise<SettingsOutcome> {
+export async function setSignupSettings(store: Store, input: { id: string; key: DirectorKey; keyHash?: string; settings: SignupSettingsBody }): Promise<SettingsOutcome> {
   const { open, cap } = input.settings;
-  const outcome = await store.withSignupAdmin<SettingsOutcome>(input.id, keyCheck(input.key), async (event, write) => {
+  const outcome = await store.withSignupAdmin<SettingsOutcome>(input.id, keyCheck(input), async (event, write) => {
     const refusal = settingsRefusal(event.kind);
     if (refusal) return { ok: false, code: "refused", message: refusal };
     const { confirmed, waiting } = await write.putSettings(open, cap);
@@ -71,12 +72,12 @@ export type StatusOutcome = { ok: true; promoted: string[] } | WrongKey | { ok: 
  */
 export async function setRegistrationStatus(
   store: Store,
-  input: { id: string; key: DirectorKey; registrationId: string | null; status: RegistrationStatus },
+  input: { id: string; key: DirectorKey; keyHash?: string; registrationId: string | null; status: RegistrationStatus },
 ): Promise<StatusOutcome> {
   const { registrationId } = input;
   let outcome: StatusOutcome | "refused" | null;
   try {
-    outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
+    outcome = await store.withSignupAdmin<StatusOutcome>(input.id, keyCheck(input), async (_event, write) => {
       // A malformed id (null) names no sign-up: answered after the key check, before any lock.
       if (registrationId === null) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
       const { settings, changed, line } = await write.setStatus(registrationId, input.status);

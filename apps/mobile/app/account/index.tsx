@@ -120,6 +120,15 @@ export default function AccountScreen() {
 
   const { account, email } = state;
   const sections: Record<AccountSection, React.ReactNode> = {
+    devices: (
+      <Card key="devices" className="pb-0">
+        <CardHeader>
+          <CardTitle>Your events on other devices</CardTitle>
+          <CardDescription>New phone? Get back the events and teams you made while signed in.</CardDescription>
+        </CardHeader>
+        <LinkRow label="Get my events back" href="/account/devices" />
+      </Card>
+    ),
     facts: (
       <Card key="facts">
         <CardHeader>

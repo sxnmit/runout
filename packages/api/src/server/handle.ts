@@ -48,6 +48,7 @@ import {
 import { WRONG_KEY_BLOCK_MS } from "./limit-numbers.ts";
 import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
+import { presentedHash } from "./device-keys.ts";
 import { signUp, signupSummary, type SignupOutcome } from "./signup.ts";
 import { loadSignups, setRegistrationStatus, setSignupSettings } from "./signup-admin.ts";
 import type { Notifier } from "./push-triggers.ts";
@@ -286,6 +287,7 @@ async function save(request: Request, rawId: string, ctx: Context) {
   const outcome = await saveEvent(ctx.store, {
     id,
     key,
+    keyHash: await presentedHash(ctx.store, key, { event: id }),
     body: body.data,
     saveId: saveId?.success ? saveId.data : null,
     bodyHash: hashBody(text),
@@ -311,7 +313,7 @@ async function load(request: Request, rawId: string, ctx: Context): Promise<Load
   if (!key) refuse({ code: "no-key" });
   const blockedUntil = await blockOn(ctx, id);
   // The key hash alone is read first (loadEvent), during a block too: a wrong key reads neither copy.
-  const outcome = await loadEvent(ctx.store, { id, key });
+  const outcome = await loadEvent(ctx.store, { id, key, keyHash: await presentedHash(ctx.store, key, { event: id }) });
   if (!outcome.ok) return wrongKeyAnswer(ctx, id, blockedUntil, false, { code: outcome.code, message: outcome.message });
   return outcome.reply;
 }
@@ -403,7 +405,7 @@ async function signupList(request: Request, rawId: string, ctx: Context): Promis
   const id = eventId(rawId);
   const key = directorKey(request);
   const blockedUntil = await blockOn(ctx, id);
-  const outcome = await loadSignups(ctx.store, { id, key });
+  const outcome = await loadSignups(ctx.store, { id, key, keyHash: await presentedHash(ctx.store, key, { event: id }) });
   if (!outcome.ok) return wrongKeyAnswer(ctx, id, blockedUntil, false, { code: outcome.code, message: outcome.message });
   return outcome.reply;
 }
@@ -421,7 +423,7 @@ async function signupSettings(request: Request, rawId: string, ctx: Context): Pr
     paths.includes("cap") ? CAP_MESSAGE : paths.includes("open") ? OPEN_MESSAGE : "Sign-up settings are whether they are open and the spots, nothing else.",
   );
   const blockedUntil = await blockOn(ctx, id);
-  const outcome = await setSignupSettings(ctx.store, { id, key, settings });
+  const outcome = await setSignupSettings(ctx.store, { id, key, keyHash: await presentedHash(ctx.store, key, { event: id }), settings });
   if (outcome.ok) {
     promotedLater(ctx, id, outcome.promoted);
     return outcome.reply;
@@ -446,7 +448,7 @@ async function registrationStatus(request: Request, rawId: string, rawRegistrati
   const parsed = RegistrationId.safeParse(rawRegistrationId);
   const registrationId = parsed.success ? parsed.data.toLowerCase() : null;
   const blockedUntil = await blockOn(ctx, id);
-  const outcome = await setRegistrationStatus(ctx.store, { id, key, registrationId, status });
+  const outcome = await setRegistrationStatus(ctx.store, { id, key, keyHash: await presentedHash(ctx.store, key, { event: id }), registrationId, status });
   if (outcome.ok) {
     promotedLater(ctx, id, outcome.promoted);
     return null;

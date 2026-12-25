@@ -49,9 +49,9 @@ export type AccountState =
 
 export type MeView = { heading: string; detail: string | null; signedIn: boolean; links: { label: string; href: string }[] };
 export type AccountFact = { label: string; value: string };
-export type AccountSection = "facts" | "download" | "sign-out" | "sign-out-everywhere" | "delete";
+export type AccountSection = "facts" | "devices" | "download" | "sign-out" | "sign-out-everywhere" | "delete";
 /** The Account screen's sections, top to bottom. Delete is on it, so it is two taps from Me (Apple 5.1.1(v)). */
-export const ACCOUNT_SECTIONS: readonly AccountSection[] = ["facts", "download", "sign-out", "sign-out-everywhere", "delete"];
+export const ACCOUNT_SECTIONS: readonly AccountSection[] = ["facts", "devices", "download", "sign-out", "sign-out-everywhere", "delete"];
 
 export const EXPORT_FILE_NAME = "runout-my-data.json";
 export type SaveOutcome = "saved" | "shared" | "cancelled";

@@ -51,6 +51,8 @@ export interface MembershipsTx {
   markEvent(id: string, type: string): Promise<boolean>;
   /** A Runout event's director key hash (null when it has no key row) and its name, or null when there is no such event. */
   event(eventId: string): Promise<{ keyHash: string | null; name: string } | null>;
+  /** The stored key hash a device key's hash stands for at this event (0232), or null. Optional so stand-in stores need not carry it. */
+  deviceKeyHash?(hash: string, eventId: string): Promise<string | null>;
   /** The venue an event is at (event_venues), or null. */
   eventVenue(eventId: string): Promise<string | null>;
   /** Puts an event at a venue, replacing any earlier venue. */
@@ -264,6 +266,10 @@ function membershipsTx(sql: Sql): MembershipsTx {
     async markEvent(id, type) {
       const { count } = await sql.query(`insert into public.stripe_events (id, type) values ($1::text, $2::text) on conflict (id) do nothing`, [id, type]);
       return count > 0;
+    },
+    async deviceKeyHash(hash, eventId) {
+      const { rows } = await sql.query<{ r: string | null }>("select public.server_access_resolve($1::text, $2::text, null::uuid) as r", [hash, eventId]);
+      return typeof rows[0]?.r === "string" ? rows[0].r : null;
     },
     async event(eventId) {
       const { rows } = await sql.query<{ key_hash: string | null; name: string | null }>(

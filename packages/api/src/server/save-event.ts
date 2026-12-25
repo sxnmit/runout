@@ -20,7 +20,11 @@ export type SaveLimits = {
 };
 
 /** `bodyHash` is the SHA-256 of the request body as received (hashBody), kept beside the save id. */
-export type SaveInput = { id: string; key: DirectorKey; body: SaveEventBody; saveId: string | null; bodyHash: string; limits?: SaveLimits };
+/**
+ * `keyHash`: the hash to check, when the caller already has it (device-keys.ts: a device key's
+ * stands for the event's own). Missing: the key's own hash.
+ */
+export type SaveInput = { id: string; key: DirectorKey; keyHash?: string; body: SaveEventBody; saveId: string | null; bodyHash: string; limits?: SaveLimits };
 
 export type SaveOutcome =
   | { ok: true; rev: number }
@@ -54,7 +58,7 @@ export const SAVE_ID_REUSED = "This change was already sent once with different 
 export async function saveEvent(store: Store, input: SaveInput): Promise<SaveOutcome> {
   const checked = checkSave(input.id, input.body.event);
   if (!checked.ok) return { ok: false, code: "invalid", message: checked.message, field: checked.field };
-  const presented = { keyHash: hashKey(input.key), baseRev: input.body.baseRev, saveId: input.saveId, bodyHash: input.bodyHash };
+  const presented = { keyHash: input.keyHash ?? hashKey(input.key), baseRev: input.body.baseRev, saveId: input.saveId, bodyHash: input.bodyHash };
   const copies = { state: checked.publicCopy, priv: checked.event, saveId: input.saveId, saveHash: input.bodyHash };
   const wrongKey: SaveOutcome = { ok: false, code: "wrong-key", message: WRONG_KEY };
 
