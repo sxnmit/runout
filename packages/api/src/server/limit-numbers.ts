@@ -16,6 +16,13 @@ export const CREATES_PER_DAY = 30;
 /** Saves of one event a minute, from anyone with its key. Counted before the save writes, so one over the limit writes nothing. */
 export const SAVES_PER_MINUTE = 120;
 
+/**
+ * Sign-up and team request corrections of one event a minute, from anyone
+ * with its key (both routes share the count). Counted before the correction
+ * locks or writes anything, so one over the limit changes nothing.
+ */
+export const CORRECTIONS_PER_MINUTE = 30;
+
 /** Wrong director keys one caller may send for one event in a minute; past that, its wrong keys are answered 429. */
 export const WRONG_KEYS_PER_MINUTE = 10;
 /**

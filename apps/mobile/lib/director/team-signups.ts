@@ -6,7 +6,7 @@
 // Plain .ts with no React Native or Expo import, so Node runs it.
 
 import { CANCELLED } from "@runout/domain/lifecycle";
-import { isOnTeamList, requestToTeam, type TeamRequest, type TeamRequestStatus } from "@runout/domain/team-signup";
+import { isOnTeamList, requestToTeam, type TeamRequest, type TeamRequestStatus, type TeamSignupInput } from "@runout/domain/team-signup";
 import { addTeam, teamSl, type TeamEvent } from "@runout/domain/teams";
 import type { SaveState } from "@runout/domain/director/save-state";
 import { NO_SUCH_REQUEST, type TeamCallResult, type TeamSignupAdmin, type TeamSignupServer } from "../team-signup-server.ts";
@@ -199,6 +199,8 @@ export type TeamSignupsController = {
   add(e: TeamEvent, requestId: string, apply: TeamApply): Promise<TeamChange>;
   decline(requestId: string): Promise<TeamChange>;
   restore(e: TeamEvent, requestId: string): Promise<TeamChange>;
+  /** Corrects a request's team name, captain's contact and players' names (the Edit form), then reads the list again. */
+  edit(requestId: string, team: TeamSignupInput): Promise<TeamChange>;
 };
 
 type Refusal = Extract<TeamChange, { ok: false }>;
@@ -335,6 +337,19 @@ export function createTeamSignupsController(deps: { id: string; key: string; ser
       const r = find(requestId);
       if (!r) return { ok: false, reason: "refused", message: NO_SUCH_REQUEST };
       return once(r.id, () => mark(r, "new"));
+    },
+    async edit(requestId, team) {
+      const blocked = gate();
+      if (blocked) return blocked;
+      // Allowed while the event is cancelled: a correction is the captain's right while the request is kept.
+      const r = find(requestId);
+      if (!r) return { ok: false, reason: "refused", message: NO_SUCH_REQUEST };
+      return once(r.id, async () => {
+        const answer = await server.edit(id, key, r.id, team);
+        if (!answer.ok) return failed(answer, answer.message);
+        await reread();
+        return { ok: true };
+      });
     },
   };
 }

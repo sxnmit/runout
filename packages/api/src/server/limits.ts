@@ -8,6 +8,7 @@ import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import type { Counter, LimitCheck } from "@runout/db/server";
 import {
+  CORRECTIONS_PER_MINUTE,
   CREATES_PER_DAY,
   CREATES_PER_HOUR,
   DAY_MS,
@@ -148,6 +149,18 @@ export function saveLimits(id: string, caller: string, now: number, creating: bo
     );
   }
   return limits;
+}
+
+const CORRECTION_MESSAGE = (wait: string) => `This event's sign-ups are being corrected too often. Nothing was changed. Try again ${wait}.`;
+
+/**
+ * The counter every sign-up or team request correction with the right key
+ * adds to: the event's corrections this minute, whoever sends them, as a
+ * save's count is the event's. Counted inside the correction's transaction,
+ * before it locks the event (signup-admin.ts).
+ */
+export function correctionLimits(id: string, now: number): Limit[] {
+  return [{ bucket: `correct:${id}`, ...windowAt(now, MINUTE_MS), max: CORRECTIONS_PER_MINUTE, message: CORRECTION_MESSAGE }];
 }
 
 // A venue's wifi is one caller, so the player who sees this may have sent

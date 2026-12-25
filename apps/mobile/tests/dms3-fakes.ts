@@ -8,7 +8,10 @@ import type { ServerSignupChange, ServerSignupList } from "@runout/api/client";
 import type { SignupAdminReply, SignupSummary } from "@runout/api/contract";
 import {
   CAP_MESSAGE,
+  checkSignupDetails,
+  cleanSignupDetails,
   decideSignup,
+  problemsMessage,
   isCap,
   NO_SUCH_SIGNUP,
   phoneKey,
@@ -47,7 +50,17 @@ type Ev = {
   date: string;
 };
 
-export type SignupCall = { kind: "list" | "settings" | "status"; id: string; key: string; registrationId?: string; status?: RegistrationStatus; open?: boolean; cap?: number | null; answer?: string };
+export type SignupCall = {
+  kind: "list" | "settings" | "status" | "details";
+  id: string;
+  key: string;
+  registrationId?: string;
+  status?: RegistrationStatus;
+  open?: boolean;
+  cap?: number | null;
+  details?: { name: string; phone: string; email: string };
+  answer?: string;
+};
 
 const byLine = (a: Registration, b: Registration) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -139,6 +152,26 @@ export function fakeSignupServer() {
       if (r.status !== "withdrawn") reg.cancelledAt = null;
       promote(ev);
       return lose({ status: "changed", value: null });
+    },
+    // As packages/api/src/server/signup-admin.ts's editSignupDetails and 0230's server_signup_edit.
+    async details(r) {
+      calls.push({ kind: "details", id: r.id, key: r.key, registrationId: r.registrationId, details: { name: r.name, phone: r.phone, email: r.email } });
+      await new Promise((done) => setImmediate(done));
+      if (state.mode === "down") return { status: "error" };
+      const ev = events.get(r.id);
+      if (!ev || ev.key !== r.key) return refusedKey;
+      const reg = ev.regs.find((x) => x.id === r.registrationId);
+      if (!reg) return { status: "refused", code: "not-found", message: NO_SUCH_SIGNUP };
+      const problems = checkSignupDetails(r);
+      if (problems.length > 0) return { status: "refused", code: "invalid", message: problemsMessage(problems) };
+      const clean = cleanSignupDetails(r);
+      if (ev.regs.some((x) => x.id !== reg.id && phoneKey(x.phone) === clean.phoneKey)) {
+        return { status: "refused", code: "refused", message: "Another sign-up for this event already has that phone number." };
+      }
+      const fields = (["name", "phone", "email"] as const).filter((f) => (reg[f] ?? null) !== clean[f]);
+      // Only the sign-up's own fields change; the answer never says whose a phone is (as 0230).
+      Object.assign(reg, { name: clean.name, phone: clean.phone, email: clean.email });
+      return lose({ status: "changed", value: { fields } });
     },
   };
 

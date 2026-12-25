@@ -321,7 +321,7 @@ function holding(server: ReturnType<typeof fakeSignupServer>["server"]) {
     };
   return {
     hold,
-    server: { list: wrap("list", server.list), settings: wrap("settings", server.settings), status: wrap("status", server.status) },
+    server: { list: wrap("list", server.list), settings: wrap("settings", server.settings), status: wrap("status", server.status), details: server.details },
   };
 }
 

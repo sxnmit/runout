@@ -7,7 +7,9 @@
 
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
+import type { TeamSignupInput } from "@runout/domain/team-signup";
 import type { TeamEvent } from "@runout/domain/teams";
+import { apiBaseFromEnv } from "../api.ts";
 import { configFromEnv } from "../public-event.ts";
 import { createTeamSignupServer } from "../team-signup-server.ts";
 import { createPoller } from "./signups.ts";
@@ -30,6 +32,7 @@ export type TeamSignups = {
   add: (e: TeamEvent, requestId: string, apply: TeamApply) => Promise<TeamChange>;
   decline: (requestId: string) => Promise<TeamChange>;
   restore: (e: TeamEvent, requestId: string) => Promise<TeamChange>;
+  edit: (requestId: string, team: TeamSignupInput) => Promise<TeamChange>;
 };
 
 const EMPTY: TeamSignupsState = { admin: null, problem: null, notDirector: false, busy: null };
@@ -40,7 +43,7 @@ export function useTeamSignups(id: string, key: string | null): TeamSignups {
   // shell passes null until the event's first save lands (teamSignupsKey), so the first read never
   // meets a server that doesn't know the key yet.
   const controller: TeamSignupsController | null = useMemo(
-    () => (id && key ? createTeamSignupsController({ id, key, server: createTeamSignupServer({ config: configFromEnv() }) }) : null),
+    () => (id && key ? createTeamSignupsController({ id, key, server: createTeamSignupServer({ config: configFromEnv(), origin: apiBaseFromEnv() }) }) : null),
     [id, key],
   );
   const subscribe = useCallback((listener: () => void) => (controller ? controller.subscribe(listener) : () => undefined), [controller]);
@@ -66,6 +69,7 @@ export function useTeamSignups(id: string, key: string | null): TeamSignups {
       add: (e: TeamEvent, requestId: string, apply: TeamApply) => (controller ? controller.add(e, requestId, apply) : Promise.resolve(NO_KEY)),
       decline: (requestId: string) => (controller ? controller.decline(requestId) : Promise.resolve(NO_KEY)),
       restore: (e: TeamEvent, requestId: string) => (controller ? controller.restore(e, requestId) : Promise.resolve(NO_KEY)),
+      edit: (requestId: string, team: TeamSignupInput) => (controller ? controller.edit(requestId, team) : Promise.resolve(NO_KEY)),
     }),
     [controller],
   );
