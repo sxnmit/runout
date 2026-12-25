@@ -73,6 +73,7 @@ export const appLeagueDeps = () => ({ api: { get: rec("GET"), post: rec("POST"),
   "@/components/leagues/standings-table": component(["StandingsTable"]),
   "@/components/leagues/use-load": `export function useLoad() { return { load: ${W}.load, again() {} }; }`,
   "@/components/leagues/use-operator": `export function useOperatorKey() { return { access: ${W}.access, forget: async () => {} }; }`,
+  "@/components/leagues/next-season-operator": component(["StartNextCard", "NextSeasonPicker"]),
 };
 const real = (p: string) => pathToFileURL(join(here, p)).href;
 const REAL: Record<string, string> = {
@@ -82,6 +83,7 @@ const REAL: Record<string, string> = {
   "@/components/leagues/view": real("components/leagues/view.ts"),
   "./operator-keys.ts": real("components/leagues/operator-keys.ts"),
   "./sign-in-key.ts": real("lib/sign-in-key.ts"),
+  "@runout/domain/league-carry": import.meta.resolve("@runout/domain/league-carry"),
 };
 
 const dir = mkdtempSync(join(tmpdir(), "operator-gate-"));
