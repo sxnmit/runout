@@ -10,7 +10,7 @@ import { joinTeam, type JoinForm as JoinFields, type Outcome } from "./calls.ts"
 import type { TeamCode } from "./codes.ts";
 import { appLeagueDeps } from "./app-deps.ts";
 import { Field, Said } from "./parts.tsx";
-import { joinCodeField, joinProblems } from "./view.ts";
+import { joinCodeField, joinProblems, withoutError } from "./view.ts";
 
 type Props = {
   /** The code from the invite link, or null when the person pastes it. */
@@ -20,7 +20,9 @@ type Props = {
   join?: (form: JoinFields) => Promise<Outcome<{ path: string; team: TeamCode }>>;
 };
 
-type Key = "code" | "name" | "phone" | "email";
+const KEYS = ["code", "name", "phone", "email"] as const;
+type Key = (typeof KEYS)[number];
+const CHECK_FIELDS = "Check the fields marked above.";
 
 export function JoinForm({ code, onJoined, join = (f) => joinTeam(appLeagueDeps(), f) }: Props) {
   const codeField = joinCodeField(code);
@@ -28,19 +30,25 @@ export function JoinForm({ code, onJoined, join = (f) => joinTeam(appLeagueDeps(
   const [errors, setErrors] = useState<Partial<Record<Key, string>>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const set = (k: Key) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k: Key) => (v: string) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    // An error goes once its field is being fixed.
+    setErrors((e) => withoutError(e, k));
+  };
 
   const send = async () => {
     const problems = joinProblems(form);
     setErrors(problems);
-    if (Object.keys(problems).length) return setMessage("Check the fields marked above.");
+    if (Object.keys(problems).length) return setMessage(null);
     setSending(true);
     setMessage(null);
     const out = await join(form);
     setSending(false);
     if (out.ok) return onJoined(out.data.path);
-    if (out.field && ["code", "name", "phone", "email"].includes(out.field)) setErrors({ [out.field]: out.message });
-    setMessage(out.message);
+    // A field's error shows on that field only; anything else above the button.
+    const onField = out.field !== null && (KEYS as readonly string[]).includes(out.field);
+    if (onField) setErrors({ [out.field as Key]: out.message });
+    setMessage(onField ? null : out.message);
   };
 
   return (
@@ -66,7 +74,7 @@ export function JoinForm({ code, onJoined, join = (f) => joinTeam(appLeagueDeps(
         autoComplete="email"
         textContentType="emailAddress"
       />
-      <Said text={message} tone="error" />
+      <Said text={message ?? (KEYS.some((k) => errors[k]) ? CHECK_FIELDS : null)} tone="error" />
       <Button onPress={send} disabled={sending} aria-busy={sending}>
         <Text>{sending ? "Joining" : "Join the team"}</Text>
       </Button>

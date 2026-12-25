@@ -3,7 +3,7 @@
 // join screen reads the whole opened address and passes it here.
 // PL8 (tests/pl8-contract.md, line 1).
 
-import { LINK_HOST } from "../../lib/links.ts";
+import { LINK_HOST, linkHosts } from "../../lib/links.ts";
 
 export const INVITE_PATH = "/leagues/team/join";
 
@@ -53,4 +53,35 @@ export function inviteCodeFrom(input: string): string | null {
 export function takeOpenedInvite(code: string | null, forget: () => void): string | null {
   if (code) forget();
   return code;
+}
+
+/** The invite link a captain shares: https://LINK_HOST/leagues/team/join#<code>. */
+export const inviteLink = (code: string): string => `https://${LINK_HOST}${INVITE_PATH}#${encodeURIComponent(code)}`;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The league (and season, when the link names one) in a pasted league link: the web's
+ * https://<Runout host>/leagues/<league>, the app's /leagues/<league>/<season>, the same with
+ * runout://, or a bare league id. A Runout host is the claimed LINK_HOST or this build's own
+ * https web site (lib/links.ts linkHosts, as event links use), so the web build takes a link
+ * copied from the site it runs on. Null for any other host or path.
+ */
+export function leagueLinkFrom(input: string, hosts: ReadonlySet<string> = linkHosts()): { leagueId: string; seasonId: string | null } | null {
+  const text = input.trim();
+  if (UUID.test(text)) return { leagueId: text.toLowerCase(), seasonId: null };
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    // Not an address and not an id.
+    return null;
+  }
+  const path =
+    url.protocol === "https:" && hosts.has(url.host) ? url.pathname : url.protocol === "runout:" ? `/${url.host}${url.pathname}` : null;
+  if (path === null || url.username || url.password) return null;
+  const parts = path.replace(/\/+$/, "").split("/").slice(1);
+  if (parts[0] !== "leagues" || parts.length < 2 || parts.length > 3 || !UUID.test(parts[1])) return null;
+  if (parts.length === 3 && !UUID.test(parts[2])) return null;
+  return { leagueId: parts[1].toLowerCase(), seasonId: parts[2]?.toLowerCase() ?? null };
 }
