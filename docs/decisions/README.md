@@ -68,8 +68,5 @@ Keep each record short enough to read in a minute.
 | [0035](0035-push-tokens.md) | decision | medium | proposed | Push tokens: saved with the sign-up's code, kept until withdrawn, event over or 30 days; each notification claimed once; not on staging until F-3 |
 | [0036](0036-hall-page-venue-account-link.md) | decision | medium | assumed | Link a hall page to the venue account behind its membership plans (#344) |
 | [0039](0039-team-signups-on-dev.md) | decision | small | assumed | Team sign-up (#80) brought up to date with dev: migration 0226, no team requests on a cancelled event |
-<<<<<<< HEAD
-| [0041](0041-get-my-events-back.md) | assumption | medium | proposed | Get my events back: an account owns what it links, a new device gets its own keys, devices can be removed |
-=======
 | [0040](0040-signup-corrections.md) | decision | medium | assumed | A director corrects a sign-up's or a team request's details: not locked after the finish, only the sign-up's own fields change (never its person), team corrections through a rate-limited route, audit log names the fields only (migration 0230) |
->>>>>>> origin/agent/signup-edit
+| [0041](0041-get-my-events-back.md) | assumption | medium | proposed | Get my events back: an account owns what it links, a new device gets its own keys, devices can be removed |
