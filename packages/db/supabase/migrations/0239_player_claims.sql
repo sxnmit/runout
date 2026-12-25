@@ -10,7 +10,9 @@
 --                                 it stops working. A new code for the same
 --                                 record replaces the old one; a used code is
 --                                 deleted at once; a code that ran out is
---                                 deleted the next time any code is made or used.
+--                                 deleted within 5 minutes by claim_code_purge
+--                                 (below), and also the next time any code is
+--                                 made.
 --   server_claim_code_issue       the director (key checked by the server first)
 --                                 makes a code for one typed-in player of their
 --                                 event, named by its id in the event's list.
@@ -25,14 +27,25 @@
 --                                 whose live code hashes to p_hash. One account
 --                                 per record (account_players' unique player_id):
 --                                 a record linked to someone else is refused as
---                                 taken and the code keeps working until it runs
---                                 out, so it can be used once the director removes
---                                 the wrong link.
+--                                 taken. The director's removal of the wrong link
+--                                 also deletes the record's codes, so the right
+--                                 person then claims with a fresh code.
 --   server_claim_undo             the director removes any account link from one
 --                                 typed-in player of their event, and its live
 --                                 codes. Answers done whether or not one was there.
 --   server_admin_unlink_player    an admin removes one account's link to one
---                                 player record, however it was made.
+--                                 player record, however it was made. Only that
+--                                 account's: an admin pressing Remove link on an
+--                                 old entry, after the record moved to another
+--                                 account, gets not-linked and changes nothing.
+--   claim_code_purge              deletes every code that ran out. pg_cron runs
+--                                 it as the owner every 5 minutes (job
+--                                 runout-claim-code-purge), scheduled only where
+--                                 cron.schedule exists, as 0200 does; 0235 turns
+--                                 pg_cron on. Where it isn't on, codes that ran
+--                                 out go the next time any code is made, and a
+--                                 re-run of this file once pg_cron is on
+--                                 schedules the job. Nobody else may run it.
 --
 -- Nothing here matches a name, phone or email. Every step is in the audit log
 -- with ids only: player.claim_code_issued (event, player), player.claimed
@@ -47,7 +60,8 @@
 -- and 0003 (players, registrations), 0012 (runout_server) and 0100 (accounts,
 -- account_players, audit_log, account_is_admin).
 --
--- To take it back: drop the four functions and the table. To narrow the action
+-- To take it back: select cron.unschedule('runout-claim-code-purge') where
+-- pg_cron is on, then drop the five functions and the table. To narrow the action
 -- check, first delete the audit rows with the three actions.
 
 do $migration$
@@ -260,17 +274,48 @@ begin
   end
   $fn$;
 
+  -- How many codes that ran out were deleted. A code a claim holds right now
+  -- is skipped, not waited for (the next run takes it).
+  create or replace function public.claim_code_purge()
+  returns integer
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $fn$
+  declare
+    v_gone integer;
+  begin
+    delete from public.player_claim_codes c
+     where c.code_hash in (
+       select o.code_hash from public.player_claim_codes o
+        where o.expires_at <= pg_catalog.now()
+          for update skip locked);
+    get diagnostics v_gone = row_count;
+    return v_gone;
+  end
+  $fn$;
+
   revoke all on function public.server_claim_code_issue(text, text, text, integer) from public, anon, authenticated;
   revoke all on function public.server_account_claim(uuid, text) from public, anon, authenticated;
   revoke all on function public.server_claim_undo(text, text) from public, anon, authenticated;
   revoke all on function public.server_admin_unlink_player(uuid, uuid, uuid) from public, anon, authenticated;
   if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
     execute 'revoke all on function public.server_claim_code_issue(text, text, text, integer), public.server_account_claim(uuid, text),'
-         || ' public.server_claim_undo(text, text), public.server_admin_unlink_player(uuid, uuid, uuid) from service_role';
+         || ' public.server_claim_undo(text, text), public.server_admin_unlink_player(uuid, uuid, uuid),'
+         || ' public.claim_code_purge() from service_role';
   end if;
+  revoke all on function public.claim_code_purge() from public, anon, authenticated, runout_server;
   grant execute on function public.server_claim_code_issue(text, text, text, integer) to runout_server;
   grant execute on function public.server_account_claim(uuid, text) to runout_server;
   grant execute on function public.server_claim_undo(text, text) to runout_server;
   grant execute on function public.server_admin_unlink_player(uuid, uuid, uuid) to runout_server;
+
+  -- The clean-up of codes that ran out (see claim_code_purge in the header).
+  if pg_catalog.to_regprocedure('cron.schedule(text,text,text)') is not null then
+    execute $sql$select cron.schedule('runout-claim-code-purge', '*/5 * * * *', $job$select public.claim_code_purge()$job$)$sql$;
+  else
+    raise notice 'pg_cron is not installed: the 5-minute clean-up of claim codes that ran out is not scheduled (they then go the next time any code is made; run 0239 again once pg_cron is on).';
+  end if;
 end
 $migration$;

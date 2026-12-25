@@ -188,6 +188,9 @@ export type SignupAdminEvent = { kind: unknown };
 /** The confirmed count and the waiting list, each waiting sign-up with when it joined the line in microseconds. */
 export type SignupLine = { confirmed: number; waiting: { id: string; at: number }[] };
 
+/** What making a claim code answers (0239). expiresAt is an ISO time. */
+export type ClaimCodeIssue = { status: "issued"; name: string; expiresAt: string } | { status: "signed-up" | "not-found" };
+
 /**
  * What a director's sign-up change may do inside its transaction. The
  * settings row lock is the one register_player and the sign-up route take,
@@ -196,9 +199,6 @@ export type SignupLine = { confirmed: number; waiting: { id: string; at: number 
  * and reads the line, and `finish`, which promotes and commits. So the lock
  * is held for one round trip, not one per statement (issue #222).
  */
-/** What making a claim code answers (0239). expiresAt is an ISO time. */
-export type ClaimCodeIssue = { status: "issued"; name: string; expiresAt: string } | { status: "signed-up" | "not-found" };
-
 export interface SignupAdminWriter {
   /**
    * Locks the event's sign-up settings row, sets one sign-up's status and

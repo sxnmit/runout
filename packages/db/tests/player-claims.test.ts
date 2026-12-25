@@ -132,7 +132,7 @@ test("a new code for the same player stops the old one; a code that ran out stop
   assert.deepEqual(await claim(db, ANN, "BBBBBBBB"), { status: "linked", playerId: WALKIN, name: "Walk In Will" });
 });
 
-test("one account per record: another account's claim is refused as taken and its code keeps working once the director removes the wrong link", async () => {
+test("one account per record: another account's claim is refused as taken; the director's removal of the wrong link also deletes the codes, so the right person claims with a fresh one", async () => {
   const db = await database();
   await issue(db, "ev1", "p_walk", "AAAAAAAA");
   assert.equal((await claim(db, BOB, "AAAAAAAA")).status, "linked", "Bob got there first (a wrong claim)");
@@ -204,6 +204,31 @@ test("an admin removes any link (a sign-up code's too); anyone else can't; a lin
   assert.deepEqual((await audit(db)).at(-1), { action: "player.link_removed", actor: CAL, subject: ANN, detail: { playerId: SIGNED_UP, by: "admin" } });
 });
 
+test("an admin's removal names one account: on an old claim entry, after the record moved to another account, it is not-linked and the new owner keeps the link", async () => {
+  const db = await database();
+  await server(db, "select public.server_account_create($1, 'Cal', $2::jsonb) as r", [CAL, CONSENTS]);
+  await db.query("insert into public.account_roles (user_id, role) values ($1, 'admin')", [CAL]);
+  // Ann claims (the player.claimed entry an admin would later open), the director undoes it, Bob claims.
+  await issue(db, "ev1", "p_walk", "AAAAAAAA");
+  assert.equal((await claim(db, ANN, "AAAAAAAA")).status, "linked");
+  await undo(db, "ev1", "p_walk");
+  await issue(db, "ev1", "p_walk", "BBBBBBBB");
+  assert.equal((await claim(db, BOB, "BBBBBBBB")).status, "linked");
+  // A live code for the record too, so a wrong removal would show by deleting it.
+  await issue(db, "ev1", "p_walk", "CCCCCCCC");
+  const before = await audit(db);
+  // Remove link on Ann's old entry names Ann and the record.
+  assert.equal(await adminUnlink(db, CAL, ANN, WALKIN), "not-linked");
+  assert.deepEqual(await linksOf(db, BOB), [WALKIN], "Bob, the new owner, keeps the link");
+  assert.deepEqual(await linksOf(db, ANN), []);
+  assert.equal((await codes(db)).length, 1, "the record's live code is untouched");
+  assert.deepEqual(await audit(db), before, "nothing is audited, under either account");
+  // Naming the right account removes it.
+  assert.equal(await adminUnlink(db, CAL, BOB, WALKIN), "removed");
+  assert.deepEqual(await linksOf(db, BOB), []);
+  assert.deepEqual((await audit(db)).at(-1), { action: "player.link_removed", actor: CAL, subject: BOB, detail: { playerId: WALKIN, by: "admin" } });
+});
+
 test("deleting the event deletes its walk-ins, their links and codes", async () => {
   const db = await database();
   await issue(db, "ev1", "p_walk2", "AAAAAAAA");
@@ -236,10 +261,54 @@ test("only the server may run the four functions; nobody reads the codes table t
   }
 });
 
+/** A cron schema with pg_cron's cron.schedule(text, text, text): insert, or replace the job of the same name (as in retention-jobs.test.ts). */
+async function fakeCron(db: PGlite) {
+  await db.exec(`
+    create schema cron;
+    create table cron.job (jobid bigserial primary key, jobname text unique, schedule text not null, command text not null);
+    create function cron.schedule(job_name text, schedule text, command text) returns bigint language sql as $f$
+      insert into cron.job (jobname, schedule, command) values (job_name, schedule, command)
+      on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command
+      returning jobid
+    $f$;
+  `);
+}
+const M0239 = readFileSync(new URL("../supabase/migrations/0239_player_claims.sql", import.meta.url), "utf8");
+
+test("codes that ran out are deleted by a pg_cron job every 5 minutes, where pg_cron is on; a re-run keeps one job; live codes stay", async () => {
+  const db = await database(); // every migration ran before cron existed: nothing scheduled, the file still succeeded
+  assert.equal((await db.query("select 1 from pg_namespace where nspname = 'cron'")).rows.length, 0);
+  await fakeCron(db);
+  await db.exec(M0239);
+  await db.exec(M0239);
+  const jobs = (await db.query<{ jobname: string; schedule: string; command: string }>("select jobname, schedule, command from cron.job order by jobname")).rows;
+  assert.deepEqual(jobs, [{ jobname: "runout-claim-code-purge", schedule: "*/5 * * * *", command: "select public.claim_code_purge()" }]);
+  // With no other code made or used, a code that ran out stays until the job runs; then it goes and the live one stays.
+  await issue(db, "ev1", "p_walk", "AAAAAAAA");
+  await issue(db, "ev1", "p_walk2", "BBBBBBBB");
+  await db.query("update public.player_claim_codes set created_at = now() - interval '20 minutes', expires_at = now() - interval '5 minutes' where code_hash = $1", [hash("AAAAAAAA")]);
+  assert.equal((await codes(db)).length, 2);
+  await db.exec(jobs[0].command); // as pg_cron runs it, as the owner
+  assert.deepEqual((await codes(db)).map((c) => c.code_hash), [hash("BBBBBBBB")]);
+  assert.equal((await claim(db, ANN, "BBBBBBBB")).status, "linked");
+});
+
+test("only pg_cron (as the owner) runs the purge: no app role, the server included", async () => {
+  const db = await database();
+  for (const role of ["anon", "authenticated", "runout_server"]) {
+    const { rows } = await db.query<{ ok: boolean }>(`select has_function_privilege('${role}', 'public.claim_code_purge()', 'execute') as ok`);
+    assert.equal(rows[0].ok, false, role);
+  }
+  const { rows } = await db.query<{ definer: boolean; config: string[] | null }>(
+    "select prosecdef as definer, proconfig as config from pg_proc where oid = 'public.claim_code_purge()'::regprocedure",
+  );
+  assert.deepEqual(rows[0], { definer: true, config: ['search_path=""'] });
+});
+
 test("0239 runs again safely and keeps the other blocks' audit actions", async () => {
   const db = await database();
   await issue(db, "ev1", "p_walk", "AAAAAAAA");
-  await db.exec(readFileSync(new URL("../supabase/migrations/0239_player_claims.sql", import.meta.url), "utf8"));
+  await db.exec(M0239);
   assert.equal((await codes(db)).length, 1, "the live code survives a re-run");
   const { rows } = await db.query<{ def: string }>(
     "select pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'public.audit_log'::regclass and conname = 'audit_log_action_check'",
