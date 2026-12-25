@@ -14,7 +14,9 @@
     "./league/schedule": "./src/league/schedule.ts",
     "./league/results": "./src/league/results.ts",
     "./league/playoffs": "./src/league/playoffs.ts",
-    "./league/privacy": "./src/league/privacy.ts"
+    "./league/privacy": "./src/league/privacy.ts",
+    "./league/near": "./src/league/near.ts",
+    "./league/hall": "./src/league/hall.ts"
   },
   "scripts": {
     "lint": "eslint",

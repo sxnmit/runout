@@ -16,7 +16,7 @@ import { Bracket, LeagueFrame, Problem, ScheduleList, StandingsTables, useLeague
 
 type Tab = "standings" | "schedule" | "playoffs" | "teams";
 
-export default function LeaguePage({ leagueId }: { leagueId: string }) {
+export default function LeaguePage({ leagueId, seasonId, startTeam = false }: { leagueId: string; seasonId?: string; startTeam?: boolean }) {
   const { result, reload } = useLeagueRead<{ league: PublicLeague }>(leaguePath(leagueId));
   const [saved, setSaved] = useState<Saved>({ leagues: [], teams: [] });
   useEffect(() => {
@@ -24,7 +24,7 @@ export default function LeaguePage({ leagueId }: { leagueId: string }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSaved(readSaved(deviceStore()));
   }, []);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(seasonId ?? null);
   const league = result?.ok ? result.data.league : null;
   const shown = league?.seasons.filter((s) => s.status !== "draft") ?? [];
   const season = shown.find((s) => s.id === picked) ?? shown.filter((s) => s.status !== "cancelled").at(-1) ?? shown.at(-1) ?? null;
@@ -70,7 +70,7 @@ export default function LeaguePage({ leagueId }: { leagueId: string }) {
       {!season ? (
         <p className="empty">No season is out yet. Check back soon.</p>
       ) : (
-        <SeasonView key={season.id} league={league} seasonId={season.id} myTeamIds={myTeams.map((t) => t.teamId)} onTeam={reload} onSaved={() => setSaved(readSaved(deviceStore()))} />
+        <SeasonView key={season.id} league={league} seasonId={season.id} startTeam={startTeam && season.id === seasonId} myTeamIds={myTeams.map((t) => t.teamId)} onTeam={reload} onSaved={() => setSaved(readSaved(deviceStore()))} />
       )}
     </LeagueFrame>
   );
@@ -79,12 +79,14 @@ export default function LeaguePage({ leagueId }: { leagueId: string }) {
 function SeasonView({
   league,
   seasonId,
+  startTeam,
   myTeamIds,
   onTeam,
   onSaved,
 }: {
   league: PublicLeague;
   seasonId: string;
+  startTeam: boolean;
   myTeamIds: string[];
   onTeam: () => Promise<void>;
   onSaved: () => void;
@@ -94,7 +96,7 @@ function SeasonView({
   const views = useSeasonViews(league.id, played ? season.id : null);
   const [tab, setTab] = useState<Tab>(played ? "standings" : "teams");
   const [made, setMade] = useState<NewTeamReply | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(startTeam && season.status === "open");
   const tabs: Tab[] = played ? (season.status === "running" ? ["standings", "schedule", "teams"] : ["standings", "schedule", "playoffs", "teams"]) : ["teams"];
   const highlight = myTeamIds[0] ?? null;
 

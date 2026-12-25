@@ -1,9 +1,10 @@
 "use client";
 
 // /leagues (docs/specs/leagues.md, L8 and issue 320): the way into leagues.
-// Start a league, open one by its link, join a team with a captain's link,
-// and My leagues: the leagues and teams this device holds codes for, plus,
-// when signed in, every team the account's player records are on.
+// Leagues near you (leagues-near.tsx), start a league, open one by its link,
+// join a team with a captain's link, and My leagues: the leagues and teams
+// this device holds codes for, plus, when signed in, every team the account's
+// player records are on.
 
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
@@ -14,6 +15,7 @@ import { deviceStore, readSaved, type Saved } from "@/lib/leagues/saved";
 import type { MyLeaguesReply } from "@/lib/leagues/types";
 import { STATUS_WORDS, codeFromHash, leagueIdFrom } from "@/lib/leagues/view";
 import { LeagueFrame } from "./shared";
+import { LeaguesNear } from "./leagues-near";
 
 export default function LeaguesHome() {
   return (
@@ -23,6 +25,7 @@ export default function LeaguesHome() {
           Start a league
         </Link>
       </div>
+      <LeaguesNear />
       <OpenLeague />
       <MyLeagues />
     </LeagueFrame>

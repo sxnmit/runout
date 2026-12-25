@@ -14,7 +14,7 @@ import { Logo } from "@runout/ui";
 import { DELETE_CONFIRMATION, MIN_PASSWORD_LENGTH, checkDisplayName } from "@runout/domain/accounts";
 import type { AccountReply } from "@runout/api/account-contract";
 import type { AccountClient } from "@runout/api/account-client";
-import { authClient, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type Step } from "@/lib/auth";
+import { afterSignIn, authClient, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type Step } from "@/lib/auth";
 import { linkableSignups, type Linkable } from "@/lib/account-links";
 import { useAccount } from "@/lib/use-account";
 import { waitingInvite } from "@/lib/venue-invite";
@@ -137,7 +137,7 @@ export function SignInForm() {
         onSubmit={async (e) => {
           e.preventDefault();
           const done = await run(() => (byLink ? sendMagicLink(auth.auth, { email, origin: window.location.origin }) : signIn(auth.auth, { email, password })));
-          if (done.ok && !byLink) router.push("/account");
+          if (done.ok && !byLink) router.push(afterSignIn(new URLSearchParams(window.location.search).get("next")));
         }}
       >
         <label className="field">

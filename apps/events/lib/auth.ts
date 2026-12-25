@@ -31,6 +31,15 @@ export type Step = { ok: true; message: string } | { ok: false; message: string;
 const fail = (message: string, field: "email" | "password" | null = null): Step => ({ ok: false, message, field });
 
 /** Where a link in an email brings the person back to, on this site. */
+/**
+ * Where a password sign-in goes next: the page in ?next= when it is a plain
+ * path on this site (one leading slash, then only letters, digits, -, _ and
+ * /), so a link can't send someone to another site; else /account.
+ */
+export function afterSignIn(next: string | null): string {
+  return next && /^\/(?![/\\])[A-Za-z0-9/_-]*$/.test(next) ? next : "/account";
+}
+
 export const linkBack = (origin: string, path: "/account" | "/account/reset") => `${origin}${path}`;
 
 /** Make an account: Supabase emails a confirm link. The same words whether or not the email had an account. */
