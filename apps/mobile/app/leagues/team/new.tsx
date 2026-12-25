@@ -5,16 +5,18 @@
 // to copy. Same rules and words as the web (apps/events/app/leagues/new-team.tsx).
 import { router, useLocalSearchParams, type Href } from "expo-router";
 import { useState } from "react";
-import { Share, View } from "react-native";
+import { Platform, Share, View } from "react-native";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
+import { copyText } from "@/lib/copy-text";
 import { LIMITS } from "@runout/domain/league";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls, newTeamProblems, registerTeam, type MadeTeam, type NewTeamField, type NewTeamForm, type SeasonRef } from "@/components/leagues/calls";
 import { takesTeams } from "@/components/leagues/captain";
 import { leagueLinkFrom } from "@/components/leagues/invite";
+import { copyJoinLink, joinLinkMessage, shareJoinLink } from "@/components/leagues/join-link-share";
 import { Choice, Field, Notice, Said } from "@/components/leagues/parts";
 import type { LeagueSeason, PublicLeague } from "@/components/leagues/types";
 import { useLoad } from "@/components/leagues/use-load";
@@ -193,17 +195,16 @@ function TeamForm({ league, seasons, first, onMade }: { league: PublicLeague; se
   );
 }
 
-/** The team is made: its join link to share and its captain code, both shown this once. */
+/**
+ * The team is made: its join link to share and its captain code, both shown this once. Share
+ * and Copy link work as in the captain's Join link card (join-link-share.ts): closing the share
+ * sheet copies nothing, a browser with no share sheet copies the link, and the web build has its
+ * own Copy link (a phone has no clipboard without expo-clipboard; there the link is selectable).
+ */
 function Made({ made }: { made: MadeTeam }) {
   const [said, setSaid] = useState<string | null>(null);
-  const share = async () => {
-    try {
-      await Share.share({ message: `Join ${made.teamName} on Runout: ${made.link}`, url: made.link, title: `Join ${made.teamName}` });
-    } catch {
-      // No share sheet here: say to copy the link shown.
-      setSaid("Copy the link above to share it.");
-    }
-  };
+  const share = async () => setSaid(await shareJoinLink(() => Share.share(joinLinkMessage(made.teamName, made.link)), made.link, copyText));
+  const copy = async () => setSaid(await copyJoinLink(made.link, copyText));
   return (
     <>
       <Card role="status">
@@ -217,10 +218,15 @@ function Made({ made }: { made: MadeTeam }) {
           </Text>
           <Said text={said} />
         </CardContent>
-        <CardFooter>
+        <CardFooter className="flex-wrap">
           <Button onPress={share}>
             <Text>Share the join link</Text>
           </Button>
+          {Platform.OS === "web" ? (
+            <Button variant="outline" onPress={copy}>
+              <Text>Copy link</Text>
+            </Button>
+          ) : null}
         </CardFooter>
       </Card>
       <Card>

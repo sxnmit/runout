@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Text } from "@/components/ui/text";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls, leaveTeam, saveCaptainCode, sendResult, type FixtureRef } from "@/components/leagues/calls";
-import { captainState, type CaptainState } from "@/components/leagues/captain";
+import { captainState, leaveWords, type CaptainState } from "@/components/leagues/captain";
 import { CaptainTools } from "@/components/leagues/captain-tools";
 import type { TeamCode } from "@/components/leagues/codes";
 import { Field, Notice, Said } from "@/components/leagues/parts";
@@ -88,7 +88,7 @@ export default function TeamScreen() {
       {tools.kind === "broken" ? <BrokenCode teamId={teamId} message={tools.message} codeGone={tools.codeGone} onRetry={again} /> : null}
 
       {captain ? null : <CaptainCode teamRef={{ ...ref, teamName: name }} onSaved={again} />}
-      {held?.leaveCode ? <Leave teamRef={ref} name={name} /> : null}
+      {held?.leaveCode ? <Leave teamRef={ref} name={name} player={roster?.roster.find((p) => p.id === held.rosterId)?.name ?? null} /> : null}
     </Screen>
   );
 }
@@ -235,11 +235,15 @@ function CaptainCode({ teamRef, onSaved }: { teamRef: { leagueId: string; season
   );
 }
 
-/** Leaving takes a second tap, since only the captain can put you back. */
-function Leave({ teamRef, name }: { teamRef: { leagueId: string; seasonId: string; teamId: string }; name: string }) {
+/**
+ * Leaving takes a second tap, since only the captain can put the player back. Its words name the
+ * player who joined on this phone, not the person holding it (leaveWords: a shared phone).
+ */
+function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonId: string; teamId: string }; name: string; player: string | null }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const words = leaveWords(name, player);
   const leave = async () => {
     setBusy(true);
     const out = await leaveTeam(appLeagueDeps(), teamRef);
@@ -251,7 +255,7 @@ function Leave({ teamRef, name }: { teamRef: { leagueId: string; seasonId: strin
     <Card>
       <CardHeader>
         <CardTitle>Leave the team</CardTitle>
-        <CardDescription>{asking ? `Leave ${name}? To come back you need a new invite from your captain.` : "Take yourself off this team's roster."}</CardDescription>
+        <CardDescription>{asking ? words.ask : words.about}</CardDescription>
       </CardHeader>
       {error ? (
         <CardContent>
