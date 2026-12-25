@@ -366,7 +366,7 @@ test("m7: Remove, Withdraw and New link confirms bring themselves into view", as
   assert.ok(revealOf(j.render(), "Keep the old one"), "new link confirm");
 
   const page = readFileSync(join(here, "app/leagues/team/[leagueId]/[seasonId]/[teamId].tsx"), "utf8");
-  assert.match(page, /<Reveal className="flex-row flex-wrap gap-2">\s*<Button variant="destructive" onPress=\{leave\}/, "leave confirm too");
+  assert.match(page, /<Reveal className="max-w-full flex-row flex-wrap gap-2">\s*<Button variant="destructive" className=\{WRAP\} onPress=\{leave\}/, "leave confirm too");
 });
 
 test("m7: reveal scrolls the least it can, and does nothing where a node can't scroll", () => {
@@ -670,14 +670,31 @@ test("leave card: its words and buttons name the player; the first tap sends not
   await m.press("Take Bo off the team");
   assert.deepEqual(world.calls, [], "the first tap only asks");
   assert.deepEqual(describedAs(m.render()), ["Take Bo off Break Point? Bo joined on this phone. To come back they need a new invite from the captain."]);
-  assert.deepEqual(m.labels(), ["Take Bo off Break Point", "Stay"]);
-  await m.press("Take Bo off Break Point");
+  assert.deepEqual(m.labels(), ["Take Bo off", "Stay"]);
+  await m.press("Take Bo off");
   assert.deepEqual(m.labels(), ["Taking Bo off", "Stay"]);
   assert.ok(all(m.render()).filter((e) => kind(e) === "Button").every((b) => b.props.disabled === true), "both buttons wait while it runs");
   finish({ ok: true, data: undefined });
   await settle();
   assert.deepEqual(world.calls, [{ name: "leaveTeam", args: ["app-deps", ref] }]);
   assert.deepEqual(world.replaced, ["/leagues"]);
+});
+
+test("leave card: a long name is cut in its buttons, which may wrap on the web; the sentence keeps the whole name", async () => {
+  const { Leave } = await teamPage;
+  fresh({ leaveTeam: async () => ({ ok: true, data: undefined }) });
+  const player = "Bartholomew Alexander Fitzgerald-Montgomery";
+  const m = mount(Leave, { teamRef: ref, name: "The Thursday Night Breakers of Hamilton", player });
+  const leaveButtons = () => all(m.render()).filter((e) => kind(e) === "Button" && e.props.variant !== "ghost");
+  assert.deepEqual(m.labels(), ["Take Bartholomew Alexander F\u2026 off the team"]);
+  await m.press("Take Bartholomew Alexander F\u2026 off the team");
+  assert.ok(describedAs(m.render())[0].includes(player), "the ask names the whole player");
+  assert.ok(describedAs(m.render())[0].includes("The Thursday Night Breakers of Hamilton"), "and the whole team");
+  assert.deepEqual(m.labels(), ["Take Bartholomew Alexander F\u2026 off", "Stay"]);
+  for (const b of leaveButtons()) {
+    const cls = String(b.props.className ?? "").split(/\s+/);
+    for (const c of ["max-w-full", "shrink", "whitespace-normal"]) assert.ok(cls.includes(c), `${c} on the ${b.props.variant} button`);
+  }
 });
 
 test("leave card: with no name it says the player who joined on this phone; Stay closes it; a refusal shows its words", async () => {
