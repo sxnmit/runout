@@ -74,6 +74,8 @@ export interface RankingsTx {
   decideAppeal(id: string, decision: { status: "upheld" | "rejected"; by: string; note: string; at: Date }): Promise<AppealRow>;
   /** Open appeals on matches at this venue, oldest first. */
   openAppeals(venueId: string): Promise<AppealRow[]>;
+  /** Every appeal these player records filed, open or decided, newest first. */
+  appealsBy(playerIds: string[]): Promise<AppealRow[]>;
   /** The event's private copy if `mayRead` accepts its key hash; "refused" or null (no such event) otherwise. */
   loadEvent(id: string, mayRead: (keyHash: string | null) => boolean): Promise<LoadedEvent | "refused" | null>;
   /** The event's players: its JSON player id to the database player, from the event's registrations. */
@@ -266,6 +268,16 @@ function rankingsTx(sql: Sql): RankingsTx {
         `select ${APPEAL_COLUMNS} from public.rating_appeals a join public.rated_matches m on m.id = a.match_id
           where a.status = 'open' and m.venue_id = $1::uuid order by a.opened_at, a.id`,
         [venueId],
+      );
+      return rows.map(appealOf);
+    },
+    async appealsBy(playerIds) {
+      if (playerIds.length === 0) return [];
+      // A list goes as JSON, not as a Postgres array (see players above).
+      const { rows } = await sql.query<AppealSqlRow>(
+        `select ${APPEAL_COLUMNS} from public.rating_appeals a
+          where a.player_id in (select jsonb_array_elements_text($1::jsonb)::uuid) order by a.opened_at desc, a.id`,
+        [playerIds],
       );
       return rows.map(appealOf);
     },
