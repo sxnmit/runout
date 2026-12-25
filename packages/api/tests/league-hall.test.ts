@@ -13,7 +13,7 @@ import { freshDatabase, pgliteConnection, pgliteStore } from "@runout/db/local";
 import { leagueStoreOver } from "@runout/db/league";
 import { handleLeague, type LeagueDeps } from "../src/server/index.ts";
 import { SIGN_IN_HEADER, WRITES_PER_MINUTE, type LeagueRequestLog } from "../src/server/league/handle.ts";
-import { NOT_HALL_OWNER, NOT_YOUR_HALL } from "../src/server/league/hall.ts";
+import { NOT_HALL_OWNER, NOT_YOUR_HALL, SIGN_IN_RAN_OUT } from "../src/server/league/hall.ts";
 import type { ApiError } from "../src/contract.ts";
 
 const ISSUER = "https://abcdefghijklmnop.supabase.co/auth/v1";
@@ -26,6 +26,8 @@ const HALL_OWNER = "00000000-0000-4000-8000-0000000003b2";
 // An owner on the Shy Lounge venue account only (no hall page of their own).
 const ACCOUNT_OWNER = "00000000-0000-4000-8000-0000000003c3";
 const ADMIN = "00000000-0000-4000-8000-0000000003d4";
+// An owner on the Back Room venue account only: a hall owner, but not of Shy Lounge.
+const BACK_ROOM_OWNER = "00000000-0000-4000-8000-0000000003f6";
 // Signed in with an account, but no venue anywhere.
 const OUTSIDER = "00000000-0000-4000-8000-0000000003e5";
 
@@ -44,8 +46,9 @@ const keys = await (async () => {
   return { key: pair.privateKey as CryptoKey, jwks: createLocalJWKSet({ keys: [jwk] }) };
 })();
 
-async function token(user: string): Promise<string> {
-  const iat = Math.floor(NOW / 1000);
+/** A token as Supabase signs it; ranOut: issued two hours ago, so it expired an hour ago. */
+async function token(user: string, ranOut = false): Promise<string> {
+  const iat = Math.floor(NOW / 1000) - (ranOut ? 7200 : 0);
   return new SignJWT({ role: "authenticated", aud: "authenticated", iss: ISSUER, sub: user, iat, exp: iat + 3600 })
     .setProtectedHeader({ alg: "ES256", kid: "ours", typ: "JWT" })
     .sign(keys.key);
@@ -61,13 +64,13 @@ async function setup(over: Partial<LeagueDeps> = {}) {
     `insert into public.venue_profiles (id, name, address_line, city, city_key, latitude, longitude, phone, email, hidden, venue_id)
      values ('${id}', '${name}', '1 Queen St W', 'Toronto', 'toronto', ${HERE.latitude}, ${HERE.longitude + 0.01}, '416-555-0100', 'desk@hall.test', ${hidden}, ${venue ? `'${venue}'` : "null"});`;
   await pg.exec(`
-    insert into auth.users (id) values ('${OP}'), ('${HALL_OWNER}'), ('${ACCOUNT_OWNER}'), ('${ADMIN}'), ('${OUTSIDER}');
-    insert into public.accounts (user_id, display_name) values ('${OP}', 'Opal'), ('${HALL_OWNER}', 'Hal'), ('${ACCOUNT_OWNER}', 'Ace'), ('${ADMIN}', 'Ada'), ('${OUTSIDER}', 'Oz');
+    insert into auth.users (id) values ('${OP}'), ('${HALL_OWNER}'), ('${ACCOUNT_OWNER}'), ('${ADMIN}'), ('${OUTSIDER}'), ('${BACK_ROOM_OWNER}');
+    insert into public.accounts (user_id, display_name) values ('${OP}', 'Opal'), ('${HALL_OWNER}', 'Hal'), ('${ACCOUNT_OWNER}', 'Ace'), ('${ADMIN}', 'Ada'), ('${OUTSIDER}', 'Oz'), ('${BACK_ROOM_OWNER}', 'Bea');
     insert into public.account_roles (user_id, role) values ('${ADMIN}', 'admin');
     insert into venue.venues (id, name, timezone) values ('${SHY_ACCOUNT}', 'Shy Lounge', 'America/Toronto'), ('${BACK_ROOM}', 'Back Room', 'America/Toronto');
     insert into venue.staff (venue_id, user_id, role) values
       ('${SHY_ACCOUNT}', '${OP}', 'staff'), ('${SHY_ACCOUNT}', '${HALL_OWNER}', 'owner'), ('${SHY_ACCOUNT}', '${ACCOUNT_OWNER}', 'owner'),
-      ('${BACK_ROOM}', '${OP}', 'manager');
+      ('${BACK_ROOM}', '${OP}', 'manager'), ('${BACK_ROOM}', '${BACK_ROOM_OWNER}', 'owner');
     ${page(SHY_PAGE, "Shy Lounge", SHY_ACCOUNT)}
     ${page(UPTOWN_PAGE, "Uptown Billiards", null)}
     ${page(CUE_ROOM_PAGE, "Cue Room", null, true)}
@@ -155,8 +158,12 @@ test("an operator who isn't on a hall's staff is refused, and nothing changes or
   const unsigned = await t.call("POST", l.hall, { body: { venueId: SHY_PAGE }, key: l.key });
   assert.equal(unsigned.status, 401);
   assert.equal(unsigned.body.error?.code, "not-signed-in");
-  // A sign-in token that doesn't verify: 401, before the key is looked at.
+  // A sign-in token that doesn't verify, or has run out: 401, and setting needs a good one.
   assert.equal((await t.call("POST", l.hall, { body: { venueId: SHY_PAGE }, key: l.key, signIn: "Bearer not.a.token" })).status, 401);
+  const ranOut = await t.call("POST", l.hall, { body: { venueId: SHY_PAGE }, key: l.key, signIn: `Bearer ${await token(OP, true)}` });
+  assert.equal(ranOut.status, 401);
+  assert.equal(ranOut.body.error?.code, "not-signed-in");
+  assert.equal(ranOut.body.error?.message, SIGN_IN_RAN_OUT);
   // Staff of the hall, but not this league's operator: the key decides.
   const wrong = await t.call("POST", l.hall, { body: { venueId: SHY_PAGE }, key: crypto.randomUUID(), as: OP });
   assert.equal(wrong.status, 403);
@@ -275,6 +282,22 @@ test("an outsider, or staff who aren't the hall's owner, can't clear it without 
     assert.equal(r.status, 403, who);
     assert.equal(r.body.error?.message, NOT_HALL_OWNER);
   }
+  // An owner of another venue account (Back Room only, no hall page): not this hall's owner,
+  // whether the league points at Shy Lounge's hall page or straight at its venue account.
+  for (const venueId of [SHY_PAGE, SHY_ACCOUNT]) {
+    if (venueId === SHY_ACCOUNT) assert.equal((await t.call("POST", l.hall, { body: { venueId }, key: l.key, as: ADMIN })).status, 200);
+    const other = await t.call("DELETE", l.hall, { as: BACK_ROOM_OWNER });
+    assert.equal(other.status, 403, venueId);
+    assert.equal(other.body.error?.code, "forbidden");
+    assert.equal(other.body.error?.message, NOT_HALL_OWNER);
+    assert.equal(await t.venueOf(l.id), venueId, "nothing changed");
+  }
+  assert.deepEqual(
+    (await t.audit()).map((x) => x.action),
+    ["league.hall_set", "league.hall_set"],
+    "the refused clears logged nothing",
+  );
+  assert.equal((await t.call("POST", l.hall, { body: { venueId: SHY_PAGE }, key: l.key, as: OP })).status, 200);
   // Owner of another hall (Uptown) isn't this hall's owner: HALL_OWNER owns both, so use a fresh owner of Uptown only.
   await t.pg.exec(`update public.venue_profile_owners set user_id = '${OUTSIDER}' where venue_id = '${UPTOWN_PAGE}'`);
   assert.equal((await t.call("DELETE", l.hall, { as: OUTSIDER })).status, 403);
@@ -282,14 +305,22 @@ test("an outsider, or staff who aren't the hall's owner, can't clear it without 
   assert.equal((await t.call("DELETE", `/api/v1/leagues/${NOWHERE}/hall`, { as: ADMIN })).status, 404);
   assert.equal(await t.venueOf(l.id), SHY_PAGE);
 
-  // The operator clears it with the key, signed in or not.
+  // The operator clears it with the key, signed in or not, and with a sign-in that has run out.
   const cleared = await t.call("POST", l.hall, { body: { venueId: null }, key: l.key });
   assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
   assert.equal(await t.venueOf(l.id), null);
   assert.equal((await t.call("POST", l.hall, { body: { venueId: null }, key: l.key })).status, 200, "clearing again is fine");
+  assert.equal((await t.call("POST", l.hall, { body: { venueId: SHY_PAGE }, key: l.key, as: OP })).status, 200);
+  const ranOut = await t.call("POST", l.hall, { body: { venueId: null }, key: l.key, signIn: `Bearer ${await token(OP, true)}` });
+  assert.equal(ranOut.status, 200, JSON.stringify(ranOut.body));
+  assert.equal(await t.venueOf(l.id), null, "a key-only clear works with a sign-in that has run out");
   assert.deepEqual(
     (await t.audit()).filter((x) => x.action === "league.hall_cleared"),
-    [{ actor: null, action: "league.hall_cleared", detail: { leagueId: l.id, venueId: SHY_PAGE, by: "operator" } }],
+    [
+      { actor: null, action: "league.hall_cleared", detail: { leagueId: l.id, venueId: SHY_PAGE, by: "operator" } },
+      { actor: null, action: "league.hall_cleared", detail: { leagueId: l.id, venueId: SHY_PAGE, by: "operator" } },
+    ],
+    "a sign-in that ran out names no one",
   );
   // A bad body.
   assert.equal((await t.call("POST", l.hall, { body: { venueId: "shy" }, key: l.key, as: OP })).status, 400);
@@ -326,11 +357,15 @@ test("hall writes are counted per connection like every league write; without si
   await off.pg.close();
 });
 
-test("only 0228's functions change a league's hall: runout_server has no plain update of venue_id", async () => {
+test("only 0228's functions change a league's hall: runout_server has no plain update of venue_id, and can't insert a league with one", async () => {
   const t = await setup();
   const l = await t.league();
   await assert.rejects(
     leagueStoreOver(pgliteConnection(t.pg)).transaction((tx) => tx.sql.query("update league.leagues set venue_id = $2::uuid where id = $1::uuid", [l.id, UPTOWN_PAGE])),
+    /permission denied/,
+  );
+  await assert.rejects(
+    leagueStoreOver(pgliteConnection(t.pg)).transaction((tx) => tx.sql.query("insert into league.leagues (name, venue_id) values ('Sneaky', $1::uuid)", [UPTOWN_PAGE])),
     /permission denied/,
   );
   await t.pg.close();

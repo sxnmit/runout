@@ -45,6 +45,24 @@ export const pickHall = (call: HallCall, leagueId: string, key: string, signIn: 
 /** Takes the league off its hall (the key is enough). */
 export const clearHall = (call: HallCall, leagueId: string, key: string) => call<{ hall: LeagueHall | null }>("POST", hallPath(leagueId), { key, body: { venueId: null } });
 
+/** Whether "Use this hall" can be pressed: a place is picked, it isn't the hall now, and nothing is being sent. */
+export function canSave(busy: boolean, picked: string | null, current: LeagueHall | null): boolean {
+  return !busy && picked !== null && picked !== current?.id;
+}
+
+/** The picker's Sign in link: sign-in comes back to the league's manage page, not /account. */
+export const signInHref = (leagueId: string) => `/account/sign-in?next=/leagues/${leagueId}/manage`;
+
+/**
+ * What the signed-out picker offers. keyShownOnce: the operator key is on this
+ * screen only (the new-league screen, when the device couldn't keep it), and
+ * signing in leaves the page, so the key would be lost: the operator says they
+ * copied it before the Sign in link shows.
+ */
+export function signInStep(keyShownOnce: boolean, keyCopied: boolean): "copy-key-first" | "sign-in" {
+  return keyShownOnce && !keyCopied ? "copy-key-first" : "sign-in";
+}
+
 /** The real call, for the screens. */
 export const hallCall: HallCall = (method, path, opts) => leagueCall(method, path, opts);
 

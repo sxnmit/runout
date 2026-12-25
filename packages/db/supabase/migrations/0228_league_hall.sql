@@ -23,17 +23,19 @@
 -- staff (0017, 0190), and the audit log's action check needs the two new
 -- actions. So the checks are security definer functions granted to
 -- runout_server alone, and runout_server loses its plain update of
--- league.leagues.venue_id (0120's column grant), so only these functions can
--- change a league's hall.
+-- league.leagues.venue_id (0120's column grant) and its insert on
+-- league.leagues becomes an insert of the name only, so only these functions
+-- can give a league a hall.
 --
 -- Safe to run more than once. Depends on 0005, 0100, 0102, 0120, 0190, 0191 and
 -- 0193 (whose action list this one copies and extends). A re-run of 0120 gives
--- back the plain update of venue_id; re-run this file after it.
+-- back the plain update of venue_id and the table insert; re-run this file
+-- after it.
 --
 -- To take it back: drop the four server_league_hall* functions and the two
--- helpers, grant update (venue_id) on league.leagues to runout_server again,
--- delete the audit rows with the two new actions, then re-run 0193's two
--- constraint lines.
+-- helpers, grant update (venue_id) and insert on league.leagues to
+-- runout_server again, delete the audit rows with the two new actions, then
+-- re-run 0193's two constraint lines.
 
 do $migration$
 begin
@@ -48,8 +50,13 @@ begin
     'league.hall_set', 'league.hall_cleared'
   ));
 
-  -- Only these functions change a league's hall.
+  -- Only these functions change a league's hall: runout_server loses the plain
+  -- update of venue_id, and its insert on league.leagues becomes an insert of
+  -- the name alone (all the app's store writes), so a new league can't start
+  -- with a hall either.
   revoke update (venue_id) on league.leagues from runout_server;
+  revoke insert on league.leagues from runout_server;
+  grant insert (name) on league.leagues to runout_server;
 
   -- The places p_user may make a league's hall: hall pages they own (with the
   -- venue_staff role) or whose venue account they staff, then venue accounts

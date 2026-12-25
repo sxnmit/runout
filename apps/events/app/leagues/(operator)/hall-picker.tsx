@@ -8,10 +8,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useId, useState } from "react";
 import { accessToken, authClient, authEnabled } from "@/lib/auth";
-import { SIGNED_OUT, clearHall, hallCall, hallNote, pickHall, placeLine, placeTag, readHall, startChoice, type HallState } from "@/lib/leagues/hall";
+import { SIGNED_OUT, canSave, clearHall, hallCall, hallNote, pickHall, placeLine, placeTag, readHall, signInHref, signInStep, startChoice, type HallState } from "@/lib/leagues/hall";
 import { Problem } from "../shared";
 
-export function HallPicker({ leagueId, operatorKey, archived = false }: { leagueId: string; operatorKey: string; archived?: boolean }) {
+/**
+ * keyShownOnce: the operator key is only on this screen (new league, the device
+ * couldn't keep it). Signing in leaves the page, so the picker asks for the key
+ * to be copied before it shows the Sign in link.
+ */
+export function HallPicker({ leagueId, operatorKey, archived = false, keyShownOnce = false }: { leagueId: string; operatorKey: string; archived?: boolean; keyShownOnce?: boolean }) {
   const groupId = useId();
   const [signIn, setSignIn] = useState<string | null | undefined>(undefined);
   const [state, setState] = useState<HallState | null>(null);
@@ -19,6 +24,7 @@ export function HallPicker({ leagueId, operatorKey, archived = false }: { league
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [keyCopied, setKeyCopied] = useState(false);
 
   const load = useCallback(async () => {
     const auth = authClient();
@@ -37,7 +43,7 @@ export function HallPicker({ leagueId, operatorKey, archived = false }: { league
   }, [load]);
 
   const save = async () => {
-    if (!signIn || !picked) return;
+    if (!signIn || !picked || !canSave(busy, picked, state?.current ?? null)) return;
     setBusy(true);
     setNote("");
     const r = await pickHall(hallCall, leagueId, operatorKey, signIn, picked);
@@ -93,10 +99,23 @@ export function HallPicker({ leagueId, operatorKey, archived = false }: { league
         <p className="small muted">Bring the league back to pick a hall.</p>
       ) : !authEnabled ? (
         <p className="small muted">Picking a hall needs a Runout account, and accounts aren&apos;t switched on here yet.</p>
+      ) : needsSignIn && signInStep(keyShownOnce, keyCopied) === "copy-key-first" ? (
+        <div className="lg-hall-empty stack">
+          <p className="lg-hall-empty-head">Copy your operator key first</p>
+          <p className="small">
+            Picking a hall needs a sign-in, and signing in leaves this page. This phone couldn&apos;t keep the key, so copy it from above before you go. You&apos;ll come back to
+            the league&apos;s page, where you can paste it.
+          </p>
+          <div className="btn-row">
+            <button type="button" className="btn small" onClick={() => setKeyCopied(true)}>
+              I copied the key
+            </button>
+          </div>
+        </div>
       ) : needsSignIn ? (
         <div className="lg-hall-empty stack">
-          <p className="small">Sign in with the account you use for your hall to pick it. Only halls you own or work at are listed.</p>
-          <Link className="btn small" href="/account/sign-in">
+          <p className="small">Sign in with the account you use for your hall to pick it. Only halls you own or work at are listed. You&apos;ll come back to this league.</p>
+          <Link className="btn small" href={signInHref(leagueId)}>
             Sign in
           </Link>
         </div>
@@ -147,7 +166,7 @@ export function HallPicker({ leagueId, operatorKey, archived = false }: { league
       {!archived && (choices?.length || current) ? (
         <div className="btn-row">
           {choices && choices.length > 0 && (
-            <button type="button" className="btn small primary" onClick={save} disabled={busy || !picked || picked === current?.id}>
+            <button type="button" className="btn small primary" onClick={save} disabled={!canSave(busy, picked, current)}>
               {busy ? "Saving…" : "Use this hall"}
             </button>
           )}

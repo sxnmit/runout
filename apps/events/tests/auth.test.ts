@@ -6,8 +6,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { LINK_SENT, SIGNUP_SENT } from "@runout/domain/accounts";
-import { accessToken, linkBack, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type AuthApi } from "../lib/auth.ts";
+import { accessToken, afterSignIn, linkBack, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type AuthApi } from "../lib/auth.ts";
 import { linkableSignups } from "../lib/account-links.ts";
 import { MY_SIGNUPS_KEY, serializeMySignups, type KeyValue, type MySignupEntry } from "../lib/my-signups.ts";
 
@@ -107,6 +108,17 @@ function memory(initial: Record<string, string> = {}): KeyValue {
   const data = new Map(Object.entries(initial));
   return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
 }
+
+test("after a password sign-in: back to a page on this site from ?next=, never another site; /account otherwise", () => {
+  assert.equal(afterSignIn("/leagues/6b0c7a8e-1d2f-4a3b-9c4d-5e6f7a8b9c0d/manage"), "/leagues/6b0c7a8e-1d2f-4a3b-9c4d-5e6f7a8b9c0d/manage");
+  assert.equal(afterSignIn(null), "/account");
+  assert.equal(afterSignIn(""), "/account");
+  for (const bad of ["//evil.test/x", "/\\evil.test", "https://evil.test", "javascript:alert(1)", "leagues/x", "/leagues?x=1", "/a b", "/%2F%2Fevil.test", "/.."]) {
+    assert.equal(afterSignIn(bad), "/account", bad);
+  }
+  const form = readFileSync(new URL("../components/account.tsx", import.meta.url), "utf8");
+  assert.match(form, /router\.push\(afterSignIn\(new URLSearchParams\(window\.location\.search\)\.get\("next"\)\)\)/, "the sign-in form goes where ?next= says");
+});
 
 test("linkable sign-ups: only ones this device holds a valid code for, newest first", () => {
   const entry = (eventId: string, signedUpAt: number): MySignupEntry => ({ eventId, eventName: `Event ${eventId}`, eventDate: "2026-12-20", name: "Ann", signedUpAt, reply: "confirmed" });

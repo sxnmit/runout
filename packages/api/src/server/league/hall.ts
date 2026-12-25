@@ -9,7 +9,8 @@
 //   GET    /api/v1/leagues/:leagueId/hall  operator key: the league's hall, or null
 //   POST   /api/v1/leagues/:leagueId/hall  operator key, { venueId }: set it (needs a sign-in in
 //                                          SIGN_IN_HEADER: the place must be yours, or you an admin),
-//                                          or { venueId: null }: clear it (the key is enough)
+//                                          or { venueId: null }: clear it (the key is enough, even
+//                                          with a sign-in that has run out)
 //   DELETE /api/v1/leagues/:leagueId/hall  signed in, no key: the hall's owner or an admin clears it
 
 import { z } from "zod";
@@ -25,6 +26,7 @@ const L = "/api/v1/leagues";
 export const NOT_YOUR_HALL = "You can only pick a hall you own or work at. Nothing was changed.";
 export const NOT_HALL_OWNER = "Only the hall's owner or a Runout admin can take a league off this hall. Nothing was changed.";
 const SIGN_IN_FIRST = "Sign in to pick the league's hall: it can only be a hall you own or work at. Nothing was changed.";
+export const SIGN_IN_RAN_OUT = "Your sign-in has run out. Sign in again, then pick the hall. Nothing was changed.";
 
 export const HALL_ROUTES: LeagueRoute[] = [
   {
@@ -58,7 +60,7 @@ export const HALL_ROUTES: LeagueRoute[] = [
         if (status === "no-league") refuse({ code: "not-found" });
         return { data: { hall: null } };
       }
-      if (!ctx.userId) refuse({ code: "not-signed-in", message: SIGN_IN_FIRST });
+      if (!ctx.userId) refuse({ code: "not-signed-in", message: ctx.signInFailed ? SIGN_IN_RAN_OUT : SIGN_IN_FIRST });
       const { status, hall } = await setLeagueHall(ctx.tx, ctx.userId as string, leagueId, venueId.toLowerCase());
       switch (status) {
         case "set":

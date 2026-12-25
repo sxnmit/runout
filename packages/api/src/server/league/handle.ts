@@ -78,8 +78,13 @@ export type LeagueContext = {
   league: LockedLeague | null;
   /** SHA-256 of the bearer key or code sent, for "code" routes, which check it themselves; null otherwise. */
   keyHash: string | null;
-  /** The signed-in user (token subject), for "account" routes; null otherwise. */
+  /** The signed-in user (token subject), for "account" routes and signIn routes that sent a good token; null otherwise. */
   userId: string | null;
+  /**
+   * A signIn route was sent a sign-in token that didn't verify (run out, or not ours). It was
+   * counted like any bad token; userId is null, and the route decides (a key-only step goes on).
+   */
+  signInFailed: boolean;
   /** The address's query string (GET /api/v1/leagues/near reads its search from it). */
   query: URLSearchParams;
   read<T>(schema: z.ZodType<T>, shape: string): Promise<T>;
@@ -104,8 +109,11 @@ export type LeagueRoute = {
    * hall: only to a place that person owns or staffs). The operator key stays
    * in Authorization; the sign-in token goes in SIGN_IN_HEADER as
    * `Bearer <token>`. Optional: without it ctx.userId is null and the route
-   * decides. A token that doesn't verify is 401, counted like the account
-   * routes. Without sign-in keys (deps.auth) the route answers use-legacy.
+   * decides. A token that doesn't verify is counted like the account routes
+   * (429 past the limit), then the route runs with userId null and
+   * ctx.signInFailed set, so a step the key alone allows still works with a
+   * token that has run out. Without sign-in keys (deps.auth) the route answers
+   * use-legacy.
    */
   signIn?: "optional";
   run(ctx: LeagueContext): Promise<{ status?: number; data: unknown }>;
@@ -214,6 +222,7 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
     const caller = callerOf(request.headers, limits.secret);
 
     let userId: string | null = null;
+    let signInFailed = false;
     const signInFrom = route.access === "account" ? "authorization" : route.signIn ? SIGN_IN_HEADER : null;
     const sent = signInFrom ? request.headers.get(signInFrom) : null;
     if (signInFrom && (route.access === "account" || sent !== null)) {
@@ -225,9 +234,9 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
         const unsigned = unsignedStaffLimits(caller, now);
         const tooMany = overLimit(unsigned, (await store.limit(check(now, unsigned, []))).counts, now);
         if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
-        refuse({ code: "not-signed-in", message: route.access === "account" ? undefined : "Your sign-in has run out. Sign in again, then pick the hall. Nothing was changed." });
-      }
-      userId = signedIn.userId;
+        if (route.access === "account") refuse({ code: "not-signed-in" });
+        signInFailed = true;
+      } else userId = signedIn.userId;
     }
 
     let key: DirectorKey | null = null;
@@ -263,7 +272,7 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
       }
       return {
         wrong: false as const,
-        out: await route.run({ params, tx, league: locked, keyHash, userId, now, query: url.searchParams, read: (schema, shape) => readBody(request, schema, shape) }),
+        out: await route.run({ params, tx, league: locked, keyHash, userId, now, query: url.searchParams, signInFailed, read: (schema, shape) => readBody(request, schema, shape) }),
       };
       });
     } catch (e) {

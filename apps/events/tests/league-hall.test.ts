@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LEAGUE_SIGN_IN_HEADER } from "@runout/api/contract";
-import { HALLS_PATH, SIGNED_OUT, clearHall, hallNote, hallPath, pickHall, placeLine, placeTag, readHall, startChoice, type HallCall, type HallChoice, type LeagueHall } from "../lib/leagues/hall.ts";
+import { HALLS_PATH, SIGNED_OUT, canSave, clearHall, hallNote, hallPath, pickHall, placeLine, placeTag, readHall, signInHref, signInStep, startChoice, type HallCall, type HallChoice, type LeagueHall } from "../lib/leagues/hall.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const read = (p: string) => readFileSync(join(root, p), "utf8");
@@ -75,6 +75,30 @@ test("the picker starts on the hall now only when it is one of the choices", () 
   assert.equal(startChoice(now(), null), null);
 });
 
+test("Use this hall can be pressed only with a place picked that isn't the hall now, and not while sending", () => {
+  assert.equal(canSave(false, shy.id, null), true);
+  assert.equal(canSave(false, back.id, now()), true, "another place than the hall now");
+  assert.equal(canSave(false, shy.id, now()), false, "the hall now again");
+  assert.equal(canSave(false, null, now()), false, "nothing picked");
+  assert.equal(canSave(false, null, null), false);
+  assert.equal(canSave(true, back.id, now()), false, "while sending");
+  const picker = read("app/leagues/(operator)/hall-picker.tsx");
+  assert.match(picker, /onClick=\{save\} disabled=\{!canSave\(busy, picked, current\)\}>/, "the button uses it");
+});
+
+test("sign-in comes back to the league's manage page; on a screen holding the only copy of the key, the key is copied first", () => {
+  assert.equal(signInHref(LEAGUE), `/account/sign-in?next=/leagues/${LEAGUE}/manage`);
+  assert.equal(signInStep(true, false), "copy-key-first", "the key is shown once and this device couldn't keep it");
+  assert.equal(signInStep(true, true), "sign-in");
+  assert.equal(signInStep(false, false), "sign-in", "the device keeps the key");
+  const picker = read("app/leagues/(operator)/hall-picker.tsx");
+  assert.match(picker, /needsSignIn && signInStep\(keyShownOnce, keyCopied\) === "copy-key-first" \? \(/);
+  assert.match(picker, /onClick=\{\(\) => setKeyCopied\(true\)\}/);
+  assert.match(picker, /<Link className="btn small" href=\{signInHref\(leagueId\)\}>/);
+  assert.doesNotMatch(picker, /href="\/account\/sign-in"/, "no sign-in link that ends at /account");
+  assert.match(read("app/leagues/(operator)/new-league.tsx"), /<HallPicker leagueId=\{made\.id\} operatorKey=\{made\.key\} keyShownOnce=\{!made\.kept\} \/>/);
+});
+
 test("each place reads as name and city, with whether players find the league there", () => {
   assert.equal(placeLine(shy), "Shy Lounge, Toronto");
   assert.equal(placeLine(back), "Back Room");
@@ -99,9 +123,8 @@ test("the sign-in goes in its own header when the key is in Authorization, and i
 test("both operator screens show the picker; it lists only the server's choices, with a sign-in state, an empty state and a clear", () => {
   const picker = read("app/leagues/(operator)/hall-picker.tsx");
   assert.match(read("app/leagues/(operator)/manage.tsx"), /<HallPicker leagueId=\{league\.id\} operatorKey=\{key\} archived=\{league\.archived\} \/>/);
-  assert.match(read("app/leagues/(operator)/new-league.tsx"), /<HallPicker leagueId=\{made\.id\} operatorKey=\{made\.key\} \/>/);
   assert.match(picker, /choices\.map\(\(c\) =>/, "the radio list is the server's list");
-  assert.match(picker, /href="\/account\/sign-in"/);
+  assert.match(picker, /href=\{signInHref\(leagueId\)\}/);
   assert.match(picker, /No halls on your account yet/);
   assert.match(picker, /Clear the hall/);
   assert.match(picker, /type="radio"/);

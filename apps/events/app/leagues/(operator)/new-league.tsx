@@ -50,7 +50,7 @@ export default function NewLeague() {
             </Link>
           </div>
         </section>
-        <HallPicker leagueId={made.id} operatorKey={made.key} />
+        <HallPicker leagueId={made.id} operatorKey={made.key} keyShownOnce={!made.kept} />
       </LeagueFrame>
     );
   }

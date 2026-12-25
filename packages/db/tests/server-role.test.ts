@@ -147,7 +147,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       // Leagues (0120): every league table through one policy; history is insert-only.
       "league.divisions: DELETE, INSERT, SELECT",
       "league.fixtures: DELETE, INSERT, SELECT",
-      "league.leagues: DELETE, INSERT, SELECT",
+      // 0228: inserting a league is a column insert of its name alone (below), so a new league never starts with a hall.
+      "league.leagues: DELETE, SELECT",
       "league.operator_keys: DELETE, INSERT, SELECT",
       "league.result_history: INSERT, SELECT",
       "league.results: DELETE, INSERT, SELECT",
@@ -289,6 +290,11 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.tournaments.state",
       "public.tournaments.updated_at",
     ]);
+    assert.deepEqual(
+      await insertableColumns(db, "runout_server", "league.leagues"),
+      ["name"],
+      "0228: runout_server inserts a league's name alone; its hall (venue_id) is set only through 0228's functions",
+    );
     assert.deepEqual(
       await executable(db, "runout_server"),
       [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...LEAGUE_FINDER_FUNCTIONS, ...LEAGUE_HALL_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
