@@ -2,7 +2,8 @@
 
 // The account pages: sign up, sign in (password or emailed link), forgot and
 // reset password, and the account itself (finish the profile with consent,
-// change the name, link sign-ups made on this device, marketing on or off,
+// change the name, link sign-ups made on this device, change the sign-in email
+// (components/sign-in-email.tsx), marketing on or off,
 // download your data, sign out here or everywhere, delete the account).
 // Sign-in is Supabase Auth's (lib/auth.ts); the account is our server's
 // (lib/use-account.ts). Public wording: sunny-review.
@@ -17,6 +18,7 @@ import type { AccountClient } from "@runout/api/account-client";
 import { authClient, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type Step } from "@/lib/auth";
 import { linkableSignups, type Linkable } from "@/lib/account-links";
 import { useAccount } from "@/lib/use-account";
+import { SignInEmail } from "@/components/sign-in-email";
 import { waitingInvite } from "@/lib/venue-invite";
 import "@/app/account.css";
 
@@ -413,6 +415,8 @@ function Profile({ client, email, account, onChange }: { client: AccountClient; 
           What we keep and why: <Link href="/privacy">privacy notice</Link>.
         </p>
       </section>
+
+      <SignInEmail client={client} userId={account.userId} />
 
       <section className="card stack" aria-labelledby="session-h">
         <h2 id="session-h" className="account-h2">Signing in</h2>

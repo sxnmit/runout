@@ -47,6 +47,25 @@ export const STAFF_ACTIONS_PER_MINUTE = 120;
  */
 export const UNSIGNED_STAFF_PER_MINUTE = 30;
 
+/**
+ * Sign-in email changes (decision 0042): requests one account may send in an hour and in a
+ * day, counted before anything else is checked, refused ones included. Supabase Auth's own
+ * email limits apply on top.
+ */
+export const EMAIL_CHANGES_PER_HOUR = 5;
+export const EMAIL_CHANGES_PER_DAY = 10;
+/**
+ * Seconds between two of one account's email change requests (0233's begin). Must stay at or
+ * above Supabase Auth's per-user email interval (Auth, Rate limits; 60 s by default), or a
+ * second request could be refused by Supabase for a free address but not for a taken one.
+ */
+export const EMAIL_CHANGE_SPACING_S = 120;
+/**
+ * The least time a request takes to answer, sent or not, so a taken address (which Supabase
+ * answers at once) doesn't answer much faster than a free one (which waits for the email).
+ */
+export const EMAIL_CHANGE_FLOOR_MS = 1_500;
+
 /** Counter rows are deleted this long after their window ends. */
 export const SWEEP_AFTER_MS = HOUR_MS;
 /** Ended rows deleted by one request at most. */

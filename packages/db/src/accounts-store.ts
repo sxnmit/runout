@@ -33,6 +33,11 @@ export type LinkResult =
 
 export type AuditEntryRow = { id: number; at: string; actor: string | null; subject: string | null; action: string; detail: unknown };
 
+/** The sign-in email and a change waiting for its confirm link (0233), as Supabase Auth holds them. */
+export type SignInEmailRow = { email: string; pending: string | null; sentAt: string | null };
+/** 0233's server_account_email_begin: ok means audited, and the request may go to Supabase now. */
+export type EmailBegin = { status: "ok" } | { status: "too-soon"; retryAfter: number } | { status: "no-account" | "no-user" };
+
 export interface AccountStore {
   get(userId: string): Promise<AccountRow | null>;
   /** True when made, false when it already existed, "no-user" when Supabase Auth has no such user. */
@@ -47,6 +52,12 @@ export interface AccountStore {
   setRole(actor: string, target: string, role: string, grant: boolean): Promise<"changed" | "unchanged" | "no-account" | "last-admin">;
   readAudit(actor: string, limit: number, before: number | null): Promise<AuditEntryRow[]>;
   purgeAudit(actor: string | null, before: Date): Promise<number>;
+  /** The sign-in email (0233), or null when Supabase Auth has no such user. */
+  signInEmail(userId: string): Promise<SignInEmailRow | null>;
+  /** Before an email change request goes to Supabase: one at a time, spaced, audited (ids only). */
+  beginEmailChange(userId: string, spacingSeconds: number): Promise<EmailBegin>;
+  /** Takes back a waiting email change; not-allowed when this database won't let it touch auth.users. */
+  cancelEmailChange(userId: string): Promise<"cancelled" | "not-allowed" | "no-account" | "no-user">;
 }
 
 const FOREIGN_KEY = "23503";
@@ -120,5 +131,19 @@ export function accountStore(run: Run): AccountStore {
         }));
       }),
     purgeAudit: (actor, before) => run((sql) => one<number>(sql, "select public.server_audit_purge($1::uuid, $2::timestamptz) as r", [actor, before.toISOString()])),
+    signInEmail: (userId) =>
+      run(async (sql) => {
+        const r = json<Record<string, unknown> | null>(await one(sql, "select public.server_account_email_get($1::uuid) as r", [userId]));
+        if (!r) return null;
+        return {
+          email: typeof r.email === "string" ? r.email : "",
+          pending: typeof r.pending === "string" && r.pending ? r.pending : null,
+          sentAt: r.sentAt === null || r.sentAt === undefined ? null : str(r.sentAt),
+        };
+      }),
+    beginEmailChange: (userId, spacingSeconds) =>
+      run(async (sql) => json<EmailBegin>(await one(sql, "select public.server_account_email_begin($1::uuid, $2::integer) as r", [userId, spacingSeconds]))),
+    cancelEmailChange: (userId) =>
+      run((sql) => one<"cancelled" | "not-allowed" | "no-account" | "no-user">(sql, "select public.server_account_email_cancel($1::uuid) as r", [userId])),
   };
 }

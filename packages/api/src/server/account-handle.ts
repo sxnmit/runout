@@ -16,10 +16,12 @@
 
 import { randomUUID } from "node:crypto";
 import { StoreUnavailable, type Store } from "@runout/db/server";
-import { ConsentBody, CreateAccountBody, DeleteAccountBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
+import { ChangeEmailBody, ConsentBody, CreateAccountBody, DeleteAccountBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
+import { EMAIL_CHANGE_OFF } from "@runout/domain/email-change";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
-import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
+import { callerOf, check, emailChangeLimits, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
+import { cancelEmailChange, readSignInEmail, requestEmailChange, type SignInEmailAuth } from "./sign-in-email.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
 import {
   changeConsent,
@@ -54,6 +56,13 @@ export type AccountDeps = {
    * as it is (StoreUnavailable answers unavailable).
    */
   beforeDelete?: (userId: string) => Promise<unknown>;
+  /**
+   * Supabase Auth's email change (sign-in-email.ts), or null without RUNOUT_SUPABASE_URL and
+   * the publishable key: the /account/email routes then answer use-legacy. Tests pass a stand-in.
+   */
+  signInEmail?: SignInEmailAuth | null;
+  /** Waits (the email change answers no sooner than its floor); tests pass one that only records. */
+  pause?: (ms: number) => Promise<void>;
   now?: () => number;
   log?: (line: AccountRequestLog) => void;
   report?: (error: AccountErrorReport) => void;
@@ -69,6 +78,9 @@ export type AccountRouteName =
   | "PUT /api/v1/account/consents/:kind"
   | "POST /api/v1/account/players"
   | "DELETE /api/v1/account/players/:playerId"
+  | "GET /api/v1/account/email"
+  | "POST /api/v1/account/email"
+  | "DELETE /api/v1/account/email"
   | "PUT /api/v1/admin/accounts/:userId/roles/:role"
   | "DELETE /api/v1/admin/accounts/:userId/roles/:role"
   | "GET /api/v1/admin/audit"
@@ -77,7 +89,7 @@ export type AccountRouteName =
 
 type Matched = { name: AccountRouteName; a?: string; b?: string };
 
-const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players)(?:\/([^/]+))?)?$/;
+const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players|email)(?:\/([^/]+))?)?$/;
 const ROLE_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/roles\/([^/]+)$/;
 const AUDIT_PATH = /^\/api\/v1\/admin\/audit(\/purge)?$/;
 const HALL_LINK_PATH = /^\/api\/v1\/admin\/venue-profiles\/([^/]+)\/account$/;
@@ -110,6 +122,13 @@ function route(method: string, path: string): Matched | null {
     return null;
   }
   if (kind === "export") return item === undefined && method === "GET" ? { name: "GET /api/v1/account/export" } : null;
+  if (kind === "email") {
+    if (item !== undefined) return null;
+    if (method === "GET") return { name: "GET /api/v1/account/email" };
+    if (method === "POST") return { name: "POST /api/v1/account/email" };
+    if (method === "DELETE") return { name: "DELETE /api/v1/account/email" };
+    return null;
+  }
   if (kind === "consents") return item !== undefined && method === "PUT" ? { name: "PUT /api/v1/account/consents/:kind", a: item } : null;
   if (item === undefined) return method === "POST" ? { name: "POST /api/v1/account/players" } : null;
   return method === "DELETE" ? { name: "DELETE /api/v1/account/players/:playerId", a: item } : null;
@@ -161,7 +180,7 @@ function numberParam(url: URL, name: string, max: number): number | null {
 
 function settle<T>(outcome: AccountOutcome<T>): T {
   if (outcome.ok) return outcome.reply;
-  return refuse({ code: outcome.code, message: outcome.message, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [] });
+  return refuse({ code: outcome.code, message: outcome.message, fields: outcome.field ? [{ path: outcome.field, message: outcome.message }] : [], retryAfter: outcome.retryAfter });
 }
 
 export async function handleAccount(request: Request, deps: AccountDeps): Promise<Response> {
@@ -214,6 +233,37 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
       case "DELETE /api/v1/account": {
         const { confirm } = await body(request, DeleteAccountBody, 'Deleting an account needs { "confirm": "delete my account" }.');
         data = settle(await deleteAccount(accounts, { userId, confirm }, deps.beforeDelete));
+        break;
+      }
+      case "GET /api/v1/account/email":
+      case "POST /api/v1/account/email":
+      case "DELETE /api/v1/account/email": {
+        const signInEmail = deps.signInEmail;
+        if (!signInEmail) refuse({ code: "use-legacy", message: EMAIL_CHANGE_OFF });
+        if (found.name === "GET /api/v1/account/email") {
+          data = settle(await readSignInEmail(accounts, { userId, now }));
+          break;
+        }
+        if (found.name === "DELETE /api/v1/account/email") {
+          data = settle(await cancelEmailChange(accounts, { userId, now }));
+          break;
+        }
+        // Counted before the body or the address is read, refused requests included.
+        const counted = emailChangeLimits(userOf(userId, limits.secret), now);
+        const tooMany = overLimit(counted, (await store.limit(check(now, counted, []))).counts, now);
+        if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
+        const { email } = await body(request, ChangeEmailBody, "An email change names the new address, nothing else.");
+        data = settle(
+          await requestEmailChange(accounts, signInEmail, {
+            userId,
+            token: token!,
+            email,
+            redirectTo: `${url.origin}/account`,
+            now,
+            pause: deps.pause,
+            startedAt: started,
+          }),
+        );
         break;
       }
       case "GET /api/v1/account/export":
