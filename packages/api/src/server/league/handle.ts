@@ -44,6 +44,8 @@ import { SCHEDULE_ROUTES } from "./schedule.ts";
 import { RESULT_ROUTES } from "./results.ts";
 import { PLAYOFF_ROUTES } from "./playoffs.ts";
 import { PRIVACY_ROUTES } from "./privacy.ts";
+import { NEAR_ROUTES } from "./near.ts";
+import { PUBLIC_READS_PER_MINUTE } from "../venue-finder-handle.ts";
 import { WrongCode } from "./wrong-code.ts";
 
 export { WrongCode };
@@ -77,6 +79,8 @@ export type LeagueContext = {
   keyHash: string | null;
   /** The signed-in user (token subject), for "account" routes; null otherwise. */
   userId: string | null;
+  /** The address's query string (GET /api/v1/leagues/near reads its search from it). */
+  query: URLSearchParams;
   read<T>(schema: z.ZodType<T>, shape: string): Promise<T>;
   now: number;
 };
@@ -92,11 +96,13 @@ export type LeagueRoute = {
    * account: a Supabase sign-in is needed (401 without one); the route reads only that account's rows.
    */
   access: "public" | "operator" | "create" | "code" | "account";
+  /** A public search: each caller address may make PUBLIC_READS_PER_MINUTE a minute, as on the venue finder (429 past it). */
+  publicReads?: true;
   run(ctx: LeagueContext): Promise<{ status?: number; data: unknown }>;
 };
 
 /** Every league route. L3 to L6 add their lists here (one line each). */
-export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES];
+export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES, ...NEAR_ROUTES];
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -177,7 +183,8 @@ async function wrongKey(store: Store, id: string, caller: string, now: number): 
 export async function handleLeague(request: Request, deps: LeagueDeps): Promise<Response> {
   const started = Date.now();
   const requestId = deps.requestId?.() ?? `req_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-  const path = new URL(request.url).pathname.replace(/\/+$/, "");
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "");
   const found = matchLeagueRoute(request.method, path);
   const routeName = found ? `${found.route.method} ${found.route.pattern}` : `${request.method} unknown`;
   const leagueId = found?.params.leagueId ?? null;
@@ -213,6 +220,13 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
       key = parseDirectorKey(request.headers.get("authorization"));
       if (!key) refuse({ code: "no-key" });
     }
+    if (route.publicReads) {
+      const counted: Limit[] = [
+        { bucket: `league-near:${caller}`, ...windowAt(now, 60_000), max: PUBLIC_READS_PER_MINUTE, message: (wait) => `Too many league searches from this connection. Try again ${wait}.` },
+      ];
+      const over = overLimit(counted, (await store.limit(check(now, counted, []))).counts, now);
+      if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
+    }
     if (route.method !== "GET") {
       const counted: Limit[] =
         route.access === "create"
@@ -233,7 +247,7 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
       }
       return {
         wrong: false as const,
-        out: await route.run({ params, tx, league: locked, keyHash, userId, now, read: (schema, shape) => readBody(request, schema, shape) }),
+        out: await route.run({ params, tx, league: locked, keyHash, userId, now, query: url.searchParams, read: (schema, shape) => readBody(request, schema, shape) }),
       };
       });
     } catch (e) {
