@@ -15,20 +15,13 @@ import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import { copyStore } from "@/lib/director/device";
 import { rateCalls, rateKv } from "@/lib/director/rate-calls";
-import { useSession, type SessionState } from "@/lib/use-session";
+import { useSignInKey } from "@/lib/use-session";
 import { cn } from "@/lib/utils";
-
-/**
- * Who is signed in, as the card's restart key: null while the sign-in is still being read (the
- * card waits), and a new value whenever someone signs in, out or as someone else. Token
- * refreshes keep the same value, so they don't restart the card.
- */
-export const signInKey = (s: SessionState): string | null => (s.status === "loading" ? null : s.status === "in" ? `in:${s.email ?? ""}` : s.status);
 
 export function RateMatches({ t, directorKey }: { t: Tournament; directorKey: string }) {
   // The card's Sign in goes to the account screen and back; this screen stays mounted under it,
   // so the card restarts when the sign-in changes and shows the rate step without a reopen.
-  const who = signInKey(useSession());
+  const who = useSignInKey();
   const [state, setState] = useState<RateState>(START);
   const [steps, setSteps] = useState<Steps | null>(null);
   // The steps read the copy at each tap, so a result changed since the card opened counts.

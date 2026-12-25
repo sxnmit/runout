@@ -97,7 +97,7 @@ const STUBS: Record<string, string> = {
   "@/lib/api": dataUrl("export const api = null;"),
   "@/lib/director/device": dataUrl("export const copyStore = () => null;"),
   "@/lib/director/rate-calls": dataUrl("export const rateCalls = () => globalThis.__rate.calls, rateKv = () => globalThis.__rate.kv;"),
-  "@/lib/use-session": dataUrl("export const useSession = () => globalThis.__session;"),
+  "@/lib/use-session": dataUrl(`import { signInKey } from "${pathToFileURL(join(here, "lib", "sign-in-key.ts")).href}"; export const useSignInKey = () => signInKey(globalThis.__session);`),
   "@/lib/utils": dataUrl("export const cn = (...c) => c.filter(Boolean).join(' ');"),
 };
 const REAL: Record<string, string> = {
