@@ -66,7 +66,7 @@ function phone(opts: { send?: SaveState; signedIn?: boolean } = {}) {
       load: rec("load", async (id: string) => structuredClone(held.get(id) ?? null)) as PhoneDeps["store"]["load"],
       save: rec("save", async (copy: Saved) => (held.set(copy.t.id, structuredClone(copy) as Saved<AgainEvent>), true)) as PhoneDeps["store"]["save"],
     },
-    send: rec("send", async () => opts.send ?? { status: "saved", message: null }),
+    send: rec("send", async (): Promise<SaveState> => opts.send ?? { status: "saved", message: null }),
     settings: rec("settings", async () => ({ status: "changed" as const, value: {} as never })),
     teamInfo: rec("teamInfo", async () => ({ ok: true as const, value: { open: true, name: "x", date: "", spotsLeft: 3, requested: [] } })),
     teamOpen: rec("teamOpen", async () => ({ ok: true as const, value: null })),
