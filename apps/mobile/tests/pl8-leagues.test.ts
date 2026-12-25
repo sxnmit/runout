@@ -192,6 +192,15 @@ test("2. joining sends the code, name and phone with no sign-in token, and keeps
   assert.equal(kept.leagueId, L);
   assert.equal(kept.seasonId, S);
   assert.equal(kept.teamName, "Break Point");
+  assert.equal(kept.playerName, "Ann Lee", "the name they joined with stays beside the leave code");
+});
+
+test("2. the name kept with the leave code is the one sent, trimmed, and a later join on this phone replaces it", async () => {
+  const d = deps(() => data(201, joined));
+  await joinTeam(d, form({ name: "  Bo Chen " }));
+  assert.equal((await d.codes.get(T))?.playerName, "Bo Chen");
+  await joinTeam(d, form({ name: "Cy Diaz" }));
+  assert.equal((await d.codes.get(T))?.playerName, "Cy Diaz");
 });
 
 test("2. an email is sent only when one was typed", async () => {
@@ -249,6 +258,27 @@ test("3. team codes go in and come back, and one team's change merges", async ()
   await codes.remove(T);
   assert.equal(await codes.get(T), null);
   assert.deepEqual((await codes.list()).map((c) => c.teamId), [T3]);
+});
+
+test("3. the player's name goes in and comes back with the leave code; a broken one never costs the codes", async () => {
+  const { map, store } = fakeStore();
+  const codes = createTeamCodes(store);
+  await codes.put(saved({ rosterId: R, leaveCode: LEAVE, playerName: "  Bo Chen  " }));
+  assert.equal((await codes.get(T))?.playerName, "Bo Chen");
+  const merged = await codes.put(saved({ role: "captain", captainCode: CAPTAIN }));
+  assert.equal(merged.playerName, "Bo Chen", "adding a captain code keeps the name with the leave code");
+  await codes.put(saved({ teamId: T3, leaveCode: LEAVE, playerName: "x".repeat(150) }));
+  assert.equal((await codes.get(T3))?.playerName?.length, 100, "cut like the team name, so the entry stays small");
+  // A name the store holds that isn't text: the leave code still reads, with no name.
+  for (const [k, v] of map) {
+    if (!k.endsWith(T)) continue;
+    map.set(k, JSON.stringify({ ...JSON.parse(v), playerName: 42 }));
+  }
+  const odd = await codes.get(T);
+  assert.equal(odd?.leaveCode, LEAVE);
+  assert.equal(odd?.playerName, undefined);
+  const dropped = await codes.drop(T3, ["rosterId", "leaveCode", "playerName"]);
+  assert.equal(dropped?.playerName, undefined);
 });
 
 test("3. an unreadable store counts as nothing", async () => {

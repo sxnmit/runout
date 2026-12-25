@@ -114,12 +114,13 @@ test("register: sends the team with no sign-in token, keeps every code, and answ
   assert.equal(out.data.kept, true);
   assert.equal(inviteCodeFrom(out.data.link), JOIN);
   const kept = await d.codes.get(T);
-  assert.deepEqual(kept && { role: kept.role, captainCode: kept.captainCode, joinCode: kept.joinCode, leaveCode: kept.leaveCode, rosterId: kept.rosterId }, {
+  assert.deepEqual(kept && { role: kept.role, captainCode: kept.captainCode, joinCode: kept.joinCode, leaveCode: kept.leaveCode, rosterId: kept.rosterId, playerName: kept.playerName }, {
     role: "captain",
     captainCode: CAPTAIN,
     joinCode: JOIN,
     leaveCode: LEAVE,
     rosterId: R1,
+    playerName: "Ana Silva",
   });
 });
 
@@ -289,10 +290,10 @@ test("remove: takes that roster row off with the captain code and keeps this pho
 
 test("remove: taking off this phone's own place forgets its leave code but keeps the captain code", async () => {
   const d = deps(() => data(200, { left: true }));
-  await d.codes.put(held({ rosterId: R1, leaveCode: LEAVE, joinCode: JOIN }));
+  await d.codes.put(held({ rosterId: R1, leaveCode: LEAVE, joinCode: JOIN, playerName: "Ana Silva" }));
   await removePlayer(d, ref, R1);
   const kept = await d.codes.get(T);
-  assert.deepEqual(kept && [kept.captainCode, kept.joinCode, kept.rosterId, kept.leaveCode, kept.role], [CAPTAIN, JOIN, undefined, undefined, "captain"]);
+  assert.deepEqual(kept && [kept.captainCode, kept.joinCode, kept.rosterId, kept.leaveCode, kept.playerName, kept.role], [CAPTAIN, JOIN, undefined, undefined, undefined, "captain"]);
 });
 
 test("remove: a refusal or offline changes nothing here", async () => {

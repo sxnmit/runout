@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Text } from "@/components/ui/text";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls, leaveTeam, saveCaptainCode, sendResult, type FixtureRef } from "@/components/leagues/calls";
-import { captainState, leaveWords, type CaptainState } from "@/components/leagues/captain";
+import { captainState, leavePlayer, leaveWords, type CaptainState } from "@/components/leagues/captain";
 import { CaptainTools } from "@/components/leagues/captain-tools";
 import type { TeamCode } from "@/components/leagues/codes";
 import { Field, Notice, Said } from "@/components/leagues/parts";
@@ -88,7 +88,7 @@ export default function TeamScreen() {
       {tools.kind === "broken" ? <BrokenCode teamId={teamId} message={tools.message} codeGone={tools.codeGone} onRetry={again} /> : null}
 
       {captain ? null : <CaptainCode teamRef={{ ...ref, teamName: name }} onSaved={again} />}
-      {held?.leaveCode ? <Leave teamRef={ref} name={name} player={roster?.roster.find((p) => p.id === held.rosterId)?.name ?? null} /> : null}
+      {held?.leaveCode ? <Leave teamRef={ref} name={name} player={leavePlayer(held, roster?.roster ?? null)} /> : null}
     </Screen>
   );
 }
@@ -236,8 +236,9 @@ function CaptainCode({ teamRef, onSaved }: { teamRef: { leagueId: string; season
 }
 
 /**
- * Leaving takes a second tap, since only the captain can put the player back. Its words name the
- * player who joined on this phone, not the person holding it (leaveWords: a shared phone).
+ * Leaving takes a second tap, since only the captain can put the player back. Its words and
+ * buttons name the player who joined on this phone, not the person holding it (leaveWords: a
+ * shared phone; leavePlayer: the roster's name, else the one saved with the leave code).
  */
 function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonId: string; teamId: string }; name: string; player: string | null }) {
   const [asking, setAsking] = useState(false);
@@ -266,7 +267,7 @@ function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonI
         {asking ? (
           <Reveal className="flex-row flex-wrap gap-2">
             <Button variant="destructive" onPress={leave} disabled={busy} aria-busy={busy}>
-              <Text>{busy ? "Leaving" : `Leave ${name}`}</Text>
+              <Text>{busy ? words.busy : words.confirm}</Text>
             </Button>
             <Button
               variant="ghost"
@@ -281,7 +282,7 @@ function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonI
           </Reveal>
         ) : (
           <Button variant="outline" onPress={() => setAsking(true)}>
-            <Text>Leave the team</Text>
+            <Text>{words.open}</Text>
           </Button>
         )}
       </CardFooter>
