@@ -24,10 +24,11 @@ We collect only what each feature needs (limiting collection).
 | Name, phone, optional email, optional Fargo ID and rating, skill | Players signing up for an event | The director runs the event, contacts players, seeds and handicaps | Runout database, visible to that event's director |
 | Team name; captain's name, phone and optional email; each teammate's name and skill level | The captain asking for a spot for a team, from the event's sign-up page on the web or in the Runout phone app (the captain types the teammates' names and skill levels for them) | The director contacts the captain, checks the team fits the event's size and skill cap, and adds the team | Runout database, visible to that event's director. The public sign-up page shows only the names of teams waiting for the host |
 | Links between your account and your past sign-ups | Account holders who link them | Your history in one place | Runout database |
+| Which events, leagues and teams your account owns, and the phones and browsers you got them back on (whether each is a phone or a browser, when it was added and last used; device keys only as a one-way hash) | Account holders who link events or tap Get my events back | Getting your director, league operator or captain powers back on a new device; showing and removing your devices | Runout database, visible only to you |
 | Event results and standings | Directors | Running the event; the public live view | Runout database (public by design) |
 | Venue staff membership and roles | Venue owners | Who may work at a venue | Runout database |
 | A one-way hash of your network address, counted per minute | Everyone using the server routes | Stopping abuse (request limits); the address itself is never stored | Runout database, deleted an hour after its window |
-| An audit log of sensitive account actions (made, changed, exported, deleted, roles, consent), and of a director's corrections to a sign-up or a team request (which fields changed, never their values), with ids only | Account holders, admins | Security and accountability | Runout database, 2 years |
+| An audit log of sensitive account actions (made, changed, exported, deleted, roles, consent, linking an event, getting events back, removing a device), and of a director's corrections to a sign-up or a team request (which fields changed, never their values), with ids only | Account holders, admins | Security and accountability | Runout database, 2 years |
 | Error reports (no page fragments, which is where sign-in links carry tokens) | Everyone | Fixing bugs | Sentry |
 
 We do not collect birth dates, home addresses, payment card numbers (payments, when live, go to Stripe) or location.
@@ -59,6 +60,7 @@ Rules: `docs/legal/retention.md`, enforced in code.
 - Sign-in (email, password hash, sessions): removed when you delete your account.
 - Event sign-ups: kept with the event for its director's records. [Retention period after the event: open question.]
 - Team sign-up requests (declined ones too, so the director can restore them): kept with the event and deleted with it. [Retention period after the event: proposed, waiting on Sunny; open question 1.]
+- What your account owns and your devices: until you delete your account, or the event, league or team is deleted. Removing a device deletes it and its keys at once.
 - Audit log: 2 years, then purged automatically. Ids only.
 - Request-limit counters: about an hour.
 - Data exports: built when you ask, never stored.
@@ -67,7 +69,7 @@ Rules: `docs/legal/retention.md`, enforced in code.
 
 On the account page you can, yourself and at any time:
 
-- **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, audit entries about you). **[Law 25]** portability in a structured, commonly used technological format.
+- **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, audit entries about you; the complete export, in progress, adds what you own and your devices). The account page also lists your devices and what you own, and lets you remove a device. **[Law 25]** portability in a structured, commonly used technological format.
 - **Correct** your display name. To correct a sign-up's details, or a team request's (yours as captain, or your name on a team), ask the event's director: they can change a sign-up's name, phone and email, and a request's team name, captain's name, phone and email and players' names, from the Sign-ups tab on the web or the phone app. A team already added to the event is corrected on its Teams tab.
 - **Withdraw** marketing consent.
 - **Delete** your account. Your sign-ups stay with their events, unlinked, so directors keep results. Team requests are never linked to an account, so they are not in your export and stay with their events too. [Whether deletion must also blank past sign-ups' names and phones: open question.]

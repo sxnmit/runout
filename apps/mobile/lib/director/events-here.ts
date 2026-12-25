@@ -34,7 +34,14 @@ const isEventCopy = (x: Record<string, unknown>, id: string): x is Stored & Reco
 export async function openDirectorLink(deps: { store: DirectorStore; server: DirectorServer }, text: string): Promise<OpenResult> {
   const link = directorLink(text);
   if (!link) return { ok: false, message: NOT_A_DIRECTOR_LINK };
-  const { eventId, key } = link;
+  return openWithKey(deps, link.eventId, link.key);
+}
+
+/**
+ * The same step for a key this phone got another way ("Get my events back",
+ * lib/device-access.ts): checked with the server before anything is kept.
+ */
+export async function openWithKey(deps: { store: DirectorStore; server: DirectorServer }, eventId: string, key: string): Promise<OpenResult> {
   const here = await deps.store.load(eventId);
   const kindHere = (t: Stored): "lives" | "team" => (t.kind === "team" ? "team" : "lives");
   if (here && here.key === key) return { ok: true, eventId, kind: kindHere(here.t), already: true };

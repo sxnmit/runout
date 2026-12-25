@@ -10,6 +10,7 @@ import type { SaveState, Saved, Stored } from "@runout/domain/director/save-stat
 import { director, newSaveId } from "./device.ts";
 import { createEventController, type ApplyResult, type EventController } from "./event-core.ts";
 import { REV_POLL_MS } from "./sync.ts";
+import { linkSoon } from "../device-access-app.ts";
 
 export type DirectorEvent<T extends Stored> = {
   saved: Saved<T> | null;
@@ -73,6 +74,13 @@ export function useDirectorEvent<T extends Stored>(id: string): DirectorEvent<T>
       watching.remove();
     };
   }, [event, sync]);
+
+  // Once the server has the event (a revision), link it to the signed-in account if this phone
+  // made it (lib/device-access.ts autoLink: once, quietly, never one opened from a link).
+  const onServer = (saved?.rev ?? 0) > 0;
+  useEffect(() => {
+    if (onServer) linkSoon(id);
+  }, [id, onServer]);
 
   const apply = useCallback((fn: (t: T) => T, opts?: { undoable?: boolean }) => event.apply(fn, opts), [event]);
   const undo = useCallback(() => event.undo(), [event]);

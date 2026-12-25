@@ -9,6 +9,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { leaguePath } from "@/lib/leagues/api";
 import { deviceStore, leagueKeyOf, readSaved, saveTeam, type Saved } from "@/lib/leagues/saved";
+import { madeAndLink } from "@/lib/device-access-browser";
 import type { NewTeamReply, PublicLeague } from "@/lib/leagues/types";
 import { STATUS_WORDS, WEEKDAYS, dayLabel } from "@/lib/leagues/view";
 import { MadeTeam, NewTeamForm } from "./new-team";
@@ -148,6 +149,7 @@ function SeasonView({
                   season={season}
                   onCancel={() => setAdding(false)}
                   onMade={async (r) => {
+                    madeAndLink("team", r.team.id, r.captainCode);
                     saveTeam(deviceStore(), {
                       leagueId: league.id,
                       seasonId: season.id,

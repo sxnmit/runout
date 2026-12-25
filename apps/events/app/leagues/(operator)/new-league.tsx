@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useId, useState } from "react";
 import { errorsOf, leagueCall } from "@/lib/leagues/api";
 import { deviceStore, saveLeague } from "@/lib/leagues/saved";
+import { madeAndLink } from "@/lib/device-access-browser";
 import type { NewLeagueReply } from "@/lib/leagues/types";
 import { LIMITS } from "@/lib/leagues/view";
 import { CopyButton, LeagueFrame, Problem } from "../shared";
@@ -27,6 +28,8 @@ export default function NewLeague() {
     setBusy(false);
     if (!r.ok) return setErrors(errorsOf(r));
     const kept = saveLeague(deviceStore(), { id: r.data.league.id, name: r.data.league.name, key: r.data.operatorKey });
+    // Signed in: the league is linked to the account, so "Get my events back" finds it on a new device.
+    madeAndLink("league", r.data.league.id, r.data.operatorKey);
     setMade({ id: r.data.league.id, name: r.data.league.name, key: r.data.operatorKey, kept });
   };
 

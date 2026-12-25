@@ -12,6 +12,7 @@ import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@runout/domain/random";
 import { cloudEnabled, listLocal, loadLocal, newKey, removeLocal, saveLocal, type IndexEntry } from "@/lib/store";
+import { madeHere } from "@/lib/device-access-browser";
 
 const today = () => {
   const d = new Date();
@@ -63,6 +64,8 @@ export default function Home() {
       const key = newKey();
       // The director screen publishes it. Sending it from here as well would race that first save.
       if (!saveLocal({ t: ev, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
+      // Linked to the signed-in account after its first save (use-event.ts).
+      madeHere("event", ev.id);
       router.push(`/team/${ev.id}`);
       return;
     }
@@ -76,6 +79,7 @@ export default function Home() {
     const t = createTournament({ name, date, entryFee: fee.value, tables: tableCount.value }, secureRandom);
     const key = newKey();
     if (!saveLocal({ t, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
+    madeHere("event", t.id);
     router.push(`/t/${t.id}`);
   };
 
