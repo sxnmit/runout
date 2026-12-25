@@ -203,12 +203,12 @@ export function TeamSignupsTab({
               <div className="card-head">
                 <strong>{r.teamName}</strong>
                 <div className="person-actions">
-                  {correction?.id !== r.id && <EditButton r={r} editing={editing} />}
                   {!e.cancelled && (
                     <button className="btn small" disabled={busy === r.id} onClick={() => void once(r, () => mark(r, "new"))}>
                       Restore
                     </button>
                   )}
+                  {correction?.id !== r.id && <EditButton r={r} editing={editing} />}
                 </div>
               </div>
               <span className="small muted">
@@ -305,10 +305,11 @@ function RequestCard({
               Add team
             </button>
           )}
-          <EditButton r={r} editing={editing} />
           <button className="btn small danger" disabled={busy} onClick={() => setConfirming(true)}>
             Decline
           </button>
+          {/* Last, so the main action leads. */}
+          <EditButton r={r} editing={editing} />
         </div>
       )}
     </section>

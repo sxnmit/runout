@@ -1,6 +1,7 @@
 // Stand-ins for the DMS8 tests (tests/dms8-*.test.ts). Not a test file itself.
 // fakeTeamDb answers PostgREST's /rest/v1/rpc/<function> calls for the five team sign-up
-// functions of packages/db/supabase/migrations/0226_team_signups.sql, in the order and with the
+// functions of packages/db/supabase/migrations/0226_team_signups.sql (and, as `route`, the app
+// server's team request correction route over 0230's server_team_request_edit), in the order and with the
 // words that file raises them, so the phone's plain REST calls (lib/team-signup-server.ts) and
 // everything built on them are tested against the same answers the database gives.
 // Simplification, said once: team_holders' "added and not saved since" rows count only while
@@ -12,6 +13,8 @@ import type { TeamRequestStatus, TeamSignupInput } from "@runout/domain/team-sig
 import type { Config } from "../lib/public-event.ts";
 
 export const CONFIG: Config = { url: "https://dms8-project.supabase.test", key: "sb_publishable_dms8_not_a_secret" };
+/** The app's server, for the one team route (a director's correction of a request). */
+export const ORIGIN = "https://server.test";
 
 let captains = 0;
 /**
@@ -216,40 +219,42 @@ export function fakeTeamDb(config: Config = CONFIG) {
       r.status = status;
       return null;
     },
-    // As 0230's edit_team_request: checked again, one request per phone, a new one against the other teams.
-    edit_team_request(a) {
-      const ev = events.get(String(a.p_id));
-      director(ev, a.p_key);
-      const e = ev as Ev;
-      const team = cleanName(String(a.p_team_name ?? ""));
-      const captainName = cleanName(String(a.p_captain_name ?? ""));
-      const phone = String(a.p_captain_phone ?? "").trim();
-      const email = String(a.p_email ?? "").trim() || null;
-      if (!team) throw new Raise("enter your team's name");
-      if (!captainName) throw new Raise("enter the captain's name");
-      if (phone.replace(/\D/g, "").length < 7) throw new Raise("enter a phone number the host can reach the captain on");
-      const r = e.requests.find((x) => x.id === a.p_request_id);
-      if (!r) throw new Raise("no such request");
-      if (r.status === "added") throw new Raise("this team is already on your team list. To change its details, edit it in the Teams tab");
-      const b = boardOf(e);
-      const players = (Array.isArray(a.p_players) ? a.p_players : []) as { name: string; sl: number }[];
-      if (players.length !== b?.teamSize) throw new Raise(`a team needs exactly ${b?.teamSize} players`);
-      if (e.requests.some((x) => x.id !== r.id && x.phoneKey === phoneKey(phone))) throw new Raise("another team request for this event already has that phone");
-      if (r.status === "new") {
-        const problem = conflict(e, team, players, r.id);
-        if (problem) throw new Raise(problem);
-      }
-      const next = { teamName: team, captainName, phone, phoneKey: phoneKey(phone), email, players: players.map((p) => ({ name: cleanName(p.name), sl: p.sl })) };
-      const fields = [
-        r.teamName !== next.teamName && "teamName",
-        r.captainName !== next.captainName && "captainName",
-        r.phone !== next.phone && "phone",
-        r.email !== next.email && "email",
-        JSON.stringify(r.players) !== JSON.stringify(next.players) && "players",
-      ].filter(Boolean);
-      Object.assign(r, next);
-      return { fields };
-    },
+  };
+
+  // As the route PUT /api/v1/events/:id/team-requests/:requestId/details and 0230's
+  // server_team_request_edit: checked again, one request per phone, a new one against the other teams.
+  const editRequest = (a: Record<string, unknown>) => {
+    const ev = events.get(String(a.p_id));
+    director(ev, a.p_key);
+    const e = ev as Ev;
+    const team = cleanName(String(a.p_team_name ?? ""));
+    const captainName = cleanName(String(a.p_captain_name ?? ""));
+    const phone = String(a.p_captain_phone ?? "").trim();
+    const email = String(a.p_email ?? "").trim() || null;
+    if (!team) throw new Raise("enter your team's name");
+    if (!captainName) throw new Raise("enter the captain's name");
+    if (phone.replace(/\D/g, "").length < 7) throw new Raise("enter a phone number the host can reach the captain on");
+    const r = e.requests.find((x) => x.id === a.p_request_id);
+    if (!r) throw new Raise("no such request");
+    if (r.status === "added") throw new Raise("this team is already on your team list. To change its details, edit it in the Teams tab");
+    const b = boardOf(e);
+    const players = (Array.isArray(a.p_players) ? a.p_players : []) as { name: string; sl: number }[];
+    if (players.length !== b?.teamSize) throw new Raise(`a team needs exactly ${b?.teamSize} players`);
+    if (e.requests.some((x) => x.id !== r.id && x.phoneKey === phoneKey(phone))) throw new Raise("another team request for this event already has that phone");
+    if (r.status === "new") {
+      const problem = conflict(e, team, players, r.id);
+      if (problem) throw new Raise(problem);
+    }
+    const next = { teamName: team, captainName, phone, phoneKey: phoneKey(phone), email, players: players.map((p) => ({ name: cleanName(p.name), sl: p.sl })) };
+    const fields = [
+      r.teamName !== next.teamName && "teamName",
+      r.captainName !== next.captainName && "captainName",
+      r.phone !== next.phone && "phone",
+      r.email !== next.email && "email",
+      JSON.stringify(r.players) !== JSON.stringify(next.players) && "players",
+    ].filter(Boolean);
+    Object.assign(r, next);
+    return { fields };
   };
 
   const json = (status: number, body: unknown) =>
@@ -295,8 +300,51 @@ export function fakeTeamDb(config: Config = CONFIG) {
     return answer;
   }) as typeof fetch;
 
+  /** The app's server for the one team route (lib/team-signup-server.ts's edit): answers as handle.ts does. */
+  const route = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    const headers = Object.fromEntries(Object.entries((init.headers as Record<string, string>) ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+    const body = typeof init.body === "string" ? init.body : "";
+    let args: Record<string, unknown> = {};
+    try {
+      args = body ? (JSON.parse(body) as Record<string, unknown>) : {};
+    } catch {
+      args = {};
+    }
+    calls.push({ fn: "route", url, method: init.method ?? "GET", headers, body, args });
+    await new Promise((done) => setImmediate(done));
+    if (state.mode === "down") throw new TypeError("Network request failed");
+    const m = /^https:\/\/server\.test\/api\/v1\/events\/([^/]+)\/team-requests\/([^/]+)\/details$/.exec(url);
+    if (!m || init.method !== "PUT") return json(404, { error: { code: "not-found", message: "No such route.", fields: [] } });
+    const key = (headers.authorization ?? "").replace(/^Bearer /, "");
+    const ev = events.get(decodeURIComponent(m[1]));
+    if (!ev || ev.key !== key) return json(403, { error: { code: "wrong-key", message: "That is not the director key for this event.", fields: [] } });
+    try {
+      const data = editRequest({
+        p_id: decodeURIComponent(m[1]),
+        p_key: key,
+        p_request_id: decodeURIComponent(m[2]),
+        p_team_name: args.teamName,
+        p_captain_name: args.captainName,
+        p_captain_phone: args.captainPhone,
+        p_email: args.email,
+        p_players: args.players,
+      });
+      return json(200, { data });
+    } catch (err) {
+      if (!(err instanceof Raise)) throw err;
+      if (err.message === "no such request") {
+        const message = "There is no such team request for this event.";
+        return json(404, { error: { code: "not-found", message, fields: [{ path: "requestId", message }] } });
+      }
+      const message = err.message.charAt(0).toUpperCase() + err.message.slice(1) + (/[.!?]$/.test(err.message) ? "" : ".");
+      return json(422, { error: { code: "refused", message, fields: [] } });
+    }
+  }) as typeof fetch;
+
   return {
     request,
+    route,
     calls,
     state,
     /** An event the database holds: its key, its published copy, and its team sign-up setting (null: never opened). */

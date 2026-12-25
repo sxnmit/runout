@@ -209,7 +209,31 @@ export const SignupDetailsBody = z.strictObject({
   email: z.string().max(200),
 });
 export type SignupDetailsBody = z.infer<typeof SignupDetailsBody>;
-export type SignupDetailsReply = { fields: ("name" | "phone" | "email")[] };
+/**
+ * `phoneOnAnotherRecord`: the new phone is on another person's record. A
+ * correction never moves a sign-up to another person or merges two, so the
+ * sign-up stayed with the player who made it; the director is told so.
+ */
+export type SignupDetailsReply = { fields: ("name" | "phone" | "email")[]; phoneOnAnotherRecord: boolean };
+
+/**
+ * PUT /api/v1/events/:id/team-requests/:requestId/details (director key):
+ * correct one team request's team name, captain's name, phone and email, and
+ * its players' names (skill levels come along as they are). Checked as a new
+ * request is (checkTeamSignup, then the database as register_team checks);
+ * a blank email clears it. 200 answers `{ fields }`, the names of the fields
+ * that changed. Wrong keys count toward the director routes' limit. Each
+ * change is in the audit log with those names only.
+ */
+export const TeamRequestDetailsBody = z.strictObject({
+  teamName: z.string().max(200),
+  captainName: z.string().max(200),
+  captainPhone: z.string().max(100),
+  email: z.string().max(200),
+  players: z.array(z.strictObject({ name: z.string().max(200), sl: z.number() })).max(20),
+});
+export type TeamRequestDetailsBody = z.infer<typeof TeamRequestDetailsBody>;
+export type TeamRequestDetailsReply = { fields: ("teamName" | "captainName" | "phone" | "email" | "players")[] };
 
 /** A registration id: a UUID, as Postgres writes it. */
 export const RegistrationId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);

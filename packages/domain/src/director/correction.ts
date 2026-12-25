@@ -22,7 +22,8 @@ export type Correction<D> = {
   saving: boolean;
 };
 
-export type SendOutcome = { ok: true } | { ok: false; message: string };
+/** `note`: a plain line the server's answer adds for the director (shown with the saved line). */
+export type SendOutcome = { ok: true; note?: string } | { ok: false; message: string };
 
 /**
  * How a Save ended. saved: the server took it and the form closed. unchanged:
@@ -44,6 +45,8 @@ export type Corrector<D> = {
   /** Closes the form and sends nothing. Ignored while a Save is on its way (its answer decides). */
   cancel(): void;
   save(): Promise<SaveOutcome>;
+  /** The note the last Save the server took came with (SendOutcome's note); null otherwise. */
+  note(): string | null;
 };
 
 export function createCorrector<D>(deps: {
@@ -54,6 +57,7 @@ export function createCorrector<D>(deps: {
   send: (id: string, draft: D) => Promise<SendOutcome>;
 }): Corrector<D> {
   let state: Correction<D> | null = null;
+  let note: string | null = null;
   const listeners = new Set<(s: Correction<D> | null) => void>();
   const set = (next: Correction<D> | null) => {
     state = next;
@@ -61,6 +65,7 @@ export function createCorrector<D>(deps: {
   };
   return {
     state: () => state,
+    note: () => note,
     subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -91,8 +96,10 @@ export function createCorrector<D>(deps: {
         return "unchanged";
       }
       set({ ...open, problems: [], message: null, saving: true });
+      note = null;
       const outcome = await deps.send(open.id, open.draft);
       if (outcome.ok) {
+        note = outcome.note ?? null;
         set(null);
         return "saved";
       }
@@ -118,7 +125,12 @@ export const CORRECTION_WORDS = {
   signupNote: "Fix what the player typed. Their Fargo rating, skill level and Fargo ID stay as they gave them.",
   inPlayers: "Already in the player list: the list keeps the name it was added with.",
   teamNote: "Fix what the captain typed. Skill levels stay as they gave them.",
+  phoneOnAnotherRecord:
+    "That phone number is also on another player's record. This sign-up stays with this player: nothing was moved or merged, and their results and ratings stay theirs.",
 } as const;
+
+/** The tab's line once a correction is saved: "Saved Ann Lee's details.", then the server's note if it gave one. */
+export const savedMessage = (name: string, note: string | null) => (note ? `${savedLine(name)} ${note}` : savedLine(name));
 
 /** "Saved Ann Lee's details." once the server took a correction. */
 export const savedLine = (name: string) => `Saved ${name}'s details.`;

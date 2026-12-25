@@ -29,7 +29,7 @@ export type Signups = {
   toggle: (shownOpen: boolean, typed: Typed | null) => Promise<ChangeResult>;
   setSpots: (spots: number) => Promise<ChangeResult>;
   move: (registrationId: string, status: RegistrationStatus) => Promise<ChangeResult>;
-  edit: (registrationId: string, details: SignupDetails) => Promise<ChangeResult>;
+  edit: (registrationId: string, details: SignupDetails) => Promise<ChangeResult & { phoneOnAnotherRecord?: boolean }>;
 };
 
 const EMPTY: SignupsState = { list: null, problem: null, notDirector: false, moving: false };

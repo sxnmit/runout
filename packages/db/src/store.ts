@@ -212,10 +212,27 @@ export interface SignupAdminWriter {
    * which writes the audit entry) and commits, in one round trip. The details
    * come checked and cleaned. `found` is false when the event has no sign-up
    * with that id; `fields` names what changed (empty: nothing was written).
-   * Throws the database's refusal when another sign-up for the event has
-   * the new phone; the transaction is rolled back then.
+   * Only the sign-up's own fields change, never the person it belongs to.
+   * `phoneOnAnotherRecord`: the new phone is another person's on file (the
+   * sign-up stayed where it was). Throws the database's refusal when another
+   * sign-up for the event has the new phone; the transaction is rolled back then.
    */
-  editDetails(registrationId: string, details: { name: string; phone: string; email: string | null }): Promise<{ found: boolean; fields: string[] }>;
+  editDetails(
+    registrationId: string,
+    details: { name: string; phone: string; email: string | null },
+  ): Promise<{ found: boolean; fields: string[]; phoneOnAnotherRecord: boolean }>;
+  /**
+   * Corrects one team request's team name, captain's contact and players
+   * (0230's server_team_request_edit, which takes the team sign-up locks,
+   * checks everything again as register_team does and writes the audit
+   * entry) and commits. `found` false: the event has no request with that
+   * id. Throws the database's refusal (a plain-words message) otherwise;
+   * the transaction is rolled back then.
+   */
+  editTeamRequest(
+    requestId: string,
+    team: { teamName: string; captainName: string; captainPhone: string; email: string | null; players: { name: string; sl: number }[] },
+  ): Promise<{ found: boolean; fields: string[] }>;
   /** Makes the settings row if there is none, locks it, sets both values and reads the line after, in one round trip. */
   putSettings(open: boolean, cap: number | null): Promise<SignupLine>;
   /**
@@ -706,6 +723,9 @@ const PUT_SIGNUP_SETTINGS = "update public.signup_settings set open = $2::boolea
 /** One sign-up's name, phone and email, with its audit entry (0230). Only a sign-up of this event, never a typed-in player. */
 const EDIT_DETAILS = "select public.server_signup_edit($1::text, $2::uuid, $3::text, $4::text, $5::text) as edited";
 
+/** One team request's details, with its audit entry (0230). Only a request of this event. */
+const EDIT_TEAM_REQUEST = "select public.server_team_request_edit($1::text, $2::uuid, $3::text, $4::text, $5::text, $6::text, $7::jsonb) as edited";
+
 /** One sign-up's status. Only a sign-up of this event: an id from another event, or a typed-in player, changes nothing. */
 const SET_STATUS = "update public.registrations set status = $3::text where id = $2::uuid and event_id = $1::text and source = 'signup'";
 
@@ -1027,8 +1047,18 @@ function signupAdminWriter(sql: Sql, id: string): SignupAdminWriter {
         ],
         true,
       );
-      const answer = (edited.rows[0] as { edited: { found: boolean; fields: string[] } } | undefined)?.edited;
+      const answer = (edited.rows[0] as { edited: { found: boolean; fields: string[]; phoneOnAnotherRecord?: boolean } } | undefined)?.edited;
       if (!answer) throw new Error("the sign-up correction gave no answer");
+      return { found: answer.found === true, fields: Array.isArray(answer.fields) ? answer.fields : [], phoneOnAnotherRecord: answer.phoneOnAnotherRecord === true };
+    },
+    async editTeamRequest(requestId, team) {
+      const [edited] = await send(
+        sql,
+        [{ text: EDIT_TEAM_REQUEST, params: [id, requestId, team.teamName, team.captainName, team.captainPhone, team.email, JSON.stringify(team.players)] }],
+        true,
+      );
+      const answer = (edited.rows[0] as { edited: { found: boolean; fields: string[] } } | undefined)?.edited;
+      if (!answer) throw new Error("the team request correction gave no answer");
       return { found: answer.found === true, fields: Array.isArray(answer.fields) ? answer.fields : [] };
     },
     async putSettings(open, cap) {

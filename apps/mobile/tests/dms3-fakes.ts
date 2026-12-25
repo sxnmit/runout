@@ -169,8 +169,11 @@ export function fakeSignupServer() {
         return { status: "refused", code: "refused", message: "Another sign-up for this event already has that phone number." };
       }
       const fields = (["name", "phone", "email"] as const).filter((f) => (reg[f] ?? null) !== clean[f]);
+      // Only the sign-up's own fields change; a phone another event's sign-up has is only noted.
+      const phoneOnAnotherRecord =
+        fields.includes("phone") && [...events.values()].some((other) => other !== ev && other.regs.some((x) => phoneKey(x.phone) === clean.phoneKey));
       Object.assign(reg, { name: clean.name, phone: clean.phone, email: clean.email });
-      return lose({ status: "changed", value: { fields } });
+      return lose({ status: "changed", value: { fields, phoneOnAnotherRecord } });
     },
   };
 

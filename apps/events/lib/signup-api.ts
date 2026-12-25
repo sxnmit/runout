@@ -18,7 +18,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   cancelSignup,
-  editTeamRequest as editTeamRequestAction,
   isId,
   loadTeamRequests,
   mySignup,
@@ -37,12 +36,12 @@ import {
   type SignupReply,
   type TeamSignupAdmin,
   type TeamSignupInfo,
-  type TeamRequestEdit,
   type TeamSignupReply,
 } from "@runout/api";
 import {
   registrationStatusOnServer,
   signupDetailsOnServer,
+  teamRequestDetailsOnServer,
   signUpOnServer,
   signupSettingsOnServer,
   signupSummaryFromServer,
@@ -52,7 +51,7 @@ import {
 import { cloud, pauseServer, serverOn } from "./store";
 import { NOT_DIRECTOR, refusal } from "./director-refusal";
 import type { RegistrationStatus, SignupDetails, SignupInput } from "@runout/domain/signup";
-import type { SignupDetailsReply } from "@runout/api/contract";
+import type { SignupDetailsReply, TeamRequestDetailsReply } from "@runout/api/contract";
 import type { TeamRequestStatus, TeamSignupInput } from "@runout/domain/team-signup";
 import type { Cancelled } from "@runout/domain/lifecycle";
 import type { PublicTournament } from "@runout/domain/engine";
@@ -268,6 +267,16 @@ export const saveTeamSignup = (id: string, key: string, open: boolean) => viaApi
 export const setTeamRequestStatus = (id: string, key: string, requestId: string, status: TeamRequestStatus) =>
   viaApi((db) => setTeamRequestStatusAction(db, { id, key, requestId, status }));
 
-/** Corrects a team request's team name, captain's contact and players' names (edit_team_request, 0230). */
+/**
+ * Corrects a team request's team name, captain's contact and players' names
+ * (PUT /api/v1/events/:id/team-requests/:requestId/details, 0230), where wrong
+ * keys are counted and limited as for a sign-up's correction. As for a
+ * sign-up's correction there is no old way: with the server's routes off
+ * here, nothing is sent. Never sent again on no answer.
+ */
 export const editTeamRequest = (id: string, key: string, requestId: string, team: TeamSignupInput) =>
-  viaApi<TeamRequestEdit>((db) => editTeamRequestAction(db, { id, key, requestId, team }));
+  directorChange<TeamRequestDetailsReply>(
+    id,
+    () => teamRequestDetailsOnServer({ id, key, requestId, team }, { timeoutMs: SERVER_TIMEOUT_MS }),
+    async () => ({ ok: false, error: NO_CORRECTIONS_HERE }),
+  );

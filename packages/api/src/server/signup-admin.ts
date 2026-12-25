@@ -9,6 +9,7 @@
 
 import { sameKey, type DirectorKey } from "@runout/domain/access";
 import {
+  trimPhone,
   checkSignupDetails,
   cleanSignupDetails,
   NO_SUCH_SIGNUP,
@@ -19,8 +20,10 @@ import {
   type SignupDetailField,
   type SignupDetails,
 } from "@runout/domain/signup";
+import { checkTeamSignup, cleanName, TEAM_REQUEST_FIELDS, type TeamRequestField, type TeamSignupInput } from "@runout/domain/team-signup";
 import type { Store } from "@runout/db/server";
-import type { SignupAdminReply, SignupDetailsReply, SignupSettingsBody, SignupSettingsReply } from "../contract.ts";
+import type { SignupAdminReply, SignupDetailsReply, SignupSettingsBody, SignupSettingsReply, TeamRequestDetailsReply } from "../contract.ts";
+import { sentence } from "../db.ts";
 import { hashKey, WRONG_KEY } from "./save-event.ts";
 import { raisedByDatabase } from "./save-event.ts";
 import { CANCELLED_SIGNUP, summaryOf } from "./signup.ts";
@@ -141,10 +144,61 @@ export async function editSignupDetails(
       const { name, phone, email } = cleanSignupDetails(input.details);
       const edited = await write.editDetails(registrationId, { name, phone, email });
       if (!edited.found) return { ok: false, code: "not-found", message: NO_SUCH_SIGNUP };
-      return { ok: true, reply: { fields: edited.fields as SignupDetailField[] } };
+      return { ok: true, reply: { fields: edited.fields as SignupDetailField[], phoneOnAnotherRecord: edited.phoneOnAnotherRecord } };
     });
   } catch (e) {
     if (raisedByDatabase(e, PHONE_TAKEN_RAISED)) return { ok: false, code: "refused", message: PHONE_TAKEN };
+    throw e;
+  }
+  return outcome === null || outcome === "refused" ? wrongKey : outcome;
+}
+
+/** What a team request correction answers when this event has no request with that id. */
+export const NO_SUCH_TEAM_REQUEST = "There is no such team request for this event.";
+
+export type TeamDetailsOutcome =
+  | { ok: true; reply: TeamRequestDetailsReply }
+  | WrongKey
+  | { ok: false; code: "not-found" | "refused"; message: string }
+  | { ok: false; code: "invalid"; message: string; problems: string[] };
+
+const TEAM_FIELDS = new Set<string>(TEAM_REQUEST_FIELDS);
+
+/**
+ * Corrects one team request's team name, captain's contact and players'
+ * names (0230's server_team_request_edit, which checks everything again as
+ * register_team does, takes the team sign-up locks and writes the audit
+ * entry). As for a sign-up's correction: the key is checked first (a wrong
+ * one counts toward the director routes' limit in the route), then the form's
+ * own checks (checkTeamSignup); the database's refusals (team size, SL cap,
+ * a taken name, player or phone, a team already added) come back in its
+ * plain words. `requestId` null: a malformed id, answered as no such request.
+ */
+export async function editTeamRequestDetails(
+  store: Store,
+  input: { id: string; key: DirectorKey; requestId: string | null; team: TeamSignupInput },
+): Promise<TeamDetailsOutcome> {
+  const { requestId, team } = input;
+  let outcome: TeamDetailsOutcome | "refused" | null;
+  try {
+    outcome = await store.withSignupAdmin<TeamDetailsOutcome>(input.id, keyCheck(input.key), async (_event, write) => {
+      if (requestId === null) return { ok: false, code: "not-found", message: NO_SUCH_TEAM_REQUEST };
+      const problems = checkTeamSignup(team, null);
+      if (problems.length > 0) return { ok: false, code: "invalid", message: `${problems.join(". ")}.`, problems };
+      const edited = await write.editTeamRequest(requestId, {
+        teamName: cleanName(team.teamName),
+        captainName: cleanName(team.captainName),
+        captainPhone: trimPhone(team.captainPhone),
+        email: team.email.trim() || null,
+        players: team.players.map((p) => ({ name: cleanName(p.name), sl: p.sl })),
+      });
+      if (!edited.found) return { ok: false, code: "not-found", message: NO_SUCH_TEAM_REQUEST };
+      return { ok: true, reply: { fields: edited.fields.filter((f): f is TeamRequestField => TEAM_FIELDS.has(f)) } };
+    });
+  } catch (e) {
+    // The function's own refusals are raise exception (P0001) in plain words for the director.
+    const err = e as { code?: unknown; message?: unknown } | null;
+    if (err?.code === "P0001" && typeof err.message === "string") return { ok: false, code: "refused", message: sentence(err.message) };
     throw e;
   }
   return outcome === null || outcome === "refused" ? wrongKey : outcome;

@@ -5,7 +5,7 @@ import { NumberField, type FieldHandle } from "@/components/fields";
 import { formatWhen } from "@/components/ui";
 import { removePlayer, type Tournament } from "@runout/domain/engine";
 import type { Typed } from "@runout/domain/money";
-import { CORRECTION_WORDS, savedLine, signupCorrector, signupDraft } from "@runout/domain/director/correction";
+import { CORRECTION_WORDS, savedMessage, signupCorrector, signupDraft } from "@runout/domain/director/correction";
 import {
   addRegistrations,
   cancelledByPlayers,
@@ -74,7 +74,7 @@ export function SignupsTab({
     signupCorrector({
       send: async (registrationId, details) => {
         const result = await editSignupDetails(id, directorKey, registrationId, details);
-        if (result.ok) return { ok: true };
+        if (result.ok) return result.value.phoneOnAnotherRecord ? { ok: true, note: CORRECTION_WORDS.phoneOnAnotherRecord } : { ok: true };
         if (result.notDirector) refuse();
         return { ok: false, message: result.error };
       },
@@ -192,7 +192,7 @@ export function SignupsTab({
   const saveCorrection = async () => {
     const name = correction ? cleanName(correction.draft.name) : "";
     if ((await corrector.save()) !== "saved") return;
-    say(savedLine(name));
+    say(savedMessage(name, corrector.note()));
     await refresh();
   };
 
@@ -222,7 +222,6 @@ export function SignupsTab({
         <span className="small muted">{line(e)}</span>
         {editForm(e, added) ?? (
           <div className="person-actions">
-            {editButton(e)}
             {e.status === "confirmed" && !added && !locked && (
               <button className="btn small" onClick={() => apply((x) => addRegistrations(x, [e]))}>
                 Add to players
@@ -243,6 +242,8 @@ export function SignupsTab({
                 Remove
               </button>
             )}
+            {/* Last, so the main action leads. */}
+            {editButton(e)}
           </div>
         )}
       </div>

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import type { TeamSignupInput } from "@runout/domain/team-signup";
 import type { TeamEvent } from "@runout/domain/teams";
+import { apiBaseFromEnv } from "../api.ts";
 import { configFromEnv } from "../public-event.ts";
 import { createTeamSignupServer } from "../team-signup-server.ts";
 import { createPoller } from "./signups.ts";
@@ -38,7 +39,7 @@ const NO_KEY: TeamChange = { ok: false, reason: "loading", message: TEAM_SIGNUP_
 export function useTeamSignups(id: string, key: string | null): TeamSignups {
   // One controller per event and key. A new key (the director link opened again) starts fresh.
   const controller: TeamSignupsController | null = useMemo(
-    () => (id && key ? createTeamSignupsController({ id, key, server: createTeamSignupServer({ config: configFromEnv() }) }) : null),
+    () => (id && key ? createTeamSignupsController({ id, key, server: createTeamSignupServer({ config: configFromEnv(), origin: apiBaseFromEnv() }) }) : null),
     [id, key],
   );
   const subscribe = useCallback((listener: () => void) => (controller ? controller.subscribe(listener) : () => undefined), [controller]);

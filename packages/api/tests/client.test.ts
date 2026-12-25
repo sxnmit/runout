@@ -12,6 +12,7 @@ import {
   saveEventOnServer,
   signUpOnServer,
   signupDetailsOnServer,
+  teamRequestDetailsOnServer,
   signupSettingsOnServer,
   signupSummaryFromServer,
   signupsFromServer,
@@ -375,7 +376,7 @@ test("a correction is a PUT to the sign-up's details with the key in the header 
   const seen: Request[] = [];
   const details = { name: "Ann Lee", phone: "416-555-0101", email: "" };
   const got = await signupDetailsOnServer({ id: "abc12345", key: KEY, registrationId: REG_ID, ...details }, { origin: "http://localhost", fetch: answering(200, { data: { fields: ["name"] } }, seen) });
-  assert.deepEqual(got, { status: "changed", value: { fields: ["name"] } });
+  assert.deepEqual(got, { status: "changed", value: { fields: ["name"], phoneOnAnotherRecord: false } }, "an older server's answer without the note reads as no note");
   const [put] = seen;
   assert.deepEqual([put.method, put.url], ["PUT", `http://localhost/api/v1/events/abc12345/signups/${REG_ID}/details`]);
   assert.equal(put.headers.get("authorization"), `Bearer ${KEY}`);
@@ -383,7 +384,9 @@ test("a correction is a PUT to the sign-up's details with the key in the header 
   assert.ok(!put.url.includes("416") && !put.url.includes("Ann"), "no detail in the address");
   assert.deepEqual(await put.json(), details);
   const cases: [number, unknown, unknown][] = [
-    [200, { data: { fields: [] } }, { status: "changed", value: { fields: [] } }],
+    [200, { data: { fields: [] } }, { status: "changed", value: { fields: [], phoneOnAnotherRecord: false } }],
+    [200, { data: { fields: ["phone"], phoneOnAnotherRecord: true } }, { status: "changed", value: { fields: ["phone"], phoneOnAnotherRecord: true } }],
+    [200, { data: { fields: ["phone"], phoneOnAnotherRecord: "yes" } }, { status: "error" }],
     [200, { data: { fields: ["fargoId"] } }, { status: "error" }],
     [200, { data: null }, { status: "error" }],
     [400, error("invalid"), { status: "refused", code: "invalid", message: "the invalid message" }],
@@ -396,6 +399,37 @@ test("a correction is a PUT to the sign-up's details with the key in the header 
   ];
   for (const [status, body, expected] of cases) {
     const answer = await signupDetailsOnServer({ id: "abc12345", key: KEY, registrationId: REG_ID, ...details }, { origin: "http://localhost", fetch: answering(status, body) });
+    assert.deepEqual(answer, expected, `${status} ${JSON.stringify(body)}`);
+  }
+});
+
+test("a team request correction is a PUT to the request's details with the key in the header and the details only in the body; each answer is sorted", async () => {
+  const KEY = "k".repeat(24);
+  const REQ_ID = "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9fa0b1c2";
+  const seen: Request[] = [];
+  const team = { teamName: "Rail Birds", captainName: "Marcus", captainPhone: "416-555-0101", email: "", players: [{ name: "Ann", sl: 3 }] };
+  const got = await teamRequestDetailsOnServer(
+    { id: "abc12345", key: KEY, requestId: REQ_ID, team: { ...team, players: [{ name: "Ann", sl: 3, extra: 1 } as { name: string; sl: number }] } },
+    { origin: "http://localhost", fetch: answering(200, { data: { fields: ["teamName"] } }, seen) },
+  );
+  assert.deepEqual(got, { status: "changed", value: { fields: ["teamName"] } });
+  const [put] = seen;
+  assert.deepEqual([put.method, put.url], ["PUT", `http://localhost/api/v1/events/abc12345/team-requests/${REQ_ID}/details`]);
+  assert.equal(put.headers.get("authorization"), `Bearer ${KEY}`);
+  assert.ok(!put.url.includes("416") && !put.url.includes("Rail") && !put.url.includes(KEY), "no detail or key in the address");
+  assert.deepEqual(await put.json(), team, "the body is the request's details only");
+  const cases: [number, unknown, unknown][] = [
+    [200, { data: { fields: [] } }, { status: "changed", value: { fields: [] } }],
+    [200, { data: { fields: ["name"] } }, { status: "error" }],
+    [403, error("wrong-key"), { status: "refused", code: "wrong-key", message: "the wrong-key message" }],
+    [429, error("rate-limited"), { status: "refused", code: "rate-limited", message: "the rate-limited message" }],
+    [422, error("refused"), { status: "refused", code: "refused", message: "the refused message" }],
+    [404, error("not-found", { fields: [{ path: "requestId", message: "m" }] }), { status: "refused", code: "not-found", message: "the not-found message" }],
+    [404, "", { status: "use-legacy" }],
+    [500, error("internal"), { status: "error" }],
+  ];
+  for (const [status, body, expected] of cases) {
+    const answer = await teamRequestDetailsOnServer({ id: "abc12345", key: KEY, requestId: REQ_ID, team }, { origin: "http://localhost", fetch: answering(status, body) });
     assert.deepEqual(answer, expected, `${status} ${JSON.stringify(body)}`);
   }
 });

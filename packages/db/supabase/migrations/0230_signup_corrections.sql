@@ -14,10 +14,11 @@
 --                       change to sign-ups takes them; packages/db store.ts).
 --                       The input checks are the sign-up's own (checkSignup
 --                       in packages/domain), run by the route first.
---   edit_team_request   a team request's team name, captain's name, phone
---                       and email, and its players' names. Needs the key, like
---                       the other team sign-up functions (0226), which have no
---                       server route yet. Checked exactly as register_team
+--   server_team_request_edit  a team request's team name, captain's name,
+--                       phone and email, and its players' names. Called by the
+--                       server's route only (runout_server, after the director
+--                       key has passed), so wrong keys are counted and limited
+--                       as for a sign-up. Checked exactly as register_team
 --                       checks a new request.
 --
 -- Neither is locked once the event is over or cancelled: a director's other
@@ -59,19 +60,21 @@ $migration$;
 
 -- The values come checked and cleaned by the route (cleanSignupDetails:
 -- the name in NFC with its spaces collapsed, the phone trimmed, a blank email
--- as null). Answers { found, fields }: found false when this event has no
--- sign-up with that id (a typed-in player is not a sign-up); fields the names
--- of the fields that changed, empty when nothing did (then nothing is written
--- and nothing logged).
+-- as null). Answers { found, fields, phoneOnAnotherRecord }: found false when
+-- this event has no sign-up with that id (a typed-in player is not a
+-- sign-up); fields the names of the fields that changed, empty when nothing
+-- did (then nothing is written and nothing logged).
 --
--- A new phone moves the sign-up to the person that phone belongs to (one
--- person per phone, 0002), made from these details when the phone is new, so
--- the "already on the list" check and one sign-up per person per event follow
--- the corrected phone. Refused when another sign-up for this event already
--- has that phone. The person the old phone belonged to is deleted when nothing
--- refers to them any more (no sign-up for any event, no account link, nothing
--- in any table with a key to players), as delete_event (0010) deletes people
--- on no list; otherwise they stay, with their history.
+-- A correction changes this sign-up's own name, phone and email and nothing
+-- else (decision 0040, D-C02). It never changes which person (players row)
+-- the sign-up belongs to, never merges two people and never deletes one, so
+-- the sign-up's event entry, results and ratings stay with the person who
+-- signed up, whatever is typed. When the new phone is on another person's
+-- record, the sign-up still stays where it is and phoneOnAnotherRecord is
+-- true, so the director is told in plain words. Merging duplicate people is
+-- a separate admin step, for later. Refused when another sign-up for this
+-- event already has that phone (as typed on it, or as its person's phone),
+-- so an event still has one sign-up per phone.
 create or replace function public.server_signup_edit(p_event_id text, p_registration_id uuid, p_name text, p_phone text, p_email text)
 returns jsonb
 language plpgsql
@@ -80,13 +83,10 @@ set search_path = ''
 as $$
 declare
   v_reg public.registrations%rowtype;
-  v_old_key text;
   v_new_key text := public.phone_key(p_phone);
   v_email text := nullif(btrim(coalesce(p_email, '')), '');
-  v_player uuid;
   v_fields text[] := '{}';
-  v_ref record;
-  v_used boolean := false;
+  v_elsewhere boolean := false;
 begin
   if coalesce(btrim(p_name), '') = '' or length(p_name) > 60 then
     raise exception 'enter the player''s name';
@@ -99,56 +99,34 @@ begin
    where id = p_registration_id and event_id = p_event_id and source = 'signup'
    for update;
   if not found then
-    return jsonb_build_object('found', false, 'fields', '[]'::jsonb);
+    return jsonb_build_object('found', false, 'fields', '[]'::jsonb, 'phoneOnAnotherRecord', false);
   end if;
-  select phone_key into v_old_key from public.players where id = v_reg.player_id;
 
   if v_reg.name is distinct from p_name then v_fields := array_append(v_fields, 'name'); end if;
   if v_reg.phone is distinct from p_phone then v_fields := array_append(v_fields, 'phone'); end if;
   if v_reg.email is distinct from v_email then v_fields := array_append(v_fields, 'email'); end if;
   if cardinality(v_fields) = 0 then
-    return jsonb_build_object('found', true, 'fields', '[]'::jsonb);
+    return jsonb_build_object('found', true, 'fields', '[]'::jsonb, 'phoneOnAnotherRecord', false);
   end if;
 
-  if v_new_key is distinct from v_old_key then
-    insert into public.players (name, phone, phone_key, email)
-    values (p_name, p_phone, v_new_key, v_email)
-    on conflict (phone_key) do nothing;
-    -- Held until this commits, so a delete_event elsewhere can't remove them in between.
-    select id into v_player from public.players where phone_key = v_new_key for key share;
-    if exists (select 1 from public.registrations r where r.event_id = p_event_id and r.player_id = v_player and r.id <> v_reg.id) then
+  if 'phone' = any (v_fields) then
+    if v_new_key is distinct from public.phone_key(v_reg.phone)
+       and exists (
+         select 1 from public.registrations r join public.players p on p.id = r.player_id
+          where r.event_id = p_event_id and r.id <> v_reg.id
+            and (public.phone_key(r.phone) = v_new_key or p.phone_key = v_new_key)
+       ) then
       raise exception 'another sign-up for this event already has that phone';
     end if;
-    update public.registrations set player_id = v_player where id = v_reg.id;
-
-    -- The old phone's person, unless anything still refers to them.
-    if not exists (select 1 from public.registrations r where r.player_id = v_reg.player_id)
-       and (select to_jsonb(p) ->> 'account_id' from public.players p where p.id = v_reg.player_id) is null then
-      for v_ref in
-        select c.conrelid::regclass::text as tbl, a.attname as col
-          from pg_catalog.pg_constraint c
-          join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
-         where c.contype = 'f' and c.confrelid = 'public.players'::regclass
-      loop
-        execute format('select exists (select 1 from %s where %I = $1)', v_ref.tbl, v_ref.col) into v_used using v_reg.player_id;
-        exit when v_used;
-      end loop;
-      if not v_used then
-        begin
-          delete from public.players where id = v_reg.player_id;
-        exception when foreign_key_violation then
-          -- Something came to refer to them meanwhile. Keep them.
-          null;
-        end;
-      end if;
-    end if;
+    v_elsewhere := exists (select 1 from public.players p where p.phone_key = v_new_key and p.id <> v_reg.player_id);
   end if;
 
+  -- The sign-up's own fields only: player_id and the players row are never touched.
   update public.registrations set name = p_name, phone = p_phone, email = v_email where id = v_reg.id;
   insert into public.audit_log (actor, subject, action, detail)
   values (null, null, 'signup.updated',
           jsonb_build_object('eventId', p_event_id, 'registrationId', v_reg.id, 'fields', to_jsonb(v_fields)));
-  return jsonb_build_object('found', true, 'fields', to_jsonb(v_fields));
+  return jsonb_build_object('found', true, 'fields', to_jsonb(v_fields), 'phoneOnAnotherRecord', v_elsewhere);
 end;
 $$;
 
@@ -175,11 +153,14 @@ grant execute on function public.server_signup_edit(text, uuid, text, text, text
 -- checked when it is restored, as before. A phone another request for this
 -- event has is refused (one request per phone). An added request is refused:
 -- its team is on the event now, corrected on the Teams tab.
--- Answers { fields }: the names of the fields that changed, empty when none
--- did (then nothing is written and nothing logged).
-create or replace function public.edit_team_request(
+-- Called by the server's route only (runout_server, after the director key
+-- has passed and wrong keys are counted toward the director routes' limit,
+-- as for a sign-up's correction), never through the Data API.
+-- Answers { found, fields }: found false when this event has no request with
+-- that id; fields the names of the fields that changed, empty when none did
+-- (then nothing is written and nothing logged).
+create or replace function public.server_team_request_edit(
   p_id text,
-  p_key text,
   p_request_id uuid,
   p_team_name text,
   p_captain_name text,
@@ -212,8 +193,6 @@ declare
   v_problem text;
   v_fields text[] := '{}';
 begin
-  perform public.require_director(p_id, p_key);
-
   if v_team = '' then
     raise exception 'enter your team''s name';
   end if;
@@ -245,7 +224,7 @@ begin
   perform 1 from public.team_signup_settings where event_id = p_id for update;
   select * into v_request from public.team_requests where id = p_request_id and event_id = p_id for update;
   if not found then
-    raise exception 'no such request';
+    return jsonb_build_object('found', false, 'fields', '[]'::jsonb);
   end if;
   if v_request.status = 'added' then
     raise exception 'this team is already on your team list. To change its details, edit it in the Teams tab';
@@ -293,7 +272,7 @@ begin
   if v_request.email is distinct from v_email then v_fields := array_append(v_fields, 'email'); end if;
   if v_request.players is distinct from v_players then v_fields := array_append(v_fields, 'players'); end if;
   if cardinality(v_fields) = 0 then
-    return jsonb_build_object('fields', '[]'::jsonb);
+    return jsonb_build_object('found', true, 'fields', '[]'::jsonb);
   end if;
 
   if public.phone_key(v_phone) is distinct from v_request.phone_key
@@ -314,9 +293,16 @@ begin
   insert into public.audit_log (actor, subject, action, detail)
   values (null, null, 'team_request.updated',
           jsonb_build_object('eventId', p_id, 'requestId', v_request.id, 'fields', to_jsonb(v_fields)));
-  return jsonb_build_object('fields', to_jsonb(v_fields));
+  return jsonb_build_object('found', true, 'fields', to_jsonb(v_fields));
 end;
 $$;
 
-revoke all on function public.edit_team_request(text, text, uuid, text, text, text, text, jsonb) from public;
-grant execute on function public.edit_team_request(text, text, uuid, text, text, text, text, jsonb) to anon, authenticated;
+revoke all on function public.server_team_request_edit(text, uuid, text, text, text, text, jsonb) from public, anon, authenticated;
+do $grants$
+begin
+  if exists (select 1 from pg_catalog.pg_roles where rolname = 'service_role') then
+    execute 'revoke all on function public.server_team_request_edit(text, uuid, text, text, text, text, jsonb) from service_role';
+  end if;
+end
+$grants$;
+grant execute on function public.server_team_request_edit(text, uuid, text, text, text, text, jsonb) to runout_server;

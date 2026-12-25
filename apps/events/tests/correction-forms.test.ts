@@ -177,18 +177,31 @@ test("the Sign-ups tabs put an Edit button on every row, the form in place of th
   assert.match(players, /editForm\(e, added\) \?\? \(/, "a listed row's buttons give way to the form");
   assert.match(players, /editForm\(e, inList != null\) \?\? <div className="person-actions">\{editButton\(e\)\}<\/div>/, "a cancelled row has Edit too");
   assert.match(players, /editSignupDetails\(id, directorKey, registrationId, details\)/);
-  assert.match(players, /if \(\(await corrector\.save\(\)\) !== "saved"\) return;\s+say\(savedLine\(name\)\);\s+await refresh\(\);/);
+  assert.match(players, /if \(\(await corrector\.save\(\)\) !== "saved"\) return;\s+say\(savedMessage\(name, corrector\.note\(\)\)\);\s+await refresh\(\);/);
+  assert.match(
+    players,
+    /if \(result\.ok\) return result\.value\.phoneOnAnotherRecord \? \{ ok: true, note: CORRECTION_WORDS\.phoneOnAnotherRecord \} : \{ ok: true \};/,
+    "the server's word that the phone is on another record becomes the tab's note",
+  );
   assert.match(players, /if \(result\.notDirector\) refuse\(\);/, "a wrong key drops the list as the other changes do");
+  assert.match(players, /Remove\s*<\/button>\s*\)\}\s*\{\/\* Last, so the main action leads\. \*\/\}\s*\{editButton\(e\)\}\s*<\/div>/, "Edit is last in a listed row");
+  assert.equal(players.match(/\{editButton\(e\)\}/g)?.length, 2, "Edit appears only last in a listed row and alone in a cancelled one");
   const teams = read("components/team-signups.tsx");
   assert.match(teams, /editing\.corrector\.open\(r\.id, teamDraft\(r\)\)/);
   assert.match(teams, /\{open \? \(\s+<TeamRequestEditForm/, "a request card's buttons give way to the form");
   assert.match(teams, /correction\?\.id === r\.id && <TeamRequestEditForm/, "a declined request can be corrected too");
   assert.match(teams, /editTeamRequest\(e\.id, directorKey, requestId, team\)/);
   assert.match(teams, /if \(\(await corrector\.save\(\)\) !== "saved"\) return;\s+say\(savedLine\(name\)\);\s+await refresh\(\);/);
+  assert.match(teams, /Decline\s*<\/button>\s*\{\/\* Last, so the main action leads\. \*\/\}\s*<EditButton r=\{r\} editing=\{editing\} \/>\s*<\/div>/, "Edit is last on a request card");
+  assert.match(teams, /Restore\s*<\/button>\s*\)\}\s*\{correction\?\.id !== r\.id && <EditButton r=\{r\} editing=\{editing\} \/>\}\s*<\/div>/, "Edit is last on a declined request");
+  assert.equal(teams.match(/<EditButton /g)?.length, 2);
 });
 
 test("a correction goes only through the server's route; with the route off nothing is sent the old way", () => {
   const api = read("lib/signup-api.ts");
   assert.match(api, /signupDetailsOnServer\(\{ id, key, registrationId, \.\.\.details \}/);
   assert.match(api, /async \(\) => \(\{ ok: false, error: NO_CORRECTIONS_HERE \}\)/);
+  assert.equal(api.match(/async \(\) => \(\{ ok: false, error: NO_CORRECTIONS_HERE \}\)/g)?.length, 2, "a team request's correction has no old way either");
+  assert.match(api, /teamRequestDetailsOnServer\(\{ id, key, requestId, team \}/, "a team request's correction is the server's route, where wrong keys are limited");
+  assert.doesNotMatch(api, /edit_team_request|editTeamRequestAction/);
 });

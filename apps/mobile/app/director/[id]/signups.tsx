@@ -8,7 +8,7 @@
 // "Back to check-in"). The event's cancelled: no button, as the web.
 // Edit details (in a row's sheet) corrects the sign-up's name, phone and email through the tab's
 // corrector (@runout/domain/director/correction, the web's one copy), held in memory only.
-import { savedLine, signupCorrector } from "@runout/domain/director/correction";
+import { CORRECTION_WORDS, savedMessage, signupCorrector } from "@runout/domain/director/correction";
 import type { Tournament } from "@runout/domain/engine";
 import { addRegistrations, cleanName } from "@runout/domain/signup";
 import { router, useLocalSearchParams } from "expo-router";
@@ -74,7 +74,8 @@ export default function SignupsTab() {
     signupCorrector({
       send: async (registrationId, details) => {
         const r = await edit.current(registrationId, details);
-        return r.ok ? { ok: true } : { ok: false, message: r.message };
+        if (!r.ok) return { ok: false, message: r.message };
+        return "phoneOnAnotherRecord" in r && r.phoneOnAnotherRecord ? { ok: true, note: CORRECTION_WORDS.phoneOnAnotherRecord } : { ok: true };
       },
     }),
   );
@@ -117,7 +118,7 @@ export default function SignupsTab() {
     const name = correction ? cleanName(correction.draft.name) : "";
     if ((await corrector.save()) !== "saved") return;
     setSheetFor(null);
-    setMessage(savedLine(name));
+    setMessage(savedMessage(name, corrector.note()));
   };
 
   const addAll = async () => {

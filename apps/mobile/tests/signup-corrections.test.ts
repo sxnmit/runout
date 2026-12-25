@@ -18,7 +18,7 @@ import { NO_SUCH_REQUEST, TEAM_WRONG_KEY, createTeamSignupServer } from "../lib/
 import { directorKey, lives } from "./dms1-fakes.ts";
 import { WRONG_KEY, fakeSignupServer, person } from "./dms3-fakes.ts";
 import { teamEvent, withTeams } from "./dms7-fixtures.ts";
-import { CONFIG, captain, fakeTeamDb } from "./dms8-fakes.ts";
+import { CONFIG, ORIGIN, captain, fakeTeamDb } from "./dms8-fakes.ts";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => readFileSync(join(here, path), "utf8");
@@ -52,6 +52,18 @@ test("edit sends the details once to the server's route, then reads the list aga
   assert.deepEqual([shown?.name, shown?.phone, shown?.email], ["Ann Lee", "416-555-0199", null]);
 });
 
+test("a phone that is on another event's sign-up is saved on this sign-up and comes back with the note's flag; the other sign-up is untouched", async () => {
+  const s = players(["Ann"]);
+  s.fake.seed("other001", directorKey(), { open: true, cap: null });
+  s.fake.signUp("other001", { ...person("Bob"), phone: "416-555-0177" });
+  await s.signups.refresh();
+  const ann = s.reg("Ann");
+  assert.deepEqual(await s.signups.edit(ann.id, { name: "Ann", phone: "416-555-0177", email: ann.email ?? "" }), { ok: true, phoneOnAnotherRecord: true });
+  assert.equal(s.fake.regs("other001")[0].phone, "416-555-0177");
+  assert.equal(s.fake.regs("other001")[0].name, "Bob");
+  assert.deepEqual(await s.signups.edit(ann.id, { name: "Ann Lee", phone: "416-555-0177", email: ann.email ?? "" }), { ok: true }, "no phone change: no flag");
+});
+
 test("a refusal comes back in the server's words and changes nothing; no answer is never sent again; a wrong key drops the list", async () => {
   const s = players(["Ann", "Bo"]);
   await s.signups.refresh();
@@ -81,7 +93,7 @@ function teams() {
   const key = directorKey();
   const e = withTeams(teamEvent(), ["Breakers"], [0]);
   db.seed(e.id, key, () => toPublic(e), { open: true });
-  const server = createTeamSignupServer({ config: CONFIG, request: db.request });
+  const server = createTeamSignupServer({ config: CONFIG, request: db.request, origin: ORIGIN, fetch: db.route });
   const tab = createTeamSignupsController({ id: e.id, key, server });
   const rail = captain("Rail Riders", [
     ["Jo", 5],
@@ -99,32 +111,38 @@ function teams() {
   return { db, key, e, server, tab, rail, cue, id };
 }
 
-test("a team correction is one POST to edit_team_request, cleaned as a request is sent, checked first; a bad id sends nothing", async () => {
+test("a team correction is one PUT to the server's route, key in the header only, cleaned as a request is sent, checked first; a bad id sends nothing", async () => {
   const s = teams();
   const fixed = { ...s.rail, teamName: "  Rail   Riders II ", captainPhone: " 416-555-0188 ", email: "", players: s.rail.players.map((p, i) => (i === 0 ? { ...p, name: "Jo  Ann" } : p)) };
-  const answer = await s.server.edit(s.e.id, s.key, s.id("Rail Riders"), fixed);
+  const requestId = s.id("Rail Riders");
+  const answer = await s.server.edit(s.e.id, s.key, requestId, fixed);
   assert.equal(answer.ok, true);
-  const [call] = s.db.of("edit_team_request");
-  assert.equal(call.url, `${CONFIG.url}/rest/v1/rpc/edit_team_request`);
+  const [call] = s.db.of("route");
+  assert.equal(call.method, "PUT");
+  assert.equal(call.url, `${ORIGIN}/api/v1/events/${s.e.id}/team-requests/${requestId}/details`);
+  assert.equal(call.headers.authorization, `Bearer ${s.key}`);
+  assert.ok(!call.body.includes(s.key), "the key is never in the body");
   assert.deepEqual(call.args, {
-    p_id: s.e.id,
-    p_key: s.key,
-    p_request_id: s.id("Rail Riders II"),
-    p_team_name: "Rail Riders II",
-    p_captain_name: s.rail.captainName,
-    p_captain_phone: "416-555-0188",
-    p_email: null,
-    p_players: [
+    teamName: "Rail Riders II",
+    captainName: s.rail.captainName,
+    captainPhone: "416-555-0188",
+    email: "",
+    players: [
       { name: "Jo Ann", sl: 5 },
       { name: "Kai", sl: 5 },
       { name: "Lu", sl: 5 },
     ],
   });
+  assert.equal(s.db.calls.filter((c) => c.fn !== "route" && c.url.includes("edit")).length, 0, "nothing goes to the database's REST API");
   assert.deepEqual(await s.server.edit(s.e.id, s.key, "drop table", fixed), { ok: false, kind: "refused", message: NO_SUCH_REQUEST });
   const blank = await s.server.edit(s.e.id, s.key, s.id("Cue Crew"), { ...s.cue, teamName: " " });
   assert.equal(blank.ok, false);
-  assert.equal(s.db.of("edit_team_request").length, 1, "the form's checks refuse before anything is sent");
+  assert.equal(s.db.of("route").length, 1, "the form's checks refuse before anything is sent");
   assert.deepEqual(await s.server.edit(s.e.id, directorKey(), s.id("Cue Crew"), s.cue), { ok: false, kind: "not-director", message: TEAM_WRONG_KEY });
+  // No server set in this build: nothing is sent.
+  const offline = createTeamSignupServer({ config: CONFIG, request: s.db.request, fetch: s.db.route });
+  assert.deepEqual(await offline.edit(s.e.id, s.key, s.id("Cue Crew"), s.cue), { ok: false, kind: "not-connected", message: "The database is not connected." });
+  assert.equal(s.db.of("route").length, 2);
 });
 
 test("the team tab's edit sends once, reads the list again, and answers a refusal in the database's words", async () => {
@@ -275,7 +293,8 @@ test("the sheet has Edit details and shows the form in place of its actions; the
   assert.match(sheet, /<SignupEditForm name=\{row\.registration\.name\} state=\{editing\}/);
   assert.match(sheet, /corrector\.cancel\(\);\s+onClose\(\);/, "closing the sheet closes the form");
   const tab = read("app/director/[id]/signups.tsx");
-  assert.match(tab, /if \(\(await corrector\.save\(\)\) !== "saved"\) return;\s+setSheetFor\(null\);\s+setMessage\(savedLine\(name\)\);/);
+  assert.match(tab, /if \(\(await corrector\.save\(\)\) !== "saved"\) return;\s+setSheetFor\(null\);\s+setMessage\(savedMessage\(name, corrector\.note\(\)\)\);/);
+  assert.match(tab, /"phoneOnAnotherRecord" in r && r\.phoneOnAnotherRecord \? \{ ok: true, note: CORRECTION_WORDS\.phoneOnAnotherRecord \} : \{ ok: true \}/);
   assert.match(tab, /edit\.current\(registrationId, details\)/);
   const card = read("components/director/team/request-card.tsx");
   assert.match(card, /\{open \? \(\s+<TeamRequestEditForm/);

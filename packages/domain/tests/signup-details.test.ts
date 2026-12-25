@@ -6,8 +6,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { changedSignupDetails, checkSignupDetails, cleanSignupDetails, detailsOf } from "../src/signup.ts";
 import { changedTeamRequest, requestInput } from "../src/team-signup.ts";
-import { createCorrector, signupCorrector, teamRequestCorrector, signupDraft, teamDraft, withPlayerName } from "../src/director/correction.ts";
+import { CORRECTION_WORDS, createCorrector, savedMessage, signupCorrector, teamRequestCorrector, signupDraft, teamDraft, withPlayerName } from "../src/director/correction.ts";
 import type { Registration } from "../src/signup.ts";
+import type { SendOutcome } from "../src/director/correction.ts";
 
 const ann = { name: "Ann Lee", phone: "416-555-0101", email: "ann@example.com" };
 
@@ -76,8 +77,8 @@ const reg = (over: Partial<Registration> = {}): Registration => ({
 
 /** A send that waits to be answered, recording what it was asked. */
 function heldSend<D>() {
-  const calls: { id: string; draft: D; answer: (o: { ok: true } | { ok: false; message: string }) => void }[] = [];
-  const send = (id: string, draft: D) => new Promise<{ ok: true } | { ok: false; message: string }>((answer) => calls.push({ id, draft, answer }));
+  const calls: { id: string; draft: D; answer: (o: SendOutcome) => void }[] = [];
+  const send = (id: string, draft: D) => new Promise<SendOutcome>((answer) => calls.push({ id, draft, answer }));
   return { calls, send };
 }
 
@@ -178,4 +179,34 @@ test("a change is measured against what the form opened with, not a newer list",
   void c.save();
   assert.deepEqual(seen, [["old", "old"], ["old", "new"]]);
   assert.deepEqual(held.calls.map((x) => [x.id, x.draft]), [["a", "new"]]);
+});
+
+test("a save the server took with a note keeps the note for the tab's saved line; the next save clears it; a refusal has none", async () => {
+  const held = heldSend<{ name: string; phone: string; email: string }>();
+  const c = signupCorrector({ send: held.send });
+  assert.equal(c.note(), null);
+  c.open("r1", signupDraft(reg()));
+  c.edit((d) => ({ ...d, phone: "416-555-0177" }));
+  const first = c.save();
+  held.calls[0].answer({ ok: true, note: CORRECTION_WORDS.phoneOnAnotherRecord });
+  assert.equal(await first, "saved");
+  assert.equal(c.note(), CORRECTION_WORDS.phoneOnAnotherRecord);
+  assert.equal(
+    savedMessage("Ann Lee", c.note()),
+    "Saved Ann Lee's details. That phone number is also on another player's record. This sign-up stays with this player: nothing was moved or merged, and their results and ratings stay theirs.",
+  );
+  c.open("r1", signupDraft(reg()));
+  c.edit((d) => ({ ...d, name: "Ann B" }));
+  const second = c.save();
+  assert.equal(c.note(), null, "cleared once the next save is on its way");
+  held.calls[1].answer({ ok: true });
+  assert.equal(await second, "saved");
+  assert.equal(c.note(), null);
+  assert.equal(savedMessage("Ann B", c.note()), "Saved Ann B's details.");
+  c.open("r1", signupDraft(reg()));
+  c.edit((d) => ({ ...d, name: "Ann C" }));
+  const third = c.save();
+  held.calls[2].answer({ ok: false, message: "No." });
+  assert.equal(await third, "refused");
+  assert.equal(c.note(), null);
 });

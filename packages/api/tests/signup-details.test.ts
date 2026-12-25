@@ -1,7 +1,7 @@
 // A director corrects a sign-up's or a team request's details (0230): the
 // route PUT /api/v1/events/:id/signups/:registrationId/details through
 // handle() against PGlite built from the real migrations, as runout_server,
-// and edit_team_request through @runout/api's action as the public role.
+// and PUT /api/v1/events/:id/team-requests/:requestId/details the same way.
 // Each correction is in the audit log with the changed fields' names only.
 
 import test from "node:test";
@@ -12,7 +12,7 @@ import { addTeam, createTeamEvent } from "@runout/domain/teams";
 import { requestToTeam, type TeamSignupInput } from "@runout/domain/team-signup";
 import { handle, type Deps, type ErrorReport, type RequestLog } from "../src/server/index.ts";
 import type { ApiError, SignupAdminReply } from "../src/contract.ts";
-import { editTeamRequest, loadEvent, loadTeamRequests, registerTeam, saveEvent, setTeamRequestStatus, setTeamSignup, type Result } from "../src/index.ts";
+import { loadEvent, loadTeamRequests, registerTeam, saveEvent, setTeamRequestStatus, setTeamSignup, type Result } from "../src/index.ts";
 import { asDb } from "../src/testing.ts";
 
 const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
@@ -47,8 +47,8 @@ async function signUp(pg: PGlite, id: string, name: string, phone: string, email
   return rows[0].id;
 }
 
-async function setup() {
-  const pg = await freshDatabase();
+/** handle() over `pg` as the server runs it, from the director's network. */
+function router(pg: PGlite) {
   const logs: RequestLog[] = [];
   const reports: ErrorReport[] = [];
   const deps: Deps = { store: pgliteStore(pg), limits: { secret: LIMITS_SECRET }, now: () => Date.parse("2026-12-25T23:00:00Z"), log: (l) => logs.push(l), report: (r) => reports.push(r) };
@@ -58,6 +58,12 @@ async function setup() {
     const response = await handle(new Request(`http://localhost${path}`, { method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) }), deps);
     return { status: response.status, headers: response.headers, body: await response.json() };
   };
+  return { send, logs, reports };
+}
+
+async function setup() {
+  const pg = await freshDatabase();
+  const { send, logs, reports } = router(pg);
   const edit = (id: string, registrationId: string, details: { name: string; phone: string; email: string }, o: { key?: string | null } = {}) =>
     send("PUT", `/api/v1/events/${id}/signups/${registrationId}/details`, { ...o, body: details });
   const list = async (id: string) => ((await send("GET", `/api/v1/events/${id}/signups`)).body.data as SignupAdminReply).registrations;
@@ -93,7 +99,7 @@ test("the director corrects a sign-up's name, phone and email; the list shows th
   const sent = await edit("edit0001", ann, { name: "  Ann   Lee ", phone: " 416-555-0199 ", email: " ann.lee@example.org " });
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
   assert.equal(sent.headers.get("cache-control"), "no-store");
-  assert.deepEqual(sent.body.data, { fields: ["name", "phone", "email"] });
+  assert.deepEqual(sent.body.data, { fields: ["name", "phone", "email"], phoneOnAnotherRecord: false });
   const r = row(await list("edit0001"), ann);
   assert.deepEqual([r.name, r.phone, r.email, r.fargoRating, r.skill, r.fargoId, r.status], ["Ann Lee", "416-555-0199", "ann.lee@example.org", 640, 5, "12410", "confirmed"]);
 
@@ -109,10 +115,10 @@ test("only the changed fields are named; a correction that changes nothing write
   await event(pg, "edit0002");
   const ben = await signUp(pg, "edit0002", "Ben", "416-555-0102");
   const same = await edit("edit0002", ben, { name: "Ben", phone: "416-555-0102", email: "ben@example.com" });
-  assert.deepEqual(same.body.data, { fields: [] });
+  assert.deepEqual(same.body.data, { fields: [], phoneOnAnotherRecord: false });
   assert.deepEqual(await audit(), []);
   const cleared = await edit("edit0002", ben, { name: "Ben", phone: "416-555-0102", email: "" });
-  assert.deepEqual(cleared.body.data, { fields: ["email"] });
+  assert.deepEqual(cleared.body.data, { fields: ["email"], phoneOnAnotherRecord: false });
   assert.equal(row(await list("edit0002"), ben).email, null);
   assert.deepEqual((await audit()).map((e) => e.detail.fields), [["email"]]);
 });
@@ -178,31 +184,79 @@ test("an id that is not this event's sign-up is 404 naming registrationId: anoth
   assert.deepEqual(await audit(), []);
 });
 
-test("a new phone moves the sign-up to that phone's person: the old phone can sign up again, the new one is already on the list; the old person goes when unused", async () => {
-  const { pg, edit, audit } = await setup();
+/** Every person on file, as rows to compare before and after. */
+const people = async (pg: PGlite) =>
+  (await pg.query<{ id: string; name: string; phone: string | null; phone_key: string | null; email: string | null }>("select id, name, phone, phone_key, email from public.players order by id")).rows;
+const playerOf = async (pg: PGlite, registrationId: string) =>
+  (await pg.query<{ player_id: string }>("select player_id from public.registrations where id = $1", [registrationId])).rows[0].player_id;
+/** The event's entry-to-person map, as the rankings store reads it for a results send (rankings-store.ts eventPlayers). */
+const entryPeople = async (pg: PGlite, id: string) =>
+  Object.fromEntries(
+    (await pg.query<{ entry_id: string; player_id: string }>("select entry_id, player_id::text as player_id from public.registrations where event_id = $1 and entry_id is not null", [id])).rows.map((r) => [r.entry_id, r.player_id]),
+  );
+
+test("a new phone changes only the sign-up's own phone: it stays with the same person, and no person is made, changed or deleted", async () => {
+  const { pg, edit, list, audit } = await setup();
   await event(pg, "edit0007");
   const ann = await signUp(pg, "edit0007", "Ann", "416-555-0101");
-  const oldPlayer = (await pg.query<{ player_id: string }>("select player_id from public.registrations where id = $1", [ann])).rows[0].player_id;
-  assert.equal((await edit("edit0007", ann, { name: "Ann", phone: "(416) 555-0188", email: "ann@example.com" })).status, 200);
-  const { rows } = await pg.query<{ phone_key: string }>("select p.phone_key from public.registrations r join public.players p on p.id = r.player_id where r.id = $1", [ann]);
-  assert.equal(rows[0].phone_key, "4165550188");
-  assert.equal((await pg.query("select 1 from public.players where id = $1", [oldPlayer])).rows.length, 0, "the old phone's person was on no other list");
-  const again = await asAnon(pg, () => pg.query<{ r: { status: string } }>("select public.register_player($1, 'Ann', '+1 416 555 0188', null, null, null, null) as r", ["edit0007"]));
-  assert.equal(again.rows[0].r.status, "listed", "the corrected phone is on the list");
-  const freed = await asAnon(pg, () => pg.query<{ r: { status: string } }>("select public.register_player($1, 'Dee', '416-555-0101', null, null, null, null) as r", ["edit0007"]));
-  assert.equal(freed.rows[0].r.status, "confirmed", "the old phone is free for its real owner");
+  const annPerson = await playerOf(pg, ann);
+  const before = await people(pg);
+  const sent = await edit("edit0007", ann, { name: "Ann", phone: "(416) 555-0188", email: "ann@example.com" });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.deepEqual(sent.body.data, { fields: ["phone"], phoneOnAnotherRecord: false }, "a phone nobody else has: no note");
+  assert.equal(row(await list("edit0007"), ann).phone, "(416) 555-0188");
+  assert.equal(await playerOf(pg, ann), annPerson, "the same person");
+  assert.deepEqual(await people(pg), before, "no person made, changed or deleted");
   assert.deepEqual((await audit()).map((e) => e.detail.fields), [["phone"]]);
 });
 
-test("the old phone's person stays when they are on another event's list", async () => {
-  const { pg, edit } = await setup();
+test("Ann's sign-up corrected to Bob's phone stays Ann's: her entry and ratings stay hers, Bob is untouched, no person is deleted, and the director is told", async () => {
+  const { pg, edit, list, audit } = await setup();
   await event(pg, "edit0008");
   await event(pg, "edit0009");
-  const ann = await signUp(pg, "edit0008", "Ann", "416-555-0101");
-  await signUp(pg, "edit0009", "Ann", "416-555-0101");
-  const oldPlayer = (await pg.query<{ player_id: string }>("select player_id from public.registrations where id = $1", [ann])).rows[0].player_id;
-  assert.equal((await edit("edit0008", ann, { name: "Ann", phone: "416-555-0144", email: "" })).status, 200);
-  assert.equal((await pg.query("select 1 from public.players where id = $1", [oldPlayer])).rows.length, 1);
+  // Bob signed up for one event; Ann for another, and has played (her entry is on the event).
+  const bob = await signUp(pg, "edit0008", "Bob", "416-555-0177");
+  const ann = await signUp(pg, "edit0009", "Ann", "416-555-0101");
+  await pg.query("update public.registrations set entry_id = 'p-ann' where id = $1", [ann]);
+  const annPerson = await playerOf(pg, ann);
+  const bobPerson = await playerOf(pg, bob);
+  const before = await people(pg);
+  const bobBefore = row(await list("edit0008"), bob);
+  assert.deepEqual(await entryPeople(pg, "edit0009"), { "p-ann": annPerson });
+
+  // The director types Bob's number on Ann's row.
+  const sent = await edit("edit0009", ann, { name: "Ann", phone: "416-555-0177", email: "ann@example.com" });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.deepEqual(sent.body.data, { fields: ["phone"], phoneOnAnotherRecord: true }, "the director is told the phone is on another record");
+
+  assert.equal(await playerOf(pg, ann), annPerson, "Ann's sign-up is still Ann's");
+  assert.deepEqual(await entryPeople(pg, "edit0009"), { "p-ann": annPerson }, "a results send still rates Ann's entry as Ann");
+  assert.deepEqual(await people(pg), before, "no person merged, changed or deleted: Ann's and Bob's records are as they were");
+  assert.equal(await playerOf(pg, bob), bobPerson);
+  assert.deepEqual(row(await list("edit0008"), bob), bobBefore, "Bob's sign-up is untouched");
+  assert.equal((await pg.query("select 1 from public.registrations where player_id = $1", [bobPerson])).rows.length, 1, "Bob has only his own sign-up");
+  assert.equal(row(await list("edit0009"), ann).phone, "416-555-0177", "only the sign-up's own phone changed");
+  assert.deepEqual((await audit()).map((e) => e.detail.fields), [["phone"]]);
+
+  // Put back: no note, still the same person, still nobody deleted.
+  const back = await edit("edit0009", ann, { name: "Ann", phone: "416-555-0101", email: "ann@example.com" });
+  assert.deepEqual(back.body.data, { fields: ["phone"], phoneOnAnotherRecord: false });
+  assert.deepEqual(await people(pg), before);
+});
+
+test("corrections one after another never delete, add or relink a person; the function has no path that could", async () => {
+  const { pg, edit } = await setup();
+  await event(pg, "edit0014");
+  const ann = await signUp(pg, "edit0014", "Ann", "416-555-0101");
+  const annPerson = await playerOf(pg, ann);
+  const before = await people(pg);
+  for (const phone of ["416-555-0144", "416-555-0145"]) {
+    assert.equal((await edit("edit0014", ann, { name: "Ann", phone, email: "" })).status, 200);
+  }
+  assert.equal(await playerOf(pg, ann), annPerson);
+  assert.deepEqual(await people(pg), before, "the correction function has no path that deletes or relinks a person");
+  const { rows } = await pg.query<{ body: string }>("select pg_get_functiondef('public.server_signup_edit(text, uuid, text, text, text)'::regprocedure) as body");
+  assert.doesNotMatch(rows[0].body, /delete\s+from|insert\s+into\s+public\.players|update\s+public\.players|set\s+player_id/i);
 });
 
 test("a phone another sign-up for this event has is refused (422), and nothing changes", async () => {
@@ -210,6 +264,7 @@ test("a phone another sign-up for this event has is refused (422), and nothing c
   await event(pg, "edit0010");
   const ann = await signUp(pg, "edit0010", "Ann", "416-555-0101");
   await signUp(pg, "edit0010", "Ben", "416-555-0102");
+  const ben = (await list("edit0010")).find((x) => x.name === "Ben")!.id;
   const sent = await edit("edit0010", ann, { name: "Ann B", phone: "+1 (416) 555-0102", email: "" });
   assert.equal(sent.status, 422, JSON.stringify(sent.body));
   assert.equal(sent.body.error?.code, "refused");
@@ -217,6 +272,13 @@ test("a phone another sign-up for this event has is refused (422), and nothing c
   const r = row(await list("edit0010"), ann);
   assert.deepEqual([r.name, r.phone], ["Ann", "416-555-0101"]);
   assert.deepEqual(await audit(), []);
+  // Ben's sign-up corrected to a new phone: both that phone and his phone on file stay his for this event.
+  assert.equal((await edit("edit0010", ben, { name: "Ben", phone: "416-555-0150", email: "ben@example.com" })).status, 200);
+  for (const phone of ["416-555-0150", "416-555-0102"]) {
+    const taken = await edit("edit0010", ann, { name: "Ann", phone, email: "" });
+    assert.equal(taken.status, 422, phone);
+  }
+  assert.equal(row(await list("edit0010"), ann).phone, "416-555-0101");
 });
 
 test("a correction still works once the event is over or cancelled, as the director's other sign-up changes do", async () => {
@@ -248,19 +310,12 @@ test("the public roles can't call the server's correction function; the server c
 });
 
 // ---------------------------------------------------------------------------
-// Team requests, through @runout/api's action as the public role
+// Team requests, through the route
 // ---------------------------------------------------------------------------
 
 function value<T>(result: Result<T>): T {
   if (!result.ok) assert.fail(`expected success, got ${result.reason}: ${result.error}`);
   return result.value;
-}
-
-function refused<T>(result: Result<T>, reason: string, message: RegExp) {
-  assert.equal(result.ok, false, "expected a refusal");
-  if (result.ok) return;
-  assert.equal(result.reason, reason, result.error);
-  assert.match(result.error, message);
 }
 
 const team = (teamName: string, captainPhone: string, over: Partial<TeamSignupInput> = {}): TeamSignupInput => ({
@@ -276,31 +331,37 @@ const team = (teamName: string, captainPhone: string, over: Partial<TeamSignupIn
   ...over,
 });
 
+/** A team event saved and opened the old way (the public role), and the route over the same database. */
 async function teamSetup() {
   const pg = await freshDatabase();
   const db = asDb(pg);
-  await pg.exec("set role anon");
   const e = createTeamEvent({ name: "Triple Threat", teamSize: 3, slCap: 16, maxTeams: 8 });
-  value(await saveEvent(db, { id: e.id, key: KEY, event: e, baseRev: 0 }));
   const ref = { id: e.id, key: KEY };
-  value(await setTeamSignup(db, { ...ref, open: true }));
+  await asAnon(pg, async () => {
+    value(await saveEvent(db, { id: e.id, key: KEY, event: e, baseRev: 0 }));
+    value(await setTeamSignup(db, { ...ref, open: true }));
+  });
+  const requests = () => asAnon(pg, async () => value(await loadTeamRequests(db, ref)).requests);
   const ask = async (name: string, phone: string) => {
-    value(await registerTeam(db, { id: e.id, team: team(name, phone, { email: "cap@example.com" }) }));
-    return value(await loadTeamRequests(db, ref)).requests.find((r) => r.teamName === name)!;
+    await asAnon(pg, async () => value(await registerTeam(db, { id: e.id, team: team(name, phone, { email: "cap@example.com" }) })));
+    return (await requests()).find((r) => r.teamName === name)!;
   };
-  const audit = async () => {
-    await pg.exec("reset role");
-    try {
-      return (await pg.query<{ action: string; detail: Record<string, unknown> }>("select action, detail from public.audit_log order by id")).rows;
-    } finally {
-      await pg.exec("set role anon");
-    }
-  };
-  return { pg, db, e, ref, ask, audit };
+  const status = (requestId: string, s: "new" | "declined" | "added") => asAnon(pg, async () => value(await setTeamRequestStatus(db, { ...ref, requestId, status: s })));
+  const { send, logs, reports } = router(pg);
+  const edit = (requestId: string, t: TeamSignupInput, o: { key?: string | null } = {}) =>
+    send("PUT", `/api/v1/events/${e.id}/team-requests/${requestId}/details`, { ...o, body: t });
+  const audit = async () => (await pg.query<{ action: string; detail: Record<string, unknown> }>("select action, detail from public.audit_log order by id")).rows;
+  return { pg, db, e, ref, ask, requests, status, send, edit, audit, logs, reports };
 }
 
+const refusedWith = (sent: Sent, status: number, code: string, message: RegExp) => {
+  assert.equal(sent.status, status, JSON.stringify(sent.body));
+  assert.equal(sent.body.error?.code, code);
+  assert.match(sent.body.error?.message ?? "", message);
+};
+
 test("the director corrects a team request's name, captain's contact and players' names; the audit log names the fields only", async () => {
-  const { db, ref, ask, audit } = await teamSetup();
+  const { ref, ask, requests, edit, audit, logs, reports } = await teamSetup();
   const r = await ask("Rail Birds", "416-555-0101");
   const fixed = team(" Rail  Birds II ", "416-555-0199", {
     captainName: "Marcus Tate",
@@ -311,9 +372,11 @@ test("the director corrects a team request's name, captain's contact and players
       { name: "Rail Birds 3", sl: 7 },
     ],
   });
-  const edited = value(await editTeamRequest(db, { ...ref, requestId: r.id, team: fixed }));
-  assert.deepEqual(edited, { fields: ["teamName", "captainName", "phone", "email", "players"] });
-  const after = value(await loadTeamRequests(db, ref)).requests.find((x) => x.id === r.id)!;
+  const sent = await edit(r.id, fixed);
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.headers.get("cache-control"), "no-store");
+  assert.deepEqual(sent.body.data, { fields: ["teamName", "captainName", "phone", "email", "players"] });
+  const after = (await requests()).find((x) => x.id === r.id)!;
   assert.deepEqual(
     [after.teamName, after.captainName, after.phone, after.email, after.players, after.status],
     ["Rail Birds II", "Marcus Tate", "416-555-0199", null, [{ name: "Ann Lee", sl: 3 }, { name: "Rail Birds 2", sl: 5 }, { name: "Rail Birds 3", sl: 7 }], "new"],
@@ -321,59 +384,91 @@ test("the director corrects a team request's name, captain's contact and players
   const entries = await audit();
   assert.deepEqual(entries, [{ action: "team_request.updated", detail: { eventId: ref.id, requestId: r.id, fields: ["teamName", "captainName", "phone", "email", "players"] } }]);
   holdsNone(entries, ["Rail", "Marcus", "555", "example", "Ann"], "the audit log");
+  holdsNone([logs, reports], ["Rail", "Marcus", "555", "example", "Ann"], "the request log and error reports");
   // Nothing changed: nothing sent to the log.
-  assert.deepEqual(value(await editTeamRequest(db, { ...ref, requestId: r.id, team: fixed })), { fields: [] });
+  assert.deepEqual((await edit(r.id, fixed)).body.data, { fields: [] });
   assert.equal((await audit()).length, 1);
 });
 
 test("a team correction is checked as a new request is: the form's checks, the team size, the SL cap, a taken name or player, a taken phone", async () => {
-  const { db, ref, ask, audit } = await teamSetup();
+  const { ask, edit, audit } = await teamSetup();
   const r = await ask("Rail Birds", "416-555-0101");
   await ask("Cue Balls", "416-555-0102");
-  refused(await editTeamRequest(db, { ...ref, requestId: r.id, team: team("", "416-555-0101") }), "invalid", /Enter your team's name/);
-  refused(await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Rail Birds", "12") }), "invalid", /phone number/);
-  refused(
-    await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Rail Birds", "416-555-0101", { players: [{ name: "A", sl: 3 }] }) }),
-    "refused",
-    /^A team needs exactly 3 players\.$/,
-  );
-  refused(
-    await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Rail Birds", "416-555-0101", { players: [{ name: "A", sl: 9 }, { name: "B", sl: 9 }, { name: "C", sl: 9 }] }) }),
+  refusedWith(await edit(r.id, team("", "416-555-0101")), 400, "invalid", /Enter your team's name/);
+  refusedWith(await edit(r.id, team("Rail Birds", "12")), 400, "invalid", /phone number/);
+  refusedWith(await edit(r.id, team("Rail Birds", "416-555-0101", { players: [{ name: "A", sl: 3 }] })), 422, "refused", /^A team needs exactly 3 players\.$/);
+  refusedWith(
+    await edit(r.id, team("Rail Birds", "416-555-0101", { players: [{ name: "A", sl: 9 }, { name: "B", sl: 9 }, { name: "C", sl: 9 }] })),
+    422,
     "refused",
     /^Combined skill level is 27\. The cap is 16\.$/,
   );
-  refused(await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Cue Balls", "416-555-0101") }), "refused", /^Another team already has that name\.$/);
-  refused(
-    await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Rail Birds", "416-555-0101", { players: [{ name: "Cue Balls 1", sl: 3 }, { name: "B", sl: 3 }, { name: "C", sl: 3 }] }) }),
+  refusedWith(await edit(r.id, team("Cue Balls", "416-555-0101")), 422, "refused", /^Another team already has that name\.$/);
+  refusedWith(
+    await edit(r.id, team("Rail Birds", "416-555-0101", { players: [{ name: "Cue Balls 1", sl: 3 }, { name: "B", sl: 3 }, { name: "C", sl: 3 }] })),
+    422,
     "refused",
     /^Cue Balls 1 is already on Cue Balls\.$/,
   );
-  refused(await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Rail Birds", "+1 416 555 0102") }), "refused", /^Another team request for this event already has that phone\.$/);
+  refusedWith(await edit(r.id, team("Rail Birds", "+1 416 555 0102")), 422, "refused", /^Another team request for this event already has that phone\.$/);
+  // The shape: nothing but the request's details.
+  const { players, ...noPlayers } = team("Rail Birds", "416-555-0101");
+  assert.ok(players);
+  refusedWith(await edit(r.id, noPlayers as TeamSignupInput), 400, "invalid", /team request's correction/);
+  refusedWith(await edit(r.id, { ...team("Rail Birds", "416-555-0101"), status: "added" } as TeamSignupInput), 400, "invalid", /team request's correction/);
   // Its own name and players are no conflict.
-  assert.deepEqual(value(await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Rail Birds", "416-555-0101", { captainName: "M. T." }) })).fields, ["captainName", "email"]);
+  assert.deepEqual((await edit(r.id, team("Rail Birds", "416-555-0101", { captainName: "M. T." }))).body.data, { fields: ["captainName", "email"] });
   assert.equal((await audit()).length, 1, "refusals log nothing");
 });
 
 test("a team correction needs the key, a request of this event, and a request not yet added to the event", async () => {
-  const { pg, db, e, ref, ask, audit } = await teamSetup();
+  const { pg, db, ref, ask, requests, status, edit, audit } = await teamSetup();
   const r = await ask("Rail Birds", "416-555-0101");
-  refused(await editTeamRequest(db, { ...ref, key: WRONG, requestId: r.id, team: team("Hijack", "416-555-0101") }), "not-allowed", /director key/);
-  refused(await editTeamRequest(db, { ...ref, requestId: "00000000-0000-4000-8000-000000000000", team: team("Rail Birds", "416-555-0101") }), "not-found", /no such team request/);
-  refused(await editTeamRequest(db, { ...ref, requestId: "nope", team: team("Rail Birds", "416-555-0101") }), "not-found", /no such team request/);
+  refusedWith(await edit(r.id, team("Hijack", "416-555-0101"), { key: WRONG }), 403, "wrong-key", /director key/);
+  refusedWith(await edit("not-a-uuid", team("Hijack", "416-555-0101"), { key: WRONG }), 403, "wrong-key", /director key/);
+  refusedWith(await edit(r.id, team("Hijack", "416-555-0101"), { key: null }), 401, "no-key", /director key/);
+  for (const id of ["00000000-0000-4000-8000-000000000000", "nope"]) {
+    const sent = await edit(id, team("Rail Birds", "416-555-0101"));
+    refusedWith(sent, 404, "not-found", /no such team request/);
+    assert.equal(sent.body.error?.fields?.[0]?.path, "requestId");
+  }
+  assert.equal((await requests())[0].teamName, "Rail Birds", "nothing changed");
   // Declined: corrected, with no conflict check until it is restored.
-  value(await setTeamRequestStatus(db, { ...ref, requestId: r.id, status: "declined" }));
-  assert.deepEqual(value(await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Rail Birds", "416-555-0101", { captainName: "Marc" }) })).fields, ["captainName", "email"]);
+  await status(r.id, "declined");
+  assert.deepEqual((await edit(r.id, team("Rail Birds", "416-555-0101", { captainName: "Marc" }))).body.data, { fields: ["captainName", "email"] });
   // Added: its team is on the event now, corrected on the Teams tab.
-  value(await setTeamRequestStatus(db, { ...ref, requestId: r.id, status: "new" }));
-  const loaded = value(await loadEvent(db, ref));
-  if (!("teams" in loaded.event)) return assert.fail("expected a team event");
-  const request = value(await loadTeamRequests(db, ref)).requests[0];
-  value(await saveEvent(db, { ...ref, event: addTeam(loaded.event, requestToTeam(request)), baseRev: loaded.rev }));
-  value(await setTeamRequestStatus(db, { ...ref, requestId: r.id, status: "added" }));
-  refused(await editTeamRequest(db, { ...ref, requestId: r.id, team: team("Rail Birds", "416-555-0101") }), "refused", /already on your team list\. To change its details, edit it in the Teams tab/);
+  await status(r.id, "new");
+  await asAnon(pg, async () => {
+    const loaded = value(await loadEvent(db, ref));
+    if (!("teams" in loaded.event)) return assert.fail("expected a team event");
+    const request = value(await loadTeamRequests(db, ref)).requests[0];
+    value(await saveEvent(db, { ...ref, event: addTeam(loaded.event, requestToTeam(request)), baseRev: loaded.rev }));
+  });
+  await status(r.id, "added");
+  refusedWith(await edit(r.id, team("Rail Birds", "416-555-0101")), 422, "refused", /already on your team list\. To change its details, edit it in the Teams tab/);
   assert.equal((await audit()).length, 1);
-  assert.ok(e.id);
-  assert.ok(pg);
+});
+
+test("wrong keys on a team request correction count toward the director routes' limit, as for a sign-up's", async () => {
+  const { ask, edit } = await teamSetup();
+  const r = await ask("Rail Birds", "416-555-0101");
+  const answers: number[] = [];
+  for (let i = 0; i < 11; i++) answers.push((await edit(r.id, team("Rail Birds", "416-555-0101"), { key: WRONG })).status);
+  assert.deepEqual(answers, [...Array(10).fill(403), 429]);
+  assert.equal((await edit(r.id, team("Rail Birds", "416-555-0101", { captainName: "Marc" }))).status, 200, "the right key still works");
+});
+
+test("the team request correction is the server's only: the public roles can't call it, and the old Data API function is gone", async () => {
+  const pg = await freshDatabase();
+  const sig = "public.server_team_request_edit(text, uuid, text, text, text, text, jsonb)";
+  for (const role of ["anon", "authenticated"]) {
+    const { rows } = await pg.query<{ ok: boolean }>("select has_function_privilege($1, $2, 'execute') as ok", [role, sig]);
+    assert.equal(rows[0].ok, false, role);
+  }
+  const { rows } = await pg.query<{ ok: boolean }>("select has_function_privilege('runout_server', $1, 'execute') as ok", [sig]);
+  assert.equal(rows[0].ok, true);
+  const old = await pg.query("select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'edit_team_request'");
+  assert.equal(old.rows.length, 0);
 });
 
 test("only PUT corrects; other methods on the details address are 404; wrong keys there count toward the director routes' limit", async () => {

@@ -20,7 +20,6 @@ export type DbFunction =
   | "set_team_signup"
   | "load_team_requests"
   | "set_team_request_status"
-  | "edit_team_request"
   | "delete_event"
   | "event_deleted";
 
