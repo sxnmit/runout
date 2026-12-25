@@ -65,7 +65,9 @@ export default function RunAgainScreen() {
   return (
     <Screen>
       <View className="gap-1">
-        <Text variant="caption">RUN THIS AGAIN</Text>
+        <Text variant="caption" className="font-semibold uppercase text-primary">
+          Run this again
+        </Text>
         <Text variant="h1">{done ? (done.published ? `${done.name} is ready` : `${done.name} is saved here`) : source && source !== "loading" ? `Next ${source.name}` : "Run this again"}</Text>
       </View>
       {done ? (
