@@ -12,7 +12,9 @@
 --                                time per account (advisory lock), refused as
 --                                too-soon within p_spacing_s seconds of the last
 --                                request or of Supabase's last email-change send,
---                                else written to the audit log as
+--                                else clears the change already waiting (as
+--                                cancel does, so its link stops working) and is
+--                                written to the audit log as
 --                                'account.email_change_requested' (ids only)
 --   server_account_email_cancel  takes back a waiting change: clears Supabase
 --                                Auth's email change fields on the user (and its
@@ -126,6 +128,26 @@ begin
     if v_wait > 0 then
       return jsonb_build_object('status', 'too-soon', 'retryAfter', ceil(v_wait)::integer);
     end if;
+    -- A new request replaces the waiting one here, before it goes to Supabase, so the
+    -- older link stops working whatever Supabase does next: a free address becomes the
+    -- waiting one, and a taken one (Supabase changes nothing) leaves nothing waiting
+    -- rather than the older address. Free and taken do the same work here. The same clear
+    -- as cancel, for this account only. Where the owner may not touch auth.users the
+    -- request still goes (the older link then lasts until it expires; the screens show
+    -- the newer request either way, emailView in @runout/domain/email-change).
+    begin
+      update auth.users
+         set email_change = '', email_change_token_new = '', email_change_token_current = '',
+             email_change_confirm_status = 0, email_change_sent_at = null
+       where id = p_user;
+      if pg_catalog.to_regclass('auth.one_time_tokens') is not null then
+        execute 'delete from auth.one_time_tokens where user_id = $1'
+             || ' and token_type::text in (''email_change_token_new'', ''email_change_token_current'')'
+          using p_user;
+      end if;
+    exception when insufficient_privilege or undefined_column then
+      null;
+    end;
     perform public.account_audit(p_user, p_user, 'account.email_change_requested');
     return jsonb_build_object('status', 'ok');
   end

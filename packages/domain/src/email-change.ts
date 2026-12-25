@@ -7,7 +7,7 @@
 // The screen never shows whether an address belongs to another account: the server answers a
 // taken address exactly as a sent one, and the screen's "waiting for you to confirm" line
 // comes from what this device asked for, not only from what Supabase holds, so a reload
-// looks the same in both cases (pendingView).
+// looks the same in both cases (emailView).
 
 import { checkEmail } from "./accounts.ts";
 
@@ -93,18 +93,21 @@ export type EmailView = {
 };
 
 /**
- * What the screen shows, from the server's answer and this device's note. The server's waiting
- * change wins; without one, the device's own fresh request is shown as waiting, so a taken
- * address (which Supabase never marks as waiting) looks the same as a free one. Older than
- * PENDING_SHOWN_MS, neither is shown. When the sign-in email now equals the note's address,
- * the change went through: say so once and drop the note.
+ * What the screen shows, from the server's answer and this device's note. The newer of the
+ * two wins: the server's waiting change when it was sent after the note (a change asked for
+ * on another device since), else the device's own fresh request. So a taken address (which
+ * Supabase never marks as waiting, and which leaves an older waiting change in place where
+ * the server can't clear it) shows exactly as a free one, before and after a reload. Older
+ * than PENDING_SHOWN_MS, neither is shown. When the sign-in email now equals the note's
+ * address, the change went through: say so once and drop the note.
  */
 export function emailView(server: { email: string; pending: PendingEmail | null }, note: EmailNote | null, now: number): EmailView {
   const email = server.email.trim().toLowerCase();
   if (note && note.email === email) return { email: server.email, pending: null, changed: note.email, keepNote: false };
   const serverPending = server.pending && fresh(server.pending.sentAt, now) ? server.pending : null;
   const notePending = note && fresh(note.at, now) ? { email: note.email, sentAt: note.at } : null;
-  const pending = serverPending ?? notePending;
+  const pending =
+    serverPending && notePending ? (Date.parse(serverPending.sentAt) > Date.parse(notePending.sentAt) ? serverPending : notePending) : (serverPending ?? notePending);
   // Kept while it names the change on screen, so the "you now sign in with" line can follow.
   return { email: server.email, pending, changed: null, keepNote: notePending !== null && pending?.email === notePending.email };
 }

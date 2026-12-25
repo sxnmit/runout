@@ -1,7 +1,8 @@
 // The web account page's sign-in email steps (decision 0042): the shared steps in
 // @runout/domain/email-change over this site's account client and this browser's storage,
 // where the address this browser asked to change to is kept until it's confirmed,
-// cancelled or a day old (docs/legal/retention.md). Pure, so Node tests run it.
+// cancelled, a day old, or this browser signs out or deletes the account
+// (docs/legal/retention.md). Pure, so Node tests run it.
 
 import type { AccountClient } from "@runout/api/account-client";
 import { EMAIL_NOTE_KEY, type EmailDeps } from "@runout/domain/email-change";
@@ -30,5 +31,14 @@ export function browserStorage(): NoteStorage | null {
     return typeof window === "undefined" ? null : window.localStorage;
   } catch {
     return null;
+  }
+}
+
+/** Forgets this browser's note, on sign-out and account delete (lib/auth.ts signOut). Never throws. */
+export function forgetEmailNote(storage: NoteStorage | null = browserStorage()): void {
+  try {
+    storage?.removeItem(EMAIL_NOTE_KEY);
+  } catch {
+    // Storage that can't be used holds nothing to forget.
   }
 }

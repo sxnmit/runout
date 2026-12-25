@@ -3,9 +3,9 @@
 // confirm link with a way to cancel it. Supabase Auth sends the link and swaps the address
 // only once it's opened; the card says so plainly. EmailCard draws a state and calls back,
 // so tests press its buttons; SignInEmail holds the state and runs the shared steps
-// (lib/sign-in-email.ts).
+// (lib/sign-in-email.ts), reading again whenever the app comes back to the front.
 import { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { AppState, View } from "react-native";
 import { cancelEmail, loadEmail, NOTHING_CHANGES_YET, sendEmailChange, waitingFor, type EmailSaid, type EmailStep, type EmailView } from "@runout/domain/email-change";
 import { Field, StatusLine } from "@/components/account/parts";
 import { Button } from "@/components/ui/button";
@@ -114,11 +114,29 @@ export function SignInEmail({ userId }: { userId: string }) {
 
   useEffect(() => {
     let stopped = false;
-    void loadEmail(phoneEmailDeps(api, userId, deviceStore())).then((step) => {
-      if (!stopped) take(step, true);
+    const read = (first: boolean) =>
+      void loadEmail(phoneEmailDeps(api, userId, deviceStore())).then((step) => {
+        if (stopped) return;
+        if (first) take(step, true);
+        else if (step.ok) {
+          // A read on coming back keeps what's on screen when it fails, and the last line unless there's news.
+          setView(step.view);
+          setFailed(null);
+          if (step.said) setSaid(step.said);
+        }
+      });
+    read(true);
+    // Back to the front (say, after opening the confirm link in the browser): read again, so
+    // the card shows the new address, or a change cancelled elsewhere, without leaving the screen.
+    let last = AppState.currentState;
+    const watch = AppState.addEventListener("change", (next) => {
+      const back = next === "active" && last !== "active";
+      last = next;
+      if (back && !running.current) read(false);
     });
     return () => {
       stopped = true;
+      watch.remove();
     };
   }, [userId]);
 

@@ -9,9 +9,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
-import { EMAIL_CHANGE_BUSY, EMAIL_CHANGE_CANT_CANCEL, EMAIL_CHANGE_OFF, EMAIL_SAME } from "@runout/domain/email-change";
+import { EMAIL_CHANGE_BUSY, EMAIL_CHANGE_CANT_CANCEL, EMAIL_CHANGE_OFF, EMAIL_SAME, emailView, type EmailNote } from "@runout/domain/email-change";
 import { handleAccount, readAuthAnswer, signInEmailAuthFromEnv, supabaseEmailAuth, type AccountDeps, type AccountErrorReport, type AccountRequestLog, type EmailChangeSent } from "../src/server/index.ts";
-import { EMAIL_CHANGE_FLOOR_MS, EMAIL_CHANGES_PER_HOUR } from "../src/server/limit-numbers.ts";
+import { AUTH_TIMEOUT_MS } from "../src/server/sign-in-email.ts";
+import { EMAIL_CHANGE_FLOOR_MS, EMAIL_CHANGE_SPACING_S, EMAIL_CHANGES_PER_DAY, EMAIL_CHANGES_PER_HOUR, HOUR_MS } from "../src/server/limit-numbers.ts";
 import type { ApiError } from "../src/contract.ts";
 import type { GetAccountReply, SignInEmailReply } from "../src/account-contract.ts";
 
@@ -78,8 +79,14 @@ async function setup(opts: { columns?: boolean; signInEmail?: null } = {}) {
       opts.signInEmail === null
         ? null
         : {
+            // Like Supabase Auth: a sent change becomes the user's waiting one (replacing any
+            // other); a taken address changes nothing and sends nothing.
             async requestChange(input) {
               calls.push(input);
+              if (answer === "sent" && opts.columns !== false) {
+                const user = JSON.parse(Buffer.from(input.token.split(".")[1], "base64url").toString()).sub as string;
+                await pg.query("update auth.users set email_change = $2, email_change_sent_at = $3 where id = $1", [user, input.email, new Date(clock).toISOString()]);
+              }
               return answer;
             },
           },
@@ -167,11 +174,30 @@ test("GET shows the sign-in email and a change waiting for its link; one older t
 test("POST sends the person's own request to Supabase Auth with their token and this site's account page, audited with ids only", async () => {
   const t = await setup();
   const bearer = await token(ANN, START);
-  const r = await t.raw("POST", "/api/v1/account/email", { body: { email: "  Ann.New@Example.com " }, authorization: `Bearer ${bearer}` });
+  // Nothing written to the console names the address, for a sent, a taken or a refused request.
+  const printed: unknown[] = [];
+  const kept = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug };
+  for (const k of Object.keys(kept) as (keyof typeof kept)[]) console[k] = (...a: unknown[]) => void printed.push(a);
+  let r: Sent;
+  try {
+    r = await t.raw("POST", "/api/v1/account/email", { body: { email: "  Ann.New@Example.com " }, authorization: `Bearer ${bearer}` });
+    for (const answer of ["taken", "invalid", "unavailable"] as const) {
+      await t.later();
+      t.answer(answer);
+      await t.change(ANN, "printed@example.com");
+    }
+  } finally {
+    Object.assign(console, kept);
+  }
+  assert.ok(!JSON.stringify(printed).toLowerCase().includes("example.com"), "no address on the console");
+  t.answer("sent");
+  t.calls.splice(1);
+  t.logs.splice(1);
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.data, { email: "ann@example.com", pending: { email: "ann.new@example.com", sentAt: new Date(START).toISOString() } });
   assert.deepEqual(t.calls, [{ token: bearer, email: "ann.new@example.com", redirectTo: "http://localhost/account" }]);
-  assert.deepEqual(await t.audit(), [{ actor: ANN, subject: ANN, action: "account.email_change_requested", detail: {} }]);
+  // One entry per request that reached Supabase (sent, taken, invalid, unavailable alike), ids only.
+  assert.deepEqual(await t.audit(), Array(4).fill({ actor: ANN, subject: ANN, action: "account.email_change_requested", detail: {} }));
   // The request log holds the route pattern, never the address or the token.
   const logged = JSON.stringify(t.logs);
   assert.ok(!logged.includes("@") && !logged.includes(bearer));
@@ -202,6 +228,35 @@ test("a taken address answers exactly as a sent one: status, headers, body, audi
   // the stand-in (the screen's own note covers both, see emailView).
   assert.deepEqual((await t.as(ANN, "GET", "/api/v1/account/email")).body.data, { email: "ann@example.com", pending: null });
   await t.pg.close();
+});
+
+test("waiting B, then taken C: the older change is cleared before the request, so a reload looks just like waiting B, then free C", async () => {
+  const run = async (second: EmailChangeSent) => {
+    const t = await setup();
+    t.answer("sent");
+    assert.equal((await t.change(ANN, "b@example.com")).status, 200);
+    assert.equal((await t.as(ANN, "GET", "/api/v1/account/email")).body.data?.pending?.email, "b@example.com");
+    await t.later();
+    t.tick(5 * 60_000);
+    t.answer(second);
+    const r = await t.change(ANN, "c@example.com");
+    const row = (await t.pg.query<{ email_change: string }>("select email_change from auth.users where id = $1", [ANN])).rows[0];
+    const reread = (await t.as(ANN, "GET", "/api/v1/account/email")).body.data!;
+    // The device's note from the second request, as the screens keep it.
+    const note: EmailNote = { userId: ANN, email: "c@example.com", at: new Date(START + 5 * 60_000).toISOString() };
+    const screen = emailView(reread, note, START + 10 * 60_000);
+    await t.pg.close();
+    return { status: r.status, body: r.body, waitingInAuth: row.email_change, pending: reread.pending?.email ?? null, screen: screen.pending?.email };
+  };
+  const free = await run("sent");
+  const taken = await run("taken");
+  assert.deepEqual([free.status, taken.status], [200, 200]);
+  assert.deepEqual(free.body, taken.body);
+  // B's link no longer works in either case: Supabase holds C (free) or nothing (taken).
+  assert.deepEqual([free.waitingInAuth, taken.waitingInAuth], ["c@example.com", ""]);
+  assert.deepEqual([free.pending, taken.pending], ["c@example.com", null], "never the older B");
+  // And the screen, from the reread and its note, says C both times.
+  assert.deepEqual([free.screen, taken.screen], ["c@example.com", "c@example.com"]);
 });
 
 test("POST refuses the current address and a bad one in plain words before anything is sent or audited", async () => {
@@ -247,6 +302,46 @@ test("one request at a time per account: a second within the spacing is 429 with
   assert.equal(fresh.calls.length, Math.floor(EMAIL_CHANGES_PER_HOUR / 2));
   await t.pg.close();
   await fresh.pg.close();
+});
+
+test("requests are spaced at least a minute apart (Supabase's own per-user interval), measured from the last one", async () => {
+  assert.ok(EMAIL_CHANGE_SPACING_S >= 60, "at or above Supabase Auth's 60 s per-user email interval (D-E02)");
+  const t = await setup();
+  assert.equal((await t.change(ANN, "one@example.com")).status, 200);
+  // 59 s later: still too soon. (Supabase's send time is moved back too, so only our spacing decides.)
+  await t.pg.exec("update public.audit_log set at = now() - interval '59 seconds'; update auth.users set email_change_sent_at = now() - interval '1 hour'");
+  const soon = await t.change(ANN, "two@example.com");
+  assert.equal(soon.status, 429);
+  assert.match(soon.body.error!.message, /You just asked for a link/);
+  await t.pg.exec(`update public.audit_log set at = now() - interval '${EMAIL_CHANGE_SPACING_S} seconds'`);
+  assert.equal((await t.change(ANN, "two@example.com")).status, 200);
+  assert.equal(t.calls.length, 2);
+  await t.pg.close();
+});
+
+test("the day's cap: 10 requests a day per account, across hours, refused ones included", async () => {
+  assert.equal(EMAIL_CHANGES_PER_DAY, 10, "D-E02");
+  assert.equal(EMAIL_CHANGES_PER_HOUR, 5, "D-E02");
+  const t = await setup();
+  let sent = 0;
+  for (let hour = 0; hour < 2; hour++) {
+    for (let i = 0; i < 5; i++) {
+      await t.later();
+      const r = await t.change(ANN, i % 2 ? `h${hour}n${i}@example.com` : "bad");
+      if (r.status === 200) sent++;
+      assert.notEqual(r.status, 429, `hour ${hour} request ${i}`);
+    }
+    t.tick(HOUR_MS);
+  }
+  // A fresh hour, but the day's ten are used.
+  await t.later();
+  const capped = await t.change(ANN, "last@example.com");
+  assert.equal(capped.status, 429);
+  assert.match(capped.body.error!.message, /Too many email changes were asked for from this account/);
+  assert.equal(t.calls.length, sent);
+  // Another account has its own day.
+  assert.equal((await t.change(BOB, "bob.new@example.com")).status, 200);
+  await t.pg.close();
 });
 
 test("Supabase Auth's refusals become plain answers; an outage is 503 and reported without the address", async () => {
@@ -350,6 +445,36 @@ test("supabaseEmailAuth sends what supabase-js's updateUser sends: PUT /auth/v1/
   assert.equal(supabaseEmailAuth({ projectUrl: "http://abcdefghijklmnop.supabase.co", key: "k" }), null, "https only");
   assert.equal(supabaseEmailAuth({ projectUrl: "https://abcdefghijklmnop.supabase.co/auth/v1", key: "k" }), null, "a bare origin only");
   assert.equal(supabaseEmailAuth({ projectUrl: "https://abcdefghijklmnop.supabase.co", key: "  " }), null);
+});
+
+test("supabaseEmailAuth gives up on Supabase Auth after 8 s by default (or the given time), as unavailable", { timeout: 10_000 }, async (t) => {
+  assert.equal(AUTH_TIMEOUT_MS, 8_000);
+  // AbortSignal.timeout's timer doesn't keep Node running on its own.
+  const keepAlive = setInterval(() => {}, 1_000);
+  t.after(() => clearInterval(keepAlive));
+  const hang = (async (_url: string, init: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+    })) as unknown as typeof fetch;
+  // The default: a timeout signal of AUTH_TIMEOUT_MS goes with the request.
+  const asked: number[] = [];
+  const realTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms: number) => {
+    asked.push(ms);
+    return realTimeout.call(AbortSignal, 20);
+  };
+  try {
+    const auth = supabaseEmailAuth({ projectUrl: "https://abcdefghijklmnop.supabase.co", key: "k", fetch: hang })!;
+    assert.equal(await auth.requestChange({ token: "a.b.c", email: "x@example.com", redirectTo: "https://runout.app/account" }), "unavailable");
+  } finally {
+    AbortSignal.timeout = realTimeout;
+  }
+  assert.deepEqual(asked, [AUTH_TIMEOUT_MS]);
+  // A given time is kept to: a hung request answers unavailable soon after it.
+  const started = Date.now();
+  const quick = supabaseEmailAuth({ projectUrl: "https://abcdefghijklmnop.supabase.co", key: "k", fetch: hang, timeoutMs: 50 })!;
+  assert.equal(await quick.requestChange({ token: "a.b.c", email: "x@example.com", redirectTo: "https://runout.app/account" }), "unavailable");
+  assert.ok(Date.now() - started < 2_000);
 });
 
 test("readAuthAnswer reads Supabase Auth's error codes, older Auth's duplicate words included", () => {

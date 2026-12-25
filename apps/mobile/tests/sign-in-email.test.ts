@@ -87,7 +87,7 @@ type Node = { type: unknown; props: Record<string, unknown> & { children?: unkno
 
 const domainUrl = pathToFileURL(join(root, "../../packages/domain/src/email-change.ts")).href;
 
-async function loadCard() {
+async function loadCard(over: (stub: (name: string, text: string) => string) => Record<string, string> = () => ({})) {
   const source = readFileSync(join(root, "components/account/sign-in-email.tsx"), "utf8");
   let js = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   const dir = mkdtempSync(join(tmpdir(), "phone-sign-in-email-"));
@@ -100,7 +100,7 @@ async function loadCard() {
   const stubs: Record<string, string> = {
     "react/jsx-runtime": stub("jsx.mjs", "export const Fragment = 'fragment'; export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx;"),
     react: stub("react.mjs", "export const useState = (v) => [v, () => {}]; export const useEffect = () => {}; export const useRef = (v) => ({ current: v });"),
-    "react-native": stub("rn.mjs", names(["View"])),
+    "react-native": stub("rn.mjs", names(["View", "AppState"])),
     "@runout/domain/email-change": domainUrl,
     "@/components/account/parts": stub("parts.mjs", names(["Field", "StatusLine"])),
     "@/components/ui/button": stub("button.mjs", names(["Button"])),
@@ -109,12 +109,13 @@ async function loadCard() {
     "@/lib/api": stub("api.mjs", "export const api = {};"),
     "@/lib/device-store": stub("store.mjs", "export const deviceStore = () => ({});"),
     "@/lib/sign-in-email": stub("lib.mjs", "export const phoneEmailDeps = () => ({});"),
+    ...over(stub),
   };
   js = js.replace(/from "([^"]+)"/g, (whole, spec: string) => {
     assert.ok(stubs[spec], `a stand-in for ${spec}`);
     return `from "${stubs[spec]}"`;
   });
-  return (await import(stub("sign-in-email-card.mjs", js))) as { EmailCard: (props: Record<string, unknown>) => Node };
+  return (await import(stub("sign-in-email-card.mjs", js))) as { EmailCard: (props: Record<string, unknown>) => Node; SignInEmail: (props: { userId: string }) => Node };
 }
 
 const kids = (n: unknown): unknown[] => {
@@ -203,4 +204,105 @@ test("a problem with the address shows under the field; other refusals on the st
   (button(tree, "Try again").props.onPress as () => void)();
   assert.deepEqual(pressed, ["retry"]);
   assert.match(text(EmailCard(props({ view: null }).p)), /Loading/);
+});
+
+// ---------------------------------------------------------------------------
+// The card's state holder: reads on mount and again when the app comes back to the front
+// ---------------------------------------------------------------------------
+
+type Phone = {
+  set: [string, unknown][];
+  effects: (() => void | (() => void))[];
+  listeners: ((state: string) => void)[];
+  removed: number;
+  reads: number;
+  server: () => { ok: true; data: { email: string; pending: { email: string; sentAt: string } | null } } | { ok: false; code: string; message: string };
+  note: string | null;
+};
+
+test("the card reads again when the app comes back to the front, shows what changed, keeps the screen on a failed read, and stops watching on unmount", async () => {
+  const phone: Phone = {
+    set: [],
+    effects: [],
+    listeners: [],
+    removed: 0,
+    reads: 0,
+    server: () => ({ ok: true, data: { email: "ann@example.com", pending: { email: "new@example.com", sentAt: new Date(Date.now() - 60_000).toISOString() } } }),
+    note: null,
+  };
+  (globalThis as { __phone?: Phone }).__phone = phone;
+  const { SignInEmail } = await loadCard((stub) => ({
+    // One render's worth of hooks: state setters are recorded, effects are collected to run by hand.
+    react: stub(
+      "react-state.mjs",
+      `const p = () => globalThis.__phone;
+       const names = ["view", "failed", "said", "busy", "typed"]; let i = 0;
+       export const useState = (v) => { const name = names[i++ % names.length]; return [v, (x) => p().set.push([name, x])]; };
+       export const useEffect = (fn) => { p().effects.push(fn); };
+       export const useRef = (v) => ({ current: v });`,
+    ),
+    "react-native": stub(
+      "rn-app-state.mjs",
+      `export const View = "View";
+       export const AppState = {
+         currentState: "active",
+         addEventListener(type, fn) { if (type === "change") globalThis.__phone.listeners.push(fn); return { remove() { globalThis.__phone.removed++; } }; },
+       };`,
+    ),
+    "@/lib/sign-in-email": stub(
+      "lib-deps.mjs",
+      `export const phoneEmailDeps = (_api, userId) => ({
+         userId,
+         read: async () => { globalThis.__phone.reads++; return globalThis.__phone.server(); },
+         change: async () => ({ ok: false, code: "x", message: "x" }),
+         cancel: async () => ({ ok: false, code: "x", message: "x" }),
+         note: { get: async () => globalThis.__phone.note, set: async () => {}, remove: async () => { globalThis.__phone.note = null; } },
+       });`,
+    ),
+  }));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const views = () => phone.set.filter(([k]) => k === "view").map(([, v]) => v as EmailView);
+
+  SignInEmail({ userId: ANN });
+  assert.equal(phone.effects.length, 1);
+  const stop = phone.effects[0]() as () => void;
+  await settle();
+  assert.equal(phone.reads, 1, "read on mount");
+  assert.equal(views().at(-1)?.pending?.email, "new@example.com");
+  assert.equal(phone.listeners.length, 1);
+  const emit = (state: string) => phone.listeners.forEach((fn) => fn(state));
+
+  // Still in front, or only going to the back: no read.
+  emit("active");
+  emit("inactive");
+  emit("background");
+  await settle();
+  assert.equal(phone.reads, 1);
+
+  // The link was opened in the browser; back in the app the card shows the new address and says so.
+  phone.note = JSON.stringify({ userId: ANN, email: "new@example.com", at: new Date(Date.now() - 60_000).toISOString() });
+  phone.server = () => ({ ok: true, data: { email: "new@example.com", pending: null } });
+  emit("active");
+  await settle();
+  assert.equal(phone.reads, 2, "read once on coming back");
+  assert.deepEqual([views().at(-1)?.email, views().at(-1)?.pending], ["new@example.com", null]);
+  assert.equal((phone.set.filter(([k]) => k === "said").at(-1)?.[1] as EmailSaid | undefined)?.message, "You now sign in with new@example.com.");
+
+  // A failed read on coming back keeps the screen as it is (no "Try again" in place of the card).
+  const before = phone.set.length;
+  phone.server = () => ({ ok: false, code: "offline", message: "Couldn't reach Runout." });
+  emit("background");
+  emit("active");
+  await settle();
+  assert.equal(phone.reads, 3);
+  assert.deepEqual(phone.set.slice(before), [], "nothing on screen changes");
+
+  // Unmounted: the watch is removed and a later return reads nothing.
+  stop();
+  assert.equal(phone.removed, 1);
+  emit("background");
+  emit("active");
+  await settle();
+  assert.equal(phone.set.length, before);
+  delete (globalThis as { __phone?: Phone }).__phone;
 });

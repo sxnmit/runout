@@ -17,6 +17,7 @@ import {
 } from "@runout/domain/accounts";
 import { accountPageUrl, CONFIRM_LINK, LINK_ORIGIN, type AccountAuthApi } from "./account-auth.ts";
 import type { Api } from "./api.ts";
+import { signOut, type Step } from "./auth-steps.ts";
 import type { KeyStore } from "./session-store.ts";
 
 export const ME_ROUTES = {
@@ -32,7 +33,31 @@ export type SignUpForm = { displayName: string; email: string; password: string;
 export type FormProblem = { field: "displayName" | "email" | "password" | "terms" | "privacy" | "confirm" | null; message: string };
 export type PendingProfile = { email: string; displayName: string; consents: { terms: true; privacy: true; marketing: boolean }; at: string };
 export type PendingProfiles = { get(email: string): Promise<PendingProfile | null>; put(p: PendingProfile): Promise<void>; remove(): Promise<void> };
-export type AccountDeps = { auth: AccountAuthApi | null; api: Api; pending: PendingProfiles; now?: () => number };
+export type AccountDeps = {
+  auth: AccountAuthApi | null;
+  api: Api;
+  pending: PendingProfiles;
+  /** The sign-in email note in the secure store (lib/sign-in-email.ts), forgotten on sign-out and delete. */
+  emailNote?: { remove(): Promise<void> };
+  now?: () => number;
+};
+
+/** Forgets the sign-in email note; a failing store only keeps it until its day is up. */
+async function forgetEmailNote(deps: AccountDeps): Promise<void> {
+  try {
+    await deps.emailNote?.remove();
+  } catch {
+    // Read back only for this account, and dropped a day after the request.
+  }
+}
+
+/** Signs out on this phone, or on every device, and forgets this phone's sign-in email note. Null without Supabase Auth. */
+export async function signOutHere(deps: AccountDeps, everywhere = false): Promise<Step | null> {
+  if (!deps.auth) return null;
+  const r = await signOut(deps.auth, everywhere);
+  if (r.ok) await forgetEmailNote(deps);
+  return r;
+}
 
 export type CreateResult =
   | { ok: true; kind: "signed-in"; account: AccountReply }
@@ -219,6 +244,7 @@ export async function loadAccount(deps: AccountDeps): Promise<AccountState> {
       } catch {
         // Signed out here either way.
       }
+      await forgetEmailNote(deps);
       return { kind: "signed-out" };
     }
     if (got.code === "use-legacy") return { kind: "error", message: LEGACY_MESSAGE };
@@ -345,7 +371,7 @@ const NOT_DELETED: Record<string, string> = {
   timeout: "Your account wasn't deleted, or Runout's answer didn't reach the phone in time. Try again in a moment.",
 };
 
-/** Delete my account. Signs out on this phone and forgets the waiting profile once the server says it's gone. */
+/** Delete my account. Signs out on this phone and forgets the waiting profile and the sign-in email note once the server says it's gone. */
 export async function deleteMyAccount(
   deps: AccountDeps,
   typed: string,
@@ -363,6 +389,7 @@ export async function deleteMyAccount(
   } catch {
     // Nothing of the account is left on the server.
   }
+  await forgetEmailNote(deps);
   return { ok: true, message: DELETED_MESSAGE };
 }
 

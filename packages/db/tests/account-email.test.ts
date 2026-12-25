@@ -71,6 +71,16 @@ async function waiting(db: PGlite, user: string, to: string, at = "now()") {
   );
 }
 
+/** Everything Supabase Auth holds about a person's email change, and their one-time tokens. */
+async function authState(db: PGlite, user: string) {
+  const { rows } = await db.query<Record<string, unknown>>(
+    "select email, email_change, email_change_token_new, email_change_token_current, email_change_confirm_status, email_change_sent_at from auth.users where id = $1",
+    [user],
+  );
+  const tokens = await db.query<{ token_type: string }>("select token_type::text from auth.one_time_tokens where user_id = $1 order by token_type::text", [user]);
+  return { user: rows[0], tokens: tokens.rows.map((t) => t.token_type) };
+}
+
 test("0233 widens the audit check with its two actions and keeps every action already allowed, whatever added it; also on a re-run", async () => {
   const db = await database();
   const allowed = async () => {
@@ -140,12 +150,52 @@ test("server_account_email_begin audits each request with ids only, spaces them 
   await db.close();
 });
 
+test("server_account_email_begin replaces the waiting change: its address and email-change tokens go before the request, for the caller only", async () => {
+  const db = await database();
+  await db.query(`update auth.users set email = 'bob@example.com' where id = $1`, [BOB]);
+  await waiting(db, ANN, "ann.b@example.com", "now() - interval '10 minutes'");
+  await waiting(db, BOB, "bob.new@example.com", "now() - interval '10 minutes'");
+  const bobBefore = await authState(db, BOB);
+
+  assert.deepEqual(await begin(db, ANN, 120), { status: "ok" });
+  // Ann's older change is gone, so its link stops working; a reset link in flight keeps working.
+  assert.deepEqual(await authState(db, ANN), {
+    user: { email: "ann@example.com", email_change: "", email_change_token_new: "", email_change_token_current: "", email_change_confirm_status: 0, email_change_sent_at: null },
+    tokens: ["recovery_token"],
+  });
+  assert.deepEqual(await get(db, ANN), { email: "ann@example.com", pending: null, sentAt: null });
+  // Bob's waiting change and tokens are untouched.
+  assert.deepEqual(await authState(db, BOB), bobBefore);
+  assert.equal(bobBefore.user.email_change, "bob.new@example.com");
+  assert.deepEqual(bobBefore.tokens, ["email_change_token_current", "email_change_token_new", "recovery_token"]);
+
+  // Too soon changes nothing at all: the change waiting stays.
+  await waiting(db, ANN, "ann.c@example.com");
+  assert.equal((await begin(db, ANN, 120)).status, "too-soon");
+  assert.equal((await get(db, ANN))?.pending, "ann.c@example.com");
+
+  // Where it may not touch auth.users, the request still goes (and is audited).
+  const bare = await database(false);
+  assert.deepEqual(await begin(bare, ANN, 120), { status: "ok" });
+  assert.deepEqual((await audit(bare)).map((e) => e.action), ["account.email_change_requested"]);
+  await db.close();
+  await bare.close();
+});
+
 test("server_account_email_cancel clears Supabase Auth's waiting change and its email-change tokens only, and audits it", async () => {
   const db = await database();
   assert.equal(await cancel(db, GHOST), "no-user");
   assert.equal(await cancel(db, BOB), "no-account");
+  // Bob has a change waiting too (and an account), to show Ann's cancel never reaches it.
+  await db.query(`update auth.users set email = 'bob@example.com' where id = $1`, [BOB]);
+  await db.query(`insert into public.accounts (user_id, display_name) values ($1, 'Bob')`, [BOB]);
+  await waiting(db, BOB, "bob.new@example.com");
+  const bobBefore = await authState(db, BOB);
   await waiting(db, ANN, "ann.new@example.com");
   assert.equal(await cancel(db, ANN), "cancelled");
+  assert.deepEqual(await authState(db, BOB), bobBefore, "Bob's waiting change and tokens are untouched");
+  assert.equal((await get(db, BOB))?.pending, "bob.new@example.com");
+  assert.deepEqual(bobBefore.tokens, ["email_change_token_current", "email_change_token_new", "recovery_token"]);
   const { rows } = await db.query("select email, email_change, email_change_token_new, email_change_token_current, email_change_confirm_status, email_change_sent_at from auth.users where id = $1", [ANN]);
   assert.deepEqual(rows[0], { email: "ann@example.com", email_change: "", email_change_token_new: "", email_change_token_current: "", email_change_confirm_status: 0, email_change_sent_at: null });
   const tokens = await db.query<{ token_type: string }>("select token_type::text from auth.one_time_tokens where user_id = $1", [ANN]);

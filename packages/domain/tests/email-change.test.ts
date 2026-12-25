@@ -46,7 +46,7 @@ test("readEmailNote keeps only a whole note for this account", () => {
   }
 });
 
-test("emailView: the server's waiting change wins; without one, this device's own fresh request shows the same way", () => {
+test("emailView: a newer waiting change on the server wins; without one, this device's own fresh request shows the same way", () => {
   const server = { email: "ann@example.com", pending: null };
   const note: EmailNote = { userId: ANN, email: "new@example.com", at: iso(NOW - 60_000) };
   const waiting = { email: "ann@example.com", pending: { email: "new@example.com", sentAt: iso(NOW - 60_000) } };
@@ -141,6 +141,34 @@ test("send then reload: a taken address and a free one show the same waiting lin
   assert.deepEqual(a.view.pending?.email, "shared@example.com");
   assert.deepEqual(a.view.pending?.email, b.view.pending?.email);
   assert.deepEqual([a.said, b.said], [null, null]);
+});
+
+test("waiting B, then taken C: a reload shows C, exactly as after waiting B, then free C (the server's older B never wins)", async () => {
+  // This stand-in keeps B on a taken C, as Supabase does where the server can't clear it.
+  const free = world();
+  const taken = world({ taken: ["c@example.com"] });
+  const views = [];
+  for (const w of [free, taken]) {
+    assert.ok((await sendEmailChange(w.deps, "b@example.com", "ann@example.com")).ok);
+    w.tick(5 * 60_000);
+    const second = await sendEmailChange(w.deps, "c@example.com", "ann@example.com");
+    assert.ok(second.ok && second.view.pending?.email === "c@example.com");
+    w.tick(5 * 60_000);
+    const reload = await loadEmail(w.deps);
+    assert.ok(reload.ok);
+    views.push({ pending: reload.view.pending?.email, said: reload.said, keepNote: reload.view.keepNote });
+  }
+  assert.equal(taken.auth.pending?.email, "b@example.com", "the stand-in still holds B");
+  assert.deepEqual(views[0], { pending: "c@example.com", said: null, keepNote: true });
+  assert.deepEqual(views[1], views[0]);
+});
+
+test("emailView: the newer of the server's waiting change and the note shows, whichever it is", () => {
+  const note: EmailNote = { userId: ANN, email: "c@example.com", at: iso(NOW - 60_000) };
+  const older = emailView({ email: "ann@example.com", pending: { email: "b@example.com", sentAt: iso(NOW - 10 * 60_000) } }, note, NOW);
+  assert.deepEqual([older.pending, older.keepNote], [{ email: "c@example.com", sentAt: note.at }, true]);
+  const newer = emailView({ email: "ann@example.com", pending: { email: "d@example.com", sentAt: iso(NOW - 1_000) } }, note, NOW);
+  assert.deepEqual([newer.pending?.email, newer.keepNote], ["d@example.com", false]);
 });
 
 test("send checks the address first and sends nothing on a problem; the server's refusal keeps its field", async () => {

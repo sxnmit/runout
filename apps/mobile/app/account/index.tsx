@@ -17,12 +17,12 @@ import {
   finishProfile,
   ME_ROUTES,
   meView,
+  signOutHere,
   type AccountSection,
   type FormProblem,
   type Saver,
 } from "@/lib/account";
 import { accountPageUrl } from "@/lib/account-auth";
-import { signOut } from "@/lib/auth-steps";
 import { accountDeps, useAccount } from "@/lib/use-account";
 
 type Note = { ok: boolean; message: string } | null;
@@ -66,9 +66,8 @@ export default function AccountScreen() {
 
   const out = (everywhere: boolean) =>
     run(async () => {
-      if (!deps.auth) return null;
-      const r = await signOut(deps.auth, everywhere);
-      if (r.ok) router.replace("/me");
+      const r = await signOutHere(deps, everywhere);
+      if (r?.ok) router.replace("/me");
       return r;
     });
 
