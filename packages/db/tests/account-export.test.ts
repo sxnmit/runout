@@ -1,9 +1,10 @@
-// Migration 0231 on PGlite: Download my data (server_account_export) answers
+// Migrations 0231 and 0236 on PGlite: Download my data (server_account_export) answers
 // the caller's own memberships, league roster rows, rated matches, appeals,
 // leaderboard choice and practice data, next to 0100's account, consents,
 // sign-ups and audit entries, and nothing of anyone else's: no other
 // player's phone, email or private note, no captain's contact details, no
-// director's correction reason, no share-link token. The route adds the
+// director's correction reason, no share-link token. 0236 adds the account's
+// devices and what it owns (decision 0041), never a key or a key's hash. The route adds the
 // rating history (packages/api/tests/account-export.test.ts).
 
 import test from "node:test";
@@ -175,7 +176,7 @@ test("0231 export: version 2, every /1 section still there, and the new sections
   const doc = (await exportOf(db, ANN))!;
   assert.equal(doc.format, "runout-account-export/2");
   assert.deepEqual(Object.keys(doc).sort(), [
-    "account", "audit", "consents", "email", "exportedAt", "format", "leagues", "memberships", "players", "practice", "rankings", "roles", "userId",
+    "access", "account", "audit", "consents", "email", "exportedAt", "format", "leagues", "memberships", "players", "practice", "rankings", "roles", "userId",
   ]);
   assert.deepEqual(Object.keys(doc.rankings).sort(), ["appeals", "matches", "visibility"]);
   assert.deepEqual(Object.keys(doc.practice).sort(), ["drills", "sessions"]);
@@ -294,6 +295,7 @@ test("0231 export: an account with nothing else gets empty sections; an unknown 
   assert.deepEqual(bare.leagues, []);
   assert.deepEqual(bare.rankings, { visibility: [], matches: [], appeals: [] });
   assert.deepEqual(bare.practice, { drills: [], sessions: [] });
+  assert.deepEqual(bare.access, { devices: [], owned: [] });
   assert.equal(await exportOf(db, "00000000-0000-4000-8000-000000000999"), null);
   // The export is still written to the audit log, once per download.
   const { rows } = await db.query<{ n: number }>("select count(*)::int as n from public.audit_log where action = 'account.exported' and actor = $1", [EMPTY]);
@@ -305,6 +307,131 @@ test("0231 runs again safely and keeps the function the server's alone", async (
   const { db } = await database();
   await db.exec(readFileSync(new URL("../supabase/migrations/0231_account_export_complete.sql", import.meta.url), "utf8"));
   assert.equal((await exportOf(db, ANN))!.format, "runout-account-export/2");
+  const { rows } = await db.query<{ role: string; ok: boolean }>(
+    `select r.rolname as role, has_function_privilege(r.rolname, 'public.server_account_export(uuid)', 'execute') as ok
+       from pg_roles r where r.rolname in ('anon', 'authenticated', 'runout_server') order by r.rolname`,
+  );
+  assert.deepEqual(rows.map((r) => [r.role, r.ok]), [["anon", false], ["authenticated", false], ["runout_server", true]]);
+  await db.close();
+});
+
+// ---------------------------------------------------------------------------
+// 0236: devices and owned things (decision 0041), never a key or a key's hash
+// ---------------------------------------------------------------------------
+
+const DEV_ANN_PHONE = "cccccccc-cccc-4ccc-8ccc-cccccccccc01";
+const DEV_ANN_WEB = "cccccccc-cccc-4ccc-8ccc-cccccccccc02";
+const DEV_BOB = "cccccccc-cccc-4ccc-8ccc-cccccccccc03";
+const G = (n: number) => String(n).padStart(2, "0").repeat(32); // a 64-hex device key hash
+
+type Access = {
+  devices: { deviceId: string; kind: string; addedAt: string; lastUsedAt: string; keysFor: { kind: string; id: string; givenAt: string }[] }[];
+  owned: { kind: string; id: string; name: string; linkedAt: string }[];
+};
+
+/** Ann owns ev1 and the league; Bob owns the Break Room team and his own event. Each has devices holding keys. */
+async function withAccess() {
+  const base = await database();
+  const { db, league, breakRoom } = base;
+  await db.exec(`
+    insert into public.tournaments (id, state) values ('ev2', '{"name":"Bob''s Sunday 8-ball"}');
+    insert into access.owners (id, account_id, event_id, created_at) values
+      ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01', '${ANN}', 'ev1', '2026-12-20T10:00:00Z'),
+      ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb03', '${BOB}', 'ev2', '2026-12-20T12:00:00Z');
+    insert into access.owners (id, account_id, league_id, created_at) values ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb02', '${ANN}', '${league}', '2026-12-21T10:00:00Z');
+    insert into access.owners (id, account_id, team_id, created_at) values ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb04', '${BOB}', '${breakRoom}', '2026-12-21T12:00:00Z');
+    insert into access.devices (id, account_id, kind, created_at, last_used_at) values
+      ('${DEV_ANN_PHONE}', '${ANN}', 'phone', '2026-12-22T10:00:00Z', '2026-12-24T10:00:00Z'),
+      ('${DEV_ANN_WEB}', '${ANN}', 'browser', '2026-12-23T10:00:00Z', '2026-12-23T10:00:00Z'),
+      ('${DEV_BOB}', '${BOB}', 'phone', '2026-12-22T12:00:00Z', '2026-12-22T12:00:00Z');
+    insert into access.grants (device_id, owner_id, key_hash, created_at) values
+      ('${DEV_ANN_PHONE}', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01', '${G(11)}', '2026-12-22T10:00:01Z'),
+      ('${DEV_ANN_PHONE}', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb02', '${G(12)}', '2026-12-22T10:00:02Z'),
+      ('${DEV_BOB}', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb03', '${G(13)}', '2026-12-22T12:00:01Z'),
+      ('${DEV_BOB}', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb04', '${G(14)}', '2026-12-22T12:00:02Z');
+  `);
+  return base;
+}
+
+/** Every value of every column whose name holds "hash", in the tables a key or code hash lives in. */
+async function everyHash(db: PGlite): Promise<string[]> {
+  const { rows } = await db.query<{ t: string; c: string }>(
+    `select table_schema || '.' || table_name as t, column_name as c from information_schema.columns
+      where column_name like '%hash%' and table_schema in ('public', 'access', 'league') and data_type = 'text'`,
+  );
+  const out: string[] = [];
+  for (const { t, c } of rows) {
+    const found = await db.query<{ v: string }>(`select "${c}" as v from ${t} where "${c}" is not null`);
+    out.push(...found.rows.map((r) => r.v));
+  }
+  return out;
+}
+
+test("0236 export: Ann's devices with the things each holds a key for, and what she owns, by name", async () => {
+  const { db, league } = await withAccess();
+  const access = (await exportOf(db, ANN))!.access as Access;
+  assert.deepEqual(
+    access.devices.map((d) => [d.deviceId, d.kind, d.addedAt.slice(0, 10), d.lastUsedAt.slice(0, 10), d.keysFor.map((k) => [k.kind, k.id])]),
+    [
+      [DEV_ANN_PHONE, "phone", "2026-12-22", "2026-12-24", [["event", "ev1"], ["league", league]]],
+      [DEV_ANN_WEB, "browser", "2026-12-23", "2026-12-23", []],
+    ],
+  );
+  assert.deepEqual(Object.keys(access.devices[0]).sort(), ["addedAt", "deviceId", "keysFor", "kind", "lastUsedAt"]);
+  assert.deepEqual(Object.keys(access.devices[0].keysFor[0]).sort(), ["givenAt", "id", "kind"]);
+  assert.deepEqual(
+    access.owned.map((o) => [o.kind, o.id, o.name, o.linkedAt.slice(0, 10)]),
+    [["event", "ev1", "Friday 9-ball", "2026-12-20"], ["league", league, "Tuesday 8-ball", "2026-12-21"]],
+  );
+  assert.deepEqual(Object.keys(access.owned[0]).sort(), ["id", "kind", "linkedAt", "name"]);
+  await db.close();
+});
+
+test("0236 export: no key or hash of any kind in either file, and neither holds the other's devices or things", async () => {
+  const { db, breakRoom } = await withAccess();
+  const hashes = await everyHash(db);
+  for (const h of [G(11), G(12), G(13), G(14), HASH]) assert.ok(hashes.includes(h), `the fixture's ${h.slice(0, 8)} is a stored hash`);
+  const ann = JSON.stringify(await exportOf(db, ANN));
+  const bob = JSON.stringify(await exportOf(db, BOB));
+  for (const h of hashes) {
+    assert.equal(ann.includes(h), false, `Ann's file holds no stored hash (${h.slice(0, 8)}...)`);
+    assert.equal(bob.includes(h), false, `Bob's file holds no stored hash (${h.slice(0, 8)}...)`);
+  }
+  for (const s of [DEV_BOB, "ev2", "Bob's Sunday 8-ball", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb03", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb04"]) {
+    assert.equal(ann.includes(s), false, `Ann's file holds no ${s}`);
+  }
+  for (const s of [DEV_ANN_PHONE, DEV_ANN_WEB, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb02"]) {
+    assert.equal(bob.includes(s), false, `Bob's file holds no ${s}`);
+  }
+  // No grant or owner row id in either: only the thing's own id.
+  assert.equal(ann.includes("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb0"), false);
+  const bobAccess = (JSON.parse(bob) as { access: Access }).access;
+  assert.deepEqual(bobAccess.owned.map((o) => [o.kind, o.id, o.name]), [["event", "ev2", "Bob's Sunday 8-ball"], ["team", breakRoom, "Break Room"]]);
+  assert.deepEqual(bobAccess.devices.map((d) => [d.deviceId, d.keysFor.map((k) => k.kind)]), [[DEV_BOB, ["event", "team"]]]);
+  await db.close();
+});
+
+test("0236 export: a removed device leaves the file, and a device key never lists another account's thing", async () => {
+  const { db } = await withAccess();
+  // A grant on Ann's phone that points at Bob's owner row (never made by the functions) is not listed as hers.
+  await db.exec(`insert into access.grants (device_id, owner_id, key_hash) values ('${DEV_ANN_PHONE}', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb03', '${G(15)}')`);
+  const before = (await exportOf(db, ANN))!.access as Access;
+  assert.deepEqual(before.devices[0].keysFor.map((k) => k.id).includes("ev2"), false);
+  assert.equal(await asServer(db, () => one<boolean>(db, "select public.server_access_remove_device($1, $2) as r", [ANN, DEV_ANN_PHONE])), true);
+  const after = (await exportOf(db, ANN))!.access as Access;
+  assert.deepEqual(after.devices.map((d) => d.deviceId), [DEV_ANN_WEB]);
+  assert.equal(after.owned.length, 2, "owning stays when a device goes");
+  await db.close();
+});
+
+test("0236 runs again safely, keeps 0231's sections and the function the server's alone", async () => {
+  const { db } = await withAccess();
+  const first = (await exportOf(db, ANN))!;
+  await db.exec(readFileSync(new URL("../supabase/migrations/0236_account_export_access.sql", import.meta.url), "utf8"));
+  const again = (await exportOf(db, ANN))!;
+  const strip = (d: Doc) => ({ ...d, exportedAt: null, audit: null });
+  assert.deepEqual(strip(again), strip(first));
+  assert.equal(again.format, "runout-account-export/2");
   const { rows } = await db.query<{ role: string; ok: boolean }>(
     `select r.rolname as role, has_function_privilege(r.rolname, 'public.server_account_export(uuid)', 'execute') as ok
        from pg_roles r where r.rolname in ('anon', 'authenticated', 'runout_server') order by r.rolname`,

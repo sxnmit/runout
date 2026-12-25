@@ -1,5 +1,6 @@
-// Device keys (migration 0232, docs/decisions/0041-get-my-events-back.md) on the three keyed
-// routes the access tests don't reach: changing a sign-up's status, putting an event at a venue
+// Device keys (migration 0232, docs/decisions/0041-get-my-events-back.md) on the keyed
+// routes the access tests don't reach: changing a sign-up's status or details, correcting a
+// team request's details, putting an event at a venue
 // (memberships) and sending results to a venue's rankings. Each gets a real device key the way
 // "Get my events back" does (the store's own claim and recover, on PGlite built from the real
 // migrations), then uses it where the event's own key works. A route that compares the plain
@@ -14,7 +15,10 @@ import { freshDatabase, membershipsSeedSql, pgliteMembershipsStore, pgliteRankin
 import { handle, handleMemberships, handleRankings, type RankingsDeps } from "../src/server/index.ts";
 import { newDeviceKey } from "../src/server/device-keys.ts";
 import { hashKey } from "../src/server/save-event.ts";
-import { rankingsTestPg } from "../src/testing.ts";
+import { asDb, rankingsTestPg } from "../src/testing.ts";
+import { createTeamEvent } from "@runout/domain/teams";
+import type { TeamSignupInput } from "@runout/domain/team-signup";
+import { loadTeamRequests, registerTeam, saveEvent, setTeamSignup, type Result } from "../src/index.ts";
 import { harness, ISSUER, JWKS, SHY, START, token, U_OWNER } from "./memberships-shared.ts";
 import { depsFor, EVENT, EVENT_KEY, followupSeed, OTHER_EVENT, OTHER_KEY } from "./memberships-followups-shared.ts";
 
@@ -69,6 +73,61 @@ test("sign-ups: a device key changes a sign-up's status and corrects its details
   assert.equal(fixed.status, 200, await fixed.clone().text());
   assert.equal((await pg.query<{ name: string }>("select name from public.registrations where event_id = 'regs0001'")).rows[0].name, "Bo Diaz");
   assert.equal((await fix("regs0002", await regOf("regs0002"))).status, 403, "not another event's sign-up");
+});
+
+test("team requests: a device key corrects a team request's details (PR 391's route), only on its own event", async () => {
+  const ANN = "00000000-0000-4000-8000-0000000000a1";
+  const pg = await freshDatabase();
+  await account(pg, ANN, "Ann");
+  const db = asDb(pg);
+  const anon = async <T>(run: () => Promise<T>) => {
+    await pg.exec("set role anon");
+    try {
+      return await run();
+    } finally {
+      await pg.exec("reset role");
+    }
+  };
+  const ok = <T>(r: Result<T>): T => {
+    assert.ok(r.ok, JSON.stringify(r));
+    return r.value;
+  };
+  const team = (teamName: string, captainPhone: string): TeamSignupInput => ({
+    teamName, captainName: "Marcus T.", captainPhone, email: "",
+    players: [{ name: `${teamName} 1`, sl: 3 }, { name: `${teamName} 2`, sl: 5 }, { name: `${teamName} 3`, sl: 7 }],
+  });
+  // Two team events, each with its own key and one team request.
+  const events = [] as { id: string; key: string; requestId: string }[];
+  for (const [key, name, phone] of [["k".repeat(24), "Rail Birds", "416-555-0101"], ["o".repeat(24), "Cue Balls", "416-555-0102"]]) {
+    const e = createTeamEvent({ name: "Triple Threat", teamSize: 3, slCap: 16, maxTeams: 8 });
+    await anon(async () => {
+      ok(await saveEvent(db, { id: e.id, key, event: e, baseRev: 0 }));
+      ok(await setTeamSignup(db, { id: e.id, key, open: true }));
+      ok(await registerTeam(db, { id: e.id, team: team(name, phone) }));
+    });
+    const requests = await anon(async () => ok(await loadTeamRequests(db, { id: e.id, key })).requests);
+    events.push({ id: e.id, key, requestId: requests[0].id });
+  }
+  const [mine, other] = events;
+  const device = await deviceKeyFor(pg, ANN, mine.id, mine.key);
+  const deps = { store: pgliteStore(pg), limits: LIMITS, now: () => START };
+  const fix = (eventId: string, requestId: string, teamName: string) =>
+    handle(new Request(`https://runout.test/api/v1/events/${eventId}/team-requests/${requestId}/details`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${device}`, "content-type": "application/json", "x-real-ip": "198.51.100.9" },
+      body: JSON.stringify(team(teamName, "416-555-0101")),
+    }), deps);
+  const nameOf = async (requestId: string) => (await pg.query<{ team_name: string }>("select team_name from public.team_requests where id = $1", [requestId])).rows[0].team_name;
+
+  const fixed = await fix(mine.id, mine.requestId, "Rail Birds II");
+  assert.equal(fixed.status, 200, await fixed.clone().text());
+  assert.deepEqual((await fixed.json()).data, { fields: ["teamName", "players"] });
+  assert.equal(await nameOf(mine.requestId), "Rail Birds II");
+  assert.equal((await fix(other.id, other.requestId, "Hijacked")).status, 403, "not another event's team request");
+  assert.equal(await nameOf(other.requestId), "Cue Balls");
+  const crossed = await fix(mine.id, other.requestId, "Hijacked");
+  assert.equal(crossed.status, 404, "another event's request id under this event's address is not found");
+  assert.equal(await nameOf(other.requestId), "Cue Balls");
 });
 
 test("memberships: a device key puts the event at a venue and takes it off, never another event", async () => {
