@@ -221,12 +221,12 @@ export const AUDIT_PAGE = 50;
 export const MAX_AUDIT_PAGE = 200;
 
 /** The words when a search is too short or too long to send. */
-export const FIND_TOO_SHORT = `Type at least ${FIND_MIN} letters of a name, or a whole email address.`;
+export const FIND_TOO_SHORT = `Type at least ${FIND_MIN} letters of a name, or a whole email address (at most ${FIND_MAX} characters).`;
 
 export function findAccounts(store: AccountStore, input: { userId: string; query: string | null }): Promise<AccountOutcome<FindAccountsReply>> {
   return withAccount(store, input.userId, "grant-roles", async () => {
     const query = (input.query ?? "").trim();
-    if (query.length < FIND_MIN || query.length > FIND_MAX) return no("invalid", FIND_TOO_SHORT, "q");
+    if (query.length < FIND_MIN || query.length > FIND_MAX) return no("invalid", FIND_TOO_SHORT, "query");
     const found = await store.findAccounts(input.userId, query);
     return ok({ accounts: found.map((a) => ({ ...a, roles: rolesOf(a.roles) })) });
   });

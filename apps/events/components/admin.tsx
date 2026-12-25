@@ -40,10 +40,11 @@ const joined = (at: string) => {
 
 const ROLE_TAGS: Record<string, string> = { player: "Player", director: "Director", venue_staff: "Venue staff", admin: "Admin" };
 
-function PeopleScreen({ client, self }: { client: AccountClient; self: string }) {
+function PeopleScreen({ client, self, onLostAdmin }: { client: AccountClient; self: string; onLostAdmin: () => unknown }) {
   const [view, setView] = useState<PeopleView>(PEOPLE_START);
   const [words, setWords] = useState("");
-  const ctl = useMemo(() => peopleController(client, setView), [client]);
+  // After removing their own admin role, the account is read again, so the gate closes these pages at once.
+  const ctl = useMemo(() => peopleController(client, setView, PEOPLE_START, { self, lostAdmin: onLostAdmin }), [client, self, onLostAdmin]);
   const yes = useRef<HTMLButtonElement | null>(null);
   const note = useRef<HTMLParagraphElement | null>(null);
   const openers = useRef(new Map<string, HTMLButtonElement>());
@@ -121,10 +122,11 @@ function PeopleScreen({ client, self }: { client: AccountClient; self: string })
                 {changesFor(a).map((c) => {
                   const change: RoleChange = { userId: a.userId, name: a.displayName, role: c.role, grant: c.grant };
                   const label = `${c.grant ? "Make" : "Remove"} ${ROLE_NAMES[c.role]}`;
+                  // Grant and remove look different: remove uses the app's destructive style.
                   return (
                     <button
                       key={c.role}
-                      className="btn small"
+                      className={c.grant ? "btn small" : "btn small danger"}
                       type="button"
                       aria-label={`${label}: ${a.displayName}`}
                       disabled={busy || asking !== null}
@@ -273,11 +275,11 @@ function AuditScreen({ client }: { client: AccountClient }) {
 }
 
 export function AdminPeople() {
-  const { state } = useAccount();
+  const { state, reload } = useAccount();
   const gate = adminGate(state);
   if (gate === "wait") return <main className="app" aria-busy="true" />;
   if (gate === "not-found" || state.kind !== "ready") return <NotFound />;
-  return <PeopleScreen client={state.client} self={state.account.userId} />;
+  return <PeopleScreen client={state.client} self={state.account.userId} onLostAdmin={reload} />;
 }
 
 export function AdminAudit() {

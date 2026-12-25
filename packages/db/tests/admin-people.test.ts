@@ -139,3 +139,55 @@ test("0229's functions are runout_server's alone, and its row helper is no one's
   await db.exec("reset role");
   await db.close();
 });
+
+const idN = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+test("find: at most 25 accounts for one search, an exact name first even past the 25th", async () => {
+  const db = await database();
+  // 27 names that hold "racker", then one that is exactly it, made last.
+  const names = [...Array.from({ length: 27 }, (_, i) => `Racker ${String(i + 1).padStart(2, "0")}`), "racker"];
+  for (const [i, name] of names.entries()) {
+    await db.query("insert into auth.users (id) values ($1)", [idN(500 + i)]);
+    await server(db, "select public.server_account_create($1, $2, $3::jsonb) as r", [idN(500 + i), name, CONSENTS]);
+  }
+  const got = await find(db, ANN, "RACKER");
+  assert.equal(got.length, 25, "the search's only cap: 25 of the 28 that match");
+  assert.deepEqual(
+    got.map((a) => a.displayName),
+    ["racker", ...names.slice(0, 24)],
+    "the exact name, then the rest by name",
+  );
+  await db.close();
+});
+
+test("find: a search is 2 to 200 characters in the database too, whatever the server sends", async () => {
+  const db = await database();
+  const at200 = `${"b".repeat(188)}@example.com`;
+  const at201 = `${"c".repeat(189)}@example.com`;
+  assert.equal(at200.length, 200);
+  assert.equal(at201.length, 201);
+  await db.query("insert into auth.users (id, email) values ($1, $2), ($3, $4)", [idN(900), at200, idN(901), at201]);
+  await server(db, "select public.server_account_create($1, 'Long Mail', $2::jsonb) as r", [idN(900), CONSENTS]);
+  await server(db, "select public.server_account_create($1, 'Longer Mail', $2::jsonb) as r", [idN(901), CONSENTS]);
+  assert.deepEqual((await find(db, ANN, at200)).map((a) => a.displayName), ["Long Mail"], "200 characters is the longest");
+  assert.deepEqual(await find(db, ANN, at201), [], "201 finds nobody, even an exact email");
+  assert.deepEqual((await find(db, ANN, ` ${at200} `)).map((a) => a.displayName), ["Long Mail"], "spaces round it don't count");
+  assert.deepEqual(await find(db, ANN, "B"), [], "one letter finds nobody, though Bob Ray holds it");
+  assert.deepEqual((await find(db, ANN, "Bo")).map((a) => a.displayName), ["Bob Ray"], "two letters do");
+  await db.close();
+});
+
+test("audit page: the database clamps the page to 1 to 200 entries, 50 when none is asked", async () => {
+  const db = await database();
+  await db.query(
+    "insert into public.audit_log (actor, subject, action, detail) select $1::uuid, $1::uuid, 'account.updated', '{}'::jsonb from generate_series(1, 205)",
+    [BOB],
+  );
+  const total = (await page(db, ANN, 200, null, null, null)).entries.length;
+  assert.equal(total, 200, "200 is the most");
+  assert.equal((await page(db, ANN, 500, null, null, null)).entries.length, 200, "a bigger ask still gets 200");
+  assert.equal((await page(db, ANN, 0, null, null, null)).entries.length, 1, "0 gets the one newest, never an empty page");
+  assert.equal((await page(db, ANN, -5, null, null, null)).entries.length, 1, "nor does a negative");
+  assert.equal((await server<Page>(db, "select public.server_admin_audit_page($1, null, null, null, null) as r", [ANN])).entries.length, 50, "no limit: 50");
+  await db.close();
+});

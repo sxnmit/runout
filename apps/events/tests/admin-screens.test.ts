@@ -133,13 +133,14 @@ function label(n: Node): string {
 
 const NOT_FOUND = "NOT FOUND PAGE";
 let loads = 0;
-async function loadScreens(h: { current: Harness | null }, state: () => AccountState) {
+async function loadScreens(h: { current: Harness | null }, state: () => AccountState, reload: () => void) {
   const src = readFileSync(join(root, "components/admin.tsx"), "utf8");
   const js = ts.transpileModule(src, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   const g = globalThis as unknown as Record<string, unknown>;
   const n = ++loads;
   g[`__adminHarness${n}`] = h;
   g[`__adminState${n}`] = state;
+  g[`__adminReload${n}`] = reload;
   const mod = (body: string) => `data:text/javascript,${encodeURIComponent(body)}`;
   const H = `globalThis.__adminHarness${n}.current`;
   const file = (p: string) => pathToFileURL(join(root, p)).href;
@@ -153,7 +154,8 @@ async function loadScreens(h: { current: Harness | null }, state: () => AccountS
     "@/components/account": mod(
       `export function Page(p) { return { type: "main", props: { children: [{ type: "span", props: { children: p.eyebrow } }, { type: "h1", props: { children: p.title } }, p.children] } }; }`,
     ),
-    "@/lib/use-account": mod(`export const useAccount = () => ({ state: globalThis.__adminState${n}(), reload() {}, show() {} });`),
+    // One reload function for every render, as useAccount's useCallback gives.
+    "@/lib/use-account": mod(`const reload = () => globalThis.__adminReload${n}(); export const useAccount = () => ({ state: globalThis.__adminState${n}(), reload, show() {} });`),
     "@/lib/admin/gate": file("lib/admin/gate.ts"),
     "@/lib/admin/people": file("lib/admin/people.ts"),
     "@/lib/admin/audit": file("lib/admin/audit.ts"),
@@ -206,9 +208,22 @@ function fakeClient(answers: { find?: Answer<FindAccountsReply>[]; role?: Answer
   return { client, sent };
 }
 
-async function draw(which: "AdminPeople" | "AdminAudit", state: AccountState) {
+/** `afterReload`: the account useAccount reads again when the screen asks it to (none: it stays as it was). */
+async function draw(which: "AdminPeople" | "AdminAudit", state: AccountState, afterReload?: () => AccountState) {
   const ref: { current: Harness | null } = { current: null };
-  const screens = await loadScreens(ref, () => state);
+  let now = state;
+  const reloads = { count: 0 };
+  const screens = await loadScreens(
+    ref,
+    () => now,
+    () => {
+      reloads.count++;
+      if (afterReload) {
+        now = afterReload();
+        ref.current?.render();
+      }
+    },
+  );
   const h = new Harness(() => screens[which]());
   ref.current = h;
   h.render();
@@ -243,7 +258,7 @@ async function draw(which: "AdminPeople" | "AdminAudit", state: AccountState) {
     (select.props.onChange as (e: unknown) => void)({ target: { value } });
     await settle();
   };
-  return { h, all, button, press, type, submit, choose, shown: () => text(h.tree) };
+  return { h, all, button, press, type, submit, choose, reloads, shown: () => text(h.tree) };
 }
 
 const ready = (roles: AccountReply["roles"], client: unknown): AccountState => ({ kind: "ready", email: "ann@example.com", account: me(roles), client: client as never, token: "t" });
@@ -305,6 +320,30 @@ test("people: find, then one tap on Make director only asks; Cancel sends nothin
   assert.match(t.shown(), /Bob Ray is now a director\./);
   assert.match(t.shown(), /Remove director/, "the roles shown are the server's");
   assert.equal(t.h.focused, "p[status]", "the result takes focus");
+  assert.equal(t.reloads.count, 0, "a change to someone else doesn't read your own account again");
+
+  // Grant and remove buttons look different: remove has the destructive style, grant doesn't.
+  const classes = (words: string) => String(t.button(words).props.className).split(" ");
+  assert.ok(classes("Remove director: Bob Ray").includes("danger"), "remove is destructive");
+  for (const grant of ["Make venue staff: Bob Ray", "Make admin: Bob Ray"]) assert.equal(classes(grant).includes("danger"), false, grant);
+  assert.notDeepEqual(classes("Remove director: Bob Ray"), classes("Make admin: Bob Ray"));
+});
+
+test("people: removing your own admin role closes these pages at once, without a reload, and doesn't search again", async () => {
+  const { client, sent } = fakeClient({
+    find: [{ ok: true, data: { accounts: [annFound(["player", "admin"]), bob(["player", "admin"])] } }],
+    role: [{ ok: true, data: { userId: ANN, role: "admin", granted: false, changed: true } }],
+  });
+  const t = await draw("AdminPeople", ready(["player", "admin"], client), () => ready(["player"], client));
+  await t.type("lee");
+  await t.submit();
+  await t.press("Remove admin: Ann Lee");
+  assert.match(t.shown(), /these pages will close for you/);
+  assert.equal(t.reloads.count, 0, "asking reads nothing");
+  await t.press("Yes, remove admin");
+  assert.deepEqual(sent, ["find lee", `DELETE admin ${ANN}`], "no search after: it would be refused");
+  assert.equal(t.reloads.count, 1, "the account is read again once");
+  assert.equal(t.shown(), NOT_FOUND, "the page is closed: the same not-found page as any non-admin");
 });
 
 test("people: removing the last admin shows the plain last-admin message and leaves the roles as they were", async () => {

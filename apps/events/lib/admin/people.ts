@@ -68,11 +68,22 @@ export const changesFor = (account: FoundAccount): { role: GrantableRole; grant:
 /** A short form of an id, for telling two accounts with one name apart. */
 export const shortId = (id: string) => id.replace(/-/g, "").slice(0, 8);
 
+/** True when a change takes the signed-in admin's own admin role away: the admin pages close for them. */
+export const losesOwnAdmin = (change: RoleChange, self: string | undefined) => change.userId === self && change.role === "admin" && !change.grant;
+
 /**
  * The screen's steps. `emit` gets every new view. A second confirm while one
- * is on its way, or a confirm with no question open, sends nothing.
+ * is on its way, or a confirm with no question open, sends nothing. `self` is
+ * the signed-in admin's user id; once the server takes their own admin role
+ * away, `lostAdmin` runs (the screen reads the account again, so the pages
+ * close without a reload) and the search isn't read again, since it would be refused.
  */
-export function peopleController(calls: PeopleCalls, emit: (view: PeopleView) => void, initial: PeopleView = START) {
+export function peopleController(
+  calls: PeopleCalls,
+  emit: (view: PeopleView) => void,
+  initial: PeopleView = START,
+  own: { self?: string; lostAdmin?: () => unknown } = {},
+) {
   let view = initial;
   const set = (next: Partial<PeopleView>) => {
     view = { ...view, ...next };
@@ -118,6 +129,11 @@ export function peopleController(calls: PeopleCalls, emit: (view: PeopleView) =>
       if (!r.ok) {
         const lastAdmin = r.code === "refused" && change.role === "admin" && !change.grant;
         return set({ busy: false, asking: null, note: { kind: "error", text: lastAdmin ? LAST_ADMIN : r.message } });
+      }
+      if (losesOwnAdmin(change, own.self)) {
+        set({ busy: false, asking: null, found: null, note: { kind: "done", text: doneNote(change, r.data.changed) } });
+        void own.lostAdmin?.();
+        return;
       }
       const again = view.query ? await read(view.query) : null;
       set({

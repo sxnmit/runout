@@ -67,7 +67,8 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
   unlinkPlayer: (playerId: string) => call<GetAccountReply>(token, "DELETE", `/api/v1/account/players/${encodeURIComponent(playerId)}`, undefined, opts),
   setRole: (userId: string, role: string, grant: boolean) =>
     call<RoleReply>(token, grant ? "PUT" : "DELETE", `/api/v1/admin/accounts/${encodeURIComponent(userId)}/roles/${encodeURIComponent(role)}`, undefined, opts),
-  findAccounts: (query: string) => call<FindAccountsReply>(token, "GET", `/api/v1/admin/accounts?${new URLSearchParams({ q: query })}`, undefined, opts),
+  // A POST so the words (often an email) never sit in a URL.
+  findAccounts: (query: string) => call<FindAccountsReply>(token, "POST", "/api/v1/admin/accounts/search", { query }, opts),
   audit: (limit?: number, before?: number, filter: AuditFilter = {}) => {
     const q = new URLSearchParams();
     if (limit) q.set("limit", String(limit));

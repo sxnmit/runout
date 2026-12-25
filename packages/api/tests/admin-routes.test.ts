@@ -1,9 +1,9 @@
 // The admin screens' routes (/admin/people, /admin/audit): finding an account
-// (GET /api/v1/admin/accounts?q=) and the audit log's filters and names (GET
+// (POST /api/v1/admin/accounts/search, the words in the body) and the audit log's filters and names (GET
 // /api/v1/admin/audit?action=&account=), through handleAccount() against
 // PGlite built from the real migrations, as runout_server, with tokens signed
 // the way Supabase signs them. Admins only; the search's words (often an
-// email) never reach the request log, and no email comes back.
+// email) never reach a URL or the request log, and no email comes back.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -20,6 +20,7 @@ const ANN = "00000000-0000-4000-8000-0000000000a1";
 const BOB = "00000000-0000-4000-8000-0000000000b2";
 const CAL = "00000000-0000-4000-8000-0000000000c3";
 const START = Date.parse("2026-12-25T20:00:30Z");
+const SEARCH = "/api/v1/admin/accounts/search";
 
 const keys = await (async () => {
   const pair = await generateKeyPair("ES256", { extractable: true });
@@ -48,11 +49,14 @@ async function setup() {
     now: () => START,
     log: (l) => logs.push(l),
   };
-  const send = async (method: string, path: string, authorization?: string): Promise<Sent> => {
-    const response = await handleAccount(new Request(`http://localhost${path}`, { method, headers: authorization ? { authorization } : {} }), deps);
+  const send = async (method: string, path: string, authorization?: string, json?: unknown): Promise<Sent> => {
+    const headers: Record<string, string> = authorization ? { authorization } : {};
+    if (json !== undefined) headers["content-type"] = "application/json";
+    const response = await handleAccount(new Request(`http://localhost${path}`, { method, headers, body: json === undefined ? undefined : JSON.stringify(json) }), deps);
     return { status: response.status, body: await response.json() };
   };
-  const as = async (user: string, method: string, path: string) => send(method, path, `Bearer ${await token(user, START)}`);
+  const as = async (user: string, method: string, path: string, json?: unknown) => send(method, path, `Bearer ${await token(user, START)}`, json);
+  const search = (user: string, query: unknown) => as(user, "POST", SEARCH, { query });
   for (const [user, name] of [
     [ANN, "Ann Lee"],
     [BOB, "Bob Ray"],
@@ -69,34 +73,61 @@ async function setup() {
     assert.equal(made.status, 200);
   }
   await pg.query("insert into public.account_roles (user_id, role) values ($1, 'admin')", [ANN]);
-  return { pg, deps, send, as, logs };
+  return { pg, deps, send, as, search, logs };
 }
 
-test("find: admins only, by exact email or part of a name, no email back, the words never logged", async () => {
+test("find: admins only, by exact email or part of a name, words in the body only, no email back, the words never logged", async () => {
   const t = await setup();
-  assert.equal((await t.send("GET", "/api/v1/admin/accounts?q=Bob")).status, 401, "not signed in");
-  const notAdmin = await t.as(BOB, "GET", "/api/v1/admin/accounts?q=Ann");
+  assert.equal((await t.send("POST", SEARCH, undefined, { query: "Bob" })).status, 401, "not signed in");
+  const notAdmin = await t.search(BOB, "Ann");
   assert.equal(notAdmin.status, 403);
   assert.equal(notAdmin.body.error?.message, "Only an admin can do this.");
-  assert.equal((await t.as(ANN, "POST", "/api/v1/admin/accounts?q=Bob")).status, 404, "GET only");
+  // The old address with the words in the URL is gone: a GET (with or without ?q=) is a 404 and finds nothing.
+  for (const path of [SEARCH, `${SEARCH}?query=bob%40example.com`, "/api/v1/admin/accounts?q=bob%40example.com", "/api/v1/admin/accounts"]) {
+    const r = await t.as(ANN, "GET", path);
+    assert.equal(r.status, 404, path);
+    assert.equal(r.body.data, undefined, path);
+  }
+  assert.equal((await t.as(ANN, "POST", "/api/v1/admin/accounts", { query: "Bob" })).status, 404, "only /search");
 
-  const byEmail = await t.as(ANN, "GET", `/api/v1/admin/accounts?q=${encodeURIComponent("BOB@example.com")}`);
+  const byEmail = await t.search(ANN, "BOB@example.com");
   assert.equal(byEmail.status, 200);
   const found = (byEmail.body.data as FindAccountsReply).accounts;
   assert.deepEqual(found.map((a) => [a.userId, a.displayName, a.roles, a.matchedBy]), [[BOB, "Bob Ray", ["player"], "email"]]);
   assert.equal(JSON.stringify(byEmail.body).includes("@"), false, "no email in the reply");
 
-  const byName = (await t.as(ANN, "GET", "/api/v1/admin/accounts?q=a")).body;
+  const byName = (await t.search(ANN, "a")).body;
   assert.equal(byName.error?.code, "invalid", "one letter is too short");
+  assert.deepEqual(byName.error?.fields.map((f) => f.path), ["query"]);
   assert.match(byName.error?.message ?? "", /at least 2 letters/);
-  assert.equal((await t.as(ANN, "GET", "/api/v1/admin/accounts")).status, 400, "no words at all");
-  assert.equal((await t.as(ANN, "GET", `/api/v1/admin/accounts?q=${"x".repeat(201)}`)).status, 400, "too long");
-  const ann = (await t.as(ANN, "GET", "/api/v1/admin/accounts?q=%20ann%20")).body.data as FindAccountsReply;
+  assert.equal((await t.search(ANN, "x".repeat(201))).status, 400, "too long");
+  assert.equal((await t.search(ANN, `${"x".repeat(200)}`)).status, 200, "200 is the longest");
+  // A body of any other shape is refused before the store is asked.
+  assert.equal((await t.as(ANN, "POST", SEARCH)).status, 415, "no JSON body");
+  for (const bad of [{}, { query: 5 }, { query: "bob", q: "bob" }, { q: "bob" }, { query: "x".repeat(1001) }]) {
+    const r = await t.as(ANN, "POST", SEARCH, bad);
+    assert.equal(r.status, 400, JSON.stringify(bad).slice(0, 40));
+    assert.equal(r.body.error?.code, "invalid");
+  }
+  const ann = (await t.search(ANN, " ann ")).body.data as FindAccountsReply;
   assert.deepEqual(ann.accounts.map((a) => [a.displayName, a.roles]), [["Ann Lee", ["player", "admin"]]]);
 
   const logged = JSON.stringify(t.logs);
-  assert.equal(logged.includes("example.com") || logged.includes("BOB"), false, "the search's words are not in the request log");
-  assert.ok(t.logs.some((l) => l.route === "GET /api/v1/admin/accounts"));
+  assert.equal(logged.includes("example.com") || logged.includes("BOB") || logged.includes("ann"), false, "the search's words are not in the request log");
+  assert.ok(t.logs.some((l) => l.route === "POST /api/v1/admin/accounts/search"));
+  await t.pg.close();
+});
+
+test("find: the same per-account rate limit as the other account routes", async () => {
+  const t = await setup();
+  let limited: Sent | null = null;
+  for (let i = 0; i < 200 && !limited; i++) {
+    const r = await t.search(ANN, "Bob");
+    if (r.status === 429) limited = r;
+    else assert.equal(r.status, 200);
+  }
+  assert.ok(limited, "a burst of searches is cut off");
+  assert.equal(limited.body.error?.code, "rate-limited");
   await t.pg.close();
 });
 
@@ -133,15 +164,21 @@ test("audit: filter by action and by account, names with each entry, paged withi
 
 test("the browser client: findAccounts and audit with filters, over the real handler", async () => {
   const t = await setup();
-  const fetchVia = (async (url: string | URL | Request, init?: RequestInit) => handleAccount(new Request(`http://localhost${String(url)}`, init), t.deps)) as typeof fetch;
+  const urls: string[] = [];
+  const fetchVia = (async (url: string | URL | Request, init?: RequestInit) => {
+    urls.push(String(url));
+    return handleAccount(new Request(`http://localhost${String(url)}`, init), t.deps);
+  }) as typeof fetch;
   const admin = accountClient(await token(ANN, START), { fetch: fetchVia });
   const found = await admin.findAccounts("cal diaz");
   assert.ok(found.ok && found.data.accounts[0].userId === CAL);
+  assert.ok((await admin.findAccounts("CAL@example.com")).ok);
+  assert.deepEqual(urls, ["/api/v1/admin/accounts/search", "/api/v1/admin/accounts/search"], "the words never go in the address");
   assert.ok((await admin.setRole(CAL, "director", true)).ok);
   const log = await admin.audit(10, undefined, { action: "role.granted", account: CAL });
   assert.ok(log.ok && log.data.entries.length === 1 && log.data.entries[0].subjectName === "Cal Diaz");
   const short = await admin.findAccounts(" ");
-  assert.ok(!short.ok && short.field === "q" && short.status === 400);
+  assert.ok(!short.ok && short.field === "query" && short.status === 400);
   const other = accountClient(await token(BOB, START), { fetch: fetchVia });
   const refused = await other.findAccounts("Ann");
   assert.ok(!refused.ok && refused.code === "forbidden");

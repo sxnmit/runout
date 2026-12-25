@@ -73,7 +73,7 @@ function fakePeople(answers: { find?: AccountCall<FindAccountsReply>[]; role?: A
 const found = (...accounts: FoundAccount[]): AccountCall<FindAccountsReply> => ({ ok: true, data: { accounts } });
 
 test("people: a search shows what the server found; nothing found and a refusal say so in plain words", async () => {
-  const t = fakePeople({ find: [found(bob(["player"])), found(), { ok: false, code: "invalid", message: "Type at least 2 letters of a name, or a whole email address.", field: "q", status: 400 }] });
+  const t = fakePeople({ find: [found(bob(["player"])), found(), { ok: false, code: "invalid", message: "Type at least 2 letters of a name, or a whole email address (at most 200 characters).", field: "query", status: 400 }] });
   await t.ctl.search("  bob ");
   assert.deepEqual(t.sent, ["find bob"], "the words go trimmed");
   assert.deepEqual(t.ctl.view.found?.map((a) => a.displayName), ["Bob Ray"]);
@@ -136,6 +136,44 @@ test("people: the last admin can't be removed, and the screen says so plainly; o
   await t.ctl.confirm();
   assert.deepEqual(t.ctl.view.note, { kind: "error", text: "Only an admin can do this." });
   assert.deepEqual(t.sent, ["find ann@example.com", `revoke admin ${ANN}`, `grant director ${ANN}`], "a refusal doesn't read the search again");
+});
+
+test("people: only the signed-in admin's own admin removal runs lostAdmin; every other change reads the search again", async () => {
+  const lost: string[] = [];
+  const sent: string[] = [];
+  const answers: AccountCall<RoleReply>[] = [
+    { ok: true, data: { userId: BOB, role: "admin", granted: false, changed: true } },
+    { ok: true, data: { userId: ANN, role: "director", granted: false, changed: true } },
+    { ok: true, data: { userId: ANN, role: "admin", granted: false, changed: false } },
+  ];
+  const ctl = peopleController(
+    {
+      async findAccounts(q) {
+        sent.push(`find ${q}`);
+        return found(ann(["player", "admin"]), bob(["player", "admin"]));
+      },
+      async setRole(userId, role, grant) {
+        sent.push(`${grant ? "grant" : "revoke"} ${role} ${userId}`);
+        return answers.shift() as AccountCall<RoleReply>;
+      },
+    },
+    () => {},
+    undefined,
+    { self: ANN, lostAdmin: () => lost.push("lost") },
+  );
+  await ctl.search("lee");
+  ctl.ask({ userId: BOB, name: "Bob Ray", role: "admin", grant: false });
+  await ctl.confirm();
+  ctl.ask({ userId: ANN, name: "Ann Lee", role: "director", grant: false });
+  await ctl.confirm();
+  assert.deepEqual(lost, [], "someone else's admin role, or your own other role: the pages stay");
+  assert.deepEqual(sent, ["find lee", `revoke admin ${BOB}`, "find lee", `revoke director ${ANN}`, "find lee"]);
+  ctl.ask({ userId: ANN, name: "Ann Lee", role: "admin", grant: false });
+  await ctl.confirm();
+  assert.deepEqual(lost, ["lost"], "your own admin role: once, even when the server says nothing changed");
+  assert.equal(sent.at(-1), `revoke admin ${ANN}`, "no search after it");
+  assert.equal(ctl.view.found, null);
+  assert.equal(ctl.view.busy, false);
 });
 
 test("people: each question says who, which role and what it means; the buttons grant what's missing and remove what's held", () => {
@@ -227,6 +265,37 @@ test("audit: a filter change starts again from the newest; an answer for the old
   await t.ctl.setAccount(null);
   await t.ctl.setAction(null);
   assert.deepEqual(t.sent.at(-1), { action: null, account: null }, "both filters off");
+});
+
+test("audit: Show older for the old filter is dropped when the filter changes while it loads", async () => {
+  const t = fakeAudit((_l, before, filter) => {
+    if (before === 8) return pageOf([entry(5, "role.granted")], null);
+    if (filter.action === "role.revoked") return pageOf([entry(4, "role.revoked")], null);
+    return pageOf([entry(9, "role.granted"), entry(8, "role.granted")], 8);
+  });
+  await t.ctl.load();
+  assert.deepEqual(t.ctl.view.entries.map((e) => e.id), [9, 8]);
+  t.hold(true);
+  const older = t.ctl.more();
+  assert.equal(t.ctl.view.busy, true);
+  // While Show older loads, the action filter still works (the screen leaves it on).
+  const changed = t.ctl.setAction("role.revoked");
+  t.hold(false);
+  const seenFrom = t.views.length;
+  // The new filter's page answers first, then the old filter's older page.
+  await t.releaseAll();
+  await Promise.all([older, changed]);
+  assert.deepEqual(t.sent.slice(1), [
+    { before: 8, action: null, account: null },
+    { action: "role.revoked", account: null },
+  ]);
+  assert.deepEqual(t.ctl.view.entries.map((e) => e.id), [4], "only the new filter's entries, none of the old filter's older page");
+  assert.equal(t.ctl.view.action, "role.revoked");
+  assert.equal(t.ctl.view.nextBefore, null);
+  assert.equal(t.ctl.view.busy, false);
+  for (const v of t.views.slice(seenFrom)) {
+    assert.equal(v.entries.some((e) => e.id === 5), false, "the old page never shows under the new filter, even for a moment");
+  }
 });
 
 test("audit: an account from the address gets its name from the entries, else a short id; a failed read says so", async () => {

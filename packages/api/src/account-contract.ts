@@ -11,7 +11,9 @@
 //   PUT    /api/v1/account/consents/:kind         give or withdraw one consent (marketing; terms and privacy only on)
 //   POST   /api/v1/account/players                link a player record by a sign-up's private code
 //   DELETE /api/v1/account/players/:playerId      unlink one
-//   GET    /api/v1/admin/accounts?q=              find accounts by exact email or part of a name (admin)
+//   POST   /api/v1/admin/accounts/search          find accounts by exact email or part of a name (admin);
+//                                                  the words go in the body, never the address, so no
+//                                                  request log (ours or Vercel's) holds a searched email
 //   PUT    /api/v1/admin/accounts/:userId/roles/:role     grant a role (admin)
 //   DELETE /api/v1/admin/accounts/:userId/roles/:role     take it away (admin)
 //   GET    /api/v1/admin/audit?limit=&before=&action=&account=
@@ -83,6 +85,9 @@ export type AuditFilter = { action?: string | null; account?: string | null };
 /** An account an admin found: no email or other contact detail, even when it matched by email. */
 export type FoundAccount = { userId: string; displayName: string; createdAt: string; roles: Role[]; matchedBy: "email" | "name" };
 export type FindAccountsReply = { accounts: FoundAccount[] };
+/** A search's words, in the body only. The length rule (FIND_MIN to FIND_MAX once trimmed) is the server's, with a plain message. */
+export const FindAccountsBody = z.strictObject({ query: z.string().max(1000) });
+export type FindAccountsBody = z.infer<typeof FindAccountsBody>;
 
 /** The shortest and longest search an admin may send. */
 export const FIND_MIN = 2;

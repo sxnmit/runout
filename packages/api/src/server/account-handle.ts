@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { StoreUnavailable, type Store } from "@runout/db/server";
-import { ConsentBody, CreateAccountBody, DeleteAccountBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
+import { ConsentBody, CreateAccountBody, DeleteAccountBody, FindAccountsBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
@@ -70,7 +70,7 @@ export type AccountRouteName =
   | "PUT /api/v1/account/consents/:kind"
   | "POST /api/v1/account/players"
   | "DELETE /api/v1/account/players/:playerId"
-  | "GET /api/v1/admin/accounts"
+  | "POST /api/v1/admin/accounts/search"
   | "PUT /api/v1/admin/accounts/:userId/roles/:role"
   | "DELETE /api/v1/admin/accounts/:userId/roles/:role"
   | "GET /api/v1/admin/audit"
@@ -81,7 +81,7 @@ type Matched = { name: AccountRouteName; a?: string; b?: string };
 
 const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players)(?:\/([^/]+))?)?$/;
 const ROLE_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/roles\/([^/]+)$/;
-const FIND_PATH = /^\/api\/v1\/admin\/accounts$/;
+const FIND_PATH = /^\/api\/v1\/admin\/accounts\/search$/;
 const AUDIT_PATH = /^\/api\/v1\/admin\/audit(\/purge)?$/;
 const HALL_LINK_PATH = /^\/api\/v1\/admin\/venue-profiles\/([^/]+)\/account$/;
 
@@ -89,7 +89,7 @@ const HALL_LINK_PATH = /^\/api\/v1\/admin\/venue-profiles\/([^/]+)\/account$/;
 export const isAccountPath = (path: string): boolean => /^\/api\/v1\/(account|admin)(\/|$)/.test(path.replace(/\/+$/, ""));
 
 function route(method: string, path: string): Matched | null {
-  if (FIND_PATH.test(path)) return method === "GET" ? { name: "GET /api/v1/admin/accounts" } : null;
+  if (FIND_PATH.test(path)) return method === "POST" ? { name: "POST /api/v1/admin/accounts/search" } : null;
   const role = ROLE_PATH.exec(path);
   if (role) {
     if (method === "PUT") return { name: "PUT /api/v1/admin/accounts/:userId/roles/:role", a: role[1], b: role[2] };
@@ -128,6 +128,9 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   unavailable: "Could not reach the database. Nothing was changed. Try again in a moment.",
   internal: "Something went wrong on the server. Nothing was changed.",
 };
+
+/** A search sent any other way than its words in the body. */
+const FIND_SHAPE = 'A search sends its words as { "query": "..." }, nothing else.';
 
 /** The most any account route reads, in bytes of request body. */
 const MAX_ACCOUNT_BYTES = 2_048;
@@ -255,9 +258,11 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
       case "DELETE /api/v1/account/players/:playerId":
         data = settle(await unlinkPlayer(accounts, { userId, playerId: idOf(found.a) }));
         break;
-      case "GET /api/v1/admin/accounts":
-        data = settle(await findAccounts(accounts, { userId, query: url.searchParams.get("q") }));
+      case "POST /api/v1/admin/accounts/search": {
+        const { query } = await body(request, FindAccountsBody, FIND_SHAPE);
+        data = settle(await findAccounts(accounts, { userId, query }));
         break;
+      }
       case "PUT /api/v1/admin/accounts/:userId/roles/:role":
       case "DELETE /api/v1/admin/accounts/:userId/roles/:role":
         data = settle(await setRole(accounts, { userId, targetId: idOf(found.a), role: found.b ?? null, grant: request.method === "PUT" }));
