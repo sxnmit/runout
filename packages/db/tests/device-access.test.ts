@@ -251,12 +251,12 @@ test("0232 widens the audit check as it stands: an action another file added fir
   };
   const before = await actions();
   for (const a of ["access.claimed", "access.recovered", "access.device_removed"]) assert.ok(before.includes(a), a);
-  // As if 0233 had landed first: its action is in the check and an entry uses it.
+  // As if another file had landed first: its action is in the check and an entry uses it.
   await db.exec(`alter table public.audit_log drop constraint audit_log_action_check;
-    alter table public.audit_log add constraint audit_log_action_check check (action in (${[...before, "account.email_change_requested"].map((a) => `'${a}'`).join(", ")}));`);
-  await db.query("select public.account_audit($1, $1, 'account.email_change_requested', '{}'::jsonb)", [ANN]);
+    alter table public.audit_log add constraint audit_log_action_check check (action in (${[...before, "other.added_first"].map((a) => `'${a}'`).join(", ")}));`);
+  await db.query("select public.account_audit($1, $1, 'other.added_first', '{}'::jsonb)", [ANN]);
   await db.exec(THIS_FILE);
-  assert.deepEqual(await actions(), [...before, "account.email_change_requested"].sort(), "nothing dropped, nothing doubled");
+  assert.deepEqual(await actions(), [...before, "other.added_first"].sort(), "nothing dropped, nothing doubled");
   await db.close();
 });
 

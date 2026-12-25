@@ -94,10 +94,10 @@ test("0233 widens the audit check with its two actions and keeps every action al
   assert.equal(new Set(first).size, first.length, "no action twice");
   // Another block's migration landed first and added an action: 0233 run again keeps it.
   await db.exec(`alter table public.audit_log drop constraint audit_log_action_check;
-    alter table public.audit_log add constraint audit_log_action_check check (action in (${first.map((a) => `'${a}'`).join(", ")}, 'league.hall_set'));`);
+    alter table public.audit_log add constraint audit_log_action_check check (action in (${first.map((a) => `'${a}'`).join(", ")}, 'other.added_first'));`);
   await db.exec(SQL_0233);
   await db.exec(SQL_0233);
-  assert.deepEqual(await allowed(), [...first, "league.hall_set"].sort());
+  assert.deepEqual(await allowed(), [...first, "other.added_first"].sort());
   await assert.rejects(db.query("insert into public.audit_log (action) values ('account.email_changed_somehow')"), /audit_log_action_check/);
   await db.close();
 });

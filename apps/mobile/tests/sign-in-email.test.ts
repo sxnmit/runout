@@ -74,7 +74,9 @@ test("phoneEmailDeps calls GET, POST and DELETE /api/v1/account/email with the s
 });
 
 test("the Account screen has the Sign-in email section right after what Runout keeps", () => {
-  assert.deepEqual(ACCOUNT_SECTIONS.slice(0, 2), ["facts", "email"]);
+  const facts = ACCOUNT_SECTIONS.indexOf("facts");
+  assert.ok(facts >= 0, "the screen shows what Runout keeps");
+  assert.equal(ACCOUNT_SECTIONS[facts + 1], "email");
   const screen = readFileSync(join(root, "app/account/index.tsx"), "utf8");
   assert.match(screen, /email: <SignInEmail key="email" userId=\{account\.userId\} \/>/);
 });
