@@ -123,6 +123,20 @@ export default function PayoutsTab() {
         </CardContent>
       </Card>
 
+      {t.status === "done" && !t.cancelled ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Ratings</CardTitle>
+            <CardDescription>Send this event&apos;s matches to the rankings when you&apos;re ready. Nothing is rated until you do.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button variant="outline" className="self-start" onPress={() => router.push(`/director/${encodeURIComponent(id)}/finish`)}>
+              <Text>Rate these matches</Text>
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
+
       {canFinish ? (
         <Card>
           <CardHeader>
