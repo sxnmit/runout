@@ -22,7 +22,7 @@
 // The request log holds the method, the route pattern, the status, the time
 // and the request id; never a token, a user id, a Stripe id or a body.
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   CANCEL_REFUSALS,
   JOIN_REFUSALS,
@@ -55,6 +55,7 @@ import { BillingFailed, verifyStripeSignature, type Billing } from "./billing.ts
 import { codeOf, isJson, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
+import { presentedHashWith } from "./device-keys.ts";
 
 export type MembershipsRequestLog = { method: string; route: string; status: number; ms: number; requestId: string };
 export type MembershipsErrorReport = { requestId: string; route: string; kind: "unavailable" | "internal"; code: string };
@@ -394,8 +395,6 @@ async function eventPrice({ store, now, userId }: Ctx, eventId: string | null, e
   });
 }
 
-/** SHA-256 of a director key, hex, as tournament_keys.key_hash stores it (save-event.ts's hashKey). */
-const keyHash = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
 
 const LINK_KEYS = new Set(["venueId", "directorKey"]);
 const WRONG_EVENT_PROOF = "That is not this event's director key.";
@@ -423,7 +422,8 @@ async function linkEventVenue({ store, now, userId }: Ctx, eventId: string | nul
   return store.run(async (tx) => {
     const event = await tx.event(eventId);
     if (!event) return notFound();
-    const keyOk = typeof key === "string" && sameKey(event.keyHash, keyHash(key));
+    // A device key (0232) stands for this event's own key.
+    const keyOk = typeof key === "string" && sameKey(event.keyHash, await presentedHashWith(tx.deviceKeyHash?.bind(tx), key, eventId));
     if (venueId) {
       await requireRole(tx, venueId, userId as string, PLAN_MANAGERS);
       if (!keyOk) refuse({ code: "forbidden", message: WRONG_EVENT_PROOF, fields: [{ path: "directorKey", message: WRONG_EVENT_PROOF }] });

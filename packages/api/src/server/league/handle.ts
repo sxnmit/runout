@@ -37,7 +37,7 @@ import {
 } from "../limits.ts";
 import { WRONG_KEY_BLOCK_MS } from "../limit-numbers.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "../staff-token.ts";
-import { hashKey } from "../save-event.ts";
+import { presentedHash } from "../device-keys.ts";
 import { SETUP_ROUTES } from "./setup.ts";
 import { TEAM_ROUTES } from "./teams.ts";
 import { SCHEDULE_ROUTES } from "./schedule.ts";
@@ -261,14 +261,17 @@ export async function handleLeague(request: Request, deps: LeagueDeps): Promise<
       if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
     }
 
-    const keyHash = route.access === "code" ? hashKey(key as DirectorKey) : null;
+    // A device key (0232) stands for the league's operator key or one of its teams' captain codes,
+    // only in this league; the checks below and in the routes are unchanged.
+    const presented = key ? await presentedHash(store, key, { league: leagueId as string }) : null;
+    const keyHash = route.access === "code" ? presented : null;
     let result;
     try {
       result = await leagues.transaction(async (tx) => {
       let locked: LockedLeague | null = null;
       if (route.access === "operator") {
         locked = await tx.lockLeague(leagueId as string);
-        if (!locked || !locked.keyHash || locked.keyHash !== hashKey(key as DirectorKey)) return { wrong: true as const };
+        if (!locked || !locked.keyHash || locked.keyHash !== presented) return { wrong: true as const };
       }
       return {
         wrong: false as const,

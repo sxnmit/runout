@@ -31,6 +31,8 @@ export {
 export { handlePractice, isPracticePath, type PracticeDeps, type PracticeErrorReport, type PracticeRequestLog } from "./practice-handle.ts";
 export { handleLeague, isLeaguePath, LEAGUE_ROUTES, type LeagueDeps, type LeagueRoute } from "./league/handle.ts";
 export { handleAccount, isAccountPath, type AccountDeps, type AccountErrorReport, type AccountRequestLog } from "./account-handle.ts";
+export { handleAccess, isAccessPath, type AccessDeps, type AccessErrorReport, type AccessRequestLog } from "./access-handle.ts";
+export { presentedHash, newDeviceKey } from "./device-keys.ts";
 export { handleVenueFinder, isVenueFinderPath, PUBLIC_READS_PER_MINUTE, type VenueFinderDeps, type VenueFinderErrorReport, type VenueFinderRequestLog } from "./venue-finder-handle.ts";
 export { handleRankings, type RankingsDeps, type RankingsErrorReport, type RankingsRequestLog } from "./rankings-handle.ts";
 export { handleUpcoming, isUpcomingPath, type UpcomingDeps, type UpcomingErrorReport, type UpcomingRequestLog } from "./upcoming-handle.ts";

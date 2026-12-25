@@ -31,10 +31,11 @@ We collect only what each feature needs (limiting collection).
 | Your venue memberships: plan, status, price, dates, and the Stripe test-mode ids that tie them to a subscription | Account holders who join a venue's plan | Member prices, the venue's member list, matching Stripe's reports | Runout database. The venue's owners and managers see your display name, plan and status. Card details and what you type on Stripe's Checkout page are held by Stripe |
 | Your phone's push token for one event sign-up (only if you allow notifications in the phone app; saving is off until its retention is decided) | Players using the phone app | Telling you when you're called to a table | Runout database, used only by the server to send through Expo |
 | Links between your account and your past sign-ups | Account holders who link them | Your history in one place | Runout database |
+| Which events, leagues and teams your account owns, and the phones and browsers you got them back on (whether each is a phone or a browser, when it was added and last used; device keys only as a one-way hash) | Account holders who link events or tap Get my events back | Getting your director, league operator or captain powers back on a new device; showing and removing your devices | Runout database, visible only to you |
 | Event results and standings | Directors | Running the event; the public live view | Runout database (public by design) |
 | Venue staff membership and roles | Venue owners | Who may work at a venue | Runout database |
 | A one-way hash of your network address, counted per minute | Everyone using the server routes | Stopping abuse (request limits); the address itself is never stored | Runout database, deleted an hour after its window |
-| An audit log of sensitive account actions (made, changed, exported, deleted, roles, consent), and of a director's corrections to a sign-up or a team request (which fields changed, never their values), with ids only | Account holders, admins | Security and accountability | Runout database, 2 years |
+| An audit log of sensitive account actions (made, changed, exported, deleted, roles, consent, linking an event, getting events back, removing a device), and of a director's corrections to a sign-up or a team request (which fields changed, never their values), with ids only | Account holders, admins | Security and accountability | Runout database, 2 years |
 | Error reports (no page fragments, which is where sign-in links carry tokens) | Everyone | Fixing bugs | Sentry |
 
 We do not collect birth dates, home addresses, payment card numbers (payments, when live, go to Stripe) or location.
@@ -74,6 +75,7 @@ Rules: `docs/legal/retention.md`, enforced in code.
 - Practice: until you delete it or your account.
 - Memberships: while they run; deleting your account cancels any subscription first. [Retention period after a membership ends: proposed, waiting on Sunny; open question 12.]
 - Phone push tokens: until the sign-up is withdrawn, the event ends, or [at most 30 days: proposed, waiting on Sunny; open question 13].
+- What your account owns and your devices: until you delete your account, or the event, league or team is deleted. Removing a device deletes it and its keys at once.
 - Audit log: 2 years, then purged automatically. Ids only.
 - Request-limit counters: about an hour.
 - Data exports: built when you ask, never stored.
@@ -82,7 +84,7 @@ Rules: `docs/legal/retention.md`, enforced in code.
 
 On the account page you can, yourself and at any time:
 
-- **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, memberships and their history, your league team rows, your rated matches and rating history, your rating appeals and the answers to them, your leaderboard choice, your drills and practice sessions, and audit entries about you; other players' contact details and directors' private notes are never in it; an opponent is named only if they chose to be on public leaderboards). **[Law 25]** portability in a structured, commonly used technological format.
+- **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, memberships and their history, your league team rows, your rated matches and rating history, your rating appeals and the answers to them, your leaderboard choice, your drills and practice sessions, and audit entries about you; other players' contact details and directors' private notes are never in it; an opponent is named only if they chose to be on public leaderboards). The account page also lists your devices and what you own, and lets you remove a device. **[Law 25]** portability in a structured, commonly used technological format.
 - **Correct** your display name. To correct a sign-up's details, or a team request's (yours as captain, or your name on a team), ask the event's director: they can change a sign-up's name, phone and email, and a request's team name, captain's name, phone and email and players' names, from the Sign-ups tab on the web or the phone app. A team already added to the event is corrected on its Teams tab.
 - **Withdraw** marketing consent.
 - **See, download and delete** your practice data, and turn public leaderboards on or off.

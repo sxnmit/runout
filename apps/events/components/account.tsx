@@ -19,6 +19,7 @@ import { linkableSignups, type Linkable } from "@/lib/account-links";
 import { useAccount } from "@/lib/use-account";
 import { waitingInvite } from "@/lib/venue-invite";
 import "@/app/account.css";
+import { DeviceAccess } from "./device-access";
 
 export function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -292,7 +293,7 @@ function FinishProfile({ client, email, onDone }: { client: AccountClient; email
   );
 }
 
-function Profile({ client, email, account, onChange }: { client: AccountClient; email: string; account: AccountReply; onChange: (a: AccountReply | null) => void }) {
+function Profile({ client, email, account, token, onChange }: { client: AccountClient; email: string; account: AccountReply; token: string; onChange: (a: AccountReply | null) => void }) {
   const [name, setName] = useState(account.displayName);
   const [note, setNote] = useState<string | null>(null);
   const [linkable, setLinkable] = useState<Linkable[]>([]);
@@ -389,6 +390,8 @@ function Profile({ client, email, account, onChange }: { client: AccountClient; 
           </div>
         ))}
       </section>
+
+      <DeviceAccess token={token} />
 
       <section className="card stack" aria-labelledby="venues-h">
         <h2 id="venues-h" className="account-h2">Venues</h2>
@@ -488,7 +491,7 @@ export function AccountHome() {
     case "ready":
       return (
         <Page eyebrow="Runout account" title={state.account.displayName}>
-          <Profile client={state.client} email={state.email} account={state.account} onChange={show} />
+          <Profile client={state.client} email={state.email} account={state.account} token={state.token} onChange={show} />
         </Page>
       );
   }
