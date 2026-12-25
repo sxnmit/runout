@@ -16,6 +16,9 @@ export function HallLeagues({ hallId, token }: { hallId: string; token: string }
   // One controller per hall and sign-in; it hands every new state to setState.
   const card = useMemo(() => hallLeagues(hallCall, hallId, token, setState), [hallId, token]);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // Each league's Remove button, so focus can land on a row after a question closes.
+  const removeRefs = useRef(new Map<string, HTMLButtonElement>());
 
   useEffect(() => {
     void card.load();
@@ -26,11 +29,21 @@ export function HallLeagues({ hallId, token }: { hallId: string; token: string }
     if (state.asking) confirmRef.current?.focus();
   }, [state.asking]);
 
+  // When a question closes (Keep it, a refused remove, or a remove that took the
+  // row away), focus goes where the controller says: a league's Remove button,
+  // or the heading when no row is left. Never the page body.
+  useEffect(() => {
+    const f = state.focus;
+    if (!f) return;
+    if (f.to === "row") removeRefs.current.get(f.id)?.focus();
+    else headingRef.current?.focus();
+  }, [state.focus]);
+
   if (state.loading || state.hidden) return null;
 
   return (
     <section className="card stack" aria-labelledby="f-leagues">
-      <h2 className="venues-h2" id="f-leagues">
+      <h2 className="venues-h2" id="f-leagues" ref={headingRef} tabIndex={-1}>
         Leagues listed at your hall
       </h2>
       <p className="small muted">
@@ -50,7 +63,17 @@ export function HallLeagues({ hallId, token }: { hallId: string; token: string }
                   <span className="small muted">{leagueTag(l)}</span>
                 </span>
                 {state.asking !== l.id && (
-                  <button className="btn small" type="button" disabled={state.sending !== null} onClick={() => card.ask(l.id)}>
+                  <button
+                    ref={(el) => {
+                      if (el) removeRefs.current.set(l.id, el);
+                      else removeRefs.current.delete(l.id);
+                    }}
+                    className="btn small"
+                    type="button"
+                    aria-label={`Remove ${l.name}`}
+                    disabled={state.sending !== null}
+                    onClick={() => card.ask(l.id)}
+                  >
                     Remove
                   </button>
                 )}

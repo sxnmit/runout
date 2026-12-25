@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hallPath, type HallCall } from "../lib/leagues/hall.ts";
-import { hallLeagues, hallLeaguesPath, initialHallLeagues, leagueTag, mayConfirm, removeWarning, removedNote, type HallLeague, type HallLeaguesState } from "../lib/leagues/hall-leagues.ts";
+import { focusAfterRemove, hallLeagues, hallLeaguesPath, initialHallLeagues, leagueTag, mayConfirm, removeWarning, removedNote, type HallLeague, type HallLeaguesState } from "../lib/leagues/hall-leagues.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const read = (p: string) => readFileSync(join(root, p), "utf8");
@@ -143,15 +143,67 @@ test("a refused Remove keeps the league on the list and shows the server's words
   assert.equal(t.card.state.hidden, false, "a refused remove doesn't hide the card");
 });
 
+test("no second question while a remove is on its way: ask() for any league is refused until it lands", async () => {
+  let land: () => void = () => {};
+  const f = fake({ [LIST]: [list(aces, bankers), list(aces)], [`DELETE ${hallPath(bankers.id)}`]: [{ ok: true, data: { hall: null } }] });
+  const held: HallCall = async (method, path, opts) => {
+    if (method === "DELETE") await new Promise<void>((r) => (land = r));
+    return f.call(method, path, opts);
+  };
+  const card = hallLeagues(held, HALL, TOKEN, () => {});
+  await card.load();
+  card.ask(bankers.id);
+  const sending = card.confirm(bankers.id);
+  card.ask(aces.id);
+  assert.equal(card.state.asking, bankers.id, "asking about another league is refused while one is sending");
+  card.ask(bankers.id);
+  assert.equal(card.state.sending, bankers.id);
+  land();
+  assert.equal(await sending, true);
+  assert.equal(card.state.asking, null);
+  card.ask(aces.id);
+  assert.equal(card.state.asking, aces.id, "once it lands, a new question opens");
+});
+
+test("focus after a question closes: Keep it and a refused remove go back to that Remove; a remove lands on the next row, the one before, or the heading", async () => {
+  assert.deepEqual(focusAfterRemove([aces, bankers, cutters], bankers.id, [aces, cutters]), { to: "row", id: cutters.id });
+  assert.deepEqual(focusAfterRemove([aces, bankers, cutters], cutters.id, [aces, bankers]), { to: "row", id: bankers.id });
+  assert.deepEqual(focusAfterRemove([aces, bankers, cutters], aces.id, [bankers, cutters]), { to: "row", id: bankers.id });
+  assert.deepEqual(focusAfterRemove([aces, bankers, cutters], aces.id, [cutters]), { to: "row", id: cutters.id }, "a row the reread dropped is skipped");
+  assert.deepEqual(focusAfterRemove([bankers], bankers.id, []), { to: "heading" });
+  assert.deepEqual(focusAfterRemove([aces], bankers.id, [cutters]), { to: "row", id: cutters.id }, "an unknown id lands on the first row left");
+
+  const t = run({
+    [LIST]: [list(aces, bankers, cutters), list(aces, cutters)],
+    [`DELETE ${hallPath(bankers.id)}`]: [{ ok: false, code: "offline", message: "Couldn't reach Runout." }, { ok: true, data: { hall: null } }],
+  });
+  await t.card.load();
+  assert.equal(t.card.state.focus, null);
+  t.card.ask(aces.id);
+  t.card.cancel();
+  assert.deepEqual(t.card.state.focus, { to: "row", id: aces.id }, "Keep it: back to that Remove");
+  t.card.ask(bankers.id);
+  assert.equal(t.card.state.focus, null, "a new question clears it (the yes button takes focus)");
+  assert.equal(await t.card.confirm(bankers.id), false);
+  assert.deepEqual(t.card.state.focus, { to: "row", id: bankers.id }, "refused: back to that Remove");
+  t.card.ask(bankers.id);
+  assert.equal(await t.card.confirm(bankers.id), true);
+  assert.deepEqual(t.card.state.focus, { to: "row", id: cutters.id }, "removed: the next row");
+  const cancelled = t.card.state;
+  t.card.cancel();
+  assert.equal(t.card.state, cancelled, "Keep it with no question open changes nothing");
+});
+
 test("the words: the question says what happens before anything is sent, and each league's tag", () => {
   const w = removeWarning("Bankers Night");
   assert.match(w, /^Remove Bankers Night from your hall\?/);
   assert.match(w, /stops showing at your hall in Leagues near you/);
   assert.match(w, /operator can pick a hall again/);
   assert.equal(leagueTag(bankers), "Listed at this hall");
-  assert.equal(leagueTag(aces), "Listed through your venue account");
+  assert.equal(leagueTag(aces), "Listed through the venue account linked to this hall");
+  assert.doesNotMatch(leagueTag(aces), /\byour\b/, "the hall page's owner may not be on that account's staff");
   assert.equal(leagueTag(cutters), "Archived");
-  assert.deepEqual(initialHallLeagues(), { loading: true, hidden: false, leagues: [], asking: null, sending: null, said: "", problem: null });
+  assert.deepEqual(initialHallLeagues(), { loading: true, hidden: false, leagues: [], asking: null, sending: null, said: "", problem: null, focus: null });
 });
 
 test("source: the edit page shows the card for its hall with the sign-in; the card draws nothing while loading or hidden and only confirms through the guard", () => {
@@ -164,6 +216,11 @@ test("source: the edit page shows the card for its hall with the sign-in; the ca
   assert.match(card, /Leagues listed at your hall/);
   assert.match(card, /disabled=\{!mayConfirm\(state, l\.id\)\}/);
   assert.match(card, /onClick=\{\(\) => void card\.confirm\(l\.id\)\}/);
+  // Remove only asks: its onClick is exactly card.ask, and the yes button is the one place that confirms.
+  const remove = card.slice(card.lastIndexOf("<button", card.indexOf(">\n                    Remove\n")), card.indexOf(">\n                    Remove\n"));
+  assert.match(remove, /onClick=\{\(\) => card\.ask\(l\.id\)\}\s*$/, "Remove's onClick is card.ask(l.id) and nothing else");
+  assert.equal(card.split("card.confirm(").length - 1, 1, "card.confirm( shows up once, on the yes button");
+  assert.equal(card.split("card.ask(").length - 1, 1, "card.ask( shows up once, on Remove");
   assert.match(card, /removeWarning\(l\.name\)/);
   assert.doesNotMatch(card, /\.(phone|email)\b/, "no contact field is drawn");
 });
