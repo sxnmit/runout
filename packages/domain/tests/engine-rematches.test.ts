@@ -1,14 +1,17 @@
 // Players said they met the same opponent several times in one night. These
-// tests pin the draw rule that answers it: nobody repeats an opponent while a
-// draw without a rematch exists; when one can't be avoided, the draw has the
-// fewest, and a back-to-back rematch counts most. Round 1, the byes rule,
-// late players and the fixed seed work as before.
+// tests pin the draw rule that answers it: on a field of up to EXACT_MAX
+// players nobody repeats an opponent while a draw without a rematch exists;
+// bigger fields get far fewer rematches; when one can't be avoided, the draw
+// keeps them few, and a back-to-back rematch counts most. Round 1, the byes
+// rule, late players and the fixed seed work as before.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   addPlayer,
   createTournament,
   currentMatches,
+  EXACT_MAX,
+  fewerRematches,
   matchesOnTables,
   reportWinner,
   start,
@@ -356,5 +359,155 @@ test("three recorded tournaments with forced rematches are drawn exactly as reco
     const text = t.draws.map((d) => `${name(d.bye)}:${d.order.map(name).join(",")}`).join("/");
     return createHash("sha256").update(text).digest("hex").slice(0, 16);
   };
-  assert.deepEqual([fingerprint(7, 6), fingerprint(24, 9), fingerprint(16, 12, 1)], ["a25de318e3eadb0c", "da111fa4d4d206a1", "f525939170e2838f"]);
+  assert.deepEqual([fingerprint(7, 6), fingerprint(24, 9), fingerprint(16, 12, 1)], ["a25de318e3eadb0c", "7c70477bec9d75e1", "63e86210cbbd4b00"]);
+});
+
+/**
+ * A running tournament on a crowded made-up history: about `density` of all
+ * pairs have met, some two or three times, across earlier rounds, and with an
+ * odd field some players have already sat out. Reporting `last` draws the
+ * next round.
+ */
+function crowded(n: number, seed: number, density: number) {
+  const rounds = 6;
+  const rng = rngFrom(seed);
+  let t = createTournament({ tables: 1 }, rng);
+  for (let i = 0; i < n; i++) t = addPlayer(t, { name: `P${i}`, lives: 99 }, rng);
+  const id = (i: number) => t.players[i].id;
+  const matches: Match[] = [];
+  let k = 0;
+  for (let a = 0; a < n; a++) {
+    for (let b = a + 1; b < n; b++) {
+      if (rng() >= density) continue;
+      const times = 1 + (rng() < 0.3 ? 1 : 0) + (rng() < 0.1 ? 1 : 0);
+      for (let r = 0; r < times; r++) {
+        matches.push({ id: `h${k++}`, round: 1 + Math.floor(rng() * rounds), a: id(a), b: id(b), table: 1, winner: id(a) });
+      }
+    }
+  }
+  matches.push({ id: "last", round: rounds, a: id(0), b: id(1), table: 1, winner: null });
+  const byes = t.players.map(() => (n % 2 === 1 && rng() < 0.4 ? 1 : 0));
+  t = {
+    ...t,
+    status: "running",
+    round: rounds,
+    matches,
+    draws: [{ round: rounds, at: 0, order: [], bye: null }],
+    players: t.players.map((p, i) => ({ ...p, byes: byes[i] })),
+  };
+  return { t, finish: () => reportWinner(t, "last", id(0), rng) };
+}
+
+/** The cheapest draw the rules allow, by an exact search over every set of seats. */
+function cheapestExact(before: Tournament): number {
+  const ids = before.players.map((p) => p.id);
+  const fewest = Math.min(...before.players.map((p) => p.byes));
+  const sitOut = ids.length % 2 === 1 ? ids.filter((_, i) => before.players[i].byes === fewest) : [null];
+  const paid = new Map<string, number>();
+  for (const m of before.matches) {
+    const pair = pairKey(m.a, m.b);
+    paid.set(pair, (paid.get(pair) ?? 0) + 2 + (m.round === before.round ? 1 : 0));
+  }
+  let best = Infinity;
+  for (const bye of sitOut) {
+    const seats = ids.filter((x) => x !== bye);
+    const cost = seats.map((a) => seats.map((b) => paid.get(pairKey(a, b)) ?? 0));
+    const k = seats.length;
+    const dp = new Float64Array(1 << k).fill(Infinity);
+    dp[0] = 0;
+    for (let mask = 0; mask < (1 << k) - 1; mask++) {
+      if (dp[mask] === Infinity) continue;
+      let i = 0;
+      while (mask & (1 << i)) i++;
+      for (let j = i + 1; j < k; j++) {
+        if (mask & (1 << j)) continue;
+        const next = mask | (1 << i) | (1 << j);
+        dp[next] = Math.min(dp[next], dp[mask] + cost[i][j]);
+      }
+    }
+    best = Math.min(best, dp[(1 << k) - 1]);
+  }
+  return best;
+}
+
+test("on crowded histories of 9 to 18 players, a rematch-free draw is always found when there is one", () => {
+  // The Reviewer's hard cases: 50 to 92% of pairs already met, some pairs two
+  // or three times, mixed byes. The shuffles and the swap step alone missed a
+  // rematch-free draw in 112 of these 1,125.
+  let free = 0;
+  let forced = 0;
+  for (const n of [9, 11, 12, 13, 14, 15, 16, 17, 18]) {
+    for (const density of [0.5, 0.65, 0.75, 0.85, 0.92]) {
+      for (let seed = 1; seed <= 25; seed++) {
+        const { t: before, finish } = crowded(n, seed * 7919 + n * 31 + Math.round(density * 100), density);
+        const after = finish();
+        const d = after.draws.at(-1)!;
+        const got = drawCost(before, roundPairs(after, after.round));
+        const where = `${n} players, ${density}, seed ${seed}`;
+        assert.equal(new Set([...d.order, ...(d.bye ? [d.bye] : [])]).size, n, `${where}: someone drawn twice or left out`);
+        if (d.bye) {
+          const fewest = Math.min(...before.players.map((p) => p.byes));
+          assert.equal(before.players.find((p) => p.id === d.bye)!.byes, fewest, `${where}: bye to someone with more byes`);
+        }
+        if (cheapestExact(before) === 0) {
+          free += 1;
+          assert.equal(got, 0, `${where}: a rematch was drawn though a draw without one exists`);
+        } else forced += 1;
+      }
+    }
+  }
+  assert.ok(free > 400 && forced > 100, `${free} free and ${forced} forced cases`);
+});
+
+test("the exact search stays quick on the biggest field it covers, even with no rematch-free draw", () => {
+  // The field split into odd groups whose players have met everyone outside
+  // their own group: even the bye can't make every group even, so no
+  // rematch-free draw exists and the search has to rule out every branch.
+  for (const sizes of [[9, 11], [5, 7, 7], [1, 19], [1, 1, 17]]) {
+    const n = sizes.reduce((x, y) => x + y);
+    assert.ok(n === EXACT_MAX || n === EXACT_MAX - 1);
+    const groupOf = (i: number) => sizes.findIndex((_, g) => i < sizes.slice(0, g + 1).reduce((x, y) => x + y));
+    const met: Array<[number, number]> = [];
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) if (groupOf(a) !== groupOf(b)) met.push([a, b]);
+    const { t: before, finish } = midway(n, met.filter(([a, b]) => !(a === 0 && b === n - 1)), [0, n - 1]);
+    const t0 = performance.now();
+    const t = finish();
+    const ms = performance.now() - t0;
+    assert.ok(ms < 1000, `${n} players: the draw took ${Math.round(ms)} ms`);
+    const d = t.draws.at(-1)!;
+    assert.equal(new Set([...d.order, ...(d.bye ? [d.bye] : [])]).size, n);
+    assert.ok(drawCost(before, roundPairs(t, 2)) > 0, `${n} players: the groups should force a rematch`);
+  }
+});
+
+test("the swap step breaks a tie the same way every time: a-x and b-y before a-y and b-x", () => {
+  // Matches a-b and x-y have both met (cost 2 each). Crossing to a-x, b-y and
+  // swapping to a-y, b-x both cost 2, so they tie; the first is kept.
+  const [a, b, x, y] = [0, 1, 2, 3];
+  const n = 4;
+  const costs = new Int32Array(n * n);
+  const met = (p: number, q: number) => {
+    costs[p * n + q] = 2;
+    costs[q * n + p] = 2;
+  };
+  met(a, b);
+  met(x, y);
+  met(b, y);
+  met(a, y);
+  const order = [a, b, x, y];
+  assert.equal(fewerRematches(order, null, [false, false, false, false], costs, n), null);
+  assert.deepEqual(order, [a, x, b, y]);
+
+  // The other way round: when only a-y, b-x is cheaper, it is taken.
+  const costs2 = new Int32Array(n * n);
+  const met2 = (p: number, q: number) => {
+    costs2[p * n + q] = 2;
+    costs2[q * n + p] = 2;
+  };
+  met2(a, b);
+  met2(x, y);
+  met2(a, x);
+  const order2 = [a, b, x, y];
+  fewerRematches(order2, null, [false, false, false, false], costs2, n);
+  assert.deepEqual(order2, [a, y, x, b]);
 });
