@@ -67,3 +67,42 @@ export async function clearLeagueHall(tx: LeagueTx, userId: string | null, leagu
   const r = await one(tx, "select public.server_league_hall_clear($1::uuid, $2::uuid, $3::boolean) as r", [userId, leagueId, operator]);
   return r.status as HallClearStatus;
 }
+
+/**
+ * A league that names a hall, as the hall's owner sees it: public fields only
+ * (no key, contact field or operator). through "venue": the league points at
+ * the venue account linked to the hall page, not at the page itself.
+ */
+export type HallLeague = { id: string; name: string; archived: boolean; through: "hall" | "venue" };
+
+/** The most leagues one hall's list shows. */
+export const MAX_HALL_LEAGUES = 100;
+
+/**
+ * The leagues whose hall is this hall page, or the venue account linked to it,
+ * by name: what its owner may take off it (0228's clear lets a hall page's
+ * owner clear both). "not-yours": no such hall page, or userId isn't one of
+ * its owners; the same answer for both, so a hidden page's id gives nothing
+ * away. The owner check reads 0190's server_venue_profile_get (runout_server
+ * can't read hall pages or their owners itself); the leagues are runout_server's
+ * own select on league.leagues.
+ */
+export async function leaguesAtHall(tx: LeagueTx, userId: string, hallId: string): Promise<{ status: "ok"; leagues: HallLeague[] } | { status: "not-yours" }> {
+  const page = await one(tx, "select public.server_venue_profile_get($1::uuid, now()) as r", [hallId]);
+  const owners = (json<unknown[]>(page.owners) ?? []).map(String);
+  if (!owners.includes(userId)) return { status: "not-yours" };
+  const account = text(page.venueId);
+  const { rows } = await tx.sql.query<{ id: string; name: string; archived: boolean; through: string }>(
+    `select l.id::text as id, l.name, l.archived_at is not null as archived,
+            case when l.venue_id = $1::uuid then 'hall' else 'venue' end as through
+       from league.leagues l
+      where l.venue_id = $1::uuid or ($2::uuid is not null and l.venue_id = $2::uuid)
+      order by lower(l.name), l.id
+      limit $3::integer`,
+    [hallId, account, MAX_HALL_LEAGUES],
+  );
+  return {
+    status: "ok",
+    leagues: rows.map((r) => ({ id: String(r.id), name: String(r.name), archived: r.archived === true || String(r.archived) === "true", through: r.through === "venue" ? "venue" : "hall" })),
+  };
+}

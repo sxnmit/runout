@@ -12,9 +12,13 @@
 //                                          or { venueId: null }: clear it (the key is enough, even
 //                                          with a sign-in that has run out)
 //   DELETE /api/v1/leagues/:leagueId/hall  signed in, no key: the hall's owner or an admin clears it
+//   GET    /api/v1/leagues/halls/:hallId   signed in: a hall page's owner sees the leagues that name it
+//                                          (the page, or the venue account linked to it), to take a wrong
+//                                          one off with the DELETE above. Public fields only; counted per
+//                                          address like Leagues near you (publicReads)
 
 import { z } from "zod";
-import { clearLeagueHall, hallChoices, leagueHall, setLeagueHall } from "@runout/db/league/hall";
+import { clearLeagueHall, hallChoices, leagueHall, leaguesAtHall, setLeagueHall } from "@runout/db/league/hall";
 import { Uuid } from "../../contract.ts";
 import { refuse } from "../http.ts";
 import type { LeagueRoute } from "./handle.ts";
@@ -26,6 +30,8 @@ const L = "/api/v1/leagues";
 export const NOT_YOUR_HALL = "You can only pick a hall you own or work at. Nothing was changed.";
 export const NOT_HALL_OWNER = "Only the hall's owner or a Runout admin can take a league off this hall. Nothing was changed.";
 const SIGN_IN_FIRST = "Sign in to pick the league's hall: it can only be a hall you own or work at. Nothing was changed.";
+/** The same answer for "no such hall page" and "not your hall", so a hidden page's id gives nothing away. */
+export const NOT_YOUR_HALL_LIST = "There's no such hall, or it isn't yours. Only a hall's owner sees the leagues listed at it.";
 export const SIGN_IN_RAN_OUT = "Your sign-in has run out. Sign in again, then pick the hall. Nothing was changed.";
 
 export const HALL_ROUTES: LeagueRoute[] = [
@@ -35,6 +41,17 @@ export const HALL_ROUTES: LeagueRoute[] = [
     access: "account",
     async run(ctx) {
       return { data: { halls: await hallChoices(ctx.tx, ctx.userId as string) } };
+    },
+  },
+  {
+    method: "GET",
+    pattern: `${L}/halls/:hallId`,
+    access: "account",
+    publicReads: true,
+    async run(ctx) {
+      const found = await leaguesAtHall(ctx.tx, ctx.userId as string, ctx.params.hallId);
+      if (found.status !== "ok") return refuse({ code: "not-found", message: NOT_YOUR_HALL_LIST });
+      return { data: { leagues: found.leagues } };
     },
   },
   {
