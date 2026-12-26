@@ -30,6 +30,9 @@ import {
 } from "@/lib/leagues/view";
 import { MadeTeam, NewTeamForm } from "../new-team";
 import { HallPicker } from "./hall-picker";
+import { NewCaptainCodes, NextSeason } from "./next-season";
+import type { NewCaptainCode } from "@/lib/leagues/next-season";
+import { CARRY_WORDS, carryFromRefusal } from "@runout/domain/league-carry";
 import { Bracket, CopyButton, LeagueFrame, Problem, ScheduleList, StandingsTables, useLeagueRead, useSeasonViews } from "../shared";
 
 type Act = (method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown, done?: string) => Promise<LeagueResult<unknown>>;
@@ -155,7 +158,7 @@ export default function ManageLeague({ leagueId }: { leagueId: string }) {
       </p>
       <Problem text={problem} />
       <HallPicker leagueId={league.id} operatorKey={key} archived={league.archived} />
-      <Seasons league={league} act={act} refresh={reload} />
+      <Seasons league={league} act={act} refresh={reload} operatorKey={key} />
       <LeagueSettings
         league={league}
         act={act}
@@ -254,9 +257,11 @@ function LeagueSettings({ league, act, onDeleted }: { league: PublicLeague; act:
   );
 }
 
-function Seasons({ league, act, refresh }: { league: PublicLeague; act: Act; refresh: () => Promise<void> }) {
+function Seasons({ league, act, refresh, operatorKey }: { league: PublicLeague; act: Act; refresh: () => Promise<void>; operatorKey: string }) {
   const live = league.seasons.filter((s) => s.status !== "cancelled");
   const [picked, setPicked] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const [codes, setCodes] = useState<NewCaptainCode[]>([]);
   const [adding, setAdding] = useState(false);
   const season = league.seasons.find((s) => s.id === picked) ?? live.at(-1) ?? league.seasons.at(-1) ?? null;
   return (
@@ -294,7 +299,36 @@ function Seasons({ league, act, refresh }: { league: PublicLeague; act: Act; ref
         />
       )}
       {!season && !adding && <p className="empty">No seasons yet. Make one to start taking teams.</p>}
-      {season && <SeasonPanel key={season.id} leagueId={league.id} season={season} act={act} refresh={refresh} />}
+      {said && (
+        <p className="banner" role="status">
+          {said}
+        </p>
+      )}
+      {codes.length > 0 && <NewCaptainCodes codes={codes} onClose={() => setCodes([])} />}
+      {season && (
+        <SeasonPanel
+          key={season.id}
+          leagueId={league.id}
+          season={season}
+          act={act}
+          refresh={refresh}
+          operatorKey={operatorKey}
+          next={
+            !league.archived && carryFromRefusal(season.status) === null
+              ? {
+                  operatorKey,
+                  onMade: async (id, text, made) => {
+                    // The codes first: they are shown once, so a failed reload must not lose them.
+                    setCodes(made);
+                    setSaid(text);
+                    await refresh();
+                    setPicked(id);
+                  },
+                }
+              : null
+          }
+        />
+      )}
     </section>
   );
 }
@@ -392,9 +426,12 @@ function SeasonEditor({ title, start, onSave, onCancel }: { title: string; start
   );
 }
 
-function SeasonPanel({ leagueId, season, act, refresh }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void> }) {
+type NextProps = { operatorKey: string; onMade: (seasonId: string, said: string, codes: NewCaptainCode[]) => Promise<void> } | null;
+
+function SeasonPanel({ leagueId, season, act, refresh, operatorKey, next }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void>; operatorKey: string; next: NextProps }) {
   const base = seasonPath(leagueId, season.id);
   const [editing, setEditing] = useState(false);
+  const [nexting, setNexting] = useState(false);
   const [asking, setAsking] = useState<SeasonAction | null>(null);
   const played = season.status === "running" || season.status === "playoffs" || season.status === "done";
   const views = useSeasonViews(leagueId, played ? season.id : null);
@@ -464,6 +501,11 @@ function SeasonPanel({ leagueId, season, act, refresh }: { leagueId: string; sea
                 {ACTION_LABELS[a]}
               </button>
             ))}
+            {next && !nexting && (
+              <button type="button" className="btn small primary" onClick={() => setNexting(true)}>
+                {CARRY_WORDS.title}
+              </button>
+            )}
           </div>
         )}
         {asking && (
@@ -480,8 +522,9 @@ function SeasonPanel({ leagueId, season, act, refresh }: { leagueId: string; sea
           </div>
         )}
       </section>
+      {next && nexting && <NextSeason leagueId={leagueId} seasonId={season.id} operatorKey={next.operatorKey} onCancel={() => setNexting(false)} onMade={(id, text, made) => void next.onMade(id, text, made)} />}
       <Divisions leagueId={leagueId} season={season} act={act} />
-      <Teams leagueId={leagueId} season={season} act={act} refresh={refresh} />
+      <Teams leagueId={leagueId} season={season} act={act} refresh={refresh} operatorKey={operatorKey} />
       {played && (
         <>
           <section className="stack" aria-label="Schedule and results">
@@ -608,9 +651,22 @@ function DivisionRow({ d, path, act, editable }: { d: Division; path: string; ac
   );
 }
 
-function Teams({ leagueId, season, act, refresh }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void> }) {
+function Teams({ leagueId, season, act, refresh, operatorKey }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void>; operatorKey: string }) {
   const [adding, setAdding] = useState(false);
   const [made, setMade] = useState<NewTeamReply | null>(null);
+  // New captain code (decision 0048 D-N03): the code is shown on its team's row this once and kept
+  // nowhere. Nothing on the list changes, so the league isn't read again (a failed read would take
+  // the code off the screen).
+  const [fresh, setFresh] = useState<{ teamId: string; name: string; code: string } | null>(null);
+  const [codeProblem, setCodeProblem] = useState<{ teamId: string; text: string } | null>(null);
+  const newCode = async (t: { id: string; name: string }) => {
+    setFresh(null);
+    setCodeProblem(null);
+    const r = await leagueCall<{ captainCode?: unknown }>("POST", `${teamPath(leagueId, season.id, t.id)}/captain-code`, { key: operatorKey });
+    const code = r.ok ? r.data.captainCode : null;
+    if (r.ok && typeof code === "string" && code) setFresh({ teamId: t.id, name: t.name, code });
+    else setCodeProblem({ teamId: t.id, text: r.ok ? "The server didn't send a new code. Try again." : r.error.code === "wrong-key" ? "This device's operator key isn't this league's." : r.error.message });
+  };
   const byDivision = useMemo(() => season.divisions.map((d) => ({ d, teams: season.teams.filter((t) => t.divisionId === d.id) })), [season]);
   const locked = !(season.status === "draft" || season.status === "open");
   const over = season.status === "done" || season.status === "cancelled";
@@ -666,10 +722,26 @@ function Teams({ leagueId, season, act, refresh }: { leagueId: string; season: L
                             ))}
                           </select>
                         )}
+                        <NewCodeButton name={t.name} onGo={() => newCode(t)} />
                         <WithdrawButton name={t.name} locked={locked} onGo={() => act("DELETE", teamPath(leagueId, season.id, t.id), undefined, `${t.name} withdrawn.`)} />
                       </span>
                     )}
                   </div>
+                  {fresh?.teamId === t.id && (
+                    <section className="card stack" role="status" aria-label={`New captain code for ${t.name}`}>
+                      <p className="small">{CARRY_WORDS.operatorShown(fresh.name)}</p>
+                      <p className="lg-key" aria-label={`${fresh.name}'s new captain code`}>
+                        {fresh.code}
+                      </p>
+                      <div className="btn-row">
+                        <CopyButton text={fresh.code} label={`Copy ${fresh.name}'s captain code`} />
+                        <button type="button" className="btn small primary" onClick={() => setFresh(null)}>
+                          Done
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                  {codeProblem?.teamId === t.id && <Problem text={codeProblem.text} />}
                 </li>
               ))}
             </ul>
@@ -677,6 +749,42 @@ function Teams({ leagueId, season, act, refresh }: { leagueId: string; season: L
         ),
       )}
     </section>
+  );
+}
+
+/** New captain code: asks once (the old code stops for every captain), then the operator's step. */
+function NewCodeButton({ name, onGo }: { name: string; onGo: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!asking)
+    return (
+      <button type="button" className="btn small" onClick={() => setAsking(true)}>
+        New captain code
+      </button>
+    );
+  return (
+    <span className="stack" role="group" aria-label={`New captain code for ${name}?`}>
+      <span className="small">{CARRY_WORDS.operatorAsk(name)}</span>
+      <span className="btn-row">
+        <button
+          type="button"
+          className="btn small primary"
+          disabled={busy}
+          aria-busy={busy}
+          onClick={async () => {
+            setBusy(true);
+            await onGo();
+            setBusy(false);
+            setAsking(false);
+          }}
+        >
+          Make a new code
+        </button>
+        <button type="button" className="btn small" disabled={busy} onClick={() => setAsking(false)}>
+          Keep the code
+        </button>
+      </span>
+    </span>
   );
 }
 

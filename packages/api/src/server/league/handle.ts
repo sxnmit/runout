@@ -46,6 +46,7 @@ import { PLAYOFF_ROUTES } from "./playoffs.ts";
 import { PRIVACY_ROUTES } from "./privacy.ts";
 import { NEAR_ROUTES } from "./near.ts";
 import { HALL_ROUTES } from "./hall.ts";
+import { CARRY_ROUTES } from "./carry.ts";
 import { PUBLIC_READS_PER_MINUTE } from "../venue-finder-handle.ts";
 import { WrongCode } from "./wrong-code.ts";
 
@@ -123,7 +124,7 @@ export type LeagueRoute = {
 export const SIGN_IN_HEADER = LEAGUE_SIGN_IN_HEADER;
 
 /** Every league route. L3 to L6 add their lists here (one line each). */
-export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES, ...NEAR_ROUTES, ...HALL_ROUTES];
+export const LEAGUE_ROUTES: LeagueRoute[] = [...SETUP_ROUTES, ...TEAM_ROUTES, ...SCHEDULE_ROUTES, ...RESULT_ROUTES, ...PLAYOFF_ROUTES, ...PRIVACY_ROUTES, ...NEAR_ROUTES, ...HALL_ROUTES, ...CARRY_ROUTES];
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 

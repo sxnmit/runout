@@ -21,6 +21,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Text } from "@/components/ui/text";
 import { copyText } from "@/lib/copy-text";
 import { LIMITS } from "@runout/domain/league";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import { appLeagueDeps } from "./app-deps.ts";
 import { newJoinLink, removePlayer, renameTeam, setPlayerRole, withdrawTeam, type TeamRef } from "./calls.ts";
 import { rosterButtons, withdrawWords, WITHDRAWN_HREF, type CaptainChange } from "./captain.ts";
@@ -81,12 +82,53 @@ export function CaptainTools({ teamRef, team, seasonStatus, joinCode, myRosterId
 type Part = { teamRef: TeamRef; onChanged(change: CaptainChange): void };
 
 /** The roster, with each player's role and Remove (asked once more) as the server allows them. */
+/**
+ * A new captain code (decision 0048 D-N03), shown this once with Copy and Done, after this phone's
+ * captain took a captain off or stepped one down (`kept` says whether this phone holds it now). A
+ * captain who leaves by themselves is shown no code: the operator hands it to the ones who stay.
+ */
+export function NewCodeCard({ code, said, kept, onDone }: { code: string; said: string; kept: boolean; onDone(): void }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  return (
+    <CardContent className="gap-2" aria-label="New captain code">
+      <Text className="font-semibold">New captain code</Text>
+      <Text variant="small">{said}</Text>
+      <Text selectable aria-label="The team's new captain code" className="font-semibold">
+        {code}
+      </Text>
+      <Text variant="caption">{kept ? CARRY_WORDS.codeKept : CARRY_WORDS.codeNotKept}</Text>
+      <View className="flex-row flex-wrap gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onPress={async () => setCopied((await copyText(code)) === "copied" ? "New captain code copied." : "Couldn't copy. Press and hold the code to copy it.")}
+        >
+          <Text>Copy code</Text>
+        </Button>
+        <Button size="sm" onPress={onDone}>
+          <Text>Done</Text>
+        </Button>
+      </View>
+      {copied ? <Said text={copied} tone="info" /> : null}
+    </CardContent>
+  );
+}
+
 function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & { team: TeamView; seasonStatus: SeasonStatus; myRosterId: string | null }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   // The result goes on the row it is about; a row that is gone (removed) has it under the roster.
   const [note, setNote] = useState<{ row: string; tone: "info" | "error"; text: string } | null>(null);
   const onNote = (row: string, n: NonNullable<Note>) => setNote({ row, ...n });
+  // A new captain code after a captain came off or stepped down (decision 0048 D-N03), shown this once.
+  // `after`: the change to report once the page may read again with the new code.
+  const [fresh, setFresh] = useState<{ code: string; said: string; kept: boolean; after: CaptainChange } | null>(null);
+  // A code this phone couldn't keep stays on screen until Done: reading the page again with the
+  // old code, which no longer works, would take these tools (and the code) off the screen.
+  const showCode = (code: { captainCode: string; kept: boolean } | undefined, said: string, after: CaptainChange) => {
+    if (code) setFresh({ code: code.captainCode, said, kept: code.kept, after });
+    if (!code || code.kept) onChanged(after);
+  };
   const deps = appLeagueDeps();
   const changeRole = async (p: RosterEntry, to: "captain" | "player") => {
     setBusy(p.id);
@@ -98,7 +140,7 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
         ? { tone: "info", text: to === "captain" ? `${p.name} is now a captain. Send them the captain code so they can use these tools.` : `${p.name} is now a player.` }
         : { tone: "error", text: out.message },
     );
-    if (out.ok) onChanged({ kind: "team", team: out.data });
+    if (out.ok) showCode(out.data.newCode, CARRY_WORDS.captainSteppedDown(p.name), { kind: "team", team: out.data.team });
   };
   const remove = async (p: RosterEntry) => {
     setBusy(p.id);
@@ -106,7 +148,11 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
     setBusy(null);
     setAsking(null);
     onNote(p.id, out.ok ? { tone: "info", text: `${p.name} is off the roster.` } : { tone: "error", text: out.message });
-    if (out.ok) onChanged({ kind: "removed", rosterId: p.id });
+    if (out.ok) showCode(out.data, CARRY_WORDS.captainRemoved(p.name), { kind: "removed", rosterId: p.id });
+  };
+  const doneWithCode = () => {
+    if (fresh && !fresh.kept) onChanged(fresh.after);
+    setFresh(null);
   };
   return (
     <Card>
@@ -164,6 +210,7 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
         })}
       </CardContent>
       {note && !team.roster.some((p) => p.id === note.row) ? cardNote(note) : null}
+      {fresh ? <NewCodeCard code={fresh.code} said={fresh.said} kept={fresh.kept} onDone={doneWithCode} /> : null}
     </Card>
   );
 }

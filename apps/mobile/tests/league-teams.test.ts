@@ -258,7 +258,8 @@ test("roles: sends the role for that roster row with the captain code", async ()
   const out = await setPlayerRole(d, ref, R2, "captain");
   assert.deepEqual([d.sent[0].method, d.sent[0].url, d.sent[0].auth, d.sent[0].body], ["PATCH", `${TEAM_URL}/players/${R2}`, `Bearer ${CAPTAIN}`, { role: "captain" }]);
   assert.equal(out.ok, true);
-  if (out.ok) assert.equal(out.data.roster[1].role, "captain");
+  if (out.ok) assert.equal(out.data.team.roster[1].role, "captain");
+  assert.equal(out.ok && out.data.newCode, undefined, "making a captain gives no new code");
 
   const no = deps(() => error(422, "refused", "A team needs a captain. Make someone else captain first."));
   await no.codes.put(held());
@@ -307,6 +308,77 @@ test("remove: a refusal or offline changes nothing here", async () => {
   await off.codes.put(held({ rosterId: R1, leaveCode: LEAVE }));
   assert.equal((await removePlayer(off, ref, R1)).ok, false);
   assert.equal((await off.codes.get(T))?.leaveCode, LEAVE);
+});
+
+// Decision 0048 D-N03: taking off any captain gives the team a new captain code, answered once.
+// This phone keeps it in place of the old code, which stopped working.
+const NEW_CODE = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
+test("remove a captain: the new captain code replaces this phone's old one, keeps the join link, and is answered once", async () => {
+  const TEAM = { id: T, seasonId: S, divisionId: D, name: "Break Point", withdrawn: false, roster: [] };
+  const d = deps((_req, n) => (n === 1 ? data(200, { left: true, captainCode: NEW_CODE }) : data(200, { team: TEAM })));
+  await d.codes.put(held({ rosterId: R1, leaveCode: LEAVE, joinCode: JOIN }));
+  const out = await removePlayer(d, ref, R2);
+  assert.deepEqual(out, { ok: true, data: { captainCode: NEW_CODE, kept: true } });
+  const kept = await d.codes.get(T);
+  assert.deepEqual(kept && [kept.captainCode, kept.joinCode, kept.rosterId, kept.leaveCode, kept.role], [NEW_CODE, JOIN, R1, LEAVE, "captain"]);
+  // The next captain step goes with the new code.
+  await setPlayerRole(d, ref, R1, "captain");
+  assert.deepEqual(d.sent.map((x) => x.auth), [`Bearer ${CAPTAIN}`, `Bearer ${NEW_CODE}`]);
+});
+
+test("remove a captain: when this phone can't keep the new code it still answers it, so the screen says to copy it now", async () => {
+  const d = deps(() => data(200, { left: true, captainCode: NEW_CODE }));
+  await d.codes.put(held({ rosterId: R1, leaveCode: LEAVE }));
+  d.codes.put = async () => {
+    throw new Error("keychain locked");
+  };
+  assert.deepEqual(await removePlayer(d, ref, R2), { ok: true, data: { captainCode: NEW_CODE, kept: false } });
+  // A reply with no code (an ordinary player) changes no code here.
+  const plain = deps(() => data(200, { left: true }));
+  await plain.codes.put(held({}));
+  assert.deepEqual(await removePlayer(plain, ref, R2), { ok: true, data: undefined });
+  assert.equal((await plain.codes.get(T))?.captainCode, CAPTAIN);
+});
+
+// Reviewer, PR 402 r3 (minor): `kept` is what the store answered, not that put() didn't throw.
+test("a new captain code counts as kept only when the store answers that code back", async () => {
+  const TEAM = { id: T, seasonId: S, divisionId: D, name: "Break Point", withdrawn: false, roster: [] };
+  for (const [name, run, answer] of [
+    ["remove", (d: LeagueDeps) => removePlayer(d, ref, R2), { left: true, captainCode: NEW_CODE }],
+    ["step down", (d: LeagueDeps) => setPlayerRole(d, ref, R2, "player"), { team: TEAM, captainCode: NEW_CODE }],
+  ] as const) {
+    const d = deps(() => data(200, answer));
+    await d.codes.put(held({}));
+    const put = d.codes.put.bind(d.codes);
+    // A store that saves but answers the code it already had (another write won): not kept.
+    d.codes.put = async (c) => ({ ...(await put(c)), captainCode: CAPTAIN });
+    const out = await run(d);
+    const code = out.ok ? (name === "remove" ? out.data : (out.data as { newCode?: unknown }).newCode) : null;
+    assert.deepEqual(code, { captainCode: NEW_CODE, kept: false }, name);
+    // The same store answering the new code: kept.
+    const ok = deps(() => data(200, answer));
+    await ok.codes.put(held({}));
+    const out2 = await run(ok);
+    const code2 = out2.ok ? (name === "remove" ? out2.data : (out2.data as { newCode?: unknown }).newCode) : null;
+    assert.deepEqual(code2, { captainCode: NEW_CODE, kept: true }, name);
+  }
+});
+
+test("step a captain down: the new captain code replaces this phone's old one and comes back with the team", async () => {
+  const TEAM = { id: T, seasonId: S, divisionId: D, name: "Break Point", withdrawn: false, roster: [] };
+  const d = deps(() => data(200, { team: TEAM, captainCode: NEW_CODE }));
+  await d.codes.put(held({ rosterId: R1, leaveCode: LEAVE, joinCode: JOIN }));
+  const out = await setPlayerRole(d, ref, R2, "player");
+  assert.deepEqual(out, { ok: true, data: { team: TEAM, newCode: { captainCode: NEW_CODE, kept: true } } });
+  const kept = await d.codes.get(T);
+  assert.deepEqual(kept && [kept.captainCode, kept.joinCode, kept.leaveCode], [NEW_CODE, JOIN, LEAVE]);
+  // A phone that can't keep it still answers it.
+  const locked = deps(() => data(200, { team: TEAM, captainCode: NEW_CODE }));
+  await locked.codes.put(held({}));
+  locked.codes.put = async () => {
+    throw new Error("keychain locked");
+  };
+  assert.deepEqual(await setPlayerRole(locked, ref, R2, "player"), { ok: true, data: { team: TEAM, newCode: { captainCode: NEW_CODE, kept: false } } });
 });
 
 // ---- withdraw -----------------------------------------------------------------------------

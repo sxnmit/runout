@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import { addEdit, applyChange, leftWords, shownTeam, WITHDRAWN_HREF, type Edits } from "../components/leagues/captain.ts";
 import { leagueLinkFrom } from "../components/leagues/invite.ts";
 import { reveal } from "../components/leagues/reveal.ts";
@@ -219,7 +220,8 @@ const tools = loadFile<Tools>(
     "./captain.ts": real("components/leagues/captain.ts"),
     "./invite.ts": real("components/leagues/invite.ts"),
     "./join-link-share.ts": real("components/leagues/join-link-share.ts"),
-    "@runout/domain/league": import.meta.resolve("@runout/domain/league") },
+    "@runout/domain/league": import.meta.resolve("@runout/domain/league"),
+    "@runout/domain/league-carry": import.meta.resolve("@runout/domain/league-carry") },
   ["Roster", "JoinLink", "Rename", "Withdraw"],
 );
 
@@ -286,7 +288,7 @@ test("M2: rename, role change and removal hand the page the server's answer", as
   const { Rename, Roster } = await tools;
   const renamed = team({ name: "Cue Crew" });
   const promoted = team({ roster: [cap(R1, "Ana"), cap(R2, "Bo")] });
-  fresh({ renameTeam: () => ({ ok: true, data: renamed }), setPlayerRole: () => ({ ok: true, data: promoted }), removePlayer: () => ({ ok: true, data: undefined }) });
+  fresh({ renameTeam: () => ({ ok: true, data: renamed }), setPlayerRole: () => ({ ok: true, data: { team: promoted } }), removePlayer: () => ({ ok: true, data: undefined }) });
   const changes: unknown[] = [];
   const onChanged = (c: unknown) => changes.push(c);
   const r = mount(Rename, { teamRef: ref, name: "Break Point", onChanged });
@@ -608,13 +610,14 @@ const teamPage = loadFile<TeamMod>(
     "@/components/leagues/app-deps": `export const appLeagueDeps = () => "app-deps";`,
     "@/components/leagues/calls": `${recorded(["leaveTeam", "saveCaptainCode", "sendResult"])}
 export const leagueCalls = () => ({});`,
-    "@/components/leagues/captain-tools": nothing(["CaptainTools"]),
+    "@/components/leagues/captain-tools": nothing(["CaptainTools", "NewCodeCard"]),
     "@/components/leagues/reveal-view": `export function Reveal(p) { return { type: "Reveal", props: p }; }`,
     "@/components/leagues/result-form": nothing(["ResultForm"]),
     "@/components/leagues/schedule-list": nothing(["ScheduleList"]),
     "@/components/leagues/use-captain-edits": `export function useCaptainEdits() { return { team: null, apply() {} }; }`,
     "@/components/leagues/use-load": `export function useLoad() { return { load: ${W}.load, again: () => {} }; }`,
     "@/components/finder/badge": nothing(["Badge"]),
+    "@/components/leagues/next-season-card": nothing(["NextSeasonTeamCard"]),
     "expo-router": `${COMMON["expo-router"]}
 export function Link() { return null; }`,
   },
@@ -622,6 +625,8 @@ export function Link() { return null; }`,
     "@runout/domain/league": import.meta.resolve("@runout/domain/league"),
     "@/components/leagues/captain": real("components/leagues/captain.ts"),
     "@/components/leagues/view": real("components/leagues/view.ts"),
+    "@/components/leagues/next-season": real("components/leagues/next-season.ts"),
+    "@runout/domain/league-carry": import.meta.resolve("@runout/domain/league-carry"),
   },
   ["Leave"],
 );
@@ -712,4 +717,23 @@ test("leave card: with no name it says the player who joined on this phone; Stay
   await m.press("Leave Break Point");
   assert.deepEqual(m.errors(), ["Ask your captain to take you off."]);
   assert.deepEqual(world.replaced, []);
+});
+
+// Decision 0048 D-N03 (Reviewer, PR 402 r4): a captain leaving changes the team's captain code but
+// is shown none; the card says so and that the captains who stay ask the league operator.
+test("leave card: a captain who leaves is told the code changed and shown no code; only Done goes back to the list", async () => {
+  const { Leave } = await teamPage;
+  fresh({ leaveTeam: async () => ({ ok: true, data: { codeChanged: true } }) });
+  const m = mount(Leave, { teamRef: ref, name: "Break Point", player: "Ana" });
+  await m.press("Take Ana off the team");
+  await m.press("Take Ana off");
+  assert.deepEqual(world.calls, [{ name: "leaveTeam", args: ["app-deps", ref] }]);
+  assert.deepEqual(world.replaced, [], "still here: the words are on screen");
+  assert.equal(all(m.render()).find((e) => kind(e) === "NewCodeCard"), undefined, "no code card");
+  const said = words(m.render());
+  assert.ok(said.includes(CARRY_WORDS.captainLeft), said);
+  assert.match(said, /ask the league operator for the new one/);
+  assert.doesNotMatch(said, /[0-9a-f]{8}-[0-9a-f]{4}-/, "no code on screen");
+  await m.press("Done");
+  assert.deepEqual(world.replaced, ["/leagues"]);
 });

@@ -66,6 +66,7 @@ export const appLeagueDeps = () => ({ api: { get: rec("GET"), post: rec("POST"),
   "@/components/leagues/standings-table": component(["StandingsTable"]),
   "@/components/leagues/use-load": `export function useLoad(read) { ${W}.reads.push(Promise.resolve().then(read)); return { load: { state: "loading" }, again() {} }; }`,
   "@/components/leagues/use-operator": `export function useOperatorKey() { return { access: ${W}.access, forget: async () => {} }; }`,
+  "@/components/leagues/next-season-operator": component(["StartNextCard", "NextSeasonPicker", "NewCaptainCodesCard"]),
 };
 const real = (p: string) => pathToFileURL(join(here, p)).href;
 const REAL: Record<string, string> = {
@@ -73,6 +74,7 @@ const REAL: Record<string, string> = {
   "@/components/leagues/operator": real("components/leagues/operator.ts"),
   "@/components/leagues/view": real("components/leagues/view.ts"),
   "./operator-keys.ts": real("components/leagues/operator-keys.ts"),
+  "@runout/domain/league-carry": import.meta.resolve("@runout/domain/league-carry"),
 };
 
 const dir = mkdtempSync(join(tmpdir(), "operator-privacy-"));
@@ -119,7 +121,7 @@ async function draw(screen: () => unknown) {
   return tree as { type: unknown; props: Record<string, unknown> };
 }
 
-const ROUTES = ["app/leagues/run/[leagueId]/index.tsx", "app/leagues/run/[leagueId]/[seasonId].tsx"];
+const ROUTES = ["app/leagues/run/[leagueId]/index.tsx", "app/leagues/run/[leagueId]/[seasonId].tsx", "app/leagues/run/[leagueId]/next.tsx"];
 const held = { leagueId: L, leagueName: "Tuesday", key: KEY, accountId: A, at: "2026-12-25T10:00:00Z" };
 
 test("signed out, another account, no key: each operator route shows its gate and sends nothing at all", async () => {
@@ -222,6 +224,7 @@ const OPERATOR_FILES = [
   "components/leagues/operator-app.ts",
   "components/leagues/operator-gate.tsx",
   "components/leagues/operator-tools.tsx",
+  "components/leagues/next-season-operator.tsx",
   "components/leagues/use-operator.ts",
   ...readdirSync(join(here, "app/leagues/run"), { recursive: true })
     .map((p) => join("app/leagues/run", String(p)))

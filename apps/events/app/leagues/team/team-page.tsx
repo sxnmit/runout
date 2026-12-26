@@ -11,6 +11,8 @@ import { fixturePath, leagueCall, leaguePath, teamPath } from "@/lib/leagues/api
 import { deviceStore, forgetTeam, readSaved, saveTeam, teamOf, type SavedTeam } from "@/lib/leagues/saved";
 import type { Fixture, LeagueSeason, PublicLeague, ResultReply, TeamView } from "@/lib/leagues/types";
 import { RESULT_WORDS, STATUS_WORDS, dayLabel, enteredByTeam, joinLink, scoreBody, scoreLabel, sideOf, teamFixtures } from "@/lib/leagues/view";
+import { carriedTeam, latestOf, newCodeAfterChange, teamPagePath, type LaterTeam } from "@/lib/leagues/next-season";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import { CopyButton, LeagueFrame, Problem, StandingsTables, useLeagueRead, useSeasonViews } from "../shared";
 
 export default function TeamPage({ leagueId, seasonId, teamId }: { leagueId: string; seasonId: string; teamId: string }) {
@@ -83,6 +85,9 @@ export default function TeamPage({ leagueId, seasonId, teamId }: { leagueId: str
   );
 }
 
+/** A captain code this device holds that the team no longer takes: the code changed (decision 0048 D-N03), and the operator has the new one. */
+const codeProblem = (error: { code: string; message: string }) => (error.code === "wrong-key" || error.code === "no-key" ? CARRY_WORDS.codeChanged : error.message);
+
 function CodeForm({ leagueId, seasonId, teamId, name, onSaved }: { leagueId: string; seasonId: string; teamId: string; name: string; onSaved: () => void }) {
   const id = useId();
   const [text, setText] = useState("");
@@ -116,15 +121,21 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
   const path = teamPath(league.id, season.id, saved.teamId);
   const key = saved.captainCode as string;
   const [team, setTeam] = useState<TeamView | null>(null);
+  const [later, setLater] = useState<LaterTeam | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [name, setName] = useState(saved.name);
   const [asking, setAsking] = useState(false);
+  // A new captain code after a captain is taken off or steps down (decision 0048 D-N03), shown this once.
+  const [newCode, setNewCode] = useState<{ code: string; said: string; kept: boolean } | null>(null);
 
   const load = useCallback(async () => {
-    const r = await leagueCall<{ team: TeamView }>("GET", path, { key });
-    if (r.ok) setTeam(r.data.team);
-    setProblem(r.ok ? null : r.error.message);
+    const r = await leagueCall<{ team: TeamView; later?: LaterTeam[] }>("GET", path, { key });
+    if (r.ok) {
+      setTeam(r.data.team);
+      setLater(latestOf(r.data.later));
+    }
+    setProblem(r.ok ? null : codeProblem(r.error));
   }, [path, key]);
   useEffect(() => {
     // Reading the roster with the captain code is the screen's first sync.
@@ -135,15 +146,22 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
   const act = async (method: "POST" | "PATCH" | "DELETE", sub: string, body: unknown, done: string) => {
     setProblem(null);
     setNote("");
-    const r = await leagueCall<{ team?: TeamView; joinCode?: string }>(method, `${path}${sub}`, { key, body });
+    const r = await leagueCall<{ team?: TeamView; joinCode?: string; captainCode?: string }>(method, `${path}${sub}`, { key, body });
     if (!r.ok) {
-      setProblem(r.error.message);
+      setProblem(codeProblem(r.error));
       return r;
     }
     if (r.data.team) setTeam(r.data.team);
     setNote(done);
     await onChange();
     return r;
+  };
+  // A captain came off or stepped down: the old code stopped, so this device keeps the new one and shows it once.
+  const keepNewCode = (r: Awaited<ReturnType<typeof act>>, said: string) => {
+    const fresh = r.ok ? newCodeAfterChange(saved, r.data) : null;
+    if (!fresh) return;
+    setNewCode({ code: fresh.code, said, kept: saveTeam(deviceStore(), fresh.save) });
+    onSaved();
   };
 
   const origin = typeof window === "undefined" ? "" : window.location.origin;
@@ -156,6 +174,8 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
         {note}
       </p>
       <Problem text={problem} />
+      {newCode && <NewCaptainCode {...newCode} onClose={() => setNewCode(null)} />}
+      {later && <NextSeasonTeam saved={saved} later={later} />}
       {!over && !team?.withdrawn && (
         <section className="card stack" aria-label="Join link">
           <h2 className="lg-sub">Invite players</h2>
@@ -204,13 +224,23 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
                       </button>
                     ) : (
                       captains > 1 && (
-                        <button type="button" className="btn small" onClick={() => act("PATCH", `/players/${encodeURIComponent(p.id)}`, { role: "player" }, `${p.name} is no longer a captain.`)}>
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={async () =>
+                            keepNewCode(await act("PATCH", `/players/${encodeURIComponent(p.id)}`, { role: "player" }, `${p.name} is no longer a captain.`), CARRY_WORDS.captainSteppedDown(p.name))
+                          }
+                        >
                           Step down
                         </button>
                       )
                     )}
                     {(p.role === "player" || captains > 1) && (
-                      <button type="button" className="btn small danger" onClick={() => act("DELETE", `/players/${encodeURIComponent(p.id)}`, undefined, `${p.name} is off the team.`)}>
+                      <button
+                        type="button"
+                        className="btn small danger"
+                        onClick={async () => keepNewCode(await act("DELETE", `/players/${encodeURIComponent(p.id)}`, undefined, `${p.name} is off the team.`), CARRY_WORDS.captainRemoved(p.name))}
+                      >
                         Remove
                       </button>
                     )}
@@ -271,6 +301,26 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
         </section>
       )}
     </>
+  );
+}
+
+/** A new captain code after a captain came off or stepped down (decision 0048 D-N03): shown this once, with a copy button. */
+function NewCaptainCode({ code, said, kept, onClose }: { code: string; said: string; kept: boolean; onClose: () => void }) {
+  return (
+    <section className="card stack" role="status" aria-label="New captain code">
+      <h2 className="lg-sub">New captain code</h2>
+      <p className="small">{said}</p>
+      <p className="lg-key" aria-label="The team's new captain code">
+        {code}
+      </p>
+      <p className="small muted">{kept ? CARRY_WORDS.codeKept : CARRY_WORDS.codeNotKept}</p>
+      <div className="btn-row">
+        <CopyButton text={code} label="Copy the new captain code" />
+        <button type="button" className="btn small primary" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -428,6 +478,20 @@ function ResultTools({ league, season, f, saved, onDone, onSaved }: { league: Pu
 function LeaveTeam({ path, code, started, onLeft }: { path: string; code: string; started: boolean; onLeft: () => void }) {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState("");
+  // A captain leaving gives the team a new captain code (decision 0048 D-N03) that this device
+  // never sees: the page says so until Done, and the captains who stay get it from the operator.
+  const [codeChanged, setCodeChanged] = useState(false);
+  if (codeChanged)
+    return (
+      <section className="card stack" role="status" aria-label="You left the team">
+        <p className="small">{CARRY_WORDS.captainLeft}</p>
+        <div className="btn-row">
+          <button type="button" className="btn small primary" onClick={onLeft}>
+            Done
+          </button>
+        </div>
+      </section>
+    );
   return (
     <section className="card stack" aria-label="Leave the team">
       {!asking ? (
@@ -442,9 +506,10 @@ function LeaveTeam({ path, code, started, onLeft }: { path: string; code: string
               type="button"
               className="btn small danger"
               onClick={async () => {
-                const r = await leagueCall("DELETE", path, { key: code });
-                if (r.ok) onLeft();
-                else setError(r.error.message);
+                const r = await leagueCall<{ left: true; captainCodeChanged?: true }>("DELETE", path, { key: code });
+                if (!r.ok) return setError(r.error.message);
+                if (r.data.captainCodeChanged === true) setCodeChanged(true);
+                else onLeft();
               }}
             >
               Leave the team
@@ -456,6 +521,25 @@ function LeaveTeam({ path, code, started, onLeft }: { path: string; code: string
         </div>
       )}
       <Problem text={error} />
+    </section>
+  );
+}
+
+/** Start next season brought this team back (decision 0048): the same captain code opens it, so this device keeps it for the new team too. */
+export function NextSeasonTeam({ saved, later }: { saved: SavedTeam; later: LaterTeam }) {
+  const next = carriedTeam(saved, later);
+  if (!next) return null;
+  return (
+    <section className="card stack" aria-label="Your team next season">
+      <h2 className="lg-sub">You&apos;re back for {later.seasonName}</h2>
+      <p className="small">
+        {later.teamName} is on the list for {later.seasonName} ({STATUS_WORDS[later.seasonStatus]}). You run it with the same captain code. Make a new join link there for anyone new.
+      </p>
+      <div className="btn-row">
+        <Link href={teamPagePath(next.leagueId, next.seasonId, next.teamId)} className="btn small primary" onClick={() => saveTeam(deviceStore(), next)}>
+          Open {later.seasonName}
+        </Link>
+      </div>
     </section>
   );
 }

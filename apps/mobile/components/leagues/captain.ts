@@ -4,6 +4,7 @@
 // these only decide what to show, so a button the server would refuse isn't offered.
 
 import { addTeamRefusal, captainLeaveRefusal, withdrawOutcome } from "@runout/domain/league";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import type { TeamCode } from "./codes.ts";
 import type { RosterEntry, SeasonStatus, TeamView } from "./types.ts";
 
@@ -26,7 +27,7 @@ export function captainState(held: TeamCode | null, read: TeamRead | null): Capt
   if (!read) return { kind: "broken", message: "Couldn't read the roster. Try again in a moment.", codeGone: false };
   if (read.ok) return read.data.as === "captain" ? { kind: "tools", team: read.data.team, captainCode: held.captainCode } : { kind: "none" };
   const codeGone = read.code === "wrong-key" || read.code === "no-key";
-  return { kind: "broken", message: codeGone ? "This phone's captain code doesn't work for this team any more. Ask the league's operator for help." : read.message, codeGone };
+  return { kind: "broken", message: codeGone ? CARRY_WORDS.codeChanged : read.message, codeGone };
 }
 
 export type RosterButtons = {

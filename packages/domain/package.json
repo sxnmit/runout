@@ -28,6 +28,7 @@
     "./drills": "./src/drills.ts",
     "./league": "./src/league.ts",
     "./league-near": "./src/league-near.ts",
+    "./league-carry": "./src/league-carry.ts",
     "./rating": "./src/rating.ts",
     "./membership": "./src/membership.ts",
     "./venue-finder": "./src/venue-finder.ts",
