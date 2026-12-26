@@ -31,6 +31,8 @@ type Marks = {
   declined: string[];
   /** The server said no for good: no such sign-up any more, or another account has it. */
   refused: string[];
+  /** Player id -> event id, for each sign-up linked from this phone, so an unlink here can find it. */
+  players: Record<string, string>;
 };
 
 /** The signed-in session right now: its account and access token. Null when signed out. */
@@ -82,7 +84,7 @@ export type LinkResult = {
   stopped: { code: string; message: string } | null;
 };
 
-const empty = (): Marks => ({ linked: [], declined: [], refused: [] });
+const empty = (): Marks => ({ linked: [], declined: [], refused: [], players: {} });
 const keyOf = (userId: string) => `runout:link-signups:${userId}`;
 /** Phone-wide: event id -> the account that claimed that sign-up on this phone. */
 const OWNERS = "runout:link-signups-owners";
@@ -111,13 +113,19 @@ export const STOPPED = {
 const queues = new WeakMap<KeyStore, Promise<unknown>>();
 const runs = new WeakMap<KeyStore, Map<string, Promise<LinkResult>>>();
 
+const idMap = (x: unknown): Record<string, string> => {
+  if (typeof x !== "object" || x === null || Array.isArray(x)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(x)) if (typeof v === "string") out[k] = v;
+  return out;
+};
 const ids = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string") : []);
 
 function readRecord(raw: string | null): Marks {
   if (!raw) return empty();
   try {
     const r = JSON.parse(raw) as Partial<Marks>;
-    return { linked: ids(r.linked), declined: ids(r.declined), refused: ids(r.refused) };
+    return { linked: ids(r.linked), declined: ids(r.declined), refused: ids(r.refused), players: idMap(r.players) };
   } catch {
     // A broken record only means the offer may show again: nothing is sent without a tap.
     return empty();
@@ -180,10 +188,11 @@ export function createLinkSignups(deps: LinkDeps) {
       }
     if (changed) await records.setItem(OWNERS, JSON.stringify(o));
   };
-  const mark = (userId: string, list: keyof Marks, eventId: string) =>
+  const mark = (userId: string, list: "linked" | "declined" | "refused", eventId: string, playerId?: string) =>
     serial(async () => {
       const r = await read(userId);
       if (!r[list].includes(eventId)) r[list].push(eventId);
+      if (playerId) r.players[playerId] = eventId;
       if (list !== "declined") r.declined = r.declined.filter((id) => id !== eventId);
       await write(userId, r);
       if (list === "linked") await claim(userId, [eventId]);
@@ -230,6 +239,24 @@ export function createLinkSignups(deps: LinkDeps) {
     },
 
     /**
+     * After the account unlinked this player: the phone's sign-up for it, if this phone linked it,
+     * goes back to the by-hand list (marked as turned down, so the card doesn't ask again) and stays
+     * this account's on this phone. Sends nothing. False when this phone never linked that player.
+     */
+    forget(userId: string, playerId: string): Promise<boolean> {
+      return serial(async () => {
+        const r = await read(userId);
+        const eventId = r.players[playerId];
+        if (!eventId) return false;
+        delete r.players[playerId];
+        r.linked = r.linked.filter((id) => id !== eventId);
+        if (!r.declined.includes(eventId)) r.declined.push(eventId);
+        await write(userId, r);
+        return true;
+      });
+    },
+
+    /**
      * Link these sign-ups to `userId`, the account shown when Link was tapped, one call at a
      * time. Only for a tap on Link. Before each send the code and the session are read again:
      * a cancelled sign-up, or one another account on this phone claimed, is skipped, and the
@@ -271,7 +298,7 @@ export function createLinkSignups(deps: LinkDeps) {
             break;
           }
           result[outcome] += 1;
-          await mark(userId, outcome === "linked" ? "linked" : "refused", saved.eventId);
+          await mark(userId, outcome === "linked" ? "linked" : "refused", saved.eventId, reply.ok ? reply.data.playerId : undefined);
         }
         return result;
       })();
