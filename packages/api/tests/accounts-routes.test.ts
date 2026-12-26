@@ -16,6 +16,8 @@ import { CURRENT_VERSIONS } from "@runout/domain/accounts";
 import { handleAccount, isAccountPath, type AccountDeps, type AccountErrorReport, type AccountRequestLog } from "../src/server/index.ts";
 import type { ApiError } from "../src/contract.ts";
 import type { AccountReply, GetAccountReply } from "../src/account-contract.ts";
+import { newDeviceKey } from "../src/server/device-keys.ts";
+import { hashKey } from "../src/server/save-event.ts";
 
 const LIMITS_SECRET = "test-only limits secret, 32 chars or more";
 const ISSUER = "https://abcdefghijklmnop.supabase.co/auth/v1";
@@ -227,6 +229,34 @@ test("export journey: everything about you as JSON, none of anyone else's; works
   const bare = await t.as(CAL, "GET", "/api/v1/account/export");
   assert.equal((bare.body.data as { account: unknown }).account, null);
   assert.equal((await t.as(GHOST, "GET", "/api/v1/account/export")).status, 401);
+  await t.pg.close();
+});
+
+test("export journey: Download my data lists your devices and what you own (0236), never the device key or any hash", async () => {
+  const t = await setup();
+  await t.make(ANN);
+  await t.make(BOB, "Bob");
+  const EVENT_KEY = "k".repeat(24);
+  await t.pg.exec("set role anon");
+  const pub = { id: "own0001", name: "Ann's Thursday 9-ball", date: "2026-12-17", entryFee: 30, status: "setup", updatedAt: 1 };
+  await t.pg.query("select public.save_tournament($1, $2, $3, $4, 0)", ["own0001", EVENT_KEY, JSON.stringify(pub), JSON.stringify(pub)]);
+  await t.pg.exec("reset role");
+  // A new phone gets a device key the way "Get my events back" does.
+  const store = pgliteStore(t.pg);
+  assert.equal(await store.access!.claim(ANN, "event", "own0001", hashKey(EVENT_KEY as never)), "claimed");
+  const deviceKey = newDeviceKey();
+  assert.equal((await store.access!.recover(ANN, null, "phone", [hashKey(deviceKey)])).status, "ok");
+  const r = await t.as(ANN, "GET", "/api/v1/account/export");
+  assert.equal(r.status, 200);
+  const doc = r.body.data as { access: { devices: { kind: string; keysFor: { kind: string; id: string }[] }[]; owned: { kind: string; id: string; name: string }[] } };
+  assert.deepEqual(doc.access.devices.map((d) => [d.kind, d.keysFor.map((k) => [k.kind, k.id])]), [["phone", [["event", "own0001"]]]]);
+  assert.deepEqual(doc.access.owned.map((o) => [o.kind, o.id, o.name]), [["event", "own0001", "Ann's Thursday 9-ball"]]);
+  const text = JSON.stringify(r.body);
+  for (const secret of [deviceKey, hashKey(deviceKey), EVENT_KEY, hashKey(EVENT_KEY as never)]) {
+    assert.equal(text.includes(secret), false, `the file holds no ${secret.slice(0, 6)}...`);
+  }
+  const bob = await t.as(BOB, "GET", "/api/v1/account/export");
+  assert.deepEqual((bob.body.data as typeof doc).access, { devices: [], owned: [] }, "Bob's file lists none of Ann's devices or events");
   await t.pg.close();
 });
 
