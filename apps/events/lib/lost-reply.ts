@@ -37,9 +37,16 @@ export type SendDeps<T extends Stored> = {
  * - again: the earlier save was refused as it is now and let go; send the newer change, which carries it.
  * - stale: another device saved first. Nothing of this device's was written.
  * - refused: the server will not take `t` as it is.
+ * - deleted: the event was deleted. Nothing is kept: the caller lets go of the copy.
  * - offline: no clear answer; try again later.
  */
-export type SendResult<T> = { status: "saved" } | { status: "again" } | { status: "stale" } | { status: "refused"; message: string; t: T } | { status: "offline" };
+export type SendResult<T> =
+  | { status: "saved" }
+  | { status: "again" }
+  | { status: "stale" }
+  | { status: "refused"; message: string; t: T }
+  | { status: "deleted" }
+  | { status: "offline" };
 
 export async function sendNext<T extends Stored>(deps: SendDeps<T>): Promise<SendResult<T>> {
   let copy = deps.current();
@@ -83,6 +90,9 @@ export async function sendNext<T extends Stored>(deps: SendDeps<T>): Promise<Sen
     case "refused":
       deps.keep({ ...now, unanswered: undefined });
       return { status: "refused", message: result.message, t: sending.t };
+    case "deleted":
+      // Not kept: storing the copy again would undo the caller letting go of it.
+      return { status: "deleted" };
     case "error":
     case "off":
       return { status: "offline" };
@@ -120,6 +130,8 @@ async function sendEarlier<T extends Stored>(earlier: Unanswered<T>, deps: SendD
       // Refused as it is now: let it go and send the newer change, which carries it, the usual way.
       deps.keep({ ...now, unanswered: undefined });
       return { status: "again" };
+    case "deleted":
+      return { status: "deleted" };
     case "error":
     case "off":
       return { status: "offline" };
@@ -129,8 +141,8 @@ async function sendEarlier<T extends Stored>(earlier: Unanswered<T>, deps: SendD
 }
 
 /**
- * Every PushOutcome needs its own case above. A new one (#131 and #250 add
- * "deleted") is a type error here until it is mapped, so it can never pass as
+ * Every PushOutcome needs its own case above. A new one (as #131's "deleted"
+ * was) is a type error here until it is mapped, so it can never pass as
  * offline and be retried forever.
  */
 function unknownOutcome(result: never): never {

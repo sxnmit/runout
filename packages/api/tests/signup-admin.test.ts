@@ -109,7 +109,8 @@ function refused(sent: Sent, status: number, code: string, message?: string) {
 /** Anything that names a player in the test data: none of it may leave in a refusal, a log line or an error report. */
 const CONTACTS = ["555", "example.com", "12410", "Ann", "Ben"];
 const holdsNoContact = (x: unknown, what: string) => {
-  const text = JSON.stringify(x);
+  // The request id is random, so it can hold "555" by chance; it never carries a contact.
+  const text = JSON.stringify(x, (k, v) => (k === "requestId" ? undefined : v));
   for (const secret of CONTACTS) assert.ok(!text.includes(secret), `${what} holds ${secret}`);
 };
 
@@ -138,6 +139,24 @@ test("the director's list has every sign-up with phone, email and Fargo ID, in l
   const old = await asAnon(pg, async () => loadRegistrations(asDb(pg), { id: "list0001", key: KEY }));
   assert.deepEqual(data, (old as Extract<Result<SignupAdminReply>, { ok: true }>).value, "field for field, load_registrations' answer");
   assert.ok(data.registrations.every((r) => Number.isInteger(r.at) && r.at > 1_700_000_000_000), "when each joined, in milliseconds");
+  await pg.close();
+});
+
+test("the list says when a player cancelled their own sign-up, exactly as load_registrations; a director's Remove has no time", async () => {
+  const { pg, list, status } = await setup();
+  await event(pg, "list0009", 2);
+  const code = await asAnon(pg, async () =>
+    (await pg.query<{ r: { code: string } }>("select public.sign_up('list0009', 'Ann', '416-555-0101') as r")).rows[0].r.code,
+  );
+  const ben = await signUp(pg, "list0009", "Ben", "416-555-0102");
+  await asAnon(pg, () => pg.query("select public.cancel_signup('list0009', $1)", [code]));
+  assert.equal((await status("list0009", ben, "withdrawn")).status, 200);
+  const data = (await list("list0009")).body.data as SignupAdminReply;
+  const byName = new Map(data.registrations.map((r) => [r.name, r]));
+  assert.ok(Number.isInteger(byName.get("Ann")?.cancelledAt), "Ann cancelled herself");
+  assert.equal(byName.get("Ben")?.cancelledAt, null, "the director removed Ben");
+  const old = await asAnon(pg, async () => loadRegistrations(asDb(pg), { id: "list0009", key: KEY }));
+  assert.deepEqual(data, (old as Extract<Result<SignupAdminReply>, { ok: true }>).value, "field for field, load_registrations' answer");
   await pg.close();
 });
 
@@ -477,7 +496,7 @@ test("the request log and the error report never hold a name, phone, email, Farg
 test("a database that cannot be reached is 503 unavailable on every director route, and the report is a kind and a code", async () => {
   const down = (): Store => {
     const fail = () => Promise.reject(new StoreUnavailable("08006"));
-    return { withEventLocked: fail, loadEvent: fail, readRev: fail, limit: fail, readSignupSummary: fail, withSignupLocked: fail, loadSignups: fail, withSignupAdmin: fail };
+    return { withEventLocked: fail, loadEvent: fail, readRev: fail, limit: fail, readSignupSummary: fail, withSignupLocked: fail, loadSignups: fail, withSignupAdmin: fail, createVenue: fail, withVenueLocked: fail, withInviteLocked: fail };
   };
   const { pg, list, settings, status, reports } = await setup({ store: down });
   refused(await list("down0001"), 503, "unavailable", "Could not reach the database. Try again in a moment.");

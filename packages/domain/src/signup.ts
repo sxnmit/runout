@@ -5,7 +5,7 @@
 // register_player (packages/db/supabase/migrations/0002_signups.sql) still
 // holds its own copy until slice 3's close-out revokes it.
 
-import { addPlayer, livesForRating, type Tournament } from "./engine.ts";
+import { addPlayer, livesForRating, removePlayer, type Tournament } from "./engine.ts";
 
 export type RegistrationStatus = "confirmed" | "waitlisted" | "withdrawn";
 
@@ -37,6 +37,12 @@ export type Registration = {
   status: RegistrationStatus;
   /** When the player signed up, in milliseconds since 1970. */
   at: number;
+  /**
+   * When the player cancelled this sign-up themselves, in milliseconds since
+   * 1970. Null when they did not (still on the list, or the director removed
+   * them). Missing from a database without 0011_signup_codes.sql.
+   */
+  cancelledAt?: number | null;
 };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -218,12 +224,15 @@ export type SignupState = {
 /**
  * The refusals, in register_player's words. The server sends them as written
  * (refusalMessage) and the page shows them, so they match what players read
- * today word for word.
+ * today word for word. One exception: a finished event (status "done") is
+ * told it is over, in the join page's words (#197), where register_player
+ * still says "already started" until a migration changes it.
  */
 export const SIGNUP_REFUSALS = {
   "not-open": "sign-ups are not open for this event",
   closed: "sign-ups are closed",
   started: "this tournament has already started",
+  finished: "this event is over",
   full: "this event has reached its sign-up limit",
 } as const;
 
@@ -232,7 +241,8 @@ export type SignupRefusal = keyof typeof SIGNUP_REFUSALS;
 /**
  * What to do with a sign-up:
  * - refused: nothing is written. Checked in register_player's order: no
- *   settings, closed, started, then the 400-row limit.
+ *   settings, closed, started (finished when the event is done), then the
+ *   400-row limit.
  * - listed: the phone already has a sign-up for this event that is not
  *   withdrawn. Nothing is written, and the answer never says whether that
  *   sign-up has a spot: whoever typed the phone may not be its owner.
@@ -247,6 +257,7 @@ export type SignupDecision =
 export function decideSignup(state: SignupState): SignupDecision {
   if (!state.settings) return { kind: "refused", refusal: "not-open" };
   if (!state.settings.open) return { kind: "refused", refusal: "closed" };
+  if (state.status === "done") return { kind: "refused", refusal: "finished" };
   if (hasStarted(state.status)) return { kind: "refused", refusal: "started" };
   if (state.rows >= MAX_SIGNUP_ROWS) return { kind: "refused", refusal: "full" };
   if (state.existing && state.existing.status !== "withdrawn") return { kind: "listed" };
@@ -285,6 +296,52 @@ export function addRegistrations(t0: Tournament, registrations: Registration[]):
     (t, r) => addPlayer(t, { name: r.name, rating: r.fargoRating, lives: livesForRating(r.fargoRating), paid: false, registrationId: r.id }),
     t0,
   );
+}
+
+/**
+ * A sign-up's private code: 32 lower-case hex characters, made by the
+ * database when the sign-up is made. Whoever holds it can see and cancel that
+ * one sign-up, so it travels only in a link's fragment (`#c=`), which browsers
+ * never send to a server.
+ */
+export const isSignupCode = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{32}$/.test(s);
+
+/** The code in a private sign-up link's fragment ("#c=<code>"), or null. */
+export function signupCodeIn(hash: string): string | null {
+  const code = new URLSearchParams(hash.replace(/^#/, "")).get("c");
+  return isSignupCode(code) ? code : null;
+}
+
+/** The private link to one sign-up. */
+export const signupLink = (origin: string, eventId: string, code: string) => `${origin}/join/${eventId}#c=${code}`;
+
+/**
+ * A player may cancel their own sign-up while it is on the list (confirmed or
+ * waiting) and the tournament has not started. After the start only the
+ * director changes the player list.
+ */
+export const canCancelSignup = (status: RegistrationStatus, started: boolean) => status !== "withdrawn" && !started;
+
+/** Sign-ups the players cancelled themselves, most recent first. */
+export const cancelledByPlayers = (registrations: Registration[]): Registration[] =>
+  registrations
+    .filter((r) => r.status === "withdrawn" && r.cancelledAt != null)
+    .sort((a, b) => (b.cancelledAt ?? 0) - (a.cancelledAt ?? 0));
+
+/**
+ * Players in the list whose sign-up was cancelled by the player after the
+ * director added them, by player id. The cancel never edits the event (the
+ * director's device is the source of truth), so the director sees these
+ * flagged and removes them with a tap.
+ */
+export function cancelledInList(t: Pick<Tournament, "players">, registrations: Registration[]): Map<string, Registration> {
+  const cancelled = new Map(cancelledByPlayers(registrations).map((r) => [r.id, r]));
+  const flagged = new Map<string, Registration>();
+  for (const p of t.players) {
+    const r = p.registrationId ? cancelled.get(p.registrationId) : undefined;
+    if (r) flagged.set(p.id, r);
+  }
+  return flagged;
 }
 
 // ---------------------------------------------------------------------------
@@ -342,3 +399,123 @@ export function toPromote(cap: number | null, confirmed: number, waiting: InLine
     .slice(0, free)
     .map((w) => w.id);
 }
+
+// ---------------------------------------------------------------------------
+// Check-in at the door (#252). "Here" means "in the player list": a confirmed
+// sign-up is checked in when a player in the tournament carries its
+// registrationId. Nothing new is stored and nothing reaches the database but
+// the director's own saved copy, which already holds the player list.
+// ---------------------------------------------------------------------------
+
+// Letters that Unicode does not split into a base letter and an accent, folded by hand
+// so "Bjørn" is found by "bjorn" and "Łukasz" by "lukasz".
+const FOLD: Record<string, string> = { ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", æ: "ae", œ: "oe", ß: "ss", ı: "i" };
+
+/** Text as search compares it: accents dropped, lower case, runs of space as one, trimmed. */
+export const foldForSearch = (s: string): string =>
+  s
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[øłđðþæœßı]/g, (c) => FOLD[c] ?? c)
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** True when the query is empty or is found anywhere in the name, ignoring case and accents. */
+export const nameMatches = (name: string, query: string): boolean => {
+  const q = foldForSearch(query);
+  return q === "" || foldForSearch(name).includes(q);
+};
+
+/** One sign-up as the check-in list shows it. Only the name, rating and lives: no phone, email or Fargo ID. */
+export type CheckInRow = {
+  registrationId: string;
+  name: string;
+  fargoRating: number | null;
+  /** The player's lives once here, or the lives the chart gives before. */
+  lives: number;
+  status: RegistrationStatus;
+  /** In the player list. */
+  here: boolean;
+  /** The player made from this sign-up, once here. */
+  playerId: string | null;
+  paid: boolean;
+};
+
+const byName = (a: CheckInRow, b: CheckInRow) =>
+  a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || (a.registrationId < b.registrationId ? -1 : a.registrationId > b.registrationId ? 1 : 0);
+
+/**
+ * The check-in list: confirmed sign-ups sorted by name, and the waiting list in its line
+ * order, each narrowed to names that match the query. Withdrawn sign-ups are never in it.
+ */
+export function checkInRows(
+  t: Pick<Tournament, "players">,
+  registrations: Registration[],
+  query = "",
+): { confirmed: CheckInRow[]; waiting: CheckInRow[] } {
+  const row = (r: Registration): CheckInRow => {
+    const player = t.players.find((p) => p.registrationId === r.id);
+    return {
+      registrationId: r.id,
+      name: r.name,
+      fargoRating: player ? player.rating : r.fargoRating,
+      lives: player ? player.lives : livesForRating(r.fargoRating),
+      status: r.status,
+      here: Boolean(player),
+      playerId: player?.id ?? null,
+      paid: player?.paid ?? false,
+    };
+  };
+  const matching = registrations.filter((r) => nameMatches(r.name, query));
+  return {
+    confirmed: matching.filter((r) => r.status === "confirmed").map(row).sort(byName),
+    waiting: matching
+      .filter((r) => r.status === "waitlisted")
+      .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map(row),
+  };
+}
+
+/** How many confirmed sign-ups are here, of how many. */
+export function checkInCount(t: Pick<Tournament, "players">, registrations: Registration[]): { here: number; of: number } {
+  const of = registrations.filter((r) => r.status === "confirmed").length;
+  return { here: of - registrationsToAdd(t, registrations).length, of };
+}
+
+/** The count as the check-in view says it: "6 of 14 here". */
+export const hereLabel = ({ here, of }: { here: number; of: number }) => `${here} of ${of} here`;
+
+/** What Start asks when confirmed sign-ups have not been checked in. */
+export const startWithoutMessage = (notHere: number) => `${notHere} signed up but not checked in. Start without them?`;
+
+/** What a director is told when they try to check in a sign-up that is not confirmed. */
+export const NOT_CONFIRMED_MESSAGE = "Only confirmed sign-ups can be checked in. Confirm them on the Sign-ups tab first.";
+
+/**
+ * Checks a confirmed sign-up in: the same add as "Add to players", so the player keeps the
+ * sign-up's id, rating and the lives the chart gives. Already here: nothing changes, so a
+ * second tap never adds them twice.
+ */
+export function checkIn(t: Tournament, registration: Registration): Tournament {
+  if (registration.status !== "confirmed") throw new Error(NOT_CONFIRMED_MESSAGE);
+  if (t.players.some((p) => p.registrationId === registration.id)) return t;
+  return addRegistrations(t, [registration]);
+}
+
+/**
+ * Takes a check-in back before the start: the player made from the sign-up leaves the
+ * player list. Not here: nothing changes. After the start the list is locked, as for
+ * removing any player.
+ */
+export function undoCheckIn(t0: Tournament, registrationId: string): Tournament {
+  if (t0.status !== "setup") throw new Error("Check-in is closed once the tournament starts. Add anyone else as a late player.");
+  if (!t0.players.some((p) => p.registrationId === registrationId)) return t0;
+  return t0.players.filter((p) => p.registrationId === registrationId).reduce((t, p) => removePlayer(t, p.id), t0);
+}
+
+/** Two taps on the same row closer than this are one tap: the second neither undoes nor repeats the first. */
+export const REPEAT_TAP_MS = 700;
+
+/** True when a tap on a row comes too soon after the last one on it to be a second, separate tap. */
+export const isRepeatTap = (lastAt: number | undefined, now: number): boolean => lastAt != null && now - lastAt >= 0 && now - lastAt < REPEAT_TAP_MS;

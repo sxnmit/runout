@@ -8,7 +8,8 @@ import { alive, currentDraw, matchesOnTables, matchesWaiting, playerById, standi
 type BoardSide = { name: string; lives: number };
 export type BoardMatch = { id: string; sides: BoardSide[] };
 
-export type Stage = "setup" | "running" | "done";
+/** Where an event stands. A cancelled event is cancelled whatever stage it had reached. */
+export type Stage = "setup" | "running" | "done" | "cancelled";
 
 export type Board = {
   name: string;
@@ -27,10 +28,16 @@ export type Board = {
   entrants: string[];
   winner: string | null;
   runnerUp: string | null;
+  /** When play was stopped early: everyone who shares first place. Empty otherwise. */
+  split: string[];
+  /** Why the director cancelled or stopped early, or their note on a finish, "" when they gave none. */
+  reason: string;
 };
 
-export const stageTitle = (t: Pick<PublicTournament, "status" | "round">): string =>
-  t.status === "setup" ? "Sign-up" : t.status === "done" ? "Final" : `Round ${t.round}`;
+export const stageOf = (t: Pick<PublicTournament, "status" | "cancelled">): Stage => (t.cancelled ? "cancelled" : t.status);
+
+export const stageTitle = (t: Pick<PublicTournament, "status" | "round" | "cancelled" | "ended">): string =>
+  t.cancelled ? "Cancelled" : t.status === "setup" ? "Sign-up" : t.status === "done" ? (t.ended ? "Ended early" : "Final") : `Round ${t.round}`;
 
 export function livesBoard(t: PublicTournament): Board {
   const side = (id: string): BoardSide => {
@@ -38,16 +45,25 @@ export function livesBoard(t: PublicTournament): Board {
     return { name: p?.name ?? "?", lives: p?.lives ?? 0 };
   };
   const match = (m: Match): BoardMatch => ({ id: m.id, sides: [side(m.a), side(m.b)] });
-  const running = t.status === "running";
+  const stage = stageOf(t);
+  const running = stage === "running";
   const onTables = running ? matchesOnTables(t) : [];
   const bye = running ? currentDraw(t)?.bye : null;
-  const places = t.status === "done" ? standings(t) : [];
+  const places = stage === "done" ? standings(t) : [];
+  const split = t.ended ? places.filter((s) => s.place === 1).map((s) => s.player.name) : [];
   const count = t.players.length;
   return {
     name: t.name,
-    stage: t.status,
+    stage,
     title: stageTitle(t),
-    summary: t.status === "setup" ? `${count} signed up` : running ? `${alive(t).length} of ${count} left` : `${count} played`,
+    summary:
+      stage === "cancelled"
+        ? "Called off"
+        : stage === "setup"
+          ? `${count} signed up`
+          : running
+            ? `${alive(t).length} of ${count} left`
+            : `${count} played`,
     tables: Array.from({ length: running ? t.tables : 0 }, (_, i) => {
       const m = onTables.find((x) => x.table === i + 1);
       return { number: i + 1, match: m ? match(m) : null };
@@ -55,8 +71,10 @@ export function livesBoard(t: PublicTournament): Board {
     next: running ? matchesWaiting(t).map(match) : [],
     byes: bye ? [side(bye).name] : [],
     entrants: t.players.map((p) => p.name),
-    winner: places[0]?.player.name ?? null,
-    runnerUp: places[1]?.player.name ?? null,
+    winner: split.length ? null : (places.find((s) => s.place === 1)?.player.name ?? null),
+    runnerUp: split.length ? null : (places.find((s) => s.place === 2)?.player.name ?? null),
+    split,
+    reason: t.cancelled?.reason ?? t.ended?.reason ?? t.finished?.note ?? "",
   };
 }
 

@@ -1,0 +1,98 @@
+# Runout privacy notice: DRAFT for lawyer review
+
+> **DRAFT. Not legal advice and not in force.** Written by the agent team on 2026-12-17 as a starting point for a lawyer. Every statement below must be checked against how Runout really runs before it is published. Version id in the app: `2026-12-17-draft` (`packages/domain/src/accounts.ts`, `CURRENT_VERSIONS`). When a lawyer's version replaces this one, the version id changes and every account is asked to agree again.
+
+Baseline: Canada's PIPEDA (the 10 fair information principles). Notes for Quebec's Law 25 (Act respecting the protection of personal information in the private sector, as amended) are marked **[Law 25]**. Open questions for the lawyer are in the last section.
+
+---
+
+## Who we are
+
+Runout runs pool tournaments, leagues and venue tools. [Legal name, address and contact to be filled in by Sunny.]
+
+**Person in charge of personal information** (PIPEDA accountability; **[Law 25]** the "person in charge of the protection of personal information", by default the business's highest authority, title and contact published on the website): [Sunny to name; contact: a privacy email, which is Sunny's step after exams].
+
+## What we collect, and why
+
+We collect only what each feature needs (limiting collection).
+
+| What | From whom | Why | Where it lives |
+|---|---|---|---|
+| Email and password (stored only as a hash) | People who make an account | Signing in, confirm and reset links | Supabase Auth |
+| Display name | Account holders | Shown on your account and to directors you play for | Runout database |
+| Consent history (which document version you agreed to, when; marketing yes or no) | Account holders | Proof of consent; asking again when a document changes | Runout database |
+| Name, phone, optional email, optional Fargo ID and rating, skill | Players signing up for an event | The director runs the event, contacts players, seeds and handicaps | Runout database, visible to that event's director |
+| Team name; captain's name, phone and optional email; each teammate's name and skill level | The captain asking for a spot for a team, from the event's sign-up page on the web or in the Runout phone app (the captain types the teammates' names and skill levels for them) | The director contacts the captain, checks the team fits the event's size and skill cap, and adds the team | Runout database, visible to that event's director. The public sign-up page shows only the names of teams waiting for the host |
+| Links between your account and your past sign-ups | Account holders who link them | Your history in one place | Runout database |
+| Event results and standings | Directors | Running the event; the public live view | Runout database (public by design) |
+| Venue staff membership and roles | Venue owners | Who may work at a venue | Runout database |
+| A one-way hash of your network address, counted per minute | Everyone using the server routes | Stopping abuse (request limits); the address itself is never stored | Runout database, deleted an hour after its window |
+| An audit log of sensitive account actions (made, changed, exported, deleted, roles, consent) with ids only | Account holders, admins | Security and accountability | Runout database, 2 years |
+| Error reports (no page fragments, which is where sign-in links carry tokens) | Everyone | Fixing bugs | Sentry |
+
+We do not collect birth dates, home addresses, payment card numbers (payments, when live, go to Stripe) or location.
+
+**[Law 25]** No profiling, location or tracking technology is turned on by default. If any is added (analytics, cookies beyond what sign-in needs), it starts off and is turned on only with a separate yes.
+
+## Consent
+
+- Making an account needs a yes to the terms and to this notice, each recorded with its version and time. Nothing is pre-ticked.
+- Marketing email is a separate, optional yes that starts off, and can be turned off at any time on the account page.
+- Signing up for an event without an account: [the sign-up form's consent wording is an open question below].
+- **[Law 25]** Consent must be clear, free, informed, given for specific purposes, requested separately for each purpose, and in simple terms. A minor under 14 needs a parent's consent: [open question below].
+
+## How we use and share it
+
+- With the director of an event you sign up for (your name, phone, email and rating for that event).
+- With the director of a team event a captain asks to join: the captain's name, phone and email, and the names and skill levels of the teammates the captain listed. While the request waits, the team name is public on the sign-up page.
+- Publicly: names and results on an event's live view and TV board.
+- With service providers who host or process it for us: Supabase (database and sign-in), Vercel (hosting), Sentry (error reports), Stripe (payments, test mode only today). [Each provider's hosting region to be confirmed; see below.]
+- Never sold. Never used for advertising.
+
+**[Law 25]** Before personal information is communicated outside Quebec, a privacy impact assessment (PIA) is needed, and the information must get adequate protection there. Supabase, Vercel and Sentry may host outside Quebec and outside Canada.
+
+## How long we keep it (retention)
+
+Rules: `docs/legal/retention.md`, enforced in code.
+
+- Account, consent history and links: until you delete your account, then removed at once.
+- Sign-in (email, password hash, sessions): removed when you delete your account.
+- Event sign-ups: kept with the event for its director's records. [Retention period after the event: open question.]
+- Team sign-up requests (declined ones too, so the director can restore them): kept with the event and deleted with it. [Retention period after the event: proposed, waiting on Sunny; open question 1.]
+- Audit log: 2 years, then purged automatically. Ids only.
+- Request-limit counters: about an hour.
+- Data exports: built when you ask, never stored.
+
+## Your rights
+
+On the account page you can, yourself and at any time:
+
+- **See and download** everything Runout keeps about your account (JSON export: account, consents, linked sign-ups with their details, audit entries about you). **[Law 25]** portability in a structured, commonly used technological format.
+- **Correct** your display name. To correct a sign-up's details, or a team request's (yours as captain, or your name on a team), ask the event's director.
+- **Withdraw** marketing consent.
+- **Delete** your account. Your sign-ups stay with their events, unlinked, so directors keep results. Team requests are never linked to an account, so they are not in your export and stay with their events too. [Whether deletion must also blank past sign-ups' names and phones: open question.]
+
+You can also write to the person in charge of personal information. We answer within 30 days. You may complain to the Office of the Privacy Commissioner of Canada, and **[Law 25]** in Quebec to the Commission d'accès à l'information (CAI).
+
+## Safeguards
+
+- Access to stored data goes through our own server; the database refuses everything else by default (row-level security). A signed-in person can read only their own account rows.
+- Passwords are hashed by Supabase Auth. Sign-in links work once and expire.
+- Sensitive actions are written to an audit log in the same step.
+- Least-privilege database login for the server; secrets never in the code.
+
+**[Law 25]** Confidentiality incidents: keep a register of every incident; notify the CAI and the people affected promptly when there is a risk of serious injury.
+
+---
+
+## Open questions for the lawyer
+
+1. Whether account deletion must also blank the name, phone and email on that person's past event sign-ups (today they stay with the event, unlinked), and how long a director may keep sign-up and team request details after an event (proposed, waiting on Sunny; review suggested 90 days after the event date).
+2. Sign-ups without an account: what consent wording the public sign-up form needs (it collects name and phone today, with no consent box).
+3. Minors: whether to set a minimum age for accounts (13, 14 or 16) or collect parental consent under 14 for Quebec.
+4. Provider regions and transfers: which regions Supabase, Vercel and Sentry use, whether a PIA is needed before go-live, and the wording for transfers outside Quebec and Canada.
+5. Public results: whether names on public live views need their own consent or notice at sign-up.
+6. Who Runout's legal entity and person in charge of personal information are, and the privacy contact address.
+7. Whether 2 years is right for the audit log, and 1 hour for request counters.
+8. Terms of use: a separate draft is needed (the app's `/terms` page is a placeholder).
+9. Team sign-ups: a captain gives other people's names and skill levels without asking them, and those people get no notice. Whether the captain must confirm they have their teammates' consent, what the form should say, and how a teammate can ask to be removed.

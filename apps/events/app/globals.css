@@ -19,6 +19,14 @@
   border-top: 1px solid var(--line);
 }
 
+/* The tab bar stays over the foot of the page. Whatever the browser scrolls
+   into view (a confirm card as it opens, a button reached with Tab) stops
+   above it, so the bar never hides a focused control. Keep the 64px in step
+   with .tabs height (tests/tab-bar-clearance.test.ts checks). */
+html:has(.tabs) {
+  scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom) + 16px);
+}
+
 .tabs button {
   border: 0;
   background: none;
@@ -221,7 +229,8 @@
   font-size: 13px;
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -309,8 +318,34 @@
   font-size: 16px;
 }
 
+.input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+.input:disabled {
+  opacity: 0.6;
+}
+
+/* What is wrong with what was typed in the field above, shown until it is fixed. */
+.field-error {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
 /* iPhone Safari gives date fields their own width and centred text, which
    pushed the box past the edge of its card. Make it behave like a text field. */
+/* A field the form found a problem with, and the problem under it. */
+.input[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+.field-error {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
 .input[type="date"] {
   -webkit-appearance: none;
   appearance: none;
@@ -333,6 +368,29 @@
   align-items: end;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+}
+
+/* Each field in a row of three spans three rows of the grid: its label, its
+   input and the reason under it. The inputs share one row, so they stay level
+   when a reason shows under one field or a label wraps to two lines. Browsers
+   without subgrid keep the bottom-aligned row above. */
+@supports (grid-template-rows: subgrid) {
+  .grid-3 > .field {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+  }
+
+  .grid-3 > .field > label,
+  .grid-3 > .field > span:first-child {
+    align-self: end;
+    margin-bottom: 6px;
+  }
+
+  .grid-3 > .field > .field-error {
+    margin-top: 6px;
+  }
 }
 
 .check {
@@ -509,6 +567,16 @@
   z-index: 10;
 }
 
+/* A called-off event: the warning colour rather than the accent, so it never reads as good news. */
+.banner.called-off {
+  background: transparent;
+  border-color: var(--warn);
+}
+
+.banner.called-off .label {
+  color: var(--warn);
+}
+
 .empty {
   padding: 28px 16px;
   text-align: center;
@@ -516,16 +584,21 @@
   font-size: 15px;
 }
 
-/* The draw: cards face up, turned over, shuffled, then dealt into slots. */
+/* The draw: cards face up, turned over, shuffled, then dealt into slots. A column is at
+   least 128px, so a long first name like Bartholomew fits on one line (it only breaks
+   inside the word when the word is longer than the card). That still gives 3 columns in a
+   480px app, and min() keeps 2 columns on the narrowest phones. */
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(128px, 50% - 4px), 1fr));
   gap: 8px;
 }
 
+/* Every card is the same height, tall enough for a name on two lines (14px at 1.4 is
+   39.2px, plus room above and below), so a long name never changes the layout. */
 .pcard {
   display: block;
-  height: 44px;
+  height: 52px;
   min-width: 0;
   perspective: 600px;
 }
@@ -562,9 +635,23 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
+}
+
+/* The name sits in its own box: a flex container can't end its own text in an ellipsis,
+   and a centred line too wide for it spills out at both ends (#271). A long name wraps to
+   a second line; only a name too long even for two lines ends in an ellipsis, at the end,
+   so its start always shows. A long single word breaks rather than being cut. */
+.pcard-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.4;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* The card back: accent blue with a fine diamond lattice, like a rail sight. */
@@ -611,7 +698,7 @@
 .deck .pcard-back {
   inset: auto;
   width: 104px;
-  height: 44px;
+  height: 52px;
   left: calc(50% - 52px);
   top: 10px;
 }
@@ -685,7 +772,8 @@
   }
 }
 
-.draw-history summary {
+.draw-history summary,
+.fold summary {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -694,18 +782,21 @@
   list-style: none;
 }
 
-.draw-history summary::-webkit-details-marker {
+.draw-history summary::-webkit-details-marker,
+.fold summary::-webkit-details-marker {
   display: none;
 }
 
-.draw-history summary::after {
+.draw-history summary::after,
+.fold summary::after {
   content: "Show";
   font-size: 13px;
   font-weight: 600;
   color: var(--accent);
 }
 
-.draw-history[open] summary::after {
+.draw-history[open] summary::after,
+.fold[open] summary::after {
   content: "Hide";
 }
 
@@ -1049,6 +1140,17 @@
   letter-spacing: -0.02em;
 }
 
+/* One line on the big screen, where the type is sized from the deck so a name fits: a name
+   longer than that ends in an ellipsis, at the end. */
+.board-draw .pcard-name {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  line-height: inherit;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .board-draw .pcard-face,
 .board-draw .pcard-back,
 .board-draw .pcard.empty {
@@ -1275,4 +1377,17 @@
     grid-template-rows: none;
     font-size: 5vw;
   }
+}
+
+/* Buttons side by side that wrap on a narrow phone, like a confirm and its way back. */
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The sign-up page's status line is always in the page, so a screen reader reads
+   out each change; with nothing to say it takes no room in its column. */
+.stack > .live:empty {
+  margin-bottom: -12px;
 }

@@ -1,0 +1,164 @@
+/* Practice (/practice and shared drills, issue #293). Imported by
+   components/practice.tsx and practice-shared.tsx, kept out of globals.css so
+   parallel branches merge cleanly. Colours come only from the theme's tokens. */
+.practice-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.practice-tabs button {
+  flex: 1;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.practice-tabs button[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.practice-tabs button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.practice-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.practice-filter {
+  min-width: 200px;
+}
+
+.practice-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.practice-name {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.practice-text {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.practice-pill {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.practice-pill.ok { color: var(--ok); border-color: currentColor; }
+.practice-pill.accent { color: var(--accent); border-color: currentColor; }
+.practice-pill.warn { color: var(--warn); border-color: currentColor; }
+
+.practice-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.practice-score-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 8px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.practice-score-row legend {
+  padding: 0;
+}
+
+.practice-score-row .field-error {
+  grid-column: 1 / -1;
+}
+
+.practice-score-row .link-btn {
+  min-height: 44px;
+}
+
+.practice-scores {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.practice-scores li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.practice-stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.practice-stats dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.practice-stats dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.practice-line {
+  width: 100%;
+  max-width: 360px;
+  height: 48px;
+  color: var(--accent);
+}
+
+.practice-link {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+}
+
+@media (max-width: 520px) {
+  .practice-score-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

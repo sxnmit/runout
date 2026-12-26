@@ -2,14 +2,16 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
-import { Logo, ThemeToggle } from "@runout/ui";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDate } from "@/components/ui";
+import { FLASH, showQuestion } from "@/components/event-actions";
+import { SiteHeader } from "@/components/site-nav";
 import { createTournament } from "@runout/domain/engine";
+import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
 import { secureRandom } from "@runout/domain/random";
-import { listLocal, newKey, saveLocal } from "@/lib/store";
+import { cloudEnabled, listLocal, loadLocal, newKey, removeLocal, saveLocal, type IndexEntry } from "@/lib/store";
 
 const today = () => {
   const d = new Date();
@@ -22,12 +24,34 @@ export default function Home() {
   const router = useRouter();
   const hydrated = useHydrated();
   // Saved events and today's date only exist in the browser.
-  const saved = useMemo(() => (hydrated ? listLocal() : []), [hydrated]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const saved = useMemo(() => (hydrated ? listLocal().filter((s) => !removed.includes(s.id)) : []), [hydrated, removed]);
+  // What the last screen wanted said, such as an event that was just deleted. Shown once.
+  const flash = useMemo(() => (hydrated ? readFlash() : null), [hydrated]);
+  // The flash is what the director is told after leaving an event's screen
+  // (removed, deleted), so it takes the keyboard focus, as a banner would.
+  const flashRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!flash) return;
+    clearFlash();
+    flashRef.current?.focus();
+  }, [flash]);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  // The row whose Remove button takes the keyboard focus when next drawn:
+  // the one whose "Keep it" was pressed, or the neighbour of a removed row.
+  const kept = useRef<string | null>(null);
   const [dateDraft, setDateDraft] = useState<string | null>(null);
   const date = dateDraft ?? (hydrated ? today() : "");
   const [entryFee, setEntryFee] = useState("30");
   const [tables, setTables] = useState("2");
   const [kind, setKind] = useState<"lives" | "team">("lives");
+  // A field's reason shows once the field has been left or create was tapped.
+  const [checked, setChecked] = useState({ entryFee: false, tables: false });
+  const fee = parseWhole(entryFee, { money: true, max: MAX_ENTRY });
+  const tableCount = parseWhole(tables, { min: 1, max: 100 });
+  const feeError = checked.entryFee && !fee.ok ? fee.error : null;
+  const tablesError = checked.tables && !tableCount.ok ? tableCount.error : null;
   const [problem, setProblem] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const name = nameDraft ?? (kind === "team" ? "Team tournament" : "9-Ball Lives");
@@ -42,16 +66,14 @@ export default function Home() {
       router.push(`/team/${ev.id}`);
       return;
     }
+    // A typo is never turned into a number: "2O" is not a free event.
+    if (!fee.ok || !tableCount.ok) {
+      setChecked({ entryFee: true, tables: true });
+      document.getElementById(fee.ok ? "new-tables" : "new-entry-fee")?.focus();
+      return;
+    }
     // The seed that fixes every round's shuffle comes from the phone's secure random source.
-    const t = createTournament(
-      {
-        name,
-        date,
-        entryFee: Math.max(0, Math.round(Number(entryFee)) || 0),
-        tables: Math.max(1, Math.round(Number(tables)) || 1),
-      },
-      secureRandom,
-    );
+    const t = createTournament({ name, date, entryFee: fee.value, tables: tableCount.value }, secureRandom);
     const key = newKey();
     if (!saveLocal({ t, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
     router.push(`/t/${t.id}`);
@@ -59,14 +81,18 @@ export default function Home() {
 
   return (
     <main className="app">
-      <header className="top">
-        <Logo />
-        <ThemeToggle />
-      </header>
+      <SiteHeader />
       <div className="content">
+        {flash && (
+          <p className="banner" role="status" tabIndex={-1} ref={flashRef}>
+            {flash}
+          </p>
+        )}
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">Pool tournaments, run from your phone</span>
-          <h1 className="title">New event</h1>
+          <h1 className="title" tabIndex={-1} ref={titleRef}>
+            New event
+          </h1>
         </div>
         <form className="card" onSubmit={create}>
           <div className="seg" role="group" aria-label="Event type">
@@ -89,19 +115,46 @@ export default function Home() {
             <p className="small muted">Team size, fees, cap and prizes are set on the next screen.</p>
           )}
           <div className="grid-2" hidden={kind === "team"}>
-            <label className="field">
-              <span>Entry fee ($)</span>
+            <div className="field">
+              <label htmlFor="new-entry-fee">Entry fee ($)</label>
               <input
+                id="new-entry-fee"
                 className="input"
                 inputMode="numeric"
                 value={entryFee}
                 onChange={(e) => setEntryFee(e.target.value)}
+                onBlur={() => setChecked((c) => ({ ...c, entryFee: true }))}
+                aria-invalid={feeError ? true : undefined}
+                aria-describedby={feeError ? "new-entry-fee-error" : "new-entry-fee-hint"}
               />
-            </label>
-            <label className="field">
-              <span>Tables</span>
-              <input className="input" inputMode="numeric" value={tables} onChange={(e) => setTables(e.target.value)} />
-            </label>
+              {feeError ? (
+                <span id="new-entry-fee-error" className="field-error" role="alert">
+                  {feeError}
+                </span>
+              ) : (
+                <span id="new-entry-fee-hint" className="small muted">
+                  0 for a free event
+                </span>
+              )}
+            </div>
+            <div className="field">
+              <label htmlFor="new-tables">Tables</label>
+              <input
+                id="new-tables"
+                className="input"
+                inputMode="numeric"
+                value={tables}
+                onChange={(e) => setTables(e.target.value)}
+                onBlur={() => setChecked((c) => ({ ...c, tables: true }))}
+                aria-invalid={tablesError ? true : undefined}
+                aria-describedby={tablesError ? "new-tables-error" : undefined}
+              />
+              {tablesError && (
+                <span id="new-tables-error" className="field-error" role="alert">
+                  {tablesError}
+                </span>
+              )}
+            </div>
           </div>
           {problem && (
             <p className="small" role="alert" style={{ color: "var(--warn)", fontWeight: 600 }}>
@@ -117,16 +170,108 @@ export default function Home() {
           <div className="stack" style={{ gap: 6 }}>
             <span className="label muted">On this device</span>
             <div className="list">
-              {saved.map((s) => (
-                <Link key={s.id} href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`} className="list-row" style={{ color: "inherit", textDecoration: "none" }}>
-                  <strong>{s.name}</strong>
-                  <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
-                </Link>
-              ))}
+              {saved.map((s) =>
+                removing === s.id ? (
+                  <RemoveRow
+                    key={s.id}
+                    entry={s}
+                    onRemove={() => {
+                      // Its button is gone: focus the next row's Remove (the one
+                      // before when it was last), or the heading when none are left.
+                      const i = saved.findIndex((x) => x.id === s.id);
+                      const neighbour = saved[i + 1] ?? saved[i - 1];
+                      if (neighbour) kept.current = neighbour.id;
+                      else titleRef.current?.focus();
+                      removeLocal(s.id);
+                      setRemoved((r) => [...r, s.id]);
+                      setRemoving(null);
+                    }}
+                    onKeep={() => {
+                      kept.current = s.id;
+                      setRemoving(null);
+                    }}
+                  />
+                ) : (
+                  <div key={s.id} className="list-row">
+                    <Link
+                      href={s.kind === "team" ? `/team/${s.id}` : `/t/${s.id}`}
+                      style={{ color: "inherit", textDecoration: "none", flex: 1, display: "flex", justifyContent: "space-between", gap: 8 }}
+                    >
+                      <strong>{s.name}</strong>
+                      <span className="small muted">{s.date ? formatDate(s.date) : ""}</span>
+                    </Link>
+                    <button
+                      className="btn small"
+                      ref={(b) => {
+                        if (b && kept.current === s.id) {
+                          kept.current = null;
+                          b.focus();
+                        }
+                      }}
+                      onClick={() => setRemoving(s.id)}
+                      aria-label={`Remove ${s.name} from this phone`}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ),
+              )}
             </div>
           </div>
         )}
       </div>
     </main>
+  );
+}
+
+function readFlash(): string | null {
+  try {
+    return sessionStorage.getItem(FLASH);
+  } catch {
+    return null;
+  }
+}
+
+function clearFlash() {
+  try {
+    sessionStorage.removeItem(FLASH);
+  } catch {
+    // Nothing was stored.
+  }
+}
+
+/** The confirm step for taking one saved event off this phone, in place of its row. */
+function RemoveRow({ entry, onRemove, onKeep }: { entry: IndexEntry; onRemove: () => void; onKeep: () => void }) {
+  const copy = loadLocal(entry.id);
+  // Never sent to the database: this phone holds the only copy.
+  const onlyHere = !cloudEnabled || !copy || (copy.rev ?? 0) === 0;
+  // Its question takes the focus, like every confirm card: the Remove button that opened it is gone.
+  const box = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLElement>(null);
+  useEffect(() => showQuestion(box.current, title.current), []);
+  return (
+    <div className="card" role="group" aria-label={`Remove ${entry.name}`} ref={box}>
+      <strong tabIndex={-1} ref={title}>
+        Remove {entry.name} from this phone?
+      </strong>
+      {onlyHere ? (
+        <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>
+          This event is only on this phone. Removing it here loses it for good.
+        </p>
+      ) : (
+        <p className="small">
+          It stays online and its links keep working. Open the director link to bring it back here.
+          {copy?.unsent ? " Your latest changes haven't reached the server yet and will be lost." : ""}
+        </p>
+      )}
+      <div className="confirm">
+        <button className="btn danger" onClick={onRemove}>
+          Remove from this phone
+        </button>
+        <button className="btn" onClick={onKeep}>
+          Keep it
+        </button>
+      </div>
+    </div>
   );
 }

@@ -60,3 +60,11 @@ Keep each record short enough to read in a minute.
 | [0010](0010-weekly-cleanup.md) | process | medium | accepted | A weekly cleanup pull request into `dev` |
 | [0011](0011-empty-queue-work.md) | process | medium | accepted | Weekly review sitting, and what the team does when the build queue is empty |
 | [0012](0012-ci-minutes.md) | process | medium | accepted | Fit CI into the free plan's Actions minutes |
+| [0015](0015-results-export.md) | decision | medium | proposed | Results export (games list, standings, summary) made on the director's device; button says "games list (CSV)" until Fargo's format is checked |
+| [0016](0016-follow-player.md) | decision | small | proposed | Follow a player on the live view: wording, what counts as a call, where the card sits |
+| [0017](0017-check-in-at-the-door.md) | decision | small | proposed | Check-in at the door: "here" is the player list, Start rereads sign-ups and asks, double taps count once |
+| [0033](0033-accounts-area.md) | decision | medium | proposed | Player accounts: data model, roles, what stays in Supabase Auth, retention |
+| [0034](0034-venue-finder-area.md) | decision | medium | proposed | Venue finder: public venue profiles apart from venue.venues, owners and moderation, staff-posted events, public read limits |
+| [0035](0035-push-tokens.md) | decision | medium | proposed | Push tokens: saved with the sign-up's code, kept until withdrawn, event over or 30 days; each notification claimed once; not on staging until F-3 |
+| [0036](0036-hall-page-venue-account-link.md) | decision | medium | assumed | Link a hall page to the venue account behind its membership plans (#344) |
+| [0039](0039-team-signups-on-dev.md) | decision | small | assumed | Team sign-up (#80) brought up to date with dev: migration 0226, no team requests on a cancelled event |

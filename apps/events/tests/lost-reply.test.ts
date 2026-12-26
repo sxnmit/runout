@@ -319,9 +319,42 @@ test("a save outcome the send step does not know is an error, not a reason to re
   const deps = {
     current: device.copy,
     keep: device.keepAsIs,
-    push: async () => ({ status: "deleted" }) as unknown as PushOutcome,
+    push: async () => ({ status: "vanished" }) as unknown as PushOutcome,
     publish: (t: Ev) => t,
     newSaveId: randomUUID,
   };
   await assert.rejects(sendNext(deps), /unmapped save outcome/);
+});
+
+test("an event deleted elsewhere answers deleted, on a plain send and on a lost save's resend, and nothing is stored after it", async () => {
+  for (const lost of [false, true]) {
+    const { cloud, device } = await savedOnce();
+    device.add("Ann");
+    if (lost) {
+      cloud.loseReply();
+      assert.deepEqual(await device.send(), ["offline"]);
+      device.add("Ben");
+      assert.ok(device.copy().unanswered, "the lost save is still recorded");
+    }
+    const kept: Saved<Ev>[] = [];
+    let pushes = 0;
+    const deps = {
+      current: device.copy,
+      keep: (copy: Saved<Ev>) => {
+        // The hook removes the device copy on deleted; a keep after the answer would store it again.
+        if (pushes > 0) kept.push(copy);
+        device.keepAsIs(copy);
+      },
+      push: async (): Promise<PushOutcome> => {
+        pushes += 1;
+        return { status: "deleted" };
+      },
+      publish: (t: Ev) => t,
+      newSaveId: randomUUID,
+    };
+    const name = lost ? "lost save resent" : "plain send";
+    assert.deepEqual(await sendNext(deps), { status: "deleted" }, name);
+    assert.equal(pushes, 1, name);
+    assert.deepEqual(kept, [], `${name}: nothing stored after the deleted answer`);
+  }
 });

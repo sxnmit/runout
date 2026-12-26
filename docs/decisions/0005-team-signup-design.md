@@ -13,7 +13,7 @@ Team events needed self sign-up (#80, see 0004). The director's device is the so
 
 ## Decision
 
-- Requests go in their own table, `team_requests` (with `team_signup_settings` for open/closed), added by migration 0009. Both are closed to anon and authenticated and reachable only through `security definer` functions. Public writes never touch the director's synced event JSON.
+- Requests go in their own table, `team_requests` (with `team_signup_settings` for open/closed), added by migration 0009 (renumbered to 0226 on Dec 24, [0039](0039-team-signups-on-dev.md)). Both are closed to anon and authenticated and reachable only through `security definer` functions. Public writes never touch the director's synced event JSON.
 - The director adds a request to the event with the existing `addTeam`, so it lands as a team waiting on its deposit. A request must list the full team size, because `addTeam` refuses a short roster.
 - A request's status moves only new to added, new to declined, and declined back to new; the same status again is no change, so a double tap or a second device is harmless. Added can't be undone from the request list (the team is withdrawn in the Teams tab instead), so the two lists never disagree.
 - Decline asks first, and declined requests can be restored. A restore keeps the request's original place in line.

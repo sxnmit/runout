@@ -23,7 +23,7 @@ The phone records each change it sends as `unanswered` (copy, base revision, sav
 - **The old `save_tournament` path still reports a conflict, medium (assumption).** When the server route says it is off (`use-legacy`), the phone saves through the old database function for 10 minutes. That function has no save ids, so a landed save whose reply was lost still reads as a conflict there, as it does today. Assumed acceptable because the fallback is only for a deployment where the route is switched off. Check: if directors on one device report a conflict, look for `use-legacy` answers from the save route around that time.
 - **One extra stored copy, small.** While a save is unanswered, the device stores one more copy of the event in its slot. The slot already holds a copy per undo step, so this adds one more, until the next answer clears it.
 
-Every save outcome is mapped in a switch with a `never` check, so a new outcome (#131 and #250 add `deleted`) is a type error until it is mapped, instead of reading as offline and being retried every 5 seconds forever.
+Every save outcome is mapped in a switch with a `never` check, so a new outcome is a type error until it is mapped (#131's `deleted` is: nothing is kept and the hook lets go of the copy, as before), instead of reading as offline and being retried every 5 seconds forever.
 
 ## Alternatives
 
@@ -34,7 +34,7 @@ Every save outcome is mapped in a switch with a `never` check, so a new outcome 
 ## Consequences
 
 - Fixes #267 for saves through the server route, with no database, migration or route change.
-- Whichever of #265 or #131/#250 merges second must route its senders through `sendNext` (#265's `sync-event.ts` loop and `flush.ts` `sendOne`) and map `deleted` in both send paths, or the bug comes back at app launch.
+- If #265 merges after this, it must route its senders through `sendNext` (its `sync-event.ts` loop and `flush.ts` `sendOne`), or the bug comes back at app launch. On dev today `use-event.ts` is the only sender.
 - Watch: conflict messages reported by directors with only one device.
 
 ## Links

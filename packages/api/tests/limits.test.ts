@@ -206,6 +206,9 @@ function revStore(answer: (id: string) => Promise<number | null>) {
     withSignupLocked: never,
     loadSignups: never,
     withSignupAdmin: never,
+    createVenue: never,
+    withVenueLocked: never,
+    withInviteLocked: never,
   };
   return { store, reads };
 }
