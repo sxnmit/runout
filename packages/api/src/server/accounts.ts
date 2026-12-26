@@ -31,6 +31,7 @@ import type {
   AccountReply,
   AuditReply,
   ConsentState,
+  FindAccountsReply,
   CreateAccountBody,
   DeleteAccountReply,
   GetAccountReply,
@@ -38,6 +39,7 @@ import type {
   PurgeReply,
   RoleReply,
 } from "../account-contract.ts";
+import { FIND_MAX, FIND_MIN } from "../account-contract.ts";
 import type { ErrorCode } from "../contract.ts";
 
 export type AccountOutcome<T> = { ok: true; reply: T } | { ok: false; code: ErrorCode; message: string; field?: string };
@@ -218,11 +220,27 @@ export async function setRole(
 export const AUDIT_PAGE = 50;
 export const MAX_AUDIT_PAGE = 200;
 
-export function readAudit(store: AccountStore, input: { userId: string; limit: number | null; before: number | null }): Promise<AccountOutcome<AuditReply>> {
+/** The words when a search is too short or too long to send. */
+export const FIND_TOO_SHORT = `Type at least ${FIND_MIN} letters of a name, or a whole email address (at most ${FIND_MAX} characters).`;
+
+export function findAccounts(store: AccountStore, input: { userId: string; query: string | null }): Promise<AccountOutcome<FindAccountsReply>> {
+  return withAccount(store, input.userId, "grant-roles", async () => {
+    const query = (input.query ?? "").trim();
+    if (query.length < FIND_MIN || query.length > FIND_MAX) return no("invalid", FIND_TOO_SHORT, "query");
+    const found = await store.findAccounts(input.userId, query);
+    return ok({ accounts: found.map((a) => ({ ...a, roles: rolesOf(a.roles) })) });
+  });
+}
+
+export function readAudit(
+  store: AccountStore,
+  input: { userId: string; limit: number | null; before: number | null; action?: string | null; account?: string | null },
+): Promise<AccountOutcome<AuditReply>> {
   return withAccount(store, input.userId, "read-audit-log", async () => {
     const limit = Math.min(Math.max(1, input.limit ?? AUDIT_PAGE), MAX_AUDIT_PAGE);
-    const entries = await store.readAudit(input.userId, limit, input.before);
-    return ok({ entries, nextBefore: entries.length === limit ? entries[entries.length - 1].id : null });
+    const page = await store.auditPage(input.userId, limit, input.before, { action: input.action ?? null, account: input.account ?? null });
+    const entries = page.entries;
+    return ok({ entries, nextBefore: entries.length === limit ? entries[entries.length - 1].id : null, actions: page.actions });
   });
 }
 
