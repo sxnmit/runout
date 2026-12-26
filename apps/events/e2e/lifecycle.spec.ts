@@ -116,13 +116,20 @@ test("a cancelled event says so on every public page, closes sign-ups, and reope
   await expect(heading(director)).toBeFocused();
   await expect(director.getByRole("button", { name: "Sign-ups are open" })).toBeEnabled();
   await expect.poll(() => db.get(id)!.state.cancelled ?? null).toBeNull();
-  await signUp(player, id, "Ben Ortiz", "416-555-0102");
+  // Ann's phone keeps her sign-up, so it shows her spot again, as it was.
+  await player.goto(`/join/${id}`);
+  await expect(player.getByRole("status")).toContainText("You're in");
+  await expect(player.getByRole("status")).toContainText("Signed up as Ann Lee.");
+  // Someone new signs up on their own phone.
+  const ben = await device(browser, db);
+  await signUp(ben, id, "Ben Ortiz", "416-555-0102");
   await tabs(director).getByRole("button", { name: /^Players/ }).click();
   await expect(director.locator(".person", { hasText: "Marcus T." })).toBeVisible();
   await expect(director.getByRole("button", { name: "Add player" })).toBeVisible();
 
   await director.context().close();
   await player.context().close();
+  await ben.context().close();
 });
 
 test("a director stops a lives tournament early, the players still in split the prize, and undo takes it back", async ({ browser }) => {
