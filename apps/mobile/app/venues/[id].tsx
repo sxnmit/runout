@@ -1,7 +1,9 @@
 // /venues/<id>: a hall's page (journey V3), the same as the web venue page for the same hall:
 // photos, where, contact, hours with open now, tables by size, upcoming events, about. A Runout
 // event opens its event screen. GET /api/v1/venue-profiles/:id, with the sign-in token when
-// someone is signed in, so a hall's owner sees their hidden hall with the web's note.
+// someone is signed in, so a hall's owner sees their hidden hall with the web's note. Below the
+// events: the leagues played there (GET /api/v1/leagues/at/:id, 0237, no sign-in) and, when the
+// hall's staff linked their venue account, the hall's own leaderboard.
 import { TABLE_SIZES, TABLE_SIZE_LABELS, WEEKDAYS } from "@runout/domain/venue-finder";
 import type { VenueDetailReply } from "@runout/api/venue-finder-contract";
 import { router, useLocalSearchParams } from "expo-router";
@@ -10,6 +12,8 @@ import { useEffect, useState } from "react";
 import { Image, Linking, Pressable, ScrollView, View } from "react-native";
 import { Badge } from "@/components/finder/badge";
 import { fetchHall } from "@/components/finder/data";
+import { fetchHallLeagues, hallLeaguesView, type LeaguesAtHallReply } from "@/components/finder/hall-leagues";
+import { HallLeaguesCard, HallRankingsCard } from "@/components/finder/hall-leagues-card";
 import { eventWhen, hoursText, safeWebsite, telHref, venueErrorView } from "@/components/finder/format";
 import { Loading, Problem } from "@/components/finder/states";
 import { HallMemberships } from "@/components/memberships/hall-memberships";
@@ -18,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { api } from "@/lib/api";
+import { api, type ApiCall } from "@/lib/api";
 import { LINK_HOST } from "@/lib/links";
 
 type Load = { kind: "loading" } | { kind: "ready"; data: VenueDetailReply } | { kind: "error"; message: string; status: number };
@@ -55,6 +59,16 @@ export default function HallScreen() {
   const hallId = String(id ?? "");
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [tries, setTries] = useState(0);
+  const [leagues, setLeagues] = useState<{ hallId: string; tries: number; call: ApiCall<LeaguesAtHallReply> } | null>(null);
+  const [leagueTries, setLeagueTries] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchHallLeagues(api, hallId, controller.signal).then((call) => {
+      if (!controller.signal.aborted) setLeagues({ hallId, tries: leagueTries, call });
+    });
+    return () => controller.abort();
+  }, [hallId, leagueTries]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -95,6 +109,9 @@ export default function HallScreen() {
   }
 
   const { venue: v, events, openNow, canEdit } = load.data;
+  // A read for another hall, or from before Try again, is never shown.
+  const leaguesView = hallLeaguesView(leagues && leagues.hallId === hallId && leagues.tries === leagueTries ? leagues.call : null);
+  const open = (path: string) => router.push(path as never);
   const website = v.website ? safeWebsite(v.website) : null;
   const tables = TABLE_SIZES.filter((s) => v.tables[s] > 0);
   return (
@@ -224,6 +241,9 @@ export default function HallScreen() {
           )}
         </CardContent>
       </Card>
+
+      <HallLeaguesCard view={leaguesView} onRetry={() => setLeagueTries((n) => n + 1)} open={open} />
+      <HallRankingsCard venueAccountId={v.venueAccountId} name={v.name} open={open} />
 
       {v.about ? (
         <Card>

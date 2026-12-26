@@ -6,7 +6,8 @@
 //   /venues/[id]         a venue's public page: address, hours, open now,
 //                        tables, photos, contact, upcoming events, and its
 //                        membership plans when its staff linked the venue
-//                        account that owns them (#344)
+//                        account that owns them (#344), the leagues played
+//                        there (0237) and the hall's leaderboard
 //   /venues/manage       venue staff: your venues, list a new one
 //   /venues/manage/new   the form for a new venue
 //   /venues/manage/[id]  edit it, post and remove events, link the venue
@@ -33,6 +34,7 @@ import { fetchEventStatus } from "@/lib/signup-api";
 import type { PublicStatus } from "@runout/domain/my-signups";
 import { linkChoices, linkedText, ownsLink, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
 import { HallLeagues } from "@/components/hall-leagues";
+import { HallPublicLeagues, HallRankingsLink } from "@/components/hall-public-leagues";
 import "@/app/venues.css";
 
 function Page({ eyebrow, title, children, back }: { eyebrow: string; title: string; children: React.ReactNode; back?: { href: string; label: string } }) {
@@ -341,6 +343,8 @@ export function VenuePage() {
           </ul>
         )}
       </section>
+      <HallPublicLeagues hallId={v.id} />
+      <HallRankingsLink venueAccountId={v.venueAccountId} name={v.name} />
       {v.about && (
         <section className="card stack" aria-labelledby="about">
           <h2 className="venues-h2" id="about">
