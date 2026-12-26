@@ -80,7 +80,7 @@ export async function saveEventOnServer(request: SaveRequest, opts: { origin?: s
  * after "error" as well as after "use-legacy".
  */
 export type ServerLoad =
-  | { status: "loaded"; event: Record<string, unknown> | null; rev: number }
+  | { status: "loaded"; event: Record<string, unknown> | null; rev: number; exactPrivate?: boolean }
   | { status: "refused"; code: string; message: string }
   | { status: "use-legacy" }
   | { status: "error" };
@@ -122,7 +122,8 @@ export async function loadEventFromServer(request: { id: string; key: string }, 
   const { response, reply } = got;
   if (isUseLegacy(response, reply)) return { status: "use-legacy" };
   if (response.ok && reply && "data" in reply && reply.data && isRev(reply.data.rev) && (reply.data.event === null || isObject(reply.data.event))) {
-    return { status: "loaded", event: reply.data.event, rev: reply.data.rev };
+    const exactPrivate = reply.data.event !== null && reply.data.exactPrivate === true;
+    return { status: "loaded", event: reply.data.event, rev: reply.data.rev, ...(exactPrivate && { exactPrivate }) };
   }
   const error = reply && "error" in reply ? reply.error : null;
   if ([400, 401, 403].includes(response.status) && error) return { status: "refused", code: error.code, message: error.message };

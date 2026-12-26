@@ -4,7 +4,7 @@
 // file only reads the copy and names the engine call, it never decides a draw or a table.
 // Contract: apps/mobile/tests/dms4-contract.md, "components/director/round/round-view.ts".
 
-import { currentDraw, currentMatches, matchesOnTables, matchesWaiting, playerById, reportWinner, standings, start, type Match, type Tournament } from "@runout/domain/engine";
+import { currentDraw, currentMatches, matchesOnTables, matchesWaiting, playerById, reportWinner, standings, start, tableSlots, type Match, type Tournament } from "@runout/domain/engine";
 
 /** One side of a match on the grid. `lives` is what the player has now. */
 export type Side = { id: string; name: string; lives: number };
@@ -12,7 +12,7 @@ export type Side = { id: string; name: string; lives: number };
 /** A match of the current round, with names. */
 export type MatchRow = { id: string; a: Side; b: Side };
 
-/** One table of the grid, 1 to t.tables. `match` is null while the table is free. */
+/** One table of the grid with its actual number. `match` is null while the table is free. */
 export type TableCell = { table: number; match: MatchRow | null };
 
 /** A result of the current round, in words: "<winner> beat <loser>". */
@@ -30,7 +30,7 @@ export type RoundView = {
   round: number;
   /** True only while running and not cancelled: a tap on a match may enter a winner. */
   canReport: boolean;
-  /** Always t.tables cells, table 1 first. All free unless play is running and not cancelled. */
+  /** Configured tables plus any higher tables still playing, table 1 first. All free unless play is running and not cancelled. */
   tables: TableCell[];
   /** Matches waiting for a table, in the order they will be called (matchesWaiting). */
   waiting: MatchRow[];
@@ -61,11 +61,10 @@ export function roundView(t: Tournament): RoundView {
   // Play is on only while running and not called off; otherwise nobody is shown on a table.
   const inPlay = t.status === "running" && !cancelled;
   const playing = inPlay ? matchesOnTables(t) : [];
-  const tables: TableCell[] = [];
-  for (let table = 1; table <= t.tables; table++) {
-    const m = playing.find((x) => x.table === table);
-    tables.push({ table, match: m ? rowOf(t, m) : null });
-  }
+  const tables = tableSlots(t.tables, playing).map(({ number, match }) => ({
+    table: number,
+    match: match ? rowOf(t, match) : null,
+  }));
   const waiting = inPlay ? matchesWaiting(t).map((m) => rowOf(t, m)) : [];
   const waitingNote =
     inPlay && waiting.length === 0 ? `Everyone in round ${t.round} has been called. Round ${t.round + 1} is drawn when these matches finish.` : null;

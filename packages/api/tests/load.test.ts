@@ -114,10 +114,10 @@ test("with the right key, the director gets the copy that was saved and its revi
   const { get, put, pg } = await setup();
   const t = tournament();
   await put(t.id, t, 0);
-  assert.deepEqual(loaded(await get(t.id)), { event: json(t), rev: 1 });
+  assert.deepEqual(loaded(await get(t.id)), { event: json(t), rev: 1, exactPrivate: true });
   const renamed = { ...t, name: "Renamed", updatedAt: t.updatedAt + 1 };
   await put(t.id, renamed, 1);
-  assert.deepEqual(loaded(await get(t.id)), { event: json(renamed), rev: 2 });
+  assert.deepEqual(loaded(await get(t.id)), { event: json(renamed), rev: 2, exactPrivate: true });
   await pg.close();
 });
 
@@ -126,7 +126,7 @@ test("a team event loads whole, with the contacts, notes and payments only the d
   const e = teamEvent();
   await put(e.id, e, 0);
   const got = loaded(await get(e.id));
-  assert.deepEqual(got, { event: json(e), rev: 1 });
+  assert.deepEqual(got, { event: json(e), rev: 1, exactPrivate: true });
   assert.ok(JSON.stringify(got.event).includes("416-555-0102"));
   await pg.close();
 });
@@ -205,6 +205,7 @@ test("an event saved before private copies existed opens from its public copy, b
     assert.ok(got.event, `format ${format}`);
     assert.deepEqual(got.event, json(upgrade(json(old) as unknown as Tournament)), `format ${format}`);
     assert.equal(got.event.v, 3);
+    assert.equal(got.exactPrivate, false);
     assert.equal(got.event.seed, `legacy-${old.id}`);
   }
   await pg.close();
@@ -215,7 +216,7 @@ test("a private copy saved by an older version is brought up to date on the serv
   const t = tournament();
   await insert(t.id, toPublic(t), asV2(t), 4);
   const got = loaded(await get(t.id));
-  assert.deepEqual(got, { event: json(upgrade(json(asV2(t)) as unknown as Tournament)), rev: 4 });
+  assert.deepEqual(got, { event: json(upgrade(json(asV2(t)) as unknown as Tournament)), rev: 4, exactPrivate: false });
   await pg.close();
 });
 
@@ -242,14 +243,14 @@ test("a team event stored with a date that isn't on the calendar still opens, so
   const old = { ...teamEvent(), date: "2026-02-30" };
   await insert(old.id, toPublicTeams(old), old, 1);
   const got = loaded(await get(old.id));
-  assert.deepEqual(got, { event: json(old), rev: 1 }, "loads whole, the date as stored");
+  assert.deepEqual(got, { event: json(old), rev: 1, exactPrivate: true }, "loads whole, the date as stored");
   // Saving it unchanged is refused, naming the date; with the date fixed it saves.
   const same = await put(old.id, got.event, got.rev);
   assert.equal(same.status, 400);
   assert.deepEqual(errorOf(same).fields, [{ path: "event.date", message: "That date isn't on the calendar. Nothing was saved." }]);
   const fixed = await put(old.id, { ...old, date: "2026-02-28" }, 1);
   assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
-  assert.deepEqual(loaded(await get(old.id)), { event: json({ ...old, date: "2026-02-28" }), rev: 2 });
+  assert.deepEqual(loaded(await get(old.id)), { event: json({ ...old, date: "2026-02-28" }), rev: 2, exactPrivate: true });
   await pg.close();
 });
 

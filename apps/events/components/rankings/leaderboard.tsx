@@ -9,7 +9,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { leaderboardFromServer, type RankingsResult } from "@runout/api/rankings-client";
 import type { LeaderboardReply } from "@runout/api/rankings";
-import { isGameType } from "@runout/domain/rating";
+import { isGameType, type GameType } from "@runout/domain/rating";
 import { GAME_LABEL, GAME_OPTIONS, NOT_FARGO, Page, PROVISIONAL_NOTE } from "./common";
 
 const OFF = "Rankings aren't switched on here yet.";
@@ -26,6 +26,17 @@ export default function Leaderboard() {
   const [answer, setAnswer] = useState<{ key: string; result: RankingsResult<LeaderboardReply> } | null>(null);
   const result = answer?.key === key ? answer.result : null;
 
+  // What the person just picked, until the address changes. The router
+  // changes the address only once the next page has loaded, so a box tied to
+  // the address alone springs back unticked until then, and a second change
+  // made meanwhile would build on the old address and undo the first. Any
+  // change of address ends the pick: it is either the pick landing or
+  // somewhere else (back, "All venues", a link), and both follow the address.
+  const here = params.toString();
+  const [asked, setAsked] = useState<{ game: GameType | null; provisional: boolean; from: string } | null>(null);
+  if (asked && asked.from !== here) setAsked(null);
+  const shown = asked && asked.from === here ? asked : { game: gameType, provisional };
+
   useEffect(() => {
     const ask = new AbortController();
     leaderboardFromServer({ gameType, venueId, includeProvisional: provisional, limit: 100 }, { signal: ask.signal }).then((r) => {
@@ -35,15 +46,16 @@ export default function Leaderboard() {
   }, [gameType, venueId, provisional]);
 
   const go = (next: { game?: string | null; provisional?: boolean }) => {
-    const q = new URLSearchParams(params.toString());
-    if (next.game !== undefined) {
-      if (next.game) q.set("game", next.game);
-      else q.delete("game");
-    }
-    if (next.provisional !== undefined) {
-      if (next.provisional) q.set("provisional", "1");
-      else q.delete("provisional");
-    }
+    const want = {
+      game: next.game === undefined ? shown.game : isGameType(next.game) ? next.game : null,
+      provisional: next.provisional ?? shown.provisional,
+    };
+    setAsked({ ...want, from: here });
+    const q = new URLSearchParams(here);
+    if (want.game) q.set("game", want.game);
+    else q.delete("game");
+    if (want.provisional) q.set("provisional", "1");
+    else q.delete("provisional");
     router.replace(`/rankings${q.size ? `?${q}` : ""}`, { scroll: false });
   };
 
@@ -55,7 +67,7 @@ export default function Leaderboard() {
       <div className="rk-filters">
         <label className="field">
           <span>Game</span>
-          <select className="input" value={gameType ?? ""} onChange={(e) => go({ game: e.target.value || null })}>
+          <select className="input" value={shown.game ?? ""} onChange={(e) => go({ game: e.target.value || null })}>
             <option value="">All games</option>
             {GAME_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
@@ -65,7 +77,7 @@ export default function Leaderboard() {
           </select>
         </label>
         <label className="check">
-          <input type="checkbox" checked={provisional} onChange={(e) => go({ provisional: e.target.checked })} /> Show provisional players
+          <input type="checkbox" checked={shown.provisional} onChange={(e) => go({ provisional: e.target.checked })} /> Show provisional players
         </label>
         {venueId && (
           <Link className="small" href={`/rankings${gameType ? `?game=${gameType}` : ""}`}>

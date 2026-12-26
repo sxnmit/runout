@@ -191,13 +191,16 @@ function PaidList({ t, apply }: { t: Tournament; apply: Apply }) {
             key={row.id}
             role="switch"
             aria-checked={row.paid}
-            aria-label={`${row.name}, ${row.label}`}
+            disabled={Boolean(row.lockedNote)}
+            aria-disabled={Boolean(row.lockedNote)}
+            aria-label={row.lockedNote ? `${row.name}, ${row.label}. ${row.lockedNote}` : `${row.name}, ${row.label}`}
             onPress={() => void apply(paidStep(row.id, !row.paid), PAID_OPTS)}
             className="min-h-11 flex-row items-center justify-between gap-3"
           >
-            <Text className="flex-1" numberOfLines={1}>
-              {row.name}
-            </Text>
+            <View className="flex-1">
+              <Text numberOfLines={1}>{row.name}</Text>
+              {row.lockedNote ? <Text className="text-small text-muted-foreground">{row.lockedNote}</Text> : null}
+            </View>
             <View className={cn("min-h-8 justify-center rounded-control border px-3", row.paid ? "border-primary bg-primary" : "border-input bg-card")}>
               <Text className={cn("text-small font-semibold", row.paid ? "text-primary-foreground" : "text-muted-foreground")}>{row.label}</Text>
             </View>

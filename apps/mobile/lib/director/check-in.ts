@@ -56,7 +56,7 @@ export type CheckInRowView = {
   pressed: boolean | null;
   disabled: boolean;
   /** The Paid / Not paid button, only for a row that is here. */
-  paid: { playerId: string; label: "Paid" | "Not paid"; paid: boolean } | null;
+  paid: { playerId: string; label: "Paid" | "Not paid"; paid: boolean; lockedNote?: string } | null;
 };
 
 export type CheckInView = {
@@ -64,10 +64,10 @@ export type CheckInView = {
   count: string;
   /** Closed once the tournament starts or is cancelled. */
   locked: boolean;
-  /** CHECK_IN.help, or CHECK_IN.closed when locked. */
+  /** Describes what the director can still do in this event. */
   help: string;
-  /** CHECK_IN.walkIn, or CHECK_IN.latePlayer when locked. */
-  walkInLabel: string;
+  /** No new arrivals after a finish or cancellation. */
+  walkInLabel: string | null;
   confirmed: CheckInRowView[];
   /** Null when confirmed has rows; else CHECK_IN.nobodyConfirmed or noMatchLine. */
   empty: string | null;
@@ -94,7 +94,9 @@ function rowView(row: CheckInRow, locked: boolean): CheckInRowView {
     here: row.here,
     pressed: waiting ? null : row.here,
     disabled: locked || waiting,
-    paid: row.here && row.playerId ? { playerId: row.playerId, label: row.paid ? "Paid" : "Not paid", paid: row.paid } : null,
+    paid: row.here && row.playerId
+      ? { playerId: row.playerId, label: row.paid ? "Paid" : "Not paid", paid: row.paid, ...(row.lockedNote && { lockedNote: row.lockedNote }) }
+      : null,
   };
 }
 
@@ -103,6 +105,7 @@ const isLocked = (t: Tournament) => t.status !== "setup" || t.cancelled != null;
 
 export function checkInView(t: Tournament, registrations: Registration[], query = "", showWaiting = false): CheckInView {
   const locked = isLocked(t);
+  const closed = t.cancelled ? "The tournament was cancelled." : t.status === "done" ? "The tournament has finished." : null;
   const count = checkInCount(t, registrations);
   const rows = checkInRows(t, registrations, query);
   const waitingCount = registrations.filter((r) => r.status === "waitlisted").length;
@@ -111,10 +114,10 @@ export function checkInView(t: Tournament, registrations: Registration[], query 
   return {
     count: hereLabel(count),
     locked,
-    help: locked ? CHECK_IN.closed : CHECK_IN.help,
-    walkInLabel: locked ? CHECK_IN.latePlayer : CHECK_IN.walkIn,
+    help: closed ? `${closed} Check-in is closed.` : locked ? CHECK_IN.closed : CHECK_IN.help,
+    walkInLabel: closed ? null : locked ? CHECK_IN.latePlayer : CHECK_IN.walkIn,
     confirmed,
-    empty: confirmed.length > 0 ? null : count.of === 0 ? CHECK_IN.nobodyConfirmed : noMatchLine(query, locked),
+    empty: confirmed.length > 0 ? null : count.of === 0 ? CHECK_IN.nobodyConfirmed : noMatchLine(query, locked, !!closed),
     waitingCount,
     waitingToggle: waitingCount === 0 ? null : showWaiting ? CHECK_IN.hideWaiting : showWaitingLabel(waitingCount),
     waiting,
@@ -123,7 +126,8 @@ export function checkInView(t: Tournament, registrations: Registration[], query 
 }
 
 /** The web's line when a search finds nobody confirmed. */
-export function noMatchLine(query: string, locked: boolean): string {
+export function noMatchLine(query: string, locked: boolean, closed = false): string {
+  if (closed) return `Nobody signed up matches “${query.trim()}”.`;
   return `Nobody signed up matches \u201c${query.trim()}\u201d. ${locked ? "Add them as a late player." : "Add them as a walk-in."}`;
 }
 

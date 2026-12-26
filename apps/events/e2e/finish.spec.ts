@@ -25,7 +25,9 @@ async function clearOfTabBar(page: Page, button: Locator) {
 }
 
 async function device(browser: Browser, db: Db, opts: { down?: () => boolean; time?: number } = {}) {
-  const context = await browser.newContext();
+  // The times below are Toronto's, and "Last updated" says the date only when it isn't today
+  // on the device's own clock, so the device keeps Toronto time (CI's runner is on UTC).
+  const context = await browser.newContext({ timezoneId: "America/Toronto" });
   await connect(context, db, { down: opts.down });
   const page = await context.newPage();
   if (opts.time != null) await page.clock.install({ time: opts.time });
@@ -53,6 +55,55 @@ async function runningTournament(page: Page) {
   await expect(tables(page).first()).toBeVisible();
   return id;
 }
+
+test("Undo after a reload reopens the match and keeps the later payment correction", async ({ page, context }) => {
+  const db: Db = new Map();
+  await connect(context, db);
+  const id = await runningTournament(page);
+  const table = page.getByRole("region", { name: "Table 1", exact: true });
+  await table.locator("button.player").first().click();
+  await page.getByRole("button", { name: /^Confirm .* wins$/ }).click();
+  await tabs(page).getByRole("button", { name: "Players" }).click();
+  const person = page.locator(".person", { hasText: PLAYERS[0] });
+  await person.getByRole("button", { name: "Paid", exact: true }).click();
+  await expect(syncStatus(page)).toHaveText("Live");
+  await page.reload();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(syncStatus(page)).toHaveText("Live");
+  await tabs(page).getByRole("button", { name: "Players" }).click();
+  await expect(person.getByRole("button", { name: "Not paid" })).toBeVisible();
+  const saved = db.get(id)!.priv as { players: { paid: boolean }[]; matches: { winner: string | null }[] };
+  expect(saved.players[0].paid).toBe(false);
+  expect(saved.matches.every((m) => m.winner === null)).toBe(true);
+});
+
+test("a finished event keeps the earlier entry price when the director collects the last fee", async ({ page, context }) => {
+  const db: Db = new Map();
+  await connect(context, db);
+  const id = await runningTournament(page);
+  const playersTab = tabs(page).getByRole("button", { name: "Players" });
+  const paid = (name: string) => page.locator(".person", { hasText: name }).getByRole("button", { name: /^(Not paid|Paid)$/ });
+  await playersTab.click();
+  await paid(PLAYERS[1]).click();
+  await tabs(page).getByRole("button", { name: "Payouts" }).click();
+  await page.getByLabel("Entry ($)").fill("40");
+  await page.getByLabel("Entry ($)").blur();
+  await openFinish(page);
+  await card(page).getByLabel(/^Winner/).selectOption({ label: PLAYERS[0] });
+  await card(page).getByLabel(/^Runner-up/).selectOption({ label: PLAYERS[1] });
+  await card(page).getByRole("button", { name: "Finish it" }).click();
+  await expect(page.getByRole("heading", { name: "Final" })).toBeVisible();
+  await playersTab.click();
+  await expect(paid(PLAYERS[0])).toBeDisabled();
+  await expect(paid(PLAYERS[0])).toHaveAccessibleDescription(/locked at \$30/);
+  await paid(PLAYERS[1]).click();
+  await expect(syncStatus(page)).toHaveText("Live");
+  await tabs(page).getByRole("button", { name: "Payouts" }).click();
+  await expect(page.locator(".money", { hasText: "Collected so far" })).toContainText("$130");
+  await expect(page.locator(".money", { hasText: "1st place" })).toContainText("$77");
+  await expect(page.locator(".money", { hasText: "2nd place" })).toContainText("$33");
+  expect(JSON.stringify(db.get(id)?.state)).not.toContain("paid");
+});
 
 async function openFinish(page: Page) {
   await tabs(page).getByRole("button", { name: "Payouts" }).click();

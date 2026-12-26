@@ -129,6 +129,35 @@ test("changes made offline are published once the connection returns", async ({ 
   await device.close();
 });
 
+test("a lost database reply, a second player and a reload keep both players", async ({ page, context }) => {
+  const db: Db = new Map();
+  let down = false;
+  await connect(context, db, {
+    down: () => down,
+    loseSaveReply: (rev) => {
+      if (rev !== 2) return false;
+      down = true;
+      return true;
+    },
+  });
+  const id = await newLivesEvent(page);
+  await expect(syncStatus(page)).toHaveText("Live");
+  await addPlayer(page, "Ann");
+  await expect(syncStatus(page)).toHaveText("Saved offline");
+  expect(playersInDb(db, id)).toEqual(["Ann"]);
+  await addPlayer(page, "Ben");
+  await page.reload();
+  await expect(syncStatus(page)).toHaveText("Saved offline");
+  down = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(syncStatus(page)).toHaveText("Live");
+  await expect(page.getByText(/Another device changed/)).toHaveCount(0);
+  expect(playersInDb(db, id)).toEqual(["Ann", "Ben"]);
+  expect(db.get(id)?.rev).toBe(3);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => playersInDb(db, id)).toEqual(["Ann"]);
+});
+
 test("a second director device picks up the event, and the first sees its changes", async ({ browser }) => {
   const db: Db = new Map();
   const phone = await browser.newContext();

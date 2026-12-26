@@ -35,7 +35,8 @@ export type LivesPlayer = { name: string; rating: string; lives: number; paid: b
 
 /** Adds a player from the Players tab, by Fargo rating or, with no rating, by lives. */
 export async function addPlayer(page: Page, p: LivesPlayer) {
-  await page.getByLabel("Name").fill(p.name);
+  // Exact: the life buttons' labels carry each player's name, and a name like "Testname" contains "name".
+  await page.getByLabel("Name", { exact: true }).fill(p.name);
   const noRating = page.getByRole("button", { name: "Don't have a Fargo rating?" });
   const hasRating = page.getByRole("button", { name: "Have a Fargo rating?", exact: true });
   if (p.rating === "") {
@@ -91,15 +92,21 @@ export async function openSignups(page: Page, spots?: number) {
   }
 }
 
-/** Fills the register form on the player's device. Submits unless `submit` is false. */
+/**
+ * Fills the register form on the player's device. Submits unless `submit` is false.
+ * A phone that holds a sign-up for the event shows that sign-up, not the form:
+ * `someoneElse` taps "Sign up someone else on this phone" first, as the next
+ * person at a shared phone does.
+ */
 export async function signUp(
   page: Page,
   id: string,
   name: string,
   phone: string,
-  extra: { email?: string; rating?: string; fargoId?: string; submit?: boolean } = {},
+  extra: { email?: string; rating?: string; fargoId?: string; submit?: boolean; someoneElse?: boolean } = {},
 ) {
   await page.goto(`/join/${id}`);
+  if (extra.someoneElse) await page.getByRole("button", { name: "Sign up someone else on this phone" }).click();
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Phone", { exact: true }).fill(phone);
   if (extra.email || extra.rating || extra.fargoId) {

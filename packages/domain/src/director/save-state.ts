@@ -3,6 +3,8 @@
 // stored copy holds, what each server answer means for it, and the words a director reads.
 // Pure: no storage, network or clock.
 
+import { withCurrentReceipts } from "./adopt.ts";
+
 /** Anything a director saves: a lives tournament or a team event. Same shape as apps/events/lib/store.ts Stored. */
 export type Stored = { id: string; name: string; date: string; updatedAt: number; kind?: string; status?: string };
 
@@ -139,7 +141,7 @@ export function nextChange<T extends Stored>(held: Saved<T>, next: T, saveId: st
 export function undoChange<T extends Stored>(held: Saved<T>, saveId: string): Saved<T> | null {
   const prev = held.undo[held.undo.length - 1];
   if (prev === undefined) return null;
-  return { ...held, t: prev, undo: held.undo.slice(0, -1), unsent: true, synced: agreedPoint(held), saveId };
+  return { ...held, t: withCurrentReceipts(prev, held.t), undo: held.undo.slice(0, -1), unsent: true, synced: agreedPoint(held), saveId };
 }
 
 /** The copy as it goes out: its save id (given one if it has none) recorded as `unanswered`. */

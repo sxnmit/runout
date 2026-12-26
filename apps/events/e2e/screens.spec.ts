@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, matchesWaiting, reportWinner, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
+import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, matchesWaiting, reportWinner, setPaid, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import { addRegistrations, type Registration } from "@runout/domain/signup";
 import type { TeamRequest } from "@runout/domain/team-signup";
@@ -104,10 +104,10 @@ function cancelledTeamEvent(): TeamEvent {
 }
 
 /** Played to the end, every result going to the first player of the match on table 1. Named playedOutEvent since #197's finishedEvent (finished by the director) came first. */
-function playedOutEvent(): Tournament {
+function playedOutEvent(setup = setupEvent()): Tournament {
   return madeEarlier(() => {
     const rng = seeded(7);
-    let t = start(setupEvent(), rng);
+    let t = start(setup, rng);
     while (t.status === "running") {
       const next = t.matches.find((m) => m.round === t.round && m.table != null && !m.winner);
       if (!next) break;
@@ -359,9 +359,8 @@ async function mySignups(d: Devices, offline: boolean) {
   await page.evaluate(([k, v]) => localStorage.setItem(k, v), ["runout:me:signups", JSON.stringify({ v: 1, entries })]);
   await page.goto("/me");
   if (offline) await expect(page.getByRole("status")).toContainText("This shows what this device saw last.");
-  await expect(page.locator(".my-row .pill")).toHaveText(
-    offline ? ["You're in", "Waiting list", "You're in", "Finished"] : ["You're in", "Waiting list", "Event deleted", "Finished"],
-  );
+  // My sign-ups lists the newest sign-up first. Saturday was 20 hours ago, Thursday 30.
+  await expect(page.locator(".my-row .pill")).toHaveText(["Waiting list", "You're in", offline ? "You're in" : "Event deleted", "Finished"]);
   return page;
 }
 
@@ -416,6 +415,26 @@ const SCREENS: Screen[] = [
       await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
       await expect(page.locator(".person", { hasText: REGISTRATIONS[0].name })).toBeVisible();
       await expect(page.getByText("Cancelled by the player (1)")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-checkin-settled",
+    title: "Check-in after a finish with an earlier payment locked",
+    open: async (d) => {
+      const registered = addRegistrations(setupEvent(), REGISTRATIONS);
+      const ann = registered.players.find((p) => p.registrationId === REGISTRATIONS[0].id)!;
+      const paid = setPaid(registered, ann.id, true);
+      const t = playedOutEvent(updateSettings(paid, { entryFee: 40 }));
+      const page = await d.director(t);
+      d.openSignups(t.id, 3);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await page.getByRole("button", { name: /^Check in at the door/ }).click();
+      await expect(page.getByText("The tournament has finished. Check-in is closed.")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Add a late player" })).toHaveCount(0);
+      const locked = page.locator(".checkin-row", { hasText: "Ann Lee" }).getByRole("button", { name: "Paid", exact: true });
+      await expect(locked).toBeDisabled();
+      await expect(locked).toHaveAccessibleDescription(/locked at \$30/);
       return page;
     },
   },
@@ -519,6 +538,16 @@ const SCREENS: Screen[] = [
     open: (d) => payoutsOf(d, madeEarlier(() => updateSettings(setupEvent(), { entryFee: 40 }))),
   },
   {
+    name: "director-players-locked-receipts",
+    title: "Players after a finish with two entry prices",
+    open: async (d) => {
+      const page = await d.director(playedOutEvent(updateSettings(setupEvent(), { entryFee: 40 })));
+      await tabs(page).getByRole("button", { name: /^Players/ }).click();
+      await expect(page.getByRole("button", { name: "Paid", exact: true }).first()).toBeDisabled();
+      return page;
+    },
+  },
+  {
     name: "director-payouts-finished",
     title: "Director: Payouts tab of a finished event, money settings locked",
     open: async (d) => {
@@ -593,7 +622,7 @@ const SCREENS: Screen[] = [
     },
   },
   {
-    name: "join-cancelled",
+    name: "join-spot-cancelled",
     title: "Player sign-up page: after cancelling",
     open: async (d) => {
       const page = await joinedAsAnn(d);
@@ -710,7 +739,7 @@ const SCREENS: Screen[] = [
     },
   },
   {
-    name: "join-signed-up",
+    name: "join-signed-up-my-signups",
     title: "Player sign-up page: signed up, with the way to My sign-ups",
     open: async (d) => {
       const t = setupEvent();
@@ -1104,6 +1133,17 @@ const SCREENS: Screen[] = [
       await expect(card.getByRole("button", { name: "Decline" })).toBeVisible();
       await expect(card.getByRole("button", { name: "Add team" })).toHaveCount(0);
       await expect(page.getByText(/This event is cancelled, so the sign-up page takes no new teams/)).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "board-lower-limit",
+    title: "A rack still playing on the second table after reducing the limit to one",
+    devices: ["tv"],
+    open: async (d) => {
+      const event = madeEarlier(() => updateSettings(start(setupEvent(), seeded(7)), { tables: 1 }));
+      const page = await publicPage(d, event, "/live/:id/board");
+      await expect(page.getByRole("region", { name: "Table 2" })).toBeVisible();
       return page;
     },
   },

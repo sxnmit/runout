@@ -4,7 +4,7 @@
 // cancelled, a double tap counts once, and a row never shows a phone, email or Fargo ID.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addPlayer, livesForRating, start, type Tournament } from "@runout/domain/engine";
+import { addPlayer, endEarly, livesForRating, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent, CANCELLED } from "@runout/domain/lifecycle";
 import { checkIn, hereLabel, REPEAT_TAP_MS, startWithoutMessage, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import { startQuestion } from "../components/director/round/round-view.ts";
@@ -227,6 +227,20 @@ test("A1: the Paid button flips paid on a player who is here", () => {
   assert.equal(paidStep(row.paid.playerId, true)(paid).players[0].paid, false);
 });
 
+test("the door shows why a finished payment at the previous entry price is locked", () => {
+  const { regs, ann, zoe } = door();
+  const both = checkIn(checkIn(lives("Thursday Lives"), ann), zoe);
+  const paid = paidStep(both.players[0].id, false)(both);
+  const running = start(updateSettings(paid, { entryFee: paid.entryFee + 10 }));
+  const done = endEarly(running, "");
+  const view = checkInView(done, regs);
+  assert.equal(view.walkInLabel, null);
+  assert.match(view.help, /finished/);
+  assert.equal(checkInView(done, regs, "zed").empty, "Nobody signed up matches “zed”.");
+  assert.match(view.confirmed.find((r) => r.name === "Ann")?.paid?.lockedNote ?? "", /locked/);
+  assert.equal(view.confirmed.find((r) => r.name === "Zoe")?.paid?.lockedNote, undefined);
+});
+
 test("A2: once started, check-in is closed: rows locked, 'Not here', late player wording, no step", () => {
   const { regs, ann, zoe } = door();
   const t = start(addPlayer(checkIn(lives("Thursday Lives"), ann), { name: "Walk In", rating: 500 }));
@@ -246,6 +260,8 @@ test("A2: on a cancelled event check-in is locked, and a check-in sent anyway is
   const t = cancelEvent(lives("Thursday Lives"), "Power cut");
   const v = checkInView(t, regs);
   assert.equal(v.locked, true);
+  assert.equal(v.walkInLabel, null);
+  assert.match(v.help, /cancelled/);
   for (const r of v.confirmed) assert.equal(checkInStep(r, regs), null);
   const p = await phone(t);
   assert.deepEqual(await p.event.apply((x) => checkIn(x, ann)), { ok: false, message: CANCELLED });
