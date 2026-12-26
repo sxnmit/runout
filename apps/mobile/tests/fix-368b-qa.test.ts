@@ -219,7 +219,8 @@ const tools = loadFile<Tools>(
     "./captain.ts": real("components/leagues/captain.ts"),
     "./invite.ts": real("components/leagues/invite.ts"),
     "./join-link-share.ts": real("components/leagues/join-link-share.ts"),
-    "@runout/domain/league": import.meta.resolve("@runout/domain/league") },
+    "@runout/domain/league": import.meta.resolve("@runout/domain/league"),
+    "@runout/domain/league-carry": import.meta.resolve("@runout/domain/league-carry") },
   ["Roster", "JoinLink", "Rename", "Withdraw"],
 );
 

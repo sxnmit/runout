@@ -21,6 +21,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Text } from "@/components/ui/text";
 import { copyText } from "@/lib/copy-text";
 import { LIMITS } from "@runout/domain/league";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import { appLeagueDeps } from "./app-deps.ts";
 import { newJoinLink, removePlayer, renameTeam, setPlayerRole, withdrawTeam, type TeamRef } from "./calls.ts";
 import { rosterButtons, withdrawWords, WITHDRAWN_HREF, type CaptainChange } from "./captain.ts";
@@ -87,6 +88,8 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
   // The result goes on the row it is about; a row that is gone (removed) has it under the roster.
   const [note, setNote] = useState<{ row: string; tone: "info" | "error"; text: string } | null>(null);
   const onNote = (row: string, n: NonNullable<Note>) => setNote({ row, ...n });
+  // A new captain code after taking off the person who held the old one (0241), shown this once.
+  const [fresh, setFresh] = useState<{ code: string; player: string; kept: boolean; rosterId: string; said: string | null } | null>(null);
   const deps = appLeagueDeps();
   const changeRole = async (p: RosterEntry, to: "captain" | "player") => {
     setBusy(p.id);
@@ -106,7 +109,15 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
     setBusy(null);
     setAsking(null);
     onNote(p.id, out.ok ? { tone: "info", text: `${p.name} is off the roster.` } : { tone: "error", text: out.message });
-    if (out.ok) onChanged({ kind: "removed", rosterId: p.id });
+    if (!out.ok) return;
+    if (out.data) setFresh({ code: out.data.captainCode, player: p.name, kept: out.data.kept, rosterId: p.id, said: null });
+    // A code this phone couldn't keep stays on screen until Done: reading the page again with the
+    // old code, which no longer works, would take these tools (and the code) off the screen.
+    if (!out.data || out.data.kept) onChanged({ kind: "removed", rosterId: p.id });
+  };
+  const doneWithCode = () => {
+    if (fresh && !fresh.kept) onChanged({ kind: "removed", rosterId: fresh.rosterId });
+    setFresh(null);
   };
   return (
     <Card>
@@ -164,6 +175,32 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
         })}
       </CardContent>
       {note && !team.roster.some((p) => p.id === note.row) ? cardNote(note) : null}
+      {fresh ? (
+        <CardContent className="gap-2" aria-label="New captain code">
+          <Text className="font-semibold">New captain code</Text>
+          <Text variant="small">{CARRY_WORDS.holderRemoved(fresh.player)}</Text>
+          <Text selectable aria-label="The team's new captain code" className="font-semibold">
+            {fresh.code}
+          </Text>
+          <Text variant="caption">{fresh.kept ? CARRY_WORDS.holderCodeKept : CARRY_WORDS.holderCodeNotKept}</Text>
+          <View className="flex-row flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onPress={async () => {
+                const said = (await copyText(fresh.code)) === "copied" ? "New captain code copied." : "Couldn't copy. Press and hold the code to copy it.";
+                setFresh((f) => (f ? { ...f, said } : f));
+              }}
+            >
+              <Text>Copy code</Text>
+            </Button>
+            <Button size="sm" onPress={doneWithCode}>
+              <Text>Done</Text>
+            </Button>
+          </View>
+          {fresh.said ? <Said text={fresh.said} tone="info" /> : null}
+        </CardContent>
+      ) : null}
     </Card>
   );
 }

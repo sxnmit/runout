@@ -10,8 +10,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import { emptyPick, type CarryPick } from "@runout/domain/league-carry";
-import { carriedTeam, latestOf, newCaptainCodes, teamPagePath, type CarryView } from "../lib/leagues/next-season.ts";
+import { CARRY_WORDS, emptyPick, type CarryPick } from "@runout/domain/league-carry";
+import { carriedTeam, latestOf, newCaptainCodes, newCodeAfterRemove, teamPagePath, type CarryView } from "../lib/leagues/next-season.ts";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => readFileSync(join(here, path), "utf8");
@@ -218,4 +218,23 @@ test("wiring: the manage screen shows the new codes before it reloads, and the o
   const picked = read("app/leagues/(operator)/next-season.tsx");
   assert.match(picked, /onMade\(r\.data\.season\.id, CARRY_WORDS\.done\(r\.data\.teams\.length\), newCaptainCodes\(r\.data\)\)/);
   for (const src of [manage, picked]) assert.doesNotMatch(src, /localStorage|sessionStorage|saveTeam|console\./, "codes are never kept or logged");
+});
+
+// Reviewer, PR 402 (RR402): removing the person who holds the captain code gives the team a new
+// one, answered once to the captain who removed them. This device keeps it in place of the old one
+// (which stopped working) and the page shows it once to pass on.
+test("after Remove: a new captain code in the reply replaces this device's old one; none leaves the saved team as it was", () => {
+  const saved = { leagueId: "l1", seasonId: "s1", teamId: "t1", name: "Sharks", captainCode: "a".repeat(36), joinCode: "j".repeat(12) };
+  assert.deepEqual(newCodeAfterRemove(saved, { left: true, captainCode: "n".repeat(36) } as never), { code: "n".repeat(36), save: { ...saved, captainCode: "n".repeat(36) } });
+  for (const reply of [{ left: true }, { captainCode: "" }, { captainCode: 7 }, null, undefined]) assert.equal(newCodeAfterRemove(saved, reply as never), null);
+  assert.match(CARRY_WORDS.holderRemoved("Ann"), /^Ann held the team's captain code, so the team has a new one\. The old code, and any phone or account that used it, no longer runs the team\.$/);
+});
+
+test("wiring: Remove keeps the new code on this device and shows it once with a copy button; it is never logged", () => {
+  const team = read("app/leagues/team/team-page.tsx");
+  assert.match(team, /const fresh = r\.ok \? newCodeAfterRemove\(saved, r\.data\) : null;\s*if \(fresh\) \{\s*setNewCode\(\{ code: fresh\.code, player: p\.name, kept: saveTeam\(deviceStore\(\), fresh\.save\) \}\);\s*onSaved\(\);/);
+  assert.match(team, /\{newCode && <HolderNewCode \{\.\.\.newCode\} onClose=\{\(\) => setNewCode\(null\)\} \/>\}/);
+  assert.match(team, /<CopyButton text=\{code\} label="Copy the new captain code" \/>/);
+  assert.match(team, /\{kept \? CARRY_WORDS\.holderCodeKept : CARRY_WORDS\.holderCodeNotKept\}/);
+  assert.doesNotMatch(team, /console\.|sessionStorage|localStorage/, "the code goes only through the saved-teams store");
 });

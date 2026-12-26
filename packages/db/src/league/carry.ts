@@ -20,18 +20,18 @@ type Row = {
 
 /**
  * Last season's teams with their active players (captains first), for the picker. No phone,
- * email, code or hash. The team's maker holds its captain code: their row is added in the same
- * transaction as the team, so its joined_at is the team's created_at (a copied team's rows all
- * are, so each counts). Leaving resets role to player, so role alone can't find them. makerLeft
- * is true when no such row is still on the team (left during the season, or deleted before the
- * start), so a missing maker always reads as gone.
+ * email, code or hash. Who holds the captain code is on record (0241): `holds_code` on the row
+ * of the person given it (madeTeam), never found by time or role (leaving resets role to player).
+ * makerLeft is true when that row left during the season, or when no row holds the code and the
+ * code didn't go to the operator (code_from_operator): a holder whose row is gone, or a code a
+ * captain code's bearer was given, always reads as gone.
  */
 export async function carryTeams(tx: LeagueTx, seasonId: string): Promise<CarryTeam[]> {
   const { rows } = await tx.sql.query<Row>(
     `select t.id::text as team_id, t.name as team_name, t.division_id::text as division_id, t.withdrawn_at is not null as withdrawn,
-            (exists (select 1 from league.roster m where m.team_id = t.id and m.joined_at = t.created_at and m.left_at is not null)
-             or not exists (select 1 from league.roster m where m.team_id = t.id and m.joined_at = t.created_at)) as maker_left,
-            r.id::text as roster_id, r.display_name, r.role, r.player_id is not null as on_record, r.joined_at = t.created_at as made_team
+            (exists (select 1 from league.roster m where m.team_id = t.id and m.holds_code and m.left_at is not null)
+             or (not t.code_from_operator and not exists (select 1 from league.roster m where m.team_id = t.id and m.holds_code))) as maker_left,
+            r.id::text as roster_id, r.display_name, r.role, r.player_id is not null as on_record, r.holds_code as made_team
        from league.teams t
        left join league.roster r on r.team_id = t.id and r.left_at is null
       where t.season_id = $1::uuid
@@ -55,28 +55,31 @@ export async function carryTeams(tx: LeagueTx, seasonId: string): Promise<CarryT
  * gives a new one (its raw code goes to the operator once and is never kept), a new join code
  * hash (the raw code is dropped by the caller), then each kept player with the same player record,
  * name and role and no leave code. The player record is read from last season's row here, so
- * a record deleted since the list was read is never brought back.
+ * a record deleted since the list was read is never brought back. Who holds the code comes along
+ * with it (0241): with the same code, the holder's row and code_from_operator are copied; with a
+ * new one, the code is the operator's to pass on, so no row holds it.
  */
 export async function copyTeam(
   tx: LeagueTx,
   c: { fromTeamId: string; toSeasonId: string; toDivisionId: string; joinCodeHash: string; captainCodeHash?: string | null; rosterIds: readonly string[] },
 ): Promise<{ id: string; players: number }> {
   const { rows } = await tx.sql.query<{ id: string }>(
-    `insert into league.teams (season_id, division_id, name, captain_code_hash, join_code_hash)
-       select $2::uuid, $3::uuid, t.name, coalesce($5::text, t.captain_code_hash), $4::text from league.teams t where t.id = $1::uuid
+    `insert into league.teams (season_id, division_id, name, captain_code_hash, join_code_hash, code_from_operator)
+       select $2::uuid, $3::uuid, t.name, coalesce($5::text, t.captain_code_hash), $4::text, $5::text is not null or t.code_from_operator
+         from league.teams t where t.id = $1::uuid
      returning id`,
     [c.fromTeamId, c.toSeasonId, c.toDivisionId, c.joinCodeHash, c.captainCodeHash ?? null],
   );
   const id = rows[0].id;
   if (c.rosterIds.length === 0) return { id, players: 0 };
   const added = await tx.sql.query<{ id: string }>(
-    `insert into league.roster (team_id, season_id, player_id, display_name, role)
-       select $1::uuid, $2::uuid, r.player_id, r.display_name, r.role
+    `insert into league.roster (team_id, season_id, player_id, display_name, role, holds_code)
+       select $1::uuid, $2::uuid, r.player_id, r.display_name, r.role, r.holds_code and not $5::boolean
          from league.roster r
         where r.team_id = $3::uuid and r.left_at is null and r.player_id is not null and r.id in (select (x #>> '{}')::uuid from jsonb_array_elements($4::jsonb) x)
         order by r.role = 'captain' desc, r.joined_at, r.id
      returning id`,
-    [id, c.toSeasonId, c.fromTeamId, JSON.stringify(c.rosterIds)],
+    [id, c.toSeasonId, c.fromTeamId, JSON.stringify(c.rosterIds), c.captainCodeHash != null],
   );
   return { id, players: added.rows.length };
 }

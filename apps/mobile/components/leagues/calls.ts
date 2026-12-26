@@ -35,7 +35,7 @@ export type LeagueCalls = {
   withdrawTeam(ref: TeamRef, captainCode: string): Promise<ApiCall<{ withdrawn: true; removed: boolean }>>;
   newJoinCode(ref: TeamRef, captainCode: string): Promise<ApiCall<{ joinCode: string }>>;
   setRole(ref: TeamRef, rosterId: string, role: "captain" | "player", captainCode: string): Promise<ApiCall<{ team: TeamView }>>;
-  removePlayer(ref: TeamRef, rosterId: string, captainCode: string): Promise<ApiCall<{ left: true }>>;
+  removePlayer(ref: TeamRef, rosterId: string, captainCode: string): Promise<ApiCall<{ left: true; captainCode?: string }>>;
 };
 
 export type NewTeamBody = { name: string; divisionId: string; captain: { name: string; phone: string; email?: string } };
@@ -299,8 +299,18 @@ export async function setPlayerRole(deps: LeagueDeps, ref: TeamRef, rosterId: st
   return call.ok ? { ok: true, data: call.data.team } : captainFailed(call);
 }
 
-/** Takes a player off the roster. If it was this phone's own place on the team, its leave code is forgotten. */
-export async function removePlayer(deps: LeagueDeps, ref: TeamRef, rosterId: string): Promise<Outcome> {
+/**
+ * A new captain code after removing the person who held the old one (0241): the server answers
+ * it once. `kept`: this phone holds it now in place of the old code, which stopped working.
+ */
+export type NewCaptainCode = { captainCode: string; kept: boolean };
+
+/**
+ * Takes a player off the roster. If it was this phone's own place on the team, its leave code is
+ * forgotten. If they held the captain code, the team has a new one: this phone keeps it in place
+ * of the old one and answers it, for the screen to show once.
+ */
+export async function removePlayer(deps: LeagueDeps, ref: TeamRef, rosterId: string): Promise<Outcome<NewCaptainCode | undefined>> {
   const held = await heldCaptainCode(deps, ref.teamId);
   if (!held.ok) return held;
   const call = await leagueCalls(deps.api).removePlayer(ref, rosterId, held.code);
@@ -312,7 +322,17 @@ export async function removePlayer(deps: LeagueDeps, ref: TeamRef, rosterId: str
       // Off the roster either way; the old leave code only fails the next time it's used.
     }
   }
-  return { ok: true, data: undefined };
+  const fresh = typeof call.data?.captainCode === "string" && call.data.captainCode ? call.data.captainCode : null;
+  if (!fresh) return { ok: true, data: undefined };
+  let kept = false;
+  try {
+    // Only the captain code: put() merges, so the join link and anything else held here stay.
+    const { leagueId, seasonId, teamId, teamName, role } = held.held;
+    kept = (await deps.codes.put({ leagueId, seasonId, teamId, teamName, role, captainCode: fresh, at: (deps.now?.() ?? new Date()).toISOString() })).captainCode === fresh;
+  } catch {
+    // The screen says to copy it now.
+  }
+  return { ok: true, data: { captainCode: fresh, kept } };
 }
 
 /**

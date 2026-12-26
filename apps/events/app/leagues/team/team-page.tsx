@@ -11,7 +11,8 @@ import { fixturePath, leagueCall, leaguePath, teamPath } from "@/lib/leagues/api
 import { deviceStore, forgetTeam, readSaved, saveTeam, teamOf, type SavedTeam } from "@/lib/leagues/saved";
 import type { Fixture, LeagueSeason, PublicLeague, ResultReply, TeamView } from "@/lib/leagues/types";
 import { RESULT_WORDS, STATUS_WORDS, dayLabel, enteredByTeam, joinLink, scoreBody, scoreLabel, sideOf, teamFixtures } from "@/lib/leagues/view";
-import { carriedTeam, latestOf, teamPagePath, type LaterTeam } from "@/lib/leagues/next-season";
+import { carriedTeam, latestOf, newCodeAfterRemove, teamPagePath, type LaterTeam } from "@/lib/leagues/next-season";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import { CopyButton, LeagueFrame, Problem, StandingsTables, useLeagueRead, useSeasonViews } from "../shared";
 
 export default function TeamPage({ leagueId, seasonId, teamId }: { leagueId: string; seasonId: string; teamId: string }) {
@@ -122,6 +123,8 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
   const [note, setNote] = useState("");
   const [name, setName] = useState(saved.name);
   const [asking, setAsking] = useState(false);
+  // A new captain code after removing the person who held the old one (0241), shown this once.
+  const [newCode, setNewCode] = useState<{ code: string; player: string; kept: boolean } | null>(null);
 
   const load = useCallback(async () => {
     const r = await leagueCall<{ team: TeamView; later?: LaterTeam[] }>("GET", path, { key });
@@ -140,7 +143,7 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
   const act = async (method: "POST" | "PATCH" | "DELETE", sub: string, body: unknown, done: string) => {
     setProblem(null);
     setNote("");
-    const r = await leagueCall<{ team?: TeamView; joinCode?: string }>(method, `${path}${sub}`, { key, body });
+    const r = await leagueCall<{ team?: TeamView; joinCode?: string; captainCode?: string }>(method, `${path}${sub}`, { key, body });
     if (!r.ok) {
       setProblem(r.error.message);
       return r;
@@ -161,6 +164,7 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
         {note}
       </p>
       <Problem text={problem} />
+      {newCode && <HolderNewCode {...newCode} onClose={() => setNewCode(null)} />}
       {later && <NextSeasonTeam saved={saved} later={later} />}
       {!over && !team?.withdrawn && (
         <section className="card stack" aria-label="Join link">
@@ -216,7 +220,19 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
                       )
                     )}
                     {(p.role === "player" || captains > 1) && (
-                      <button type="button" className="btn small danger" onClick={() => act("DELETE", `/players/${encodeURIComponent(p.id)}`, undefined, `${p.name} is off the team.`)}>
+                      <button
+                        type="button"
+                        className="btn small danger"
+                        onClick={async () => {
+                          const r = await act("DELETE", `/players/${encodeURIComponent(p.id)}`, undefined, `${p.name} is off the team.`);
+                          // They held the captain code: the old one stopped, so this device keeps the new one and shows it once.
+                          const fresh = r.ok ? newCodeAfterRemove(saved, r.data) : null;
+                          if (fresh) {
+                            setNewCode({ code: fresh.code, player: p.name, kept: saveTeam(deviceStore(), fresh.save) });
+                            onSaved();
+                          }
+                        }}
+                      >
                         Remove
                       </button>
                     )}
@@ -277,6 +293,26 @@ function Captain({ league, season, saved, onChange, onSaved }: { league: PublicL
         </section>
       )}
     </>
+  );
+}
+
+/** A new captain code after removing the person who held the old one (0241): shown this once, with a copy button. */
+function HolderNewCode({ code, player, kept, onClose }: { code: string; player: string; kept: boolean; onClose: () => void }) {
+  return (
+    <section className="card stack" role="status" aria-label="New captain code">
+      <h2 className="lg-sub">New captain code</h2>
+      <p className="small">{CARRY_WORDS.holderRemoved(player)}</p>
+      <p className="lg-key" aria-label="The team's new captain code">
+        {code}
+      </p>
+      <p className="small muted">{kept ? CARRY_WORDS.holderCodeKept : CARRY_WORDS.holderCodeNotKept}</p>
+      <div className="btn-row">
+        <CopyButton text={code} label="Copy the new captain code" />
+        <button type="button" className="btn small primary" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </section>
   );
 }
 

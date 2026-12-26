@@ -210,17 +210,21 @@ test("start next season's statements run on real Postgres: roster ids go as JSON
   const t = await teamCalls(ids);
   const list = await store.transaction((tx) => carry.carryTeams(tx, ids.seasonId));
   assert.deepEqual(list.map((x) => [x.name, x.players.map((p) => [p.name, p.role, p.onRecord])]), [["Breakers", [["Ada", "captain", true]]], ["Sharks II", [["Ben", "captain", true]]]]);
-  // These teams' rows were added in later transactions than the teams, so no row is the maker: each reads as gone (a new code).
+  // No row of these teams was added as the code's holder (0241), so each holder reads as gone (a new code).
   assert.deepEqual(list.map((x) => [x.makerLeft, x.players.map((p) => p.madeTeam)]), [[true, [false]], [true, [false]]]);
-  // A team made with its captain in one transaction (as the team route does): that row is the maker.
+  // A team made with its captain as the holder (as the team route does): that row holds the code. A row
+  // added in the same transaction without it doesn't, so the holder is never found by time.
   const rails = await store.transaction(async (tx) => {
     const id = (await teams.insertTeam(tx, { seasonId: ids.seasonId, divisionId: ids.divisionId, name: "Rails", captainCodeHash: "a".repeat(64), joinCodeHash: "a".repeat(63) + "1" })) as string;
     const playerId = await teams.playerFor(tx, { name: "Di", phone: "+14165550104", phoneKey: "+14165550104", email: null });
-    await teams.addToRoster(tx, { teamId: id, seasonId: ids.seasonId, playerId, displayName: "Di", role: "captain", leaveCodeHash: "4".repeat(64) });
+    await teams.addToRoster(tx, { teamId: id, seasonId: ids.seasonId, playerId, displayName: "Di", role: "captain", leaveCodeHash: "4".repeat(64), holdsCode: true });
+    const other = await teams.playerFor(tx, { name: "Ed", phone: "+14165550105", phoneKey: "+14165550105", email: null });
+    await teams.addToRoster(tx, { teamId: id, seasonId: ids.seasonId, playerId: other, displayName: "Ed", role: "player", leaveCodeHash: "e".repeat(64) });
     return id;
   });
   const withRails = (await store.transaction((tx) => carry.carryTeams(tx, ids.seasonId))).find((x) => x.id === rails);
-  assert.deepEqual([withRails?.makerLeft, withRails?.players.map((p) => [p.name, p.madeTeam])], [false, [["Di", true]]]);
+  assert.deepEqual([withRails?.makerLeft, withRails?.players.map((p) => [p.name, p.madeTeam])], [false, [["Di", true], ["Ed", false]]]);
+  assert.deepEqual((await store.transaction((tx) => teams.activeRoster(tx, rails))).map((r) => [r.displayName, r.holdsCode]), [["Di", true], ["Ed", false]]);
   const next = await store.transaction((tx) => tx.insertSeason(ids.leagueId, { ...SETTINGS, name: "Spring" }));
   const division = (await store.transaction((tx) => tx.insertDivision(next, "North", 1))) as string;
   const copy = await store.transaction((tx) =>
@@ -228,8 +232,15 @@ test("start next season's statements run on real Postgres: roster ids go as JSON
   );
   // Cy left last season, so only Ada comes.
   assert.equal(copy.players, 1);
-  // A new captain code's hash replaces last season's; without one the copy keeps it.
-  const fresh = await store.transaction((tx) => carry.copyTeam(tx, { fromTeamId: rails, toSeasonId: next, toDivisionId: division, joinCodeHash: "8".repeat(64), captainCodeHash: "7".repeat(64), rosterIds: [] }));
+  // A new captain code's hash replaces last season's; without one the copy keeps it. With a new one no row holds it.
+  const fresh = await store.transaction((tx) => carry.copyTeam(tx, { fromTeamId: rails, toSeasonId: next, toDivisionId: division, joinCodeHash: "8".repeat(64), captainCodeHash: "7".repeat(64), rosterIds: [withRails?.players[0].id as string] }));
+  assert.deepEqual((await store.transaction((tx) => teams.activeRoster(tx, fresh.id))).map((r) => [r.displayName, r.holdsCode]), [["Di", false]]);
+  // A removal that gives a new code: the hash changes, the code is the operator's, and no row holds it.
+  await store.transaction((tx) => teams.newCaptainCode(tx, rails, "6".repeat(64), true));
+  assert.deepEqual((await store.transaction((tx) => teams.activeRoster(tx, rails))).map((r) => r.holdsCode), [false, false]);
+  const railsAfter = (await store.transaction((tx) => carry.carryTeams(tx, ids.seasonId))).find((x) => x.id === rails);
+  assert.equal(railsAfter?.makerLeft, false, "a code the operator was given stays while its captains come back");
+  assert.equal((await store.transaction((tx) => teams.lockTeam(tx, ids.seasonId, rails)))?.captainCodeHash, "6".repeat(64));
   const hashes = await store.transaction((tx) => Promise.all([copy.id, fresh.id].map((id) => teams.lockTeam(tx, next, id))));
   assert.deepEqual(hashes.map((h) => h?.captainCodeHash), ["b".repeat(64), "7".repeat(64)]);
   assert.equal(await store.transaction((tx) => carry.seasonNamed(tx, ids.leagueId, " SPRING ")), true);

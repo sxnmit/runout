@@ -309,6 +309,36 @@ test("remove: a refusal or offline changes nothing here", async () => {
   assert.equal((await off.codes.get(T))?.leaveCode, LEAVE);
 });
 
+// Reviewer, PR 402 (RR402): taking off the person who held the captain code gives the team a new
+// one (0241), answered once. This phone keeps it in place of the old code, which stopped working.
+const NEW_CODE = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
+test("remove the code holder: the new captain code replaces this phone's old one, keeps the join link, and is answered once", async () => {
+  const TEAM = { id: T, seasonId: S, divisionId: D, name: "Break Point", withdrawn: false, roster: [] };
+  const d = deps((_req, n) => (n === 1 ? data(200, { left: true, captainCode: NEW_CODE }) : data(200, { team: TEAM })));
+  await d.codes.put(held({ rosterId: R1, leaveCode: LEAVE, joinCode: JOIN }));
+  const out = await removePlayer(d, ref, R2);
+  assert.deepEqual(out, { ok: true, data: { captainCode: NEW_CODE, kept: true } });
+  const kept = await d.codes.get(T);
+  assert.deepEqual(kept && [kept.captainCode, kept.joinCode, kept.rosterId, kept.leaveCode, kept.role], [NEW_CODE, JOIN, R1, LEAVE, "captain"]);
+  // The next captain step goes with the new code.
+  await setPlayerRole(d, ref, R1, "captain");
+  assert.deepEqual(d.sent.map((x) => x.auth), [`Bearer ${CAPTAIN}`, `Bearer ${NEW_CODE}`]);
+});
+
+test("remove the code holder: when this phone can't keep the new code it still answers it, so the screen says to copy it now", async () => {
+  const d = deps(() => data(200, { left: true, captainCode: NEW_CODE }));
+  await d.codes.put(held({ rosterId: R1, leaveCode: LEAVE }));
+  d.codes.put = async () => {
+    throw new Error("keychain locked");
+  };
+  assert.deepEqual(await removePlayer(d, ref, R2), { ok: true, data: { captainCode: NEW_CODE, kept: false } });
+  // A reply with no code (an ordinary player) changes no code here.
+  const plain = deps(() => data(200, { left: true }));
+  await plain.codes.put(held({}));
+  assert.deepEqual(await removePlayer(plain, ref, R2), { ok: true, data: undefined });
+  assert.equal((await plain.codes.get(T))?.captainCode, CAPTAIN);
+});
+
 // ---- withdraw -----------------------------------------------------------------------------
 
 test("withdraw: before the start the team is removed and this phone forgets it", async () => {

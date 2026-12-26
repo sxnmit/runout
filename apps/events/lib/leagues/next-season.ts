@@ -37,3 +37,13 @@ export const latestOf = (later: readonly LaterTeam[] | undefined): LaterTeam | n
 
 export const teamPagePath = (leagueId: string, seasonId: string, teamId: string) =>
   `/leagues/team/${encodeURIComponent(leagueId)}/${encodeURIComponent(seasonId)}/${encodeURIComponent(teamId)}`;
+
+/**
+ * After a captain removes someone: when that person held the captain code (0241), the server
+ * gives the team a new one and answers it this once. This device keeps it in place of the old
+ * code (which stopped working), and the page shows it once to pass to the other captains.
+ */
+export function newCodeAfterRemove(saved: SavedTeam, reply: { captainCode?: unknown } | null | undefined): { code: string; save: SavedTeam } | null {
+  const code = typeof reply?.captainCode === "string" && reply.captainCode ? reply.captainCode : null;
+  return code ? { code, save: { ...saved, captainCode: code } } : null;
+}

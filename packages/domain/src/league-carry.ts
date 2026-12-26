@@ -28,15 +28,23 @@ export const CARRY_WORDS = {
   done: (teams: number) =>
     teams === 0 ? "Next season made with no teams. Open it so captains can make teams." : `Next season made with ${teams === 1 ? "1 team" : `${teams} teams`}. Check it, then open it for teams.`,
   noTeams: "No teams to bring back.",
+  // Removing the person who holds the captain code (0241) gives the team a new one, shown once to whoever removed them.
+  holderRemoved: (player: string) =>
+    `${player} held the team's captain code, so the team has a new one. The old code, and any phone or account that used it, no longer runs the team.`,
+  holderCodeKept: "This device uses the new code now. Pass it to your other captains: it's shown here this once.",
+  holderCodeNotKept: "This device couldn't keep the new code. Copy it now: it's shown here this once.",
 } as const;
 
 /**
- * `madeTeam`: this row was added when the team was made, so its person was given the captain
- * code (a captain made later by a role change never gets it). A row keeps that even after the
- * person steps down to player, since they still hold the code.
+ * `madeTeam`: this row's person holds the team's current captain code, on record (0241): the
+ * person who made the team, or that person brought back with the same code. A captain made
+ * later by a role change never gets it, and a row keeps it after stepping down to player.
  */
 export type CarryPlayer = { id: string; name: string; role: "captain" | "player"; onRecord: boolean; madeTeam: boolean };
-/** `makerLeft`: the person who made the team (and holds its captain code) left during the season, or their row is gone. */
+/**
+ * `makerLeft`: the person holding the captain code left during the season, or no row holds it
+ * and the code didn't go to the operator (their row is gone, or a captain code's bearer was given it).
+ */
 export type CarryTeam = { id: string; name: string; divisionId: string; withdrawn: boolean; makerLeft: boolean; players: CarryPlayer[] };
 
 /** What the operator leaves out. Everything else on record comes back (all by default). */
@@ -56,8 +64,10 @@ export const playerCanCome = (p: Pick<CarryPlayer, "onRecord">) => p.onRecord;
 
 /**
  * Whether a brought-back team needs a new captain code: last season's code stays with the
- * person who made the team, and with any captain. If one of them doesn't come back (left out,
- * no longer on record, or left during the season), the old code must not open the new team.
+ * person holding it, and with any captain. If one of them doesn't come back (left out, no longer
+ * on record, or left during the season), the old code must not open the new team. Removing the
+ * holder during a season already gives the team a new code (the team route), so a holder taken
+ * off by the operator or a captain never reaches this with the old one.
  */
 export function newCodeNeeded(team: CarryTeam, coming: readonly Pick<CarryPlayer, "id">[]): boolean {
   if (team.makerLeft) return true;

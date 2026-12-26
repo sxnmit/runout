@@ -190,3 +190,43 @@ test("a team's reserved block may follow any lower number; inside it numbers run
   assert.throws(() => migrationOrder(["0001_a.sql", "0120_a.sql", "0122_b.sql"], []), /0121 is missing/);
   assert.throws(() => migrationOrder(["0001_a.sql", "0050_x.sql"], []), /0002 is missing/);
 });
+
+// 0241 (decision 0048 D-N03, Reviewer PR 402): who holds a team's captain code is on record.
+const HOLDER = readFileSync(new URL("../supabase/migrations/0241_league_code_holder.sql", import.meta.url), "utf8");
+
+test("0241: one code holder per team, marked once on existing teams by the old rule, never again on a re-run; the server sets only the two flags", async () => {
+  const db = await freshDatabase();
+  // A database from before 0241: the column isn't there yet.
+  await db.exec("drop index league.roster_one_code_holder; alter table league.roster drop column holds_code; alter table league.teams drop column code_from_operator;");
+  const s = await seed(db);
+  const at = (team: string) => `(select created_at from league.teams where id = '${team}')`;
+  const row = (team: string, player: string | null, name: string, role: string, joined: string) =>
+    s.one(`insert into league.roster (team_id, season_id, player_id, display_name, role, joined_at) values ($1, $2, $3, $4, $5, ${joined}) returning id`, [team, s.season, player, name, role]);
+  // Sharks: its maker's row was written with the team (same time); Bob joined later. Rails: no row matches.
+  const ann = await row(s.t1, s.p1, "Ann", "captain", at(s.t1));
+  const bob = await row(s.t1, s.p2, "Bob", "player", "now() + interval '1 minute'");
+  const rails = await row(s.t2, null, "Cy", "captain", "now() + interval '1 minute'");
+  const holders = async () => (await db.query<{ id: string }>("select id from league.roster where holds_code order by id")).rows.map((r) => r.id);
+
+  await db.exec("reset role");
+  await db.exec(HOLDER);
+  assert.deepEqual(await holders(), [ann], "only the row written with its team");
+  assert.equal((await db.query<{ n: number }>("select count(*)::int as n from league.teams where code_from_operator")).rows[0].n, 0);
+
+  await asRole(db, "runout_server");
+  await refuses(db.query("update league.roster set holds_code = true where id = $1", [bob]), /roster_one_code_holder/);
+  // The code changes hands (as a removal does): Sharks has no holder now.
+  await db.query("update league.roster set holds_code = false where id = $1", [ann]);
+  await db.query("update league.teams set code_from_operator = true where id = $1", [s.t1]);
+  await refuses(db.query("update league.teams set created_at = now() where id = $1", [s.t1]), /permission denied/);
+  await refuses(db.query("update league.roster set joined_at = now() where id = $1", [bob]), /permission denied/);
+  // Running 0241 again (and the whole set) marks nothing: Ann's row still matches the old rule, but the backfill ran once.
+  await db.exec("reset role");
+  await db.exec(HOLDER);
+  await db.exec(MIGRATION);
+  assert.deepEqual(await holders(), []);
+  await asRole(db, "runout_server");
+  await db.query("update league.roster set holds_code = true where id = $1", [rails]);
+  assert.deepEqual(await holders(), [rails]);
+  await db.close();
+});

@@ -26,6 +26,7 @@ import {
   findTeamByJoinCode,
   insertTeam,
   lockTeam,
+  newCaptainCode,
   playerFor,
   removeFromRoster,
   setJoinCode,
@@ -114,7 +115,8 @@ export const TEAM_ROUTES: LeagueRoute[] = [
       const id = await insertTeam(ctx.tx, { seasonId: season.id, divisionId: division.id, name: teamName(body.name), captainCodeHash: hashKey(codes.captain), joinCodeHash: hashKey(codes.join as DirectorKey) });
       if (!id) refused("This season already has a team with that name.", "name");
       const team = (await lockTeam(ctx.tx, season.id, id as string)) as LockedTeam;
-      await addToRoster(ctx.tx, { teamId: team.id, seasonId: season.id, playerId, displayName: captain.name, role: "captain", leaveCodeHash: hashKey(codes.leave) });
+      // The person making the team is given its captain code: on record as its holder (0241).
+      await addToRoster(ctx.tx, { teamId: team.id, seasonId: season.id, playerId, displayName: captain.name, role: "captain", leaveCodeHash: hashKey(codes.leave), holdsCode: true });
       return { status: 201, data: { team: await teamView(ctx.tx, team, "captain"), captainCode: codes.captain, joinCode: codes.join, leaveCode: codes.leave } };
     },
   },
@@ -214,6 +216,12 @@ export const TEAM_ROUTES: LeagueRoute[] = [
   },
   {
     // A captain or the operator removes a player, or the player leaves with their own leave code.
+    // Removing the person who holds the captain code (0241), before or after the start, gives the
+    // team a new captain code, answered once here to whoever removed them (operator or captain
+    // code), so the person taken off can't run the team with the old one. Only its hash is
+    // stored; the code is never logged, audited or kept by the server. Leaving with one's own
+    // leave code changes no code: the holder's row stays on record (left), or is gone before
+    // the start, and Start next season reads either as the holder gone.
     method: "DELETE",
     pattern: `${T}/players/:rosterId`,
     access: "code",
@@ -223,15 +231,23 @@ export const TEAM_ROUTES: LeagueRoute[] = [
       const team = (await lockTeam(ctx.tx, season.id, ctx.params.teamId)) ?? notFound();
       const roster = await activeRoster(ctx.tx, team.id);
       const row = roster.find((r) => r.id === ctx.params.rosterId);
-      const allowed =
-        (league.keyHash !== null && ctx.keyHash === league.keyHash) || ctx.keyHash === team.captainCodeHash || (row?.leaveCodeHash != null && ctx.keyHash === row.leaveCodeHash);
-      if (!allowed) throw new WrongCode(`team:${team.id}`);
+      const by: Who | "self" | null =
+        league.keyHash !== null && ctx.keyHash === league.keyHash
+          ? "operator"
+          : ctx.keyHash === team.captainCodeHash
+            ? "captain"
+            : row?.leaveCodeHash != null && ctx.keyHash === row.leaveCodeHash
+              ? "self"
+              : null;
+      if (!by) throw new WrongCode(`team:${team.id}`);
       if (!row) return notFound();
       if (season.status === "done" || season.status === "cancelled") refused("This season is over.");
       const why = captainLeaveRefusal(row.role === "captain", roster.filter((r) => r.role === "captain").length);
       if (why) refused(why);
+      const captainCode = row.holdsCode && by !== "self" ? privateCode() : null;
+      if (captainCode) await newCaptainCode(ctx.tx, team.id, hashKey(captainCode), by === "operator");
       await removeFromRoster(ctx.tx, row.id, leaveOutcome(season.status));
-      return { data: { left: true } };
+      return { data: { left: true, ...(captainCode ? { captainCode } : {}) } };
     },
   },
 ];
