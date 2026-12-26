@@ -99,7 +99,7 @@ export async function joinTeam(deps: LeagueDeps, form: JoinForm): Promise<Outcom
   const { team, rosterId, leaveCode } = call.data;
   const ref = { leagueId: team.leagueId, seasonId: team.seasonId, teamId: team.id };
   try {
-    const kept = await deps.codes.put({ ...ref, teamName: team.name, role: "player", rosterId, leaveCode, at: nowIso(deps) });
+    const kept = await deps.codes.put({ ...ref, teamName: team.name, role: "player", rosterId, leaveCode, playerName: body.name, at: nowIso(deps) });
     return { ok: true, data: { path: teamPath(ref), team: kept } };
   } catch {
     // On the team, but the leave code is lost on this phone: say so instead of a quiet success.
@@ -212,7 +212,7 @@ export async function registerTeam(deps: LeagueDeps, ref: SeasonRef, form: NewTe
   const rosterId = team.roster.find((r) => r.role === "captain")?.id;
   const made = { path: teamPath(teamRef), teamName: team.name, captainCode, joinCode, link: inviteLink(joinCode) };
   try {
-    await deps.codes.put({ ...teamRef, teamName: team.name, role: "captain", captainCode, joinCode, leaveCode, ...(rosterId ? { rosterId } : {}), at: nowIso(deps) });
+    await deps.codes.put({ ...teamRef, teamName: team.name, role: "captain", captainCode, joinCode, leaveCode, playerName: body.captain.name, ...(rosterId ? { rosterId } : {}), at: nowIso(deps) });
     return { ok: true, data: { ...made, kept: true } };
   } catch {
     // The team is made either way: the screen shows the codes and says to write them down.
@@ -303,7 +303,7 @@ export async function removePlayer(deps: LeagueDeps, ref: TeamRef, rosterId: str
   if (!call.ok) return captainFailed(call);
   if (held.held.rosterId === rosterId) {
     try {
-      await deps.codes.drop(ref.teamId, ["rosterId", "leaveCode"]);
+      await deps.codes.drop(ref.teamId, ["rosterId", "leaveCode", "playerName"]);
     } catch {
       // Off the roster either way; the old leave code only fails the next time it's used.
     }

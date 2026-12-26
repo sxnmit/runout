@@ -597,3 +597,102 @@ test("team is in: on the web, Share with no share sheet copies the link; closing
   assert.deepEqual(world.copied, [], "a closed share sheet is not a reason to copy");
   assert.deepEqual(saidOf(c.render()), []);
 });
+
+// PR 383 review minors (comment 8055232113): the team page's Leave card, drawn and pressed.
+
+type TeamMod = { default: Part; Leave: Part };
+const teamPage = loadFile<TeamMod>(
+  "app/leagues/team/[leagueId]/[seasonId]/[teamId].tsx",
+  {
+    "@/components/leagues/parts": nothing(["Field", "Notice", "Said"]),
+    "@/components/leagues/app-deps": `export const appLeagueDeps = () => "app-deps";`,
+    "@/components/leagues/calls": `${recorded(["leaveTeam", "saveCaptainCode", "sendResult"])}
+export const leagueCalls = () => ({});`,
+    "@/components/leagues/captain-tools": nothing(["CaptainTools"]),
+    "@/components/leagues/reveal-view": `export function Reveal(p) { return { type: "Reveal", props: p }; }`,
+    "@/components/leagues/result-form": nothing(["ResultForm"]),
+    "@/components/leagues/schedule-list": nothing(["ScheduleList"]),
+    "@/components/leagues/use-captain-edits": `export function useCaptainEdits() { return { team: null, apply() {} }; }`,
+    "@/components/leagues/use-load": `export function useLoad() { return { load: ${W}.load, again: () => {} }; }`,
+    "@/components/finder/badge": nothing(["Badge"]),
+    "expo-router": `${COMMON["expo-router"]}
+export function Link() { return null; }`,
+  },
+  {
+    "@runout/domain/league": import.meta.resolve("@runout/domain/league"),
+    "@/components/leagues/captain": real("components/leagues/captain.ts"),
+    "@/components/leagues/view": real("components/leagues/view.ts"),
+  },
+  ["Leave"],
+);
+
+const SCHEDULE = { season: { id: S, name: "Winter 2027", status: "running", divisions: [] }, fixtures: [] };
+const leaveCard = (tree: unknown) => all(tree).find((e) => kind(e) === "Leave");
+const describedAs = (tree: unknown) =>
+  all(tree)
+    .filter((e) => kind(e) === "CardDescription")
+    .map((e) => words(e.props.children));
+
+/** The team page as a phone that holds `held` sees it; with a captain code the roster is `roster`. */
+function teamPageWith(held: Record<string, unknown>, roster: TeamView | null) {
+  const captain = roster ? { kind: "tools", team: roster, captainCode: "Cap_code-5678" } : { kind: "none" };
+  world.load = { state: "ready", data: { schedule: SCHEDULE, held: { ...ref, teamName: "Break Point", role: "player", at: "2027-01-10T20:00:00.000Z", ...held }, captain } };
+}
+
+test("leave card: on a player's own phone (no captain code) it names the player saved with the leave code", async () => {
+  const { default: TeamScreen } = await teamPage;
+  fresh();
+  teamPageWith({ rosterId: R2, leaveCode: "Leave_code-1234", playerName: "Bo" }, null);
+  assert.equal(leaveCard(mount(TeamScreen, {}).render())?.props.player, "Bo");
+
+  // A shared phone with the captain code: the roster's name now (a captain may have fixed it) wins.
+  teamPageWith({ rosterId: R2, leaveCode: "Leave_code-1234", playerName: "Bo", captainCode: "Cap_code-5678", role: "captain" }, team({ roster: [cap(R1, "Ana"), pl(R2, "Bo Chen")] }));
+  assert.equal(leaveCard(mount(TeamScreen, {}).render())?.props.player, "Bo Chen");
+
+  // A row the roster no longer has falls back to the saved name; a code saved before names were kept names no one.
+  teamPageWith({ rosterId: R2, leaveCode: "Leave_code-1234", playerName: "Bo", captainCode: "Cap_code-5678", role: "captain" }, team({ roster: [cap(R1, "Ana")] }));
+  assert.equal(leaveCard(mount(TeamScreen, {}).render())?.props.player, "Bo");
+  teamPageWith({ rosterId: R2, leaveCode: "Leave_code-1234" }, null);
+  assert.equal(leaveCard(mount(TeamScreen, {}).render())?.props.player, null);
+
+  // No leave code: no card.
+  teamPageWith({ playerName: "Bo" }, null);
+  assert.equal(leaveCard(mount(TeamScreen, {}).render()), undefined);
+});
+
+test("leave card: its words and buttons name the player; the first tap sends nothing, the confirm leaves once", async () => {
+  const { Leave } = await teamPage;
+  let finish: (v: unknown) => void = () => {};
+  fresh({ leaveTeam: () => new Promise((r) => (finish = r)) });
+  const m = mount(Leave, { teamRef: ref, name: "Break Point", player: "Bo" });
+  assert.deepEqual(describedAs(m.render()), ["Take Bo off this team's roster. Bo joined on this phone."]);
+  assert.deepEqual(m.labels(), ["Take Bo off the team"]);
+  await m.press("Take Bo off the team");
+  assert.deepEqual(world.calls, [], "the first tap only asks");
+  assert.deepEqual(describedAs(m.render()), ["Take Bo off Break Point? Bo joined on this phone. To come back they need a new invite from the captain."]);
+  assert.deepEqual(m.labels(), ["Take Bo off Break Point", "Stay"]);
+  await m.press("Take Bo off Break Point");
+  assert.deepEqual(m.labels(), ["Taking Bo off", "Stay"]);
+  assert.ok(all(m.render()).filter((e) => kind(e) === "Button").every((b) => b.props.disabled === true), "both buttons wait while it runs");
+  finish({ ok: true, data: undefined });
+  await settle();
+  assert.deepEqual(world.calls, [{ name: "leaveTeam", args: ["app-deps", ref] }]);
+  assert.deepEqual(world.replaced, ["/leagues"]);
+});
+
+test("leave card: with no name it says the player who joined on this phone; Stay closes it; a refusal shows its words", async () => {
+  const { Leave } = await teamPage;
+  fresh({ leaveTeam: async () => ({ ok: false, message: "Ask your captain to take you off.", field: null, code: "no-code" }) });
+  const m = mount(Leave, { teamRef: ref, name: "Break Point", player: null });
+  assert.deepEqual(describedAs(m.render()), ["Take the player who joined on this phone off this team's roster."]);
+  assert.deepEqual(m.labels(), ["Leave the team"]);
+  await m.press("Leave the team");
+  assert.deepEqual(m.labels(), ["Leave Break Point", "Stay"]);
+  await m.press("Stay");
+  assert.deepEqual(m.labels(), ["Leave the team"]);
+  assert.deepEqual(world.calls, []);
+  await m.press("Leave the team");
+  await m.press("Leave Break Point");
+  assert.deepEqual(m.errors(), ["Ask your captain to take you off."]);
+  assert.deepEqual(world.replaced, []);
+});
