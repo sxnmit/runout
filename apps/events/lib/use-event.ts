@@ -172,7 +172,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
         while (reached && latest.current.unsent) {
           setSync("saving");
           // A save whose reply was lost is sent again before a newer change (lost-reply.ts).
-          const result = await sendNext({ current, keep, push: pushCloud, publish, newSaveId });
+          const result = await sendNext({ current, keep, push: pushCloud, load: fetchEvent, publish, newSaveId });
           switch (result.status) {
             case "saved":
             case "again":

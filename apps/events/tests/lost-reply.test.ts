@@ -87,7 +87,11 @@ function phone(cloud: Server) {
     during = null;
     return answer;
   };
-  const deps = { current: () => held, keep, push, publish: (t: Ev) => t, newSaveId: randomUUID };
+  const load = async () => {
+    const row = cloud.row();
+    return row && { rev: row.rev, priv: row.priv, pub: null, exactPrivate: true };
+  };
+  const deps = { current: () => held, keep, push, load, publish: (t: Ev) => t, newSaveId: randomUUID };
   return {
     copy: () => held,
     /** Stores a copy exactly as given, the way another app version would. */
@@ -318,6 +322,7 @@ test("a save outcome the send step does not know is an error, not a reason to re
   device.add("Ann");
   const deps = {
     current: device.copy,
+    load: async () => assert.fail("unexpected read"),
     keep: device.keepAsIs,
     push: async () => ({ status: "vanished" }) as unknown as PushOutcome,
     publish: (t: Ev) => t,
@@ -340,6 +345,7 @@ test("an event deleted elsewhere answers deleted, on a plain send and on a lost 
     let pushes = 0;
     const deps = {
       current: device.copy,
+      load: async () => assert.fail("unexpected read"),
       keep: (copy: Saved<Ev>) => {
         // The hook removes the device copy on deleted; a keep after the answer would store it again.
         if (pushes > 0) kept.push(copy);
@@ -357,4 +363,76 @@ test("an event deleted elsewhere answers deleted, on a plain send and on a lost 
     assert.equal(pushes, 1, name);
     assert.deepEqual(kept, [], `${name}: nothing stored after the deleted answer`);
   }
+});
+
+test("a stale retry only counts with the exact private save at the next revision", async () => {
+  const { cloud, device } = await savedOnce();
+  device.add("Ann");
+  cloud.loseReply();
+  await device.send();
+  const attempted = device.copy();
+  const t = attempted.t;
+  const loaded = { rev: 2, priv: t, pub: null, exactPrivate: true };
+  const deps = {
+    current: device.copy,
+    keep: device.keepAsIs,
+    publish: (copy: Ev) => copy,
+    newSaveId: randomUUID,
+    push: async (): Promise<PushOutcome> => ({ status: "stale" }),
+    load: async () => loaded,
+  };
+
+  for (const conflict of [
+    { ...loaded, rev: 3 },
+    { ...loaded, rev: 0 },
+    { ...loaded, priv: { ...t, updatedAt: t.updatedAt + 1 } },
+    { ...loaded, priv: { ...t, seed: "different private value" } },
+    { ...loaded, exactPrivate: false },
+    { ...loaded, exactPrivate: undefined },
+    { ...loaded, priv: null, pub: t },
+  ]) {
+    device.keepAsIs(attempted);
+    device.add("Ben");
+    assert.deepEqual(await sendNext({ ...deps, load: async () => conflict }), { status: "stale" });
+    assert.equal(device.copy().unanswered, undefined);
+    assert.equal(device.copy().rev, 1);
+  }
+
+  device.keepAsIs({ ...attempted, unanswered: undefined });
+  assert.deepEqual(await sendNext({ ...deps, load: async () => assert.fail("first send") }), { status: "stale" });
+
+  device.keepAsIs(attempted);
+  assert.deepEqual(await sendNext(deps), { status: "saved" });
+  assert.equal(device.copy().unsent, false);
+  assert.equal(device.copy().rev, 2);
+});
+
+test("a failed read leaves the retry on disk and a tap during the next read stays queued", async () => {
+  const { cloud, device } = await savedOnce();
+  device.add("Ann");
+  cloud.loseReply();
+  await device.send();
+  const attempted = device.copy();
+  device.add("Ben");
+  const deps = {
+    current: device.copy,
+    keep: device.keepAsIs,
+    publish: (copy: Ev) => copy,
+    newSaveId: randomUUID,
+    push: async (): Promise<PushOutcome> => ({ status: "stale" }),
+  };
+  assert.deepEqual(await sendNext({ ...deps, load: async () => null }), { status: "offline" });
+  device.reopen();
+  assert.deepEqual(device.copy().unanswered, attempted.unanswered);
+  const load = async (id: string, key: string) => {
+    assert.equal(id, attempted.t.id);
+    assert.equal(key, KEY);
+    device.add("Cy");
+    return { rev: 2, priv: Object.fromEntries(Object.entries(attempted.t).reverse()) as Ev, pub: null, exactPrivate: true };
+  };
+  assert.deepEqual(await sendNext({ ...deps, load }), { status: "saved" });
+  assert.deepEqual(device.copy().synced, { t: attempted.t, undo: 1 });
+  assert.deepEqual(await device.send(), ["saved"]);
+  assert.deepEqual(cloud.row()?.priv.players, ["Ann", "Ben", "Cy"]);
+  assert.equal(cloud.row()?.rev, 3);
 });

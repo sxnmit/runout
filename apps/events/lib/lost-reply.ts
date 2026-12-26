@@ -18,7 +18,8 @@
 // from before that would be refused as stale and throw away the newer change.
 // Such a record is dropped quietly. Decision record: docs/decisions/0019-lost-reply.md.
 
-import type { PushOutcome, Saved, Stored } from "./store";
+import { sameState } from "@runout/domain/director/adopt";
+import type { CloudEvent, PushOutcome, Saved, Stored } from "./store";
 
 type Unanswered<T extends Stored> = NonNullable<Saved<T>["unanswered"]>;
 
@@ -27,6 +28,7 @@ export type SendDeps<T extends Stored> = {
   current: () => Saved<T>;
   /** Makes a copy the current one and stores it on this device. */
   keep: (copy: Saved<T>) => unknown;
+  load: (id: string, key: string) => Promise<CloudEvent | null>;
   push: (state: Stored, key: string, priv: T, baseRev: number, saveId: string) => Promise<PushOutcome>;
   publish: (t: T) => Stored;
   newSaveId: () => string;
@@ -68,7 +70,9 @@ export async function sendNext<T extends Stored>(deps: SendDeps<T>): Promise<Sen
     deps.keep(copy);
   }
   const sending = copy;
-  const result = await deps.push(deps.publish(sending.t), sending.key, sending.t, sending.rev ?? 0, saveId);
+  const result = earlier
+    ? await resend(earlier, deps)
+    : await deps.push(deps.publish(sending.t), sending.key, sending.t, sending.rev ?? 0, saveId);
   const now = deps.current();
   switch (result.status) {
     case "saved": {
@@ -114,9 +118,25 @@ function fits<T extends Stored>(earlier: Unanswered<T>, copy: Saved<T>): boolean
   );
 }
 
+// The older save function has no save IDs. If either attempt used it, even our own
+// write can look stale. Only the exact next private snapshot can settle that retry.
+// A failed read must leave the unanswered record in place for the next connection.
+async function resend<T extends Stored>(earlier: Unanswered<T>, deps: SendDeps<T>): Promise<PushOutcome> {
+  const { key } = deps.current();
+  const result = await deps.push(deps.publish(earlier.t), key, earlier.t, earlier.rev, earlier.saveId);
+  if (result.status !== "stale") return result;
+  const stored = await deps.load(earlier.t.id, key);
+  if (!stored) return { status: "error" };
+  if (!stored.exactPrivate || !stored.priv || stored.rev !== earlier.rev + 1) return result;
+  // sameState handles reordered JSON keys but deliberately ignores the timestamp.
+  return stored.priv.updatedAt === earlier.t.updatedAt && sameState(stored.priv, earlier.t)
+    ? { status: "saved", rev: stored.rev }
+    : result;
+}
+
 /** Sends again the save whose reply was lost, before the change made after it. */
 async function sendEarlier<T extends Stored>(earlier: Unanswered<T>, deps: SendDeps<T>): Promise<SendResult<T>> {
-  const result = await deps.push(deps.publish(earlier.t), deps.current().key, earlier.t, earlier.rev, earlier.saveId);
+  const result = await resend(earlier, deps);
   const now = deps.current();
   switch (result.status) {
     case "saved":

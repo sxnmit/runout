@@ -46,6 +46,8 @@ export type FakeTeamRequest = TeamRequest & { statusAt?: number };
 export type Db = Map<string, Row>;
 export type Options = {
   down?: () => boolean;
+  /** Drop only the acknowledgment of an accepted save, after the row is durable. */
+  loseSaveReply?: (rev: number) => boolean;
   /** Called before a database function answers; the answer waits for the promise it returns. */
   hold?: (fn: string) => Promise<void> | undefined;
   /** Behave like a database where the script has not been re-run since revisions were added. */
@@ -124,6 +126,7 @@ export async function connect(context: BrowserContext, db: Db, opts: Options = {
       const rev = (row?.rev ?? 0) + 1;
       // Sign-ups live in their own tables, so a save of the event keeps them.
       db.set(p_id, { ...row, key: p_key, state: p_state, priv: p_private, rev, savedAt: tick() });
+      if (opts.loseSaveReply?.(rev)) return route.abort("connectionfailed");
       return json(200, opts.beforeRevisions ? null : { status: "saved", rev });
     }
     if (url.pathname.endsWith("/rpc/load_event")) {
@@ -472,7 +475,7 @@ async function serve(context: BrowserContext, db: Db, opts: Options) {
       if (opts.loadUnavailable) return error(503, "unavailable");
       if (!key || key.length < 16) return error(401, "no-key");
       if (!row || row.key !== key) return error(403, "wrong-key");
-      return json(200, row.priv ? { data: { event: row.priv, rev: row.rev } } : { data: { event: null, rev: row.rev, unusable: "no-director-copy" } });
+      return json(200, row.priv ? { data: { event: row.priv, rev: row.rev, exactPrivate: true } } : { data: { event: null, rev: row.rev, unusable: "no-director-copy" } });
     }
     if (request.method() === "PUT" && id) {
       if (!key || key.length < 16) return error(401, "no-key");

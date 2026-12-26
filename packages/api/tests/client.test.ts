@@ -106,6 +106,8 @@ test("a load sends the key in a header, never in the address, and asks for no ca
 test("each load answer maps to what the app does next", async () => {
   const event = { id: "abc12345", name: "Thursday" };
   const cases: [number, unknown, ServerLoad][] = [
+    [200, { data: { event, rev: 4, exactPrivate: true } }, { status: "loaded", event, rev: 4, exactPrivate: true }],
+    [200, { data: { event, rev: 4, exactPrivate: "true" } }, { status: "loaded", event, rev: 4 }],
     [200, { data: { event, rev: 4 } }, { status: "loaded", event, rev: 4 }],
     [200, { data: { event: null, rev: 2, unusable: "no-director-copy" } }, { status: "loaded", event: null, rev: 2 }],
     [200, { data: { event, rev: 0 } }, { status: "loaded", event, rev: 0 }],

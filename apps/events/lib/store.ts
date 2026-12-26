@@ -285,7 +285,7 @@ export async function fetchRev(id: string): Promise<number | "none" | "unsupport
 }
 
 /** A director's view of what the database holds: the private copy, the public copy, and their revision. */
-export type CloudEvent = { priv: Stored | null; pub: Stored | null; rev: number };
+export type CloudEvent = { priv: Stored | null; pub: Stored | null; rev: number; exactPrivate?: boolean };
 
 /**
  * Needs the director key. Null if the key is wrong, the event is not there, or the database cannot be reached.
@@ -302,7 +302,7 @@ export async function fetchEvent(id: string, key: string): Promise<CloudEvent | 
   if (!c) return null;
   if (serverOn()) {
     const result = await loadEventFromServer({ id, key }, { timeoutMs: REQUEST_TIMEOUT_MS });
-    if (result.status === "loaded") return { priv: result.event as Stored | null, pub: null, rev: result.rev };
+    if (result.status === "loaded") return { priv: result.event as Stored | null, pub: null, rev: result.rev, exactPrivate: result.exactPrivate };
     if (result.status === "refused") return null;
     if (result.status === "use-legacy") pauseServer();
   }
@@ -316,7 +316,7 @@ export async function fetchEvent(id: string, key: string): Promise<CloudEvent | 
     }
     if (error || !data) return null;
     const { private: priv, state, rev } = data as { private: Stored | null; state: Stored | null; rev: number };
-    return { priv, pub: state, rev };
+    return { priv, pub: state, rev, exactPrivate: priv != null };
   } catch {
     return null;
   }

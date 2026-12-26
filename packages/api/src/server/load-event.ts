@@ -23,7 +23,7 @@ export async function loadEvent(store: Store, input: LoadInput): Promise<LoadOut
   if (stored === null || stored === "refused") return { ok: false, code: "wrong-key", message: WRONG_KEY };
   const copy = directorCopy(input.id, stored);
   const reply: LoadEventReply = copy.ok
-    ? { event: copy.event as unknown as Record<string, unknown>, rev: stored.rev }
+    ? { event: copy.event as unknown as Record<string, unknown>, rev: stored.rev, exactPrivate: copy.from === "private" && copy.event === stored.priv }
     : { event: null, rev: stored.rev, unusable: copy.reason };
   return { ok: true, reply };
 }

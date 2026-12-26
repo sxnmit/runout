@@ -98,9 +98,10 @@ export type Unusable = "no-director-copy" | "wrong-kind" | "unreadable";
  * director's full copy, brought up to date by the server, and `rev` the
  * revision it was stored as, read together. `event` is null when the row
  * holds nothing a director can work from; `unusable` says why, and `rev` is
- * still the stored revision.
+ * still the stored revision. Only an unchanged private copy can confirm
+ * a save whose reply was lost. Older servers omit exactPrivate.
  */
-export type LoadEventReply = { event: Record<string, unknown>; rev: number } | { event: null; rev: number; unusable: Unusable };
+export type LoadEventReply = { event: Record<string, unknown>; rev: number; exactPrivate?: boolean } | { event: null; rev: number; unusable: Unusable };
 
 /** 200 to GET /api/v1/events/:id/rev (no key): the stored revision, or null for an event never saved. Nothing else. The address takes no query string (400 invalid). */
 export type EventRevReply = { rev: number | null };
