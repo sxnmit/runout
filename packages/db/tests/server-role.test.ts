@@ -83,8 +83,8 @@ const VENUE_FINDER_FUNCTIONS = [
   "public.server_venue_profiles_owned",
 ];
 
-/** 0227's league finder: leagues with an open or running season by their hall's location or city (GET /api/v1/leagues/near). */
-const LEAGUE_FINDER_FUNCTIONS = ["public.server_league_find_city", "public.server_league_find_near"];
+/** 0227's league finder: leagues with an open or running season by their hall's location or city (GET /api/v1/leagues/near); 0237's at one hall page (GET /api/v1/leagues/at/:hallId). */
+const LEAGUE_FINDER_FUNCTIONS = ["public.server_league_find_city", "public.server_league_find_hall", "public.server_league_find_near"];
 
 /** 0228's league hall: the places a user owns or staffs, a league's hall, and setting and clearing it (the only way venue_id changes). */
 const LEAGUE_HALL_FUNCTIONS = ["public.server_league_hall", "public.server_league_hall_choices", "public.server_league_hall_clear", "public.server_league_hall_set"];
@@ -314,7 +314,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
     assert.deepEqual(
       await executable(db, "runout_server"),
       [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...LEAGUE_FINDER_FUNCTIONS, ...LEAGUE_HALL_FUNCTIONS, ...PUSH_FUNCTIONS, ...ACCESS_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code", "public.server_signup_edit", "public.server_team_request_edit"].sort(),
-      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions, 0200's push functions, 0227's league finder, 0228's league hall, 0230's sign-up and team request corrections and 0232's device access functions: the other rules are in the server",
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions, 0200's push functions, 0227's and 0237's league finder, 0228's league hall, 0230's sign-up and team request corrections and 0232's device access functions: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }

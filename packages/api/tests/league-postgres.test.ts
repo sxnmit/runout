@@ -20,6 +20,7 @@ import * as schedule from "@runout/db/league/schedule";
 import * as results from "@runout/db/league/results";
 import * as playoffs from "@runout/db/league/playoffs";
 import * as privacy from "@runout/db/league/privacy";
+import * as near from "@runout/db/league/near";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real Postgres checks";
@@ -195,6 +196,9 @@ test("every league store call runs on real Postgres: casts on every parameter, l
   const finals = (await store.transaction((tx) => schedule.fixtures(tx, ids.seasonId))).filter((f) => f.stage === "playoff");
   assert.deepEqual(finals.map((f) => f.playoffSlot), [1]);
   await store.transaction((tx) => teams.removeFromRoster(tx, t.roster.Ben, "delete"));
+
+  // 0237: a hall page's public leagues ($1::uuid, $2::integer). An unknown hall gives an empty list.
+  assert.deepEqual(await store.transaction((tx) => near.leaguesPlayedAt(tx, "0c000000-0000-4000-8000-0000000000c9")), []);
 
   // Last: deleting a season, then the league.
   const spare = await store.transaction((tx) => tx.insertSeason(ids.leagueId, { ...SETTINGS, name: "Spare" }));
