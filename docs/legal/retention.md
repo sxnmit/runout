@@ -26,16 +26,17 @@
 
 ## How the retention jobs run
 
-Two removals in the table run on a timer in the database, as pg_cron jobs. Migration 0235 turns pg_cron on where Supabase lets it (`create extension pg_cron with schema pg_catalog`, Supabase's documented form) and schedules both. 0101 and 0200 scheduled them only where pg_cron was already on, and staging had none, so until 0235 neither ran by itself there.
+Three removals in the table run on a timer in the database, as pg_cron jobs. Migration 0235 turns pg_cron on where Supabase lets it (`create extension pg_cron with schema pg_catalog`, Supabase's documented form) and schedules the first two. 0101 and 0200 scheduled them only where pg_cron was already on, and staging had none, so until 0235 neither ran by itself there. 0239 schedules the third, also only where pg_cron is on, so it must run after 0235 (it does, by number).
 
 | Job | What it runs | When (UTC) | If pg_cron can't be turned on |
 |---|---|---|---|
 | `runout-audit-retention` | `server_audit_purge(null, now() - interval '730 days')`: audit entries older than 2 years, and the deletion queue's retries and 30 day limit | Daily 03:17 | Nothing is scheduled and the migration says so in a notice; an admin runs `POST /api/v1/admin/audit/purge` |
 | `runout-push-purge` | `push_purge()`: push tokens and sent-list rows past 30 days or for an event that ended | Daily 04:23 | Nothing is scheduled; tokens go only up to 100 at a time on each save and send, so push must stay off (`RUNOUT_PUSH`) |
+| `runout-claim-code-purge` | `claim_code_purge()`: claim codes that were used, undone or are past their 15 minutes | Every 5 minutes | Nothing is scheduled; dead codes stay until the next claim activity removes them, but a dead code can never be used |
 
-Each job runs as the role that ran the migration; both functions are security definer. 0235 is safe to run again: a job is replaced by name. If pg_cron is on but refuses a job, the migration fails instead of leaving retention off without a word. Every other removal in the table happens in the request or delete that causes it, not on a timer.
+Each job runs as the role that ran the migration; all three functions are security definer. 0235 and 0239 are safe to run again: a job is replaced by name. If pg_cron is on but refuses a job, the migration fails instead of leaving retention off without a word. Every other removal in the table happens in the request or delete that causes it, not on a timer.
 
-To check a project: `select jobname, schedule, active from cron.job where jobname like 'runout-%'` and `select status, start_time from cron.job_run_details order by start_time desc limit 10`. Staging gets 0235 when it merges into dev. Production gets it when the migrations run there at the cutover; check the two jobs then. If Supabase refuses the extension there, turn on pg_cron in Database > Extensions and run 0235 again.
+To check a project: `select jobname, schedule, active from cron.job where jobname like 'runout-%'` and `select status, start_time from cron.job_run_details order by start_time desc limit 10`. Staging gets 0235 when it merges into dev. Production gets it when the migrations run there at the cutover; check the three jobs then. If Supabase refuses the extension there, turn on pg_cron in Database > Extensions and run 0235 and 0239 again.
 
 ## Open questions (waiting on Sunny)
 
