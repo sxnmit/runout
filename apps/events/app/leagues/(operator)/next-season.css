@@ -1,0 +1,90 @@
+/* Start next season (next-season.tsx): one block per team, its players under it. */
+
+.ns-head {
+  gap: 4px;
+}
+
+.ns-teams {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 10px;
+}
+
+.ns-team {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: var(--raised);
+}
+
+.ns-team.ns-out {
+  border-left-color: var(--line);
+  opacity: 0.7;
+}
+
+.ns-team-head {
+  min-height: 44px;
+}
+
+.ns-team-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ns-players {
+  margin: 0;
+  padding-left: 32px;
+}
+
+.ns-player {
+  min-height: 40px;
+  font-weight: 500;
+}
+
+.ns-player-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ns-gone .ns-player-name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.ns-why {
+  margin: 0;
+  padding-left: 32px;
+}
+
+.ns-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0 4px;
+  background: var(--card, var(--raised));
+  border-top: 1px solid var(--line);
+}
+
+.ns-summary {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* A team that gets a new captain code: said before sending, in plain words. */
+.ns-code {
+  margin: 6px 0 0;
+  padding-left: 32px;
+  color: var(--warn);
+}
+
+.ns-code-row {
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}

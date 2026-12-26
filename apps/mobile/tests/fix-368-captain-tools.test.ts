@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import type { RosterEntry, SeasonStatus, TeamView } from "../components/leagues/types.ts";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -87,10 +88,11 @@ const REAL: Record<string, string> = {
   "./invite.ts": pathToFileURL(join(here, "components/leagues/invite.ts")).href,
   "./join-link-share.ts": pathToFileURL(join(here, "components/leagues/join-link-share.ts")).href,
   "@runout/domain/league": import.meta.resolve("@runout/domain/league"),
+  "@runout/domain/league-carry": import.meta.resolve("@runout/domain/league-carry"),
 };
 
 type Part = (props: Record<string, unknown>) => unknown;
-type Parts = { CaptainTools: Part; Roster: Part; JoinLink: Part; Rename: Part; Withdraw: Part };
+type Parts = { CaptainTools: Part; Roster: Part; JoinLink: Part; Rename: Part; Withdraw: Part; NewCodeCard: Part };
 
 const dir = mkdtempSync(join(tmpdir(), "captain-tools-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -137,13 +139,21 @@ function words(node: unknown): string {
 }
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
+/** Draws the new captain code card in place (its one hook comes after the part's own, which are all unconditional). */
+function drawCards(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(drawCards);
+  if (!isEl(node)) return node;
+  if (typeof node.type === "function" && node.type.name === "NewCodeCard") return drawCards((node.type as Part)(node.props));
+  return { ...node, props: Object.fromEntries(Object.entries(node.props).map(([k, v]) => [k, drawCards(v)])) };
+}
+
 /** One part, kept mounted: render() draws it with its state so far. */
 function mount(part: Part, props: Record<string, unknown>) {
   const hooks: Hooks = { slots: [], i: 0 };
   const render = () => {
     world.hooks = hooks;
     hooks.i = 0;
-    return part(props);
+    return drawCards(part(props));
   };
   const buttons = () => all(render()).filter((e) => kind(e) === "Button");
   const labels = () => buttons().map((b) => words(b.props.children));
@@ -484,4 +494,95 @@ test("m6: a phone shows no Copy link (no clipboard without expo-clipboard); a fr
   world.os = "web";
   const none = mount(JoinLink, { teamRef: ref, teamName: "Break Point", joinCode: null, onChanged: noop });
   assert.deepEqual(none.labels(), ["New link"]);
+});
+
+// Decision 0048 D-N03 (Reviewer, PR 402): taking off or stepping down any captain gives the team a
+// new captain code. The roster shows it this once with Copy and Done; the page reads again with it.
+const NEW_CODE = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
+const codeText = (tree: unknown) => all(tree).filter((e) => e.props["aria-label"] === "The team's new captain code").map((e) => words(e.props.children));
+
+test("roster: removing a captain shows the new code once, with Copy and Done; the page reads again with it", async () => {
+  const { Roster } = await parts;
+  fresh({ removePlayer: () => ({ ok: true, data: { captainCode: NEW_CODE, kept: true } }) });
+  const changes: unknown[] = [];
+  const r = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), cap(R2, "Bo")]), seasonStatus: "running", myRosterId: R2, onChanged: (c: unknown) => changes.push(c) });
+  assert.deepEqual(codeText(r.render()), [], "no code before anything happens");
+  await r.press("Remove");
+  await r.press("Remove Ana");
+  assert.deepEqual(changes, [{ kind: "removed", rosterId: R1 }], "kept on this phone: the page reads again with the new code at once");
+  assert.deepEqual(codeText(r.render()), [NEW_CODE]);
+  const said = words(r.render());
+  assert.match(said, /Ana was a captain, so the team has a new captain code\. The old code, and any phone or account that used it, no longer runs the team\./);
+  assert.match(said, /This device uses the new code now\. Pass it to your other captains: it's shown here this once\./);
+  await r.press("Copy code");
+  assert.deepEqual(world.copied, [NEW_CODE]);
+  assert.ok(r.said().some((x) => x.props.text === "New captain code copied."));
+  await r.press("Done");
+  assert.deepEqual(codeText(r.render()), [], "gone on Done");
+  assert.equal(changes.length, 1, "Done reads nothing more");
+});
+
+test("roster: a new code this phone couldn't keep stays on screen until Done, and only then does the page read again", async () => {
+  const { Roster } = await parts;
+  fresh({ removePlayer: () => ({ ok: true, data: { captainCode: NEW_CODE, kept: false } }) });
+  const changes: unknown[] = [];
+  const r = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), cap(R2, "Bo")]), seasonStatus: "running", myRosterId: null, onChanged: (c: unknown) => changes.push(c) });
+  await r.press("Remove");
+  await r.press("Remove Ana");
+  assert.deepEqual(changes, [], "reading again with the old code would take the code off the screen");
+  assert.deepEqual(codeText(r.render()), [NEW_CODE]);
+  assert.match(words(r.render()), /This device couldn't keep the new code\. Copy it now: it's shown here this once\./);
+  await r.press("Done");
+  assert.deepEqual(changes, [{ kind: "removed", rosterId: R1 }]);
+  assert.deepEqual(codeText(r.render()), []);
+  // An ordinary player's removal shows no code.
+  fresh({ removePlayer: () => ({ ok: true, data: undefined }) });
+  const plain = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), pl(R2, "Bo")]), seasonStatus: "running", myRosterId: null, onChanged: noop });
+  await plain.press("Remove");
+  await plain.press("Remove Bo");
+  assert.deepEqual(codeText(plain.render()), []);
+});
+
+test("roster: stepping a captain down shows the new code once; the page gets the server's team, at once when kept, else on Done", async () => {
+  const { Roster } = await parts;
+  const after = team([pl(R1, "Ana"), cap(R2, "Bo")]);
+  for (const kept of [true, false]) {
+    fresh({ setPlayerRole: () => ({ ok: true, data: { team: after, newCode: { captainCode: NEW_CODE, kept } } }) });
+    const changes: unknown[] = [];
+    const r = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), cap(R2, "Bo")]), seasonStatus: "running", myRosterId: R2, onChanged: (c: unknown) => changes.push(c) });
+    await r.press("Make player");
+    assert.deepEqual(world.calls.at(-1), { name: "setPlayerRole", args: ["app-deps", ref, R1, "player"] });
+    assert.deepEqual(codeText(r.render()), [NEW_CODE]);
+    assert.match(words(r.render()), /Ana is no longer a captain, so the team has a new captain code\./);
+    assert.deepEqual(changes, kept ? [{ kind: "team", team: after }] : [], `kept ${kept}`);
+    await r.press("Done");
+    assert.deepEqual(changes, [{ kind: "team", team: after }]);
+    assert.deepEqual(codeText(r.render()), []);
+  }
+  // Making a captain shows no code.
+  fresh({ setPlayerRole: () => ({ ok: true, data: { team: team([cap(R1, "Ana"), cap(R2, "Bo")]) } }) });
+  const up = mount(Roster, { teamRef: ref, team: team([cap(R1, "Ana"), pl(R2, "Bo")]), seasonStatus: "running", myRosterId: null, onChanged: noop });
+  await up.press("Make captain");
+  assert.deepEqual(codeText(up.render()), []);
+});
+
+test("new code card: says whether this phone kept the code, with Copy and Done", async () => {
+  const { NewCodeCard } = await parts;
+  for (const kept of [true, false]) {
+    fresh();
+    let done = 0;
+    const c = mount(NewCodeCard, { code: NEW_CODE, said: CARRY_WORDS.captainRemoved("Ana"), kept, onDone: () => void done++ });
+    assert.deepEqual(codeText(c.render()), [NEW_CODE]);
+    const said = words(c.render());
+    assert.ok(said.includes(CARRY_WORDS.captainRemoved("Ana")));
+    assert.ok(said.includes(kept ? CARRY_WORDS.codeKept : CARRY_WORDS.codeNotKept), `kept ${kept}`);
+    assert.ok(!said.includes(kept ? CARRY_WORDS.codeNotKept : CARRY_WORDS.codeKept));
+    await c.press("Copy code");
+    assert.deepEqual(world.copied, [NEW_CODE]);
+    await c.press("Done");
+    assert.equal(done, 1);
+  }
+  // The team screen's Leave never draws this card: a captain who leaves is shown no code (Reviewer, PR 402 r4).
+  const screen = readFileSync(join(here, "app/leagues/team/[leagueId]/[seasonId]/[teamId].tsx"), "utf8");
+  assert.doesNotMatch(screen, /NewCodeCard/);
 });

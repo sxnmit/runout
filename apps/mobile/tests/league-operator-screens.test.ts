@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import type { Step, StepOutcome } from "../components/leagues/operator.ts";
 import type { Fixture, LeagueSeason, NewTeamReply, PublicLeague, Season } from "../components/leagues/types.ts";
 
@@ -57,6 +58,7 @@ const REAL: Record<string, string> = {
   "./view.ts": pathToFileURL(join(here, "components/leagues/view.ts")).href,
   "./invite.ts": pathToFileURL(join(here, "components/leagues/invite.ts")).href,
   "./join-link-share.ts": pathToFileURL(join(here, "components/leagues/join-link-share.ts")).href,
+  "@runout/domain/league-carry": import.meta.resolve("@runout/domain/league-carry"),
 };
 
 type Part = (props: Record<string, unknown>) => unknown;
@@ -276,7 +278,7 @@ test("teams: Remove before the start and Withdraw after both ask first; Keep sen
   const { TeamsCard } = await parts;
   const s = sender();
   const open = mount(TeamsCard, { season: season("open"), send: s.send });
-  assert.deepEqual(open.labels(), ["Move division", "Remove"]);
+  assert.deepEqual(open.labels(), ["Move division", "New captain code", "Remove"]);
   await open.press("Remove");
   assert.equal(s.sent.length, 0);
   assert.ok(open.text().includes("Break Point and its roster are removed."));
@@ -289,13 +291,57 @@ test("teams: Remove before the start and Withdraw after both ask first; Keep sen
   await settle();
   assert.deepEqual(s.sent, [{ kind: "move-team", seasonId: S, teamId: T, teamName: "Break Point", divisionId: D2 }]);
   const running = mount(TeamsCard, { season: season("running"), send: s.send });
-  assert.deepEqual(running.labels(), ["Withdraw"], "no moving after the start");
+  assert.deepEqual(running.labels(), ["New captain code", "Withdraw"], "no moving after the start");
   await running.press("Withdraw");
   assert.ok(running.text().includes("Break Point's matches left to play become forfeits."));
   await running.press("Withdraw Break Point");
   assert.deepEqual(s.sent.at(-1), { kind: "withdraw-team", seasonId: S, teamId: T, teamName: "Break Point", locked: true });
   const done = mount(TeamsCard, { season: season("done"), send: s.send });
   assert.deepEqual(done.labels(), []);
+});
+
+// Decision 0048 D-N03 (Reviewer, PR 402 r4): when a team's captains are locked out (a captain left
+// with their own leave code), the operator gives the team a new captain code to hand on.
+test("teams: New captain code asks first, Keep sends nothing; the step's code is shown on that row once, with Copy and Done, and kept nowhere", async () => {
+  const { TeamsCard } = await parts;
+  const CODE = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+  const s = sender((step) => ({ ok: true, data: step.kind === "new-captain-code" ? { captainCode: CODE } : null, said: `did ${step.kind}` }));
+  const card = mount(TeamsCard, { season: season("running"), send: s.send });
+  await card.press("New captain code");
+  assert.equal(s.sent.length, 0, "the first press sends nothing");
+  assert.ok(card.text().includes(CARRY_WORDS.operatorAsk("Break Point")));
+  await card.press("Keep the code");
+  assert.equal(s.sent.length, 0);
+  assert.deepEqual(card.labels(), ["New captain code", "Withdraw"]);
+  await card.press("New captain code");
+  await card.press("Make a new code");
+  assert.deepEqual(s.sent, [{ kind: "new-captain-code", seasonId: S, teamId: T, teamName: "Break Point" }]);
+  const shown = all(card.render()).find((e) => kind(e) === "NewCaptainCodeShown") as El;
+  assert.ok(shown, "the code is drawn on the team's row");
+  assert.deepEqual([shown.props.name, shown.props.code], ["Break Point", CODE]);
+  assert.deepEqual(card.labels(), ["New captain code", "Withdraw"], "the row's buttons are back");
+  // The shown code itself: the words, the code, Copy and Done.
+  const inner = mount(shown.type as Part, shown.props);
+  assert.deepEqual(inner.text().slice(0, 2), [CARRY_WORDS.operatorShown("Break Point"), CODE]);
+  await inner.press("Copy the code");
+  assert.deepEqual(inner.notes(), ["Break Point's captain code copied."]);
+  await inner.press("Done");
+  assert.equal(all(card.render()).find((e) => kind(e) === "NewCaptainCodeShown"), undefined, "Done takes it off the screen");
+  // A refusal shows in the card and no code is drawn; a reply without a code says so.
+  const refused = sender(() => ({ ok: false, message: "This league is archived.", field: null, code: "refused" }));
+  const r = mount(TeamsCard, { season: season("running"), send: refused.send });
+  await r.press("New captain code");
+  await r.press("Make a new code");
+  assert.deepEqual(r.notes(), ["This league is archived."]);
+  assert.equal(all(r.render()).find((e) => kind(e) === "NewCaptainCodeShown"), undefined);
+  const empty = mount(TeamsCard, { season: season("running"), send: sender().send });
+  await empty.press("New captain code");
+  await empty.press("Make a new code");
+  assert.deepEqual(empty.notes(), ["The server didn't send a new code. Try again."]);
+  // Not for a withdrawn team or a season that's over; and the tools keep no code anywhere.
+  assert.deepEqual(mount(TeamsCard, { season: season("done"), send: s.send }).labels(), []);
+  assert.deepEqual(mount(TeamsCard, { season: season("running", { teams: [{ id: T, seasonId: S, divisionId: D1, name: "Break Point", withdrawn: true, players: 5 }] }), send: s.send }).labels(), []);
+  assert.doesNotMatch(source, /codes\.put|appLeagueDeps|deviceStore|operatorKeys|console\./);
 });
 
 test("teams never show a roster or a phone: names, counts and Withdrawn only", () => {

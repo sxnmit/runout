@@ -20,6 +20,7 @@ import * as schedule from "@runout/db/league/schedule";
 import * as results from "@runout/db/league/results";
 import * as playoffs from "@runout/db/league/playoffs";
 import * as privacy from "@runout/db/league/privacy";
+import * as carry from "@runout/db/league/carry";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real Postgres checks";
@@ -201,4 +202,45 @@ test("every league store call runs on real Postgres: casts on every parameter, l
   await store.transaction((tx) => tx.deleteSeason(spare));
   await store.transaction((tx) => tx.deleteLeague(ids.leagueId));
   assert.equal(await store.transaction((tx) => tx.publicLeague(ids.leagueId)), null);
+});
+
+// Start next season (decision 0048): the carry-over reads and copies, on the pooled connection.
+test("start next season's statements run on real Postgres: roster ids go as JSON", { skip }, async () => {
+  const ids = await setupCalls();
+  const t = await teamCalls(ids);
+  const list = await store.transaction((tx) => carry.carryTeams(tx, ids.seasonId));
+  assert.deepEqual(list.map((x) => [x.name, x.players.map((p) => [p.name, p.role, p.onRecord])]), [["Breakers", [["Ada", "captain", true]]], ["Sharks II", [["Ben", "captain", true]]]]);
+  // A second team, made in one transaction with a captain and a player (as copies are): no row is singled out.
+  const rails = await store.transaction(async (tx) => {
+    const id = (await teams.insertTeam(tx, { seasonId: ids.seasonId, divisionId: ids.divisionId, name: "Rails", captainCodeHash: "a".repeat(64), joinCodeHash: "a".repeat(63) + "1" })) as string;
+    const playerId = await teams.playerFor(tx, { name: "Di", phone: "+14165550104", phoneKey: "+14165550104", email: null });
+    await teams.addToRoster(tx, { teamId: id, seasonId: ids.seasonId, playerId, displayName: "Di", role: "captain", leaveCodeHash: "4".repeat(64) });
+    const other = await teams.playerFor(tx, { name: "Ed", phone: "+14165550105", phoneKey: "+14165550105", email: null });
+    await teams.addToRoster(tx, { teamId: id, seasonId: ids.seasonId, playerId: other, displayName: "Ed", role: "player", leaveCodeHash: "e".repeat(64) });
+    return id;
+  });
+  const withRails = (await store.transaction((tx) => carry.carryTeams(tx, ids.seasonId))).find((x) => x.id === rails);
+  assert.deepEqual(withRails?.players.map((p) => [p.name, p.role, p.onRecord]), [["Di", "captain", true], ["Ed", "player", true]]);
+  const next = await store.transaction((tx) => tx.insertSeason(ids.leagueId, { ...SETTINGS, name: "Spring" }));
+  const division = (await store.transaction((tx) => tx.insertDivision(next, "North", 1))) as string;
+  const copy = await store.transaction((tx) =>
+    carry.copyTeam(tx, { fromTeamId: t.home, toSeasonId: next, toDivisionId: division, joinCodeHash: "9".repeat(64), rosterIds: [t.roster.Ada, t.roster.Cy] }),
+  );
+  // Cy left last season, so only Ada comes.
+  assert.equal(copy.players, 1);
+  // A new captain code's hash replaces last season's; without one the copy keeps it.
+  const fresh = await store.transaction((tx) => carry.copyTeam(tx, { fromTeamId: rails, toSeasonId: next, toDivisionId: division, joinCodeHash: "8".repeat(64), captainCodeHash: "7".repeat(64), rosterIds: [withRails?.players[0].id as string] }));
+  assert.deepEqual((await store.transaction((tx) => teams.activeRoster(tx, fresh.id))).map((r) => [r.displayName, r.role]), [["Di", "captain"]]);
+  // A captain coming off gives a new code: only the team's hash changes (the server role's 0120 column grant).
+  await store.transaction((tx) => teams.newCaptainCode(tx, rails, "6".repeat(64)));
+  assert.equal((await store.transaction((tx) => teams.lockTeam(tx, ids.seasonId, rails)))?.captainCodeHash, "6".repeat(64));
+  const hashes = await store.transaction((tx) => Promise.all([copy.id, fresh.id].map((id) => teams.lockTeam(tx, next, id))));
+  assert.deepEqual(hashes.map((h) => h?.captainCodeHash), ["b".repeat(64), "7".repeat(64)]);
+  assert.equal(await store.transaction((tx) => carry.seasonNamed(tx, ids.leagueId, " SPRING ")), true);
+  assert.equal(await store.transaction((tx) => carry.seasonNamed(tx, ids.leagueId, "Summer")), false);
+  assert.deepEqual((await store.transaction((tx) => teams.activeRoster(tx, copy.id))).map((r) => [r.displayName, r.role, r.leaveCodeHash]), [["Ada", "captain", null]]);
+  const later = await store.transaction((tx) => carry.laterTeams(tx, ids.leagueId, t.home));
+  assert.deepEqual(later.map((l) => [l.seasonId, l.teamId, l.teamName]), [[next, copy.id, "Breakers"]]);
+  assert.deepEqual(await store.transaction((tx) => carry.laterTeams(tx, ids.leagueId, copy.id)), []);
+  await store.transaction((tx) => tx.deleteLeague(ids.leagueId));
 });
