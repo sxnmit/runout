@@ -1,0 +1,136 @@
+/* The upcoming events page (/events). Imported by components/upcoming.tsx, kept out of
+   globals.css so parallel branches merge cleanly. Layout only: colours come from the theme
+   tokens, so it follows the dark theme like the hall pages next to it. */
+
+.upcoming-window {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.upcoming-day {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.upcoming-day + .upcoming-day {
+  margin-top: 8px;
+}
+
+.upcoming-day-title {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 0;
+}
+
+/* One card per event, no bullets and no box around the cards, like the hall finder's results. */
+.upcoming-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Time on the left, what and where in the middle, a chevron on the right. */
+.upcoming-row {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.upcoming-row:hover {
+  border-color: var(--accent);
+}
+
+.upcoming-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.upcoming-time {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.upcoming-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.upcoming-title {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.upcoming-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upcoming-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.upcoming-pill {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.upcoming-pill.ok {
+  color: var(--ok);
+  border-color: currentColor;
+}
+
+.upcoming-pill.caution {
+  color: var(--warn);
+  border-color: currentColor;
+}
+
+.upcoming-pill.muted {
+  color: var(--muted);
+}
+
+.upcoming-chevron {
+  font-size: 22px;
+  color: var(--muted);
+}
+
+.upcoming-retry {
+  align-self: flex-start;
+}
+
+/* A narrow phone: the time sits above the title instead of beside it. */
+@media (max-width: 360px) {
+  .upcoming-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .upcoming-time {
+    grid-column: 1 / -1;
+  }
+}

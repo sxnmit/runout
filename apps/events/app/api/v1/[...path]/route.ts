@@ -62,12 +62,14 @@ import {
   type PushTokenDeps,
   type VenueDeps,
 } from "@runout/api/server";
-import { connectionFromEnv, membershipsStoreFromEnv, rankingsStoreFromEnv, storeFromEnv } from "@runout/db/server";
+import { connectionFromEnv, membershipsStoreFromEnv, rankingsStoreFromEnv } from "@runout/db/server";
+import { apiStore, upcomingDeps } from "../server-deps";
 import { leagueStoreOver } from "@runout/db/league";
 import { pushStoreOver } from "@runout/db/push";
 
 const deps: Deps = {
-  store: storeFromEnv(),
+  // One store per server instance, shared with the /events page's server render (app/api/v1/server-deps.ts).
+  store: apiStore(),
   limits: limitsFromEnv(),
   // Method, route pattern, status, time, request id and event id only.
   log: (line) => console.log(JSON.stringify({ api: line })),
@@ -173,10 +175,11 @@ const pushDeps: PushTokenDeps = {
 // reads work without the sign-in keys; changes need them.
 // Upcoming events across halls (/api/v1/events/upcoming) is asked first: the
 // events routes would read "upcoming" as an event id.
-const upcomingDeps: UpcomingDeps = { store: deps.store, limits: deps.limits, log: accountDeps.log, report: accountDeps.report };
+// Its dependencies are shared with the /events page, which draws a city search on the server.
+const upcoming: UpcomingDeps = upcomingDeps();
 const route = (request: Request) => {
   const path = new URL(request.url).pathname;
-  if (isUpcomingPath(path)) return handleUpcoming(request, upcomingDeps);
+  if (isUpcomingPath(path)) return handleUpcoming(request, upcoming);
   if (isMembershipsPath(path)) return handleMemberships(request, membershipDeps);
   if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
   if (isAccessPath(path)) return handleAccess(request, accessDeps);

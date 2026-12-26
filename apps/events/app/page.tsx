@@ -170,6 +170,16 @@ export default function Home() {
           </button>
         </form>
 
+        <Link className="card" href="/events" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, color: "inherit", textDecoration: "none" }}>
+          <span className="stack" style={{ gap: 2 }}>
+            <strong>Looking for a tournament to play?</strong>
+            <span className="small muted">See upcoming events at pool halls near you, with entry fees and spots left.</span>
+          </span>
+          <span aria-hidden="true" style={{ fontSize: 22, color: "var(--muted)" }}>
+            ›
+          </span>
+        </Link>
+
         {saved.length > 0 && (
           <div className="stack" style={{ gap: 6 }}>
             <span className="label muted">On this device</span>
