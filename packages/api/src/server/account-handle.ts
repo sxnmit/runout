@@ -39,7 +39,7 @@ import {
   type AccountOutcome,
 } from "./accounts.ts";
 import { adminUnlinkVenueAccount } from "./venue-finder.ts";
-import { ratingHistoryOf } from "./account-export.ts";
+import { ratingHistoryOf, venueLinksOf } from "./account-export.ts";
 
 export type AccountRequestLog = { method: string; route: string; status: number; ms: number; requestId: string };
 export type AccountErrorReport = { requestId: string; route: string; kind: "unavailable" | "internal"; code: string };
@@ -299,7 +299,7 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
         break;
       }
       case "GET /api/v1/account/export":
-        data = settle(await exportAccount(accounts, { userId }, deps.ratings ? ratingHistoryOf(deps.ratings) : undefined));
+        data = settle(await exportAccount(accounts, { userId }, deps.ratings ? ratingHistoryOf(deps.ratings) : undefined, venueLinksOf(store.venueStaff, store.venues)));
         break;
       case "PUT /api/v1/account/consents/:kind": {
         const { granted } = await body(request, ConsentBody, "A consent change is { granted: true } or { granted: false }.");

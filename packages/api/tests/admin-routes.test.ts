@@ -109,6 +109,17 @@ test("find: admins only, by exact email or part of a name, words in the body onl
     assert.equal(r.status, 400, JSON.stringify(bad).slice(0, 40));
     assert.equal(r.body.error?.code, "invalid");
   }
+  // The 1000-character cap is on the words as sent, before they're trimmed: a short name padded
+  // past 1000 with spaces would trim to a good search, so only the body rule refuses it, with the
+  // shape's own words and nothing asked of the store. Just under the cap it trims and searches.
+  const padded = await t.search(ANN, `${" ".repeat(999)}Bob`);
+  assert.equal(padded.status, 400, "1002 characters sent, even if most are spaces");
+  assert.equal(padded.body.error?.code, "invalid");
+  assert.match(padded.body.error?.message ?? "", /sends its words as/);
+  assert.deepEqual(padded.body.error?.fields.map((f) => f.path), ["query"]);
+  const under = await t.search(ANN, `${" ".repeat(997)}Bob`);
+  assert.equal(under.status, 200, "1000 characters is still read");
+  assert.deepEqual((under.body.data as FindAccountsReply).accounts.map((a) => a.displayName), ["Bob Ray"]);
   const ann = (await t.search(ANN, " ann ")).body.data as FindAccountsReply;
   assert.deepEqual(ann.accounts.map((a) => [a.displayName, a.roles]), [["Ann Lee", ["player", "admin"]]]);
 

@@ -19,8 +19,8 @@ export type AccountState =
   | { kind: "off" }
   | { kind: "loading" }
   | { kind: "signed-out" }
-  | { kind: "new"; email: string; client: AccountClient; token: string }
-  | { kind: "ready"; email: string; account: AccountReply; client: AccountClient; token: string }
+  | { kind: "new"; email: string; client: AccountClient; token: string; userId?: string }
+  | { kind: "ready"; email: string; account: AccountReply; client: AccountClient; token: string; userId?: string }
   | { kind: "error"; message: string };
 
 export function useAccount() {
@@ -43,7 +43,9 @@ export function useAccount() {
     }
     const email = session.user.email ?? "";
     const token = session.access_token;
-    setState(got.data.account ? { kind: "ready", email, account: got.data.account, client, token } : { kind: "new", email, client, token });
+    // userId: the Supabase user, so a screen can tell a refreshed token (same person) from someone else.
+    const who = session.user.id ? { userId: session.user.id } : {};
+    setState(got.data.account ? { kind: "ready", email, account: got.data.account, client, token, ...who } : { kind: "new", email, client, token, ...who });
   }, []);
 
   useEffect(() => {
@@ -65,7 +67,8 @@ export function useAccount() {
     setState((now) => {
       if (now.kind !== "ready" && now.kind !== "new") return now;
       const { email, client, token } = now;
-      return account ? { kind: "ready", email, account, client, token } : { kind: "new", email, client, token };
+      const who = now.userId ? { userId: now.userId } : {};
+      return account ? { kind: "ready", email, account, client, token, ...who } : { kind: "new", email, client, token, ...who };
     });
   }, []);
 

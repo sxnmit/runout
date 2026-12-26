@@ -7,6 +7,7 @@
 // database's sections are in packages/db/tests/account-export.test.ts.
 
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import type { PGlite } from "@electric-sql/pglite";
@@ -155,13 +156,61 @@ test("rating history: null without a rankings store; a failed read answers unava
   await down.pg.close();
 });
 
+test("venues: the halls the account is on the staff of and the hall pages it owns, only its own, before the export is logged", async () => {
+  const t = await setup();
+  const ADA_PAGE = "40000000-0000-4000-8000-0000000002a1";
+  const BEN_PAGE = "40000000-0000-4000-8000-0000000002b1";
+  const page = (id: string, name: string, venue: string | null, hidden: boolean) =>
+    t.pg.query(
+      "insert into public.venue_profiles (id, name, address_line, city, city_key, phone, email, hidden, venue_id) values ($1::uuid, $2, '1 Queen St W', 'Toronto', 'toronto', '416-555-0100', 'desk@hall.test', $3, $4::uuid)",
+      [id, name, hidden, venue],
+    );
+  await t.pg.query("insert into venue.staff (venue_id, user_id, role) values ($1::uuid, $2::uuid, 'manager'), ($1::uuid, $3::uuid, 'owner')", [HALL, U_ADA, U_BEN]);
+  await page(ADA_PAGE, "Test Hall", HALL, true);
+  await page(BEN_PAGE, "Ben's Room", null, false);
+  await t.pg.query("insert into public.venue_profile_owners (venue_id, user_id) values ($1::uuid, $2::uuid), ($3::uuid, $4::uuid)", [ADA_PAGE, U_ADA, BEN_PAGE, U_BEN]);
+
+  const ada = (await t.exported(U_ADA)).body.data!;
+  assert.deepEqual(ada.venues, {
+    staff: [{ venueId: HALL, name: "Test Hall", role: "manager" }],
+    hallPages: [{ hallPageId: ADA_PAGE, name: "Test Hall", hidden: true, venueId: HALL }],
+  });
+  const json = JSON.stringify(ada.venues);
+  for (const other of [U_BEN, BEN_PAGE, "Ben's Room", "owner", "416-555-0100", "desk@hall.test", "Queen St"]) assert.equal(json.includes(other), false, `no ${other}`);
+  assert.deepEqual((await t.exported(U_NEW)).body.data!.venues, { staff: [], hallPages: [] }, "an account with no halls gets empty lists");
+
+  // A failed venue read answers unavailable and logs no export, like the rating history.
+  const before = await t.exports();
+  const staff = t.deps.store!.venueStaff!;
+  t.deps.store!.venueStaff = { ...staff, myVenues: () => Promise.reject(new StoreUnavailable("down")) };
+  const failed = await t.exported(U_ADA);
+  assert.equal(failed.status, 503);
+  assert.equal(await t.exports(), before, "nothing was exported, so nothing is logged");
+  // A database without the reads: that part is null, the rest is there.
+  t.deps.store!.venueStaff = undefined;
+  t.deps.store!.venues = undefined;
+  const old = (await t.exported(U_ADA)).body.data!;
+  assert.deepEqual(old.venues, { staff: null, hallPages: null });
+  assert.equal(old.rankings.matches.length, 10);
+  await t.pg.close();
+});
+
+test("the export route wires the rating history and the venue links in production", () => {
+  const route = readFileSync(new URL("../../../apps/events/app/api/v1/[...path]/route.ts", import.meta.url), "utf8");
+  const accountDeps = route.slice(route.indexOf("const accountDeps: AccountDeps = {"), route.indexOf("};", route.indexOf("const accountDeps: AccountDeps = {")));
+  assert.match(accountDeps, /\n\s*ratings: rankingsStoreFromEnv\(\),\n/, "Download my data's rating history needs the rankings store");
+  assert.match(accountDeps, /\n\s*store: deps\.store,\n/, "the venue links come from the same store");
+  const handle = readFileSync(new URL("../src/server/account-handle.ts", import.meta.url), "utf8");
+  assert.match(handle, /exportAccount\(accounts, \{ userId \}, deps\.ratings \? ratingHistoryOf\(deps\.ratings\) : undefined, venueLinksOf\(store\.venueStaff, store\.venues\)\)/);
+});
+
 test("the browser client hands the whole file over, new sections included (the web and phone save it as is)", async () => {
   const t = await setup();
   const fetchVia = (async (url: string | URL | Request, init?: RequestInit) =>
     handleAccount(new Request(`http://localhost${String(url)}`, init), t.deps)) as typeof fetch;
   const got = await accountClient(await token(U_ADA), { fetch: fetchVia }).exportData();
   assert.ok(got.ok);
-  for (const key of ["memberships", "leagues", "rankings", "practice"]) assert.ok(key in got.data, `${key} passes through`);
+  for (const key of ["memberships", "leagues", "rankings", "practice", "venues"]) assert.ok(key in got.data, `${key} passes through`);
   assert.equal((got.data.rankings as Doc["rankings"]).ratingHistory!.length, 2);
   await t.pg.close();
 });

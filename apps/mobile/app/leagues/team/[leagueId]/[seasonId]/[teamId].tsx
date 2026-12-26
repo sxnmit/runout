@@ -240,6 +240,9 @@ function CaptainCode({ teamRef, onSaved }: { teamRef: { leagueId: string; season
  * buttons name the player who joined on this phone, not the person holding it (leaveWords: a
  * shared phone; leavePlayer: the roster's name, else the one saved with the leave code).
  */
+/** The kit Button is shrink-0 and nowrap on the web; a Leave button may wrap instead of running past the card. */
+const WRAP = "max-w-full shrink whitespace-normal";
+
 function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonId: string; teamId: string }; name: string; player: string | null }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -265,9 +268,9 @@ function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonI
       ) : null}
       <CardFooter className="flex-wrap">
         {asking ? (
-          <Reveal className="flex-row flex-wrap gap-2">
-            <Button variant="destructive" onPress={leave} disabled={busy} aria-busy={busy}>
-              <Text>{busy ? words.busy : words.confirm}</Text>
+          <Reveal className="max-w-full flex-row flex-wrap gap-2">
+            <Button variant="destructive" className={WRAP} onPress={leave} disabled={busy} aria-busy={busy}>
+              <Text className="text-center">{busy ? words.busy : words.confirm}</Text>
             </Button>
             <Button
               variant="ghost"
@@ -281,8 +284,8 @@ function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonI
             </Button>
           </Reveal>
         ) : (
-          <Button variant="outline" onPress={() => setAsking(true)}>
-            <Text>{words.open}</Text>
+          <Button variant="outline" className={WRAP} onPress={() => setAsking(true)}>
+            <Text className="text-center">{words.open}</Text>
           </Button>
         )}
       </CardFooter>
