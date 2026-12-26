@@ -22,6 +22,7 @@ import { SignInEmail } from "@/components/sign-in-email";
 import { waitingInvite } from "@/lib/venue-invite";
 import "@/app/account.css";
 import { ClaimPastResults } from "./claim-past-results";
+import { ConsentBanner } from "./consent-banner";
 import { DeviceAccess } from "./device-access";
 
 export function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
@@ -342,14 +343,7 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
   const auth = authClient();
   return (
     <>
-      {account.needsConsent && (
-        <div className="card stack" role="alert">
-          <p>The terms or privacy notice changed. Read them and agree to keep using your account.</p>
-          <button className="btn primary" disabled={busy} onClick={() => act(async () => { const a = await client.setConsent("terms", true); return a.ok ? client.setConsent("privacy", true) : a; }, (d) => onChange(d.account))}>
-            I agree to the new terms and privacy notice
-          </button>
-        </div>
-      )}
+      {account.needsConsent && <ConsentBanner client={client} account={account} onChange={onChange} say={setNote} />}
       {note && <p className="banner" role="status">{note}</p>}
       <form
         className="card stack"

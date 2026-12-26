@@ -140,6 +140,34 @@ export function consentAtSignup(
   };
 }
 
+/** What the server answers when a yes names a version that is no longer the current one (a new one deployed while the person read). */
+export const CONSENT_CHANGED: Record<ConsentKind, string> = {
+  terms: "The terms of use changed while you were reading. Read the new version, then agree.",
+  privacy: "The privacy notice changed while you were reading. Read the new version, then agree.",
+  marketing: "What marketing emails cover changed. Read it again, then choose.",
+};
+export const CONSENT_VERSION_MISSING = "Agree from your account page, so Runout records the version you read.";
+
+/**
+ * A yes records the version the person was shown, and only while it is still the current one. A yes
+ * to the terms or the privacy notice must name its version (no version, no record: the server never
+ * stamps one the person didn't see). A yes that names an older version is refused with nothing
+ * written, so the app shows the new one. A no (marketing off) needs no version: it agrees to nothing.
+ */
+export function checkConsentVersion(
+  kind: ConsentKind,
+  granted: boolean,
+  version: string | null | undefined,
+): { ok: true; version: string } | { ok: false; code: "invalid" | "conflict"; message: string } {
+  const current = CURRENT_VERSIONS[kind];
+  if (!granted) return { ok: true, version: current };
+  if (version === null || version === undefined) {
+    return REQUIRED_CONSENTS.includes(kind) ? { ok: false, code: "invalid", message: CONSENT_VERSION_MISSING } : { ok: true, version: current };
+  }
+  if (version !== current) return { ok: false, code: "conflict", message: CONSENT_CHANGED[kind] };
+  return { ok: true, version };
+}
+
 /**
  * Whether a consent change is allowed. Withdrawing terms or privacy is not a
  * setting: it means deleting the account, so the screen offers that instead.

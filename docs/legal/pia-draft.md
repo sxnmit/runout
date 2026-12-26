@@ -82,7 +82,16 @@ Hosting and running Runout's own features, as the privacy notice lists them. No 
 
 **In Runout's own code (checked in the repository):**
 
-- Every read of stored data goes through Runout's own server; the database refuses everything else by default (row-level security), and server functions are locked to the server's own login.
+- Most reads and writes of stored data go through Runout's own server (`/api/v1`): accounts, saves and loads of an event, player sign-ups, rankings, leagues, memberships and hall pages. The database refuses direct access to its tables by default (row-level security), and the server's own functions are locked to the server's login.
+- **Not all of them, though.** Some calls go from the browser or the phone straight to the database with the public (publishable) key. They can only read public columns or call database functions that check a key or code themselves, but they don't pass through Runout's server, so its request limits, logs and checks don't apply to them (only what the database functions check themselves). Checked in the repository on 2026-12-26:
+  - **Web, `apps/events/lib/store.ts`:** the public copy of an event (`tournaments.state` and `rev`) and live updates on it over Supabase Realtime; `event_deleted`; `delete_event` (director key in the body). Only when the server's routes are switched off: `save_tournament`, `load_event` and `load_private`.
+  - **Web, `apps/events/lib/signup-api.ts`** (with `@runout/api`'s `team-signups.ts`): a player's own sign-up, `my_signup` and `cancel_signup` (private sign-up code); team sign-up, `team_signup_info`, `register_team` (captain's phone and email), `set_team_signup`, `load_team_requests` and `set_team_request_status` (director key); the event's public copy. Only when the server's routes are switched off: `signup_info`, `register_player`, `load_registrations`, `set_signup` and `set_registration_status`.
+  - **Phone, `apps/mobile/lib/director/device.ts`:** `delete_event` (director key), through the app's Supabase client.
+  - **Phone, `apps/mobile/lib/public-event.ts`:** the public copy of an event and `event_deleted`, plain REST.
+  - **Phone, `apps/mobile/lib/my-signups-remote.ts`:** `my_signup` and `cancel_signup`, plain REST.
+  - **Phone, `apps/mobile/lib/team-signup-server.ts`:** the same five team sign-up functions as the web, plain REST (director key, or the captain's phone and email, in the body).
+  - **Both apps:** signing in, and the sign-in session, go straight to Supabase Auth.
+  For this assessment the point is the same either way: all of it lands at the same database provider and region. It matters for the risk table (section 5): these paths have none of the server's limits or logs.
 - Director links and private sign-up links carry their key after `#`, which browsers never send to a server; Sentry reports have fragments, cookies, headers, bodies, query strings and user details removed.
 - Device keys, claim codes and captain codes are stored as hashes only.
 - Push token saving is off by default.
@@ -95,13 +104,34 @@ Hosting and running Runout's own features, as the privacy notice lists them. No 
 
 ### 4.4 Legal framework where the information goes
 
-The providers above are US companies, and the regions we could check are in the USA. The CAI guide asks us to compare the destination's legal protection with generally recognized principles (accountability, purpose limitation, consent, security, transparency, the person's rights and recourse) and to weigh the destination's laws on access by public authorities. This draft doesn't attempt that comparison: it is a legal analysis for the lawyer (Q3).
+The providers above are US companies, and the regions we could check are in the USA.
+
+What the CAI guide asks (s. 7.1, pp. 49 to 50, re-read 2026-12-26): weigh the sensitivity of the information, the purpose of its use, the protection measures including contractual ones, and the legal regime that applies in the State where the information would go, in particular the personal information protection principles that apply there. The information may go only if the assessment shows it would get adequate protection, in particular in light of generally recognized principles of personal information protection. The guide lists eleven such principles, and says the list is neither exhaustive nor final:
+
+1. Accountability (*Responsabilité*)
+2. Identifying purposes (*Détermination des fins*)
+3. Limiting collection (*Limitation de la collecte*)
+4. Consent (*Consentement*)
+5. Privacy by design and by default (*Protection dès la conception et par défaut*)
+6. Limiting use, disclosure and retention (*Limitation de l'utilisation, de la communication et de la conservation*)
+7. Accuracy (*Exactitude*)
+8. Security (*Sécurité*)
+9. Transparency (*Transparence*)
+10. Rights of the persons concerned (*Droits des personnes concernées*)
+11. Recourse (*Recours*)
+
+(English names are our translation of the guide's French.) The guide also notes that the law defines neither "generally recognized principles" nor "adequate protection".
+
+**Our own question, not the CAI's:** whether laws that let public authorities in the USA reach data held by US providers bear on adequacy. The guide's s. 7.1 doesn't mention this; we raise it for the lawyer (Q3).
+
+This draft doesn't attempt the comparison itself: it is a legal analysis for the lawyer (Q3).
 
 ## 5. Risks and what would lower them
 
 | Risk | Without changes | What would lower it | Owner |
 | --- | --- | --- | --- |
 | Data held under a foreign legal framework, with access by authorities there | Present for every US-hosted provider | Canadian regions (Supabase `ca-central-1`, Vercel `yul1`); DPAs with notice of access requests where allowed | Sunny and lawyer |
+| Calls that reach the database straight from the browser or phone (section 4.3) skip the server's limits and logs | Present for the listed paths | Server routes for these paths (a player's own sign-up is slice 8 of the logic migration; team sign-up has no route yet, decision 0039); until then, the database functions' own key and code checks | Team |
 | A provider's own breach exposes Runout's data | Present | DPAs with breach notice terms; the [incident register](incident-register.md) records provider incidents; least data sent (already done for Sentry and Expo) | Sunny |
 | People aren't told their information leaves Quebec | Present: the privacy notice has a placeholder for regions | Fill the notice's providers and regions once checked (privacy notice open question 4) | Team drafts, lawyer approves |
 | No written agreement as s. 17 asks | Present | Read and accept each provider's DPA, or sign one; record which | Sunny |
@@ -132,6 +162,6 @@ The providers above are US companies, and the regions we could check are in the 
 
 1. Does s. 17 apply to Runout at all for a given person: Runout is run from Ontario. Does using a US host for a Quebec resident's information count as communicating it "outside Quebec" under s. 17, and does PIPEDA's own guidance on processing across borders add anything?
 2. If the database and functions move to Canada (Supabase `ca-central-1`, Vercel Montréal), is a s. 17 assessment still needed for backups, logs, support access, Sentry, Expo and Stripe?
-3. The legal framework comparison for the USA (section 4.4), and whether the providers' standard DPAs are enough as the written agreement s. 17 asks for.
+3. The legal framework comparison for the USA against the guide's eleven principles (section 4.4); whether access to data by US public authorities bears on adequacy (our question, not the guide's); and whether the providers' standard DPAs are enough as the written agreement s. 17 asks for.
 4. Does this assessment also need to cover the s. 3.3 assessment for building the system itself, or is that a separate document?
 5. Does the privacy notice need to name each country, or is "outside Quebec and Canada" enough?

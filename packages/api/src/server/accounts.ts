@@ -8,6 +8,7 @@ import {
   auditCutoff,
   can,
   checkConsentChange,
+  checkConsentVersion,
   checkDeletion,
   checkDisplayName,
   checkRoleChange,
@@ -78,6 +79,7 @@ export function accountReply(row: AccountRow): AccountReply {
     players: row.players,
     consents,
     needsConsent: !hasCurrentConsent(records),
+    versions: { ...CURRENT_VERSIONS },
   };
 }
 
@@ -123,12 +125,23 @@ export function updateAccount(store: AccountStore, input: { userId: string; disp
   });
 }
 
-export function changeConsent(store: AccountStore, input: { userId: string; kind: string | null; granted: boolean }): Promise<AccountOutcome<GetAccountReply>> {
+/**
+ * Records one consent. A yes records the version the person was shown (`version`, from the reply's
+ * `versions`), and only while it is the current one: an older one (a new version deployed while
+ * the card was up) is refused as a conflict with nothing written, and the app reads the account
+ * again to show the new version. The server never stamps a version the person didn't send.
+ */
+export function changeConsent(
+  store: AccountStore,
+  input: { userId: string; kind: string | null; granted: boolean; version?: string | null },
+): Promise<AccountOutcome<GetAccountReply>> {
   return withAccount(store, input.userId, "change-own-consent", async () => {
     if (!isConsentKind(input.kind)) return no("not-found", "There is no such consent. The kinds are terms, privacy and marketing.", "kind");
     const allowed = checkConsentChange(input.kind, input.granted);
     if (!allowed.ok) return no("refused", allowed.message, "granted");
-    if (!(await store.consent(input.userId, input.kind, CURRENT_VERSIONS[input.kind], input.granted))) return no("not-found", NO_ACCOUNT, "account");
+    const shown = checkConsentVersion(input.kind, input.granted, input.version);
+    if (!shown.ok) return no(shown.code, shown.message, "version");
+    if (!(await store.consent(input.userId, input.kind, shown.version, input.granted))) return no("not-found", NO_ACCOUNT, "account");
     const row = await store.get(input.userId);
     return ok({ account: row ? accountReply(row) : null });
   });

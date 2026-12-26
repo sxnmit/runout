@@ -20,6 +20,8 @@ import {
   authErrorMessage,
   can,
   checkConsentChange,
+  checkConsentVersion,
+  CONSENT_CHANGED,
   checkDeletion,
   checkDisplayName,
   checkEmail,
@@ -179,4 +181,19 @@ test("auth errors: the same words whether or not an email has an account", () =>
   assert.match(authErrorMessage(null), /went wrong/);
   assert.match(authErrorMessage({ code: "something_new" }), /went wrong/);
   assert.match(LINK_SENT, /If that email has/);
+});
+
+test("consent version: a yes records the version shown, only while it is current; no version on a terms or privacy yes is refused", () => {
+  for (const kind of ["terms", "privacy"] as const) {
+    assert.deepEqual(checkConsentVersion(kind, true, CURRENT_VERSIONS[kind]), { ok: true, version: CURRENT_VERSIONS[kind] });
+    assert.deepEqual(checkConsentVersion(kind, true, "2026-01-01-old"), { ok: false, code: "conflict", message: CONSENT_CHANGED[kind] });
+    assert.equal(checkConsentVersion(kind, true, undefined).ok, false);
+    assert.equal(checkConsentVersion(kind, true, null).ok, false);
+    const none = checkConsentVersion(kind, true, undefined);
+    assert.equal(!none.ok && none.code, "invalid");
+  }
+  // Marketing: a yes may leave the version out (current recorded); an older one is refused; a no needs none.
+  assert.deepEqual(checkConsentVersion("marketing", true, undefined), { ok: true, version: CURRENT_VERSIONS.marketing });
+  assert.equal(checkConsentVersion("marketing", true, "2026-01-01-old").ok, false);
+  assert.deepEqual(checkConsentVersion("marketing", false, "2026-01-01-old"), { ok: true, version: CURRENT_VERSIONS.marketing });
 });

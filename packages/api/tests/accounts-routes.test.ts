@@ -182,9 +182,84 @@ test("a new privacy version asks again: needsConsent until they agree to it", as
   const stale = account(await t.as(ANN, "GET", "/api/v1/account"));
   assert.equal(stale.needsConsent, true);
   assert.equal(stale.consents.find((c) => c.kind === "privacy")?.current, false);
-  const fixed = account(await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true }));
+  assert.deepEqual(stale.versions, CURRENT_VERSIONS, "the reply names the version the card shows");
+  const fixed = account(await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true, version: stale.versions.privacy }));
   assert.equal(fixed.needsConsent, false);
   assert.equal(fixed.consents.find((c) => c.kind === "privacy")?.version, CURRENT_VERSIONS.privacy);
+  await t.pg.close();
+});
+
+const consentRows = async (t: Awaited<ReturnType<typeof setup>>, user: string) =>
+  (await t.pg.query<{ kind: string; version: string; granted: boolean }>("select kind, version, granted from public.account_consents where user_id = $1 order by at, kind", [user])).rows;
+
+test("a yes records the version the person was shown: an older one is refused with nothing written, a missing one too", async () => {
+  const t = await setup();
+  await t.make(ANN);
+  await t.pg.query("update public.account_consents set version = 'older' where kind = 'privacy'");
+  const before = await consentRows(t, ANN);
+  const audits = await t.auditActions();
+
+  const old = await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true, version: "older" });
+  assert.equal(old.status, 409);
+  assert.equal(old.body.error?.code, "conflict");
+  assert.equal(old.body.error?.fields[0]?.path, "version");
+  assert.match(old.body.error?.message ?? "", /privacy notice changed while you were reading/);
+
+  const none = await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true });
+  assert.equal(none.status, 400, "a yes to the privacy notice must name the version shown");
+  assert.equal(none.body.error?.fields[0]?.path, "version");
+  const termsNone = await t.as(ANN, "PUT", "/api/v1/account/consents/terms", { granted: true });
+  assert.equal(termsNone.status, 400, "and to the terms");
+
+  assert.deepEqual(await consentRows(t, ANN), before, "no consent row written for a refused yes");
+  assert.deepEqual(await t.auditActions(), audits, "and no audit entry");
+  assert.equal(account(await t.as(ANN, "GET", "/api/v1/account")).needsConsent, true, "still asked");
+
+  const right = await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true, version: CURRENT_VERSIONS.privacy });
+  assert.equal(right.status, 200);
+  assert.equal(account(right).needsConsent, false);
+  const rows = await consentRows(t, ANN);
+  assert.deepEqual(rows.at(-1), { kind: "privacy", version: CURRENT_VERSIONS.privacy, granted: true });
+  assert.equal(rows.length, before.length + 1, "exactly one row for the one yes");
+
+  // Marketing: a no names no version; a yes may leave it out, but an older one is refused too.
+  assert.equal((await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: false })).status, 200);
+  assert.equal((await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true, version: "older" })).status, 409);
+  assert.equal((await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true })).status, 200);
+  await t.pg.close();
+});
+
+test("a new version deploys while the agree card is up: the tap is refused, nothing is written, the next read shows the new version, agreeing to it works", async () => {
+  const t = await setup();
+  await t.make(ANN);
+  await t.pg.query("update public.account_consents set version = 'older' where kind in ('terms', 'privacy')");
+  const card = account(await t.as(ANN, "GET", "/api/v1/account"));
+  assert.equal(card.needsConsent, true);
+  const shown = card.versions.privacy;
+  const was = { ...CURRENT_VERSIONS };
+  try {
+    // The deploy: the server's current privacy version moves on while the card still shows `shown`.
+    CURRENT_VERSIONS.privacy = "2027-01-05-lawyer";
+    const before = await consentRows(t, ANN);
+    const terms = await t.as(ANN, "PUT", "/api/v1/account/consents/terms", { granted: true, version: card.versions.terms });
+    assert.equal(terms.status, 200, "the terms didn't change, so that yes stands");
+    const tap = await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true, version: shown });
+    assert.equal(tap.status, 409);
+    assert.equal(tap.body.error?.fields[0]?.path, "version");
+    const after = await consentRows(t, ANN);
+    assert.equal(after.length, before.length + 1, "only the terms row");
+    assert.ok(!after.slice(before.length).some((r) => r.kind === "privacy"), "no privacy row at all after the refusal");
+
+    const reread = account(await t.as(ANN, "GET", "/api/v1/account"));
+    assert.equal(reread.needsConsent, true);
+    assert.equal(reread.versions.privacy, "2027-01-05-lawyer", "the card now shows the new version");
+    const ok = await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true, version: reread.versions.privacy });
+    assert.equal(ok.status, 200);
+    assert.equal(account(ok).needsConsent, false);
+    assert.deepEqual((await consentRows(t, ANN)).at(-1), { kind: "privacy", version: "2027-01-05-lawyer", granted: true });
+  } finally {
+    Object.assign(CURRENT_VERSIONS, was);
+  }
   await t.pg.close();
 });
 
@@ -194,8 +269,8 @@ test("re-agreeing (web and phone send the same two calls): only the caller's own
   await t.make(BOB, "Bob");
   await t.pg.query("update public.account_consents set version = 'older' where kind in ('terms', 'privacy')");
   const bobBefore = (await t.pg.query<{ n: number }>("select count(*)::int as n from public.account_consents where user_id = $1", [BOB])).rows[0].n;
-  await t.as(ANN, "PUT", "/api/v1/account/consents/terms", { granted: true });
-  const reply = await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true });
+  await t.as(ANN, "PUT", "/api/v1/account/consents/terms", { granted: true, version: CURRENT_VERSIONS.terms });
+  const reply = await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true, version: CURRENT_VERSIONS.privacy });
   const ann = account(reply);
   assert.equal(ann.needsConsent, false);
   assert.equal(ann.userId, ANN);

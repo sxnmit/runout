@@ -185,6 +185,7 @@ const me = (roles: AccountReply["roles"]): AccountReply => ({
   players: [],
   consents: [],
   needsConsent: false,
+  versions: { terms: "v1", privacy: "v1", marketing: "v1" },
 });
 const bob = (roles: FoundAccount["roles"]): FoundAccount => ({ userId: BOB, displayName: "Bob Ray", createdAt: "2026-12-18T10:00:00Z", roles, matchedBy: "name" });
 const annFound = (roles: FoundAccount["roles"]): FoundAccount => ({ userId: ANN, displayName: "Ann Lee", createdAt: "2026-12-17T20:00:00Z", roles, matchedBy: "email" });

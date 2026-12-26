@@ -25,6 +25,7 @@ const account = (roles: AccountReply["roles"]): AccountReply => ({
   players: [],
   consents: [],
   needsConsent: false,
+  versions: { terms: "v1", privacy: "v1", marketing: "v1" },
 });
 const ready = (roles: AccountReply["roles"]): AccountState => ({ kind: "ready", email: "ann@example.com", account: account(roles), client: {} as never, token: "t" });
 

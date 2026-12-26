@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import type { AccountReply } from "@runout/api/account-contract";
+import { consentAsks, consentButton, consentVersionLines } from "@runout/api/account-consent";
 import { DELETE_CONFIRMATION } from "@runout/domain/accounts";
 import {
   ACCOUNT_SECTIONS,
@@ -17,6 +18,7 @@ import {
   changedDocuments,
   changedHeading,
   CONSENT_INTRO,
+  consentNote,
   deleteMyAccount,
   downloadMyData,
   finishProfile,
@@ -247,7 +249,8 @@ export default function AccountScreen() {
           account={account}
           onDone={(r) => {
             applyEdit(r);
-            if (r.ok && !r.account.needsConsent) setNote({ ok: true, message: r.message });
+            const thanks = consentNote(r);
+            if (thanks) setNote(thanks);
           }}
         />
       ) : null}
@@ -337,11 +340,14 @@ function useEdit(onDone: (r: EditResult) => void) {
 
 /**
  * The terms or privacy notice changed: read them in the app and agree here, on the web's route and
- * records (agreeToChanges). Shown only while the server says needsConsent, as the web's banner is.
+ * records (agreeToChanges), naming the version the card shows. Shown only while the server says
+ * needsConsent, as the web's banner is. A newer version deployed meanwhile: the server refuses, the
+ * screen reads the account again (reloadsAfter) and the card shows the new version.
  * Until they agree everything else works as before, as on the web.
  */
 function ConsentCard({ account, onDone }: EditProps) {
   const deps = useMemo(() => accountDeps(), []);
+  const asks = consentAsks(account);
   const changed = changedDocuments(account);
   const { busy, result, edit } = useEdit(onDone);
   return (
@@ -351,6 +357,11 @@ function ConsentCard({ account, onDone }: EditProps) {
         <CardDescription>{CONSENT_INTRO}</CardDescription>
       </CardHeader>
       <CardContent className="gap-3">
+        {consentVersionLines(asks).map((line) => (
+          <Text key={line} variant="caption">
+            {line}
+          </Text>
+        ))}
         <View className="flex-row flex-wrap gap-x-4">
           {changed.includes("terms") ? (
             <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("terms"))}>
@@ -363,8 +374,8 @@ function ConsentCard({ account, onDone }: EditProps) {
             </Button>
           ) : null}
         </View>
-        <Button disabled={busy} onPress={() => void edit(() => agreeToChanges(deps.api))}>
-          <Text>{busy ? "Saving" : "I agree to the new terms and privacy notice"}</Text>
+        <Button disabled={busy} onPress={() => void edit(() => agreeToChanges(deps.api, account))}>
+          <Text>{busy ? "Saving" : consentButton(asks)}</Text>
         </Button>
         <StatusLine step={result ? { ok: result.ok, message: result.message } : null} />
       </CardContent>

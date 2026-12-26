@@ -86,7 +86,7 @@ test("an appeal posts the reason, and a refusal shows the server's words", async
 });
 
 const account = (players: { playerId: string; name: string; linkedAt: string }[]) => ({
-  data: { account: { userId: "u1", displayName: "Sam", createdAt: "", updatedAt: "", roles: [], players, consents: [], needsConsent: false } },
+  data: { account: { userId: "u1", displayName: "Sam", createdAt: "", updatedAt: "", roles: [], players, consents: [], needsConsent: false, versions: { terms: "v1", privacy: "v1", marketing: "v1" } } },
 });
 
 test("My rankings: the linked player, none linked, no account, signed out, or an error", async () => {

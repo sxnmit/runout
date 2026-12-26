@@ -8,7 +8,7 @@ Which law applies to which person (Quebec residents, Ontario, elsewhere) is open
 
 ## Sources
 
-- Act respecting the protection of personal information in the private sector, CQLR c P-39.1 (Law 25 version), ss. 3.1, 3.5 to 3.8: https://www.legisquebec.gouv.qc.ca/en/document/cs/p-39.1 (PDF: https://www.legisquebec.gouv.qc.ca/en/pdf/cs/P-39.1.pdf)
+- Act respecting the protection of personal information in the private sector, CQLR c P-39.1 (Law 25 version), ss. 3.1, 3.5 to 3.8, 18.3: https://www.legisquebec.gouv.qc.ca/en/document/cs/p-39.1 (PDF: https://www.legisquebec.gouv.qc.ca/en/pdf/cs/P-39.1.pdf)
 - Regulation respecting confidentiality incidents, CQLR c A-2.1, r. 3.1, ss. 3 to 8 (in force 22 September 2022): https://www.legisquebec.gouv.qc.ca/en/document/cr/A-2.1,%20r.%203.1 (Gazette officielle text: https://www.publicationsduquebec.gouv.qc.ca/fileadmin/gazette/pdf_encrypte/lois_reglements/2022A/105822.pdf)
 - CAI, *Prévenir les incidents de confidentialité: guide explicatif pour les entreprises* (January 2026): https://www.cai.gouv.qc.ca/uploads/pdfs/CAI_GU_ENTR_Prevention_incidents.pdf
 - PIPEDA, S.C. 2000, c. 5, s. 10.1 (report, notify, "real risk of significant harm"): https://laws-lois.justice.gc.ca/eng/acts/p-8.6/section-10.1.html
@@ -56,7 +56,7 @@ Not an incident: a refused sign-in attempt, a blocked request, a bug that showed
 | --- | --- | --- |
 | Threshold | A **risk of serious injury** ("risque de préjudice sérieux") to the people concerned (s. 3.5). | A **real risk of significant harm** to an individual (s. 10.1(1)). |
 | How to judge it | Weigh the sensitivity of the information, the anticipated consequences of its use, and the likelihood it will be used for injurious purposes; consult the person in charge (s. 3.7). | Weigh the sensitivity of the information and the probability it has been, is being or will be misused (s. 10.1(8)). Significant harm includes bodily harm, humiliation, damage to reputation or relationships, loss of employment or business opportunities, financial loss, identity theft, negative effects on the credit record and damage to or loss of property (s. 10.1(7)). |
-| Who to tell | The CAI and each person whose information is concerned (s. 3.5). | The OPC (s. 10.1(1)), each affected individual (s. 10.1(3)), and any other organization or government institution that may be able to reduce the risk, for example a payment processor or the police (s. 10.2; OPC guidance). |
+| Who to tell | The CAI and each person whose information is concerned (s. 3.5). The business **may** also tell any person or body that could reduce the risk, giving them only the personal information needed for that, without the person's consent; the person in charge of the protection of personal information must then record that communication (s. 3.5). | The OPC (s. 10.1(1)), each affected individual (s. 10.1(3)), and any other organization or government institution that may be able to reduce the risk, for example a payment processor or the police (s. 10.2; OPC guidance). |
 | When | Promptly ("avec diligence", s. 3.5). Notice to the people may wait only so long as telling them could hamper an investigation into a crime or offence (s. 3.5). | As soon as feasible after deciding the breach happened (ss. 10.1(2), 10.1(6)). |
 | What the regulator's notice holds | In writing, with (Reg. s. 3): the business's name and any Quebec business number; a contact person; a description of the information (or why it can't be described yet); the circumstances and cause, if known; when it happened and when we learned of it; the number of people concerned, and how many are in Quebec; why we found a risk of serious injury; what we did or will do to tell the people, and when; what we did or will do to reduce the harm and stop it happening again; and whether a regulator outside Quebec was told. Anything learned later goes to the CAI promptly (Reg. s. 4). | In writing, by any secure means (Reg. s. 2): the circumstances and cause, if known; when it happened; the information involved; the number of people; what we did to reduce the harm; how we told or will tell the people; and a contact person. Later facts may be added. |
 | What the person's notice holds | (Reg. s. 5) the information concerned; a short description of what happened; when it happened, or roughly; what we did or will do to reduce the risk; what they can do to protect themselves; and who to contact for more. | (Reg. s. 3) the same items, with enough for them to understand what it means for them (s. 10.1(4)). |
@@ -105,7 +105,7 @@ If either threshold is met:
 1. The team drafts the CAI notice, the OPC report and the people's notice from the tables above, with no more personal information than needed.
 2. The lawyer reads them.
 3. Sunny sends them: CAI and OPC by their forms; each person directly (Runout has an account email for account holders; for sign-ups only a director holds phone numbers, so how to reach them is a lawyer question). Public notice only on the grounds above.
-4. Tell any organization that can reduce the harm (s. 10.2), for example Stripe for payment data.
+4. Tell any organization that can reduce the harm (PIPEDA s. 10.2; in Quebec s. 3.5 allows it), for example Stripe for payment data. Give it only the personal information it needs for that, and the person in charge records each such communication in the entry (s. 3.5).
 5. Record the dates each notice went out.
 
 ### 5. Record and prevent (within a week)
@@ -127,11 +127,12 @@ Keep entries free of personal information: describe kinds of information and cou
 - Kind: access / use / communication / loss / other breach (s. 3.6)
 - Information involved: <kinds, e.g. "phone numbers and display names of one event's sign-ups">, or why it can't be described yet (Reg. s. 7(1))
 - What happened: <short description> (Reg. s. 7(2))
-- People concerned: <number or approximate number>; in Quebec: <number or unknown> (Reg. s. 7(5))
+- People concerned: <number or approximate number> (Reg. s. 7(5)); in Quebec: <number or unknown> (for the CAI notice, Reg. s. 3(7))
 - Contained by: <steps and when>
 - Risk of serious injury (Quebec): serious / not serious. Why: <sensitivity, consequences, likelihood> (Reg. s. 7(6); s. 3.7). Person in charge consulted: <date>
 - Real risk of significant harm (PIPEDA): yes / no. Why: <sensitivity, probability of misuse>
 - Notices (only if serious): CAI <date>; OPC <date>; people <date, how>; public notice <yes/no, why>; other organizations told <who, date> (Reg. s. 7(7); PIPEDA s. 10.2)
+- Told to reduce the risk (Quebec, s. 3.5): <person or body, which personal information and why it was needed, date>; recorded by the person in charge: <date>
 - Measures to reduce harm and stop it happening again: <short description> (Reg. s. 7(8))
 - Lawyer reviewed: <date or "not needed: not serious and no doubt">
 - Keep until: <became aware + 5 years>
@@ -148,4 +149,4 @@ No entries yet. This register starts on 2026-12-26 and doesn't look back at anyt
 3. For sign-ups, Runout itself doesn't hold a way to reach the player (the director's sign-up list has their phone or email). Who sends the notice then: Runout, the director, or both? Is that a public-notice case?
 4. Does anything before 2026-12-26 need an entry (for example test data on staging, or keys seen by the agent team)? Staging holds made-up demo data only, to our knowledge.
 5. Can the register live in the private code repository (git keeps every version forever), or should it live somewhere entries can be removed after 5 years?
-6. Should incidents at a provider (Supabase, Vercel, Sentry, Stripe, Expo) that touch Runout's data be recorded by Runout as its own incidents? Our reading of s. 17 and the provider contracts says yes, but it isn't checked.
+6. Incidents at a provider (Supabase, Vercel, Sentry, Stripe, Expo) that touch Runout's data fall under s. 18.3: a provider that holds personal information for Runout under a mandate or service contract must have it in writing, with the measures it takes to protect the information, use it only for the contract and not keep it after; and it must tell Runout's person in charge without delay of any violation or attempted violation of confidentiality, and let them verify. That gives a check for each provider's DPA: written terms, those measures, notice without delay, a right to verify. Open: is each provider's standard DPA enough for s. 18.3, and should a provider's incident be entered here as Runout's own? Our reading says yes to the second, but it isn't checked.

@@ -4,6 +4,7 @@
 // the same /api/v1/account routes through lib/api.ts. Pure: Supabase Auth, the server and
 // the secure store are passed in (AccountDeps), so Node tests run every step.
 import type { AccountReply, GetAccountReply } from "@runout/api/account-contract";
+import { consentAsks, consentHeading, consentThanks, type AskedDocument } from "@runout/api/account-consent";
 import {
   authErrorMessage,
   checkDisplayName,
@@ -484,46 +485,55 @@ export async function setMarketing(api: EditApi, granted: boolean): Promise<Edit
 
 /**
  * The terms or the privacy notice changed (a new CURRENT_VERSIONS entry): which of the two the
- * person still has to agree to, by the server's own `current` flag, in the web's order. Empty when
- * the server doesn't ask (`needsConsent` false), so the card shows only on the server's word.
+ * person still has to agree to, by the server's own `needsConsent` and `current` flags, in the web's
+ * order (@runout/api/account-consent, shared with the web). Empty when the server doesn't ask.
  */
-export function changedDocuments(account: AccountReply): ("terms" | "privacy")[] {
-  if (!account.needsConsent) return [];
-  const changed = REQUIRED_CONSENTS.filter((kind) => {
-    const c = account.consents.find((x) => x.kind === kind);
-    return !c || !c.granted || !c.current;
-  }) as ("terms" | "privacy")[];
-  // needsConsent with every record current can't happen today; ask for both, as the web does.
-  return changed.length > 0 ? changed : ["terms", "privacy"];
+export function changedDocuments(account: AccountReply): AskedDocument[] {
+  return consentAsks(account).map((a) => a.kind);
 }
 
 /** The card's heading: what changed, in plain words. */
 export function changedHeading(account: AccountReply): string {
-  const changed = changedDocuments(account);
-  if (changed.length === 1) return changed[0] === "terms" ? "The terms of use changed" : "The privacy notice changed";
-  return "The terms and privacy notice changed";
+  return consentHeading(consentAsks(account));
 }
 
 export const CONSENT_INTRO = "Read them and agree to keep using your account. Nothing else changes until you do.";
-export const AGREED = "Thanks. You agreed to the new terms of use and privacy notice.";
+/** The thanks after agreeing to both documents. */
+export const AGREED = consentThanks([
+  { kind: "terms", version: "" },
+  { kind: "privacy", version: "" },
+]);
 const STILL_ASKED = "Runout still needs your agreement to the newest version. Read the terms and privacy notice again, then agree.";
 const PART_SAVED = "Your agreement to the terms saved, but not to the privacy notice. Check your connection and tap agree again.";
 
 /**
- * Agree to the changed terms and privacy notice, on the same route and with the same records as
- * the web account page: PUT /api/v1/account/consents/terms { granted: true }, then (only when that
- * worked) PUT /api/v1/account/consents/privacy { granted: true }. The server records its own
- * current version of each (CURRENT_VERSIONS), never one the phone sends, and its reply says
- * whether it still asks.
+ * Agree to the changed documents the card shows, on the same route and records as the web account
+ * page: one PUT /api/v1/account/consents/<kind> { granted: true, version } for each, terms first,
+ * the next only when the one before worked. `version` is the one the card showed (the reply's
+ * `versions`), so the server records exactly that, or refuses with nothing written when a newer one
+ * deployed meanwhile (code "conflict", field "version"); the screen then reads the account again and
+ * the card shows the new version. The server's reply says whether it still asks.
  */
-export async function agreeToChanges(api: EditApi): Promise<EditResult> {
-  const terms = await api.put<GetAccountReply>("/account/consents/terms", { granted: true }, { auth: "required" });
-  const first = edited(terms, AGREED);
-  if (!first.ok) return first;
-  const privacy = edited(await api.put<GetAccountReply>("/account/consents/privacy", { granted: true }, { auth: "required" }), AGREED);
-  // Terms saved, privacy didn't: say so plainly. The card stays, and the next tap sends both again, as the web's does.
-  if (!privacy.ok) return privacy.code === "not-signed-in" ? privacy : { ...privacy, message: PART_SAVED };
-  return privacy.account.needsConsent ? { ...privacy, message: STILL_ASKED } : privacy;
+export async function agreeToChanges(api: EditApi, account: AccountReply): Promise<EditResult> {
+  const asks = consentAsks(account);
+  const thanks = consentThanks(asks);
+  let last: EditResult = { ok: true, account, message: thanks };
+  for (const [i, ask] of asks.entries()) {
+    const r = edited(await api.put<GetAccountReply>(`/account/consents/${ask.kind}`, { granted: true, version: ask.version }, { auth: "required" }), thanks);
+    if (!r.ok) {
+      // Terms saved, privacy didn't: say so plainly; the card stays. A newer version or a lost
+      // sign-in keeps its own words, and the screen reads the account again.
+      if (i > 0 && r.code !== "not-signed-in" && r.code !== "conflict") return { ...r, message: PART_SAVED };
+      return r;
+    }
+    last = r;
+  }
+  return last.ok && last.account.needsConsent ? { ...last, message: STILL_ASKED } : last;
+}
+
+/** What an agree answer puts in the screen's status line: the thanks, only once the server stopped asking. */
+export function consentNote(r: EditResult): { ok: true; message: string } | null {
+  return r.ok && !r.account.needsConsent ? { ok: true, message: r.message } : null;
 }
 
 /** The confirm step's words before a player record is unlinked. */
@@ -579,9 +589,10 @@ export function afterEdit(state: AccountState, r: EditResult): AccountState {
   return { ...state, account: r.account };
 }
 
-/** A failed edit reads the account again when the server says the sign-in or the record is gone. */
+/** A failed edit reads the account again when the server says the sign-in or the record is gone, or that it holds a newer version. */
 export function reloadsAfter(r: EditResult): boolean {
-  return !r.ok && (r.code === "not-signed-in" || r.code === "not-found");
+  // "conflict": the server holds something newer than this screen (a new terms version): show it.
+  return !r.ok && (r.code === "not-signed-in" || r.code === "not-found" || r.code === "conflict");
 }
 
 /** Runs one edit at a time: a second tap while one is on its way sends nothing and gives null. */

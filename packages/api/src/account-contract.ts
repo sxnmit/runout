@@ -51,7 +51,8 @@ export type UpdateAccountBody = z.infer<typeof UpdateAccountBody>;
 export const DeleteAccountBody = z.strictObject({ confirm: z.string().max(100) });
 export type DeleteAccountBody = z.infer<typeof DeleteAccountBody>;
 
-export const ConsentBody = z.strictObject({ granted: z.boolean() });
+/** version: the version of the document the person was shown (the account reply's `versions`). A yes to terms or privacy must send it. */
+export const ConsentBody = z.strictObject({ granted: z.boolean(), version: z.string().max(100).optional() });
 export type ConsentBody = z.infer<typeof ConsentBody>;
 
 export const LinkPlayerBody = z.strictObject({ eventId: EventId, code: z.string().max(64) });
@@ -81,6 +82,8 @@ export type AccountReply = {
   consents: ConsentState[];
   /** True when the current terms or privacy notice still needs a yes (a new version since). */
   needsConsent: boolean;
+  /** The current version of each document: what the agree card shows, and the version a yes must send back. */
+  versions: Record<ConsentKind, string>;
 };
 
 export type GetAccountReply = { account: AccountReply | null };

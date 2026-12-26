@@ -62,6 +62,7 @@ const account = (a: Partial<AccountReply> = {}): AccountReply => ({
     { kind: "marketing", version: CURRENT_VERSIONS.marketing, granted: false, at: "2026-12-18T15:00:00.000Z", current: true },
   ],
   needsConsent: false,
+  versions: { terms: "v1", privacy: "v1", marketing: "v1" },
   ...a,
 });
 
