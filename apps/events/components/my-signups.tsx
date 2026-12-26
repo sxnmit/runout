@@ -8,9 +8,10 @@ import { formatDate } from "@/components/ui";
 import { useHydrated } from "@/lib/hydrated";
 import { readMySignups, type MySignupEntry } from "@/lib/my-signups";
 import { useMySignups, type CheckProblem } from "@/lib/use-my-signups";
+import { LIST_NOTE, canCancelHere, cancelPath } from "@/lib/my-signups-cancel";
 import "@/app/my-signups.css";
 
-const PRIVACY = "This list lives only on this device. Runout doesn't keep it anywhere else. Removing an event here doesn't cancel your spot: ask the host for that.";
+const PRIVACY = LIST_NOTE;
 const BY_NAME = "Spots are matched by the name you signed up with, so two players with the same name look the same here.";
 
 type Tone = "ok" | "accent" | "warn" | "quiet";
@@ -221,6 +222,11 @@ function Row({ entry, stale, asking, onAsk, onKeep, onRemove }: { entry: MySignu
               <Link className="btn small" href={`/join/${entry.eventId}`}>
                 Sign-up page
               </Link>
+              {canCancelHere(state) && (
+                <Link className="btn small danger" href={cancelPath(entry.eventId)} aria-label={`Cancel my spot at ${title}`}>
+                  Cancel my spot
+                </Link>
+              )}
               <button type="button" className="link-btn" onClick={onAsk} ref={removeButton} aria-label={`Remove ${title} from this device`}>
                 Remove from this device
               </button>

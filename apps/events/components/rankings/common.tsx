@@ -30,8 +30,9 @@ export function Page({ eyebrow, title, children }: { eyebrow: string; title: str
     <main className="app wide">
       <SiteHeader />
       <div className="content">
-        <nav className="small" aria-label="Rankings">
+        <nav className="small rk-nav" aria-label="Rankings">
           <Link href="/rankings">Leaderboard</Link>
+          <Link href="/rankings/me">My rankings</Link>
         </nav>
         <div className="stack" style={{ gap: 2 }}>
           <span className="eyebrow">{eyebrow}</span>

@@ -1,5 +1,6 @@
 // /leagues: My leagues. Signed in, the teams of the person's players (GET /api/v1/leagues/me);
-// always, the teams this phone holds a code for. PL8 (tests/pl8-contract.md, line 8).
+// always, the teams this phone holds a code for. PL8 (tests/pl8-contract.md, line 8). From
+// here, "Find leagues near me" opens /leagues/near.
 import { router, useLocalSearchParams, type Href } from "expo-router";
 import { Pressable, View } from "react-native";
 import { Screen } from "@/components/screen";
@@ -84,6 +85,9 @@ export default function MyLeagues() {
       {load.state === "failed" ? <Notice title="Couldn't load your teams" text={load.message} onRetry={again} /> : null}
       {load.state === "ready" ? <Lists mine={load.data} signedIn={signedIn} onRetry={again} /> : null}
       {signedIn ? <RunCard /> : null}
+      <Button onPress={() => router.push("/leagues/near" as Href)}>
+        <Text>Find leagues near me</Text>
+      </Button>
       <Button variant="outline" onPress={() => router.push("/leagues/team/join" as Href)}>
         <Text>Join a team with a code</Text>
       </Button>

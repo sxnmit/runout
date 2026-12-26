@@ -1,7 +1,9 @@
 // /rankings/desk: the hall's appeals desk (journey R5), for a venue's owner or a manager,
 // signed in. Lists the hall's open appeals, oldest first, each with the match and the player's
 // reason; the director upholds one (correcting the result) or rejects it, with a note and a
-// confirm step. With more than one hall, ?venueId= picks which one.
+// confirm step. Below that, "Correct a result" corrects or voids any of a player's matches
+// played at the hall, found from their rankings link, as the web desk does. With more than one
+// hall, ?venueId= picks which one.
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { View } from "react-native";
@@ -9,6 +11,7 @@ import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { DeskAppealCard } from "@/components/rankings/appeal-parts";
+import { CorrectCard } from "@/components/rankings/correct-parts";
 import { deskAppealsView, deskView, DESK_WORDS, pickVenue } from "@/components/rankings/appeals";
 import { loadMyVenues, loadVenueAppeals } from "@/components/rankings/calls";
 import { BackButton, Chip, StateCard } from "@/components/rankings/parts";
@@ -101,6 +104,8 @@ function HallAppeals({ venues, wanted }: { venues: { venueId: string; name: stri
           />
         ))
       )}
+      {/* Keyed on the hall, so a match looked up for one hall never shows under another. */}
+      <CorrectCard key={venue.venueId} />
       <Button variant="link" size="sm" className="self-start px-0" onPress={() => router.push(`/rankings?venueId=${encodeURIComponent(venue.venueId)}`)}>
         <Text>See {venue.name}&apos;s leaderboard</Text>
       </Button>

@@ -14,6 +14,8 @@ import {
   type KeyValue,
   type MySignupEntry,
 } from "../lib/my-signups.ts";
+import { LIST_NOTE, canCancelHere, cancelPath } from "../lib/my-signups-cancel.ts";
+import { dataUrl, fileUrl, loadModule, Mini, nodes, reactStub, text, type El } from "./mini-react.ts";
 
 /** A stand-in for the browser's localStorage. */
 function memory(initial: Record<string, string> = {}): KeyValue & { data: Map<string, string> } {
@@ -172,4 +174,51 @@ test("blocked storage reads as an empty list and a write says it failed", () => 
   assert.deepEqual(readMySignups(blocked), []);
   assert.equal(writeMySignups([signup("abc123", 1)], blocked), false);
   assert.equal(writeMySignups([signup("abc123", 1)], null), false);
+});
+
+// Cancelling from My sign-ups (audit gap: the list said "ask the host", though the
+// player can cancel on the event's own sign-up page).
+
+test("Cancel my spot is offered while the sign-up page can still cancel: before the start, while on a list", () => {
+  assert.equal(canCancelHere(undefined), true, "not checked yet: this device did sign up");
+  for (const kind of ["in", "maybe", "waiting", "listed"] as const) {
+    for (const phase of ["open", "closed"] as const) assert.equal(canCancelHere({ kind, phase, waiting: 1 } as never), true, `${kind} ${phase}`);
+    assert.equal(canCancelHere({ kind, phase: "started", waiting: 1 } as never), false, `${kind} started`);
+  }
+  for (const s of [{ kind: "gone" }, { kind: "finished" }, { kind: "off", phase: "open" }]) assert.equal(canCancelHere(s as never), false, s.kind);
+  assert.equal(cancelPath("ab c1"), "/join/ab%20c1");
+  assert.doesNotMatch(LIST_NOTE, /ask the host/);
+  assert.match(LIST_NOTE, /Cancel my spot/);
+});
+
+test("each row links Cancel my spot to its own event's sign-up page, and only where it can still cancel", async () => {
+  const holder: { current: Mini | null } = { current: null };
+  const react = reactStub(holder);
+  const g = globalThis as Record<string, unknown>;
+  g.__mySignupsEntries = [
+    signup("evOpen", 3, { eventName: "Open night", last: { state: { kind: "in", phase: "open" }, checkedAt: 1 } }),
+    signup("evStarted", 2, { eventName: "Started night", last: { state: { kind: "in", phase: "started" }, checkedAt: 1 } }),
+    signup("evOff", 1, { eventName: "Off night", last: { state: { kind: "off", phase: "open" }, checkedAt: 1 } }),
+  ];
+  const mod = await loadModule<{ default: () => El }>("components/my-signups.tsx", {
+    ...react,
+    "@runout/ui": dataUrl(`export function Logo() { return null; } export function ThemeToggle() { return null; }`),
+    "@/components/ui": dataUrl(`export const formatDate = (d) => d;`),
+    "@/lib/hydrated": dataUrl(`export const useHydrated = () => true;`),
+    "@/lib/my-signups": dataUrl(`export const readMySignups = () => globalThis.__mySignupsEntries;`),
+    "@/lib/use-my-signups": dataUrl(`export const useMySignups = () => ({ entries: globalThis.__mySignupsEntries, failed: new Set(), problem: null, remove() {}, removeAll() {} });`),
+    "@/lib/my-signups-cancel": fileUrl("lib/my-signups-cancel.ts"),
+    "@/app/my-signups.css": dataUrl(""),
+  });
+  const m = new Mini(() => ({ type: mod.default, props: {} }));
+  holder.current = m;
+  m.render();
+  const cancels = nodes(m.tree).filter((x) => x.type === "a" && text(x) === "Cancel my spot");
+  assert.deepEqual(
+    cancels.map((x) => [x.props.href, x.props["aria-label"]]),
+    [["/join/evOpen", "Cancel my spot at Open night"]],
+    "only the open event's row offers it, pointing at that event",
+  );
+  assert.doesNotMatch(text(m.tree), /ask the host for that/);
+  assert.match(text(m.tree), /tap Cancel my spot/);
 });

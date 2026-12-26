@@ -16,6 +16,8 @@ import ts from "typescript";
 import type { AppealReply, MyAppealReply, PlayerMatchReply, RatedMatchReply } from "@runout/api/rankings";
 import { createApi } from "../lib/api.ts";
 import { DESK_WORDS, MY_APPEALS_WORDS, NOTE_PROBLEM } from "../components/rankings/appeals.ts";
+import { NOT_LISTED, NOTHING_RATED_YET } from "../components/rankings/model.ts";
+import { LINK_HOST } from "../lib/links.ts";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ANN = "6f1c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e51";
@@ -67,8 +69,9 @@ type World = {
   runs: { key: string; run: (signal: AbortSignal) => Promise<unknown> }[];
   params: Record<string, string>;
   pushed: unknown[];
+  session: { status: string };
 };
-const world: World = { hooks: null, sent: [], reply: () => new Response("{}"), api: null, calls: {}, runs: [], params: {}, pushed: [] };
+const world: World = { hooks: null, sent: [], reply: () => new Response("{}"), api: null, calls: {}, runs: [], params: {}, pushed: [], session: { status: "in" } };
 (globalThis as unknown as { __rkAppeals: World }).__rkAppeals = world;
 const W = "globalThis.__rkAppeals";
 
@@ -94,6 +97,11 @@ const STUBS: Record<string, string> = {
   if (!(k in s.slots)) s.slots[k] = typeof init === "function" ? init() : init;
   return [s.slots[k], (v) => { s.slots[k] = typeof v === "function" ? v(s.slots[k]) : v; }];
 }
+export function useRef(init) {
+  const s = ${W}.hooks; const k = s.i++;
+  if (!(k in s.slots)) s.slots[k] = { current: init };
+  return s.slots[k];
+}
 export function useEffect() {}`,
   "react/jsx-runtime": `export const Fragment = "Fragment";
 export function jsx(type, props) { return { type, props }; }
@@ -109,15 +117,18 @@ export function useLocalSearchParams() { return ${W}.params; }`,
   "@/components/screen": parts(["Screen"]),
   "@/lib/utils": `export const cn = (...xs) => xs.filter(Boolean).join(" ");`,
   "@/lib/api": `export const api = ${W}.api;`,
+  "@/lib/use-session": `export function useSession() { return ${W}.session; }`,
   "./parts": parts(["Chip", "StateCard"]),
   "@/components/rankings/parts": parts(["BackButton", "Chip", "StateCard", "FargoNote", "FormRow", "MatchRow", "PrivacyCard", "ProvisionalTag", "RatingChart", "StatTile"]),
   "@/components/rankings/use-call": `export function useCall(key, run) { ${W}.runs.push({ key, run }); return ${W}.calls[key] ?? { call: null, retry: () => {}, busy: true }; }`,
   "@/components/rankings/appeal-parts": parts(["DeskAppealCard", "MyAppealsCard"]),
+  "@/components/rankings/correct-parts": parts(["CorrectCard"]),
 };
 const REALS: Record<string, string> = {
   "./appeals": real("components/rankings/appeals.ts"),
   "./calls": real("components/rankings/calls.ts"),
   "./model": real("components/rankings/model.ts"),
+  "./corrections": real("components/rankings/corrections.ts"),
   "@/components/rankings/appeals": real("components/rankings/appeals.ts"),
   "@/components/rankings/calls": real("components/rankings/calls.ts"),
   "@/components/rankings/model": real("components/rankings/model.ts"),
@@ -480,4 +491,226 @@ test("R6: on someone else's page nothing about appeals is read or shown", async 
   world.sent = [];
   await run.run(new AbortController().signal);
   assert.equal(world.sent.length, 0, "no call for someone else's page");
+});
+
+// ---- A hidden player's own page, and a stranger's "No rankings here" (audit gap) -----------
+
+test("a hidden player's own page puts the public rankings switch first, before the rating", () => {
+  world.params = { id: BOB };
+  world.runs = [];
+  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: { ...PROFILE(true), public: false } }) };
+  const s = mount(player.default, {});
+  const order = s.els().map(kind);
+  const privacy = order.indexOf("PrivacyCard");
+  assert.ok(privacy >= 0, "the switch is on the owner's page");
+  assert.equal(order.filter((k) => k === "PrivacyCard").length, 1, "once");
+  assert.ok(privacy < order.indexOf("Card"), "and comes before the rating card");
+  assert.equal(s.els().find((e) => kind(e) === "PrivacyCard")!.props.isPublic, false);
+
+  // Public again: the switch goes back under the rating.
+  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: PROFILE(true) }) };
+  const t = mount(player.default, {});
+  const again = t.els().map(kind);
+  assert.ok(again.indexOf("PrivacyCard") > again.indexOf("Card"));
+});
+
+test("the owner's empty page says when matches show up; a stranger's page never has the switch", () => {
+  world.params = { id: BOB };
+  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: { ...PROFILE(true), public: false, history: [] } }) };
+  const s = mount(player.default, {});
+  assert.match(s.text(), new RegExp(NOTHING_RATED_YET.replace(/[.']/g, ".")));
+  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: { ...PROFILE(false), history: [] } }) };
+  const t = mount(player.default, {});
+  assert.equal(t.els().filter((e) => kind(e) === "PrivacyCard").length, 0);
+  assert.doesNotMatch(t.text(), /They show up here once/);
+});
+
+test("No rankings here: signed in, it points to My rankings; signed out, to sign in; the words give nothing away", async () => {
+  world.params = { id: ANN };
+  world.calls = { [ANN]: callOf({ ok: false, status: 404, code: "not-found", message: "There is no such player.", field: null }) };
+  world.session = { status: "in" };
+  world.pushed = [];
+  const s = mount(player.default, {});
+  assert.match(s.text(), /No rankings here/);
+  assert.match(s.text(), new RegExp(NOT_LISTED.slice(0, 30)));
+  assert.match(s.text(), /Looking for your own page/);
+  assert.doesNotMatch(s.text(), /Only you can see/);
+  await s.press("Open My rankings");
+  assert.deepEqual(world.pushed, ["/rankings/me"]);
+
+  world.session = { status: "out" };
+  world.pushed = [];
+  const t = mount(player.default, {});
+  assert.equal(t.has("Open My rankings"), false);
+  assert.doesNotMatch(t.text(), /Looking for your own page/);
+  await t.press("If this is you, sign in");
+  assert.deepEqual(world.pushed, ["/account"]);
+
+  world.session = { status: "loading" };
+  const u = mount(player.default, {});
+  assert.equal(u.has("Open My rankings") || u.has("If this is you, sign in"), false, "nothing until the sign-in is known");
+  world.session = { status: "in" };
+});
+
+// ---- Correct a result from the desk (audit gap: phone desk could only answer appeals) -------
+
+const corr = await load<{ CorrectCard: Part; CorrectRow: Part }>("components/rankings/correct-parts.tsx");
+const DEE = { id: "6f1c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e53", name: "Dee Fox" };
+const point = (over: Record<string, unknown> = {}) => ({
+  matchId: "9a1c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e59",
+  at: PLAYED,
+  opponent: { id: ANN, name: "Ann Lee" },
+  won: true,
+  before: 500,
+  after: 512,
+  corrected: false,
+  gameType: "9-ball",
+  appealUntil: PLAYED + 14 * 86_400_000,
+  ...over,
+});
+
+test("the desk screen has Correct a result under the hall's appeals", () => {
+  world.params = {};
+  world.calls = {
+    venues: callOf({ ok: true, status: 200, data: { venues: [{ venueId: HALL, name: "Corner", role: "manager" }] } }),
+    [HALL]: callOf({ ok: true, status: 200, data: { appeals: [] } }),
+  };
+  const s = mount(desk.default, {});
+  const hall = s.els().find((e) => kind(e) === "HallAppeals")!;
+  const inner = mount(hall.type as Part, hall.props);
+  const card = inner.els().find((e) => kind(e) === "CorrectCard");
+  assert.ok(card, "Correct a result is on the desk");
+});
+
+test("Correct a result: a pasted link finds the player's matches; a look-alike link or a bare word sends nothing", async () => {
+  const c = mount(corr.CorrectCard, {});
+  world.sent = [];
+  c.type(`https://${LINK_HOST}.evil.example/rankings/players/${DEE.id}`);
+  await c.press("Find matches");
+  assert.equal(world.sent.length, 0, "another site's link is never followed");
+  assert.match(c.text(), /That isn't a player's rankings link/);
+
+  world.reply = () => json(200, { data: { ...PROFILE(false), player: DEE, history: [point()] } });
+  c.type(`https://${LINK_HOST}/rankings/players/${DEE.id.toUpperCase()}`);
+  await c.press("Find matches");
+  assert.deepEqual(world.sent.map((x) => [x.method, x.url]), [["GET", `https://runout-dev.vercel.app/api/v1/rankings/players/${DEE.id}`]]);
+  const row = c.els().find((e) => kind(e) === "CorrectRow");
+  assert.ok(row, "the player's match is listed");
+  assert.equal((row!.props.player as { id: string }).id, DEE.id);
+
+  // A saved correction says so and reads the matches again, so the row shows the new result.
+  world.sent = [];
+  (row!.props.onDone as (w: string) => void)("Done. The result is corrected, and the ratings are worked out again.");
+  await settle();
+  assert.match(c.text(), /Done\. The result is corrected/);
+  assert.deepEqual(world.sent.map((x) => x.url), [`https://runout-dev.vercel.app/api/v1/rankings/players/${DEE.id}`]);
+
+  // A hidden player can't be looked up (the server says 404 to everyone else).
+  world.sent = [];
+  world.reply = () => json(404, { error: { code: "not-found", message: "There is no such player." } });
+  await c.press("Find matches");
+  assert.match(c.text(), /stays off public rankings can't be looked up/);
+  assert.equal(c.els().filter((e) => kind(e) === "CorrectRow").length, 0, "the old list goes");
+});
+
+function correctRow(h = point()) {
+  const done: string[] = [];
+  const m = mount(corr.CorrectRow, { h, player: DEE, last: true, onDone: (w: string) => done.push(w) });
+  return { ...m, done };
+}
+
+test("Correct this result: no choice or a short reason shows the problem and sends nothing", async () => {
+  const r = correctRow();
+  world.sent = [];
+  await r.press("Correct this result");
+  await r.press("Continue");
+  assert.match(r.text(), /Pick how to correct the result/);
+  r.chip("Ann Lee won");
+  r.type("no");
+  await r.press("Continue");
+  assert.match(r.text(), /Say why, in a few words/);
+  assert.equal(world.sent.length, 0);
+});
+
+test("Correct this result: the confirm step says what changes, Back sends nothing, confirming sends the new winner once", async () => {
+  const r = correctRow();
+  world.sent = [];
+  await r.press("Correct this result");
+  r.chip("Ann Lee won");
+  r.type("  Score sheet was the wrong way round  ");
+  await r.press("Continue");
+  assert.match(r.text(), /Make Ann Lee the winner\?/);
+  assert.match(r.text(), /ratings are worked out again/);
+  await r.press("Back");
+  assert.equal(world.sent.length, 0, "Back sends nothing");
+  await r.press("Continue");
+  let release: () => void = () => {};
+  world.reply = () => new Promise<Response>((ok) => (release = () => ok(json(200, { data: { match: {}, ratings: {} } })))) as unknown as Response;
+  const yes = r.button("Yes, correct it");
+  (yes.props.onPress as () => void)();
+  (yes.props.onPress as () => void)();
+  await settle();
+  release();
+  await settle();
+  assert.equal(world.sent.length, 1, "a double tap sends once");
+  assert.deepEqual(world.sent[0], {
+    method: "POST",
+    url: "https://runout-dev.vercel.app/api/v1/rankings/matches/9a1c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e59/corrections",
+    body: { kind: "change-winner", winner: ANN, reason: "Score sheet was the wrong way round" },
+  });
+  assert.deepEqual(r.done, ["Done. The result is corrected, and the ratings are worked out again."]);
+});
+
+test("It shouldn't count: confirms taking the match out, and sends no winner", async () => {
+  const r = correctRow(point({ won: false }));
+  world.sent = [];
+  world.reply = () => json(200, { data: { match: {}, ratings: {} } });
+  await r.press("Correct this result");
+  r.chip("It shouldn't count");
+  r.type("Played as a practice frame");
+  await r.press("Continue");
+  assert.match(r.text(), /Take this match out of the ratings\?/);
+  await r.press("Yes, take it out");
+  assert.deepEqual(world.sent[0].body, { kind: "void", reason: "Played as a practice frame" });
+  assert.match(r.done[0], /no longer counts/);
+});
+
+test("a hidden opponent can't be made the winner from here; a lost match names the player as the new winner", async () => {
+  const r = correctRow(point({ opponent: { id: null, name: "Hidden player" } }));
+  world.sent = [];
+  await r.press("Correct this result");
+  r.chip("Hidden player won");
+  r.type("Score sheet was wrong");
+  await r.press("Continue");
+  assert.match(r.text(), /stays off public rankings, so the winner can't be changed/);
+  assert.equal(world.sent.length, 0);
+
+  const lost = correctRow(point({ won: false, opponent: { id: null, name: "Hidden player" } }));
+  world.reply = () => json(200, { data: { match: {}, ratings: {} } });
+  await lost.press("Correct this result");
+  lost.chip("Dee Fox won");
+  lost.type("Score sheet was wrong");
+  await lost.press("Continue");
+  await lost.press("Yes, correct it");
+  assert.deepEqual(world.sent[0].body, { kind: "change-winner", winner: DEE.id, reason: "Score sheet was wrong" });
+});
+
+test("a 403 says it's for the hall where it was played; the server's refusal shows in its words; the reason stays", async () => {
+  const r = correctRow();
+  world.sent = [];
+  world.reply = () => json(403, { error: { code: "forbidden", message: "You can't change this match." } });
+  await r.press("Correct this result");
+  r.chip("Ann Lee won");
+  r.type("Score sheet was wrong");
+  await r.press("Continue");
+  await r.press("Yes, correct it");
+  assert.match(r.text(), /Only the owner or a manager of the hall where this was played/);
+  assert.ok(r.has("Continue"), "back to editing");
+  assert.equal(r.els().find((e) => kind(e) === "Input")!.props.value, "Score sheet was wrong");
+  assert.deepEqual(r.done, []);
+
+  world.reply = () => json(422, { error: { code: "refused", message: "That match is already left out of the ratings." } });
+  await r.press("Continue");
+  await r.press("Yes, correct it");
+  assert.match(r.text(), /already left out of the ratings/);
 });

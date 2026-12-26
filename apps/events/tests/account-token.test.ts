@@ -188,16 +188,25 @@ async function drawScreen(file: string, rootProps: Record<string, unknown>, a: R
   const holder: { current: Mini | null } = { current: null };
   const react = reactStub(holder);
   const calls: Call[] = [];
+  // The player's own appeals (read on their own page) are kept apart, so the exact call
+  // lists below stay about the page, the switch and the desk. tests/my-rankings.test.ts
+  // checks the appeals read itself.
+  const appealReads: Call[] = [];
   const n = ++fakes;
   (globalThis as Record<string, unknown>)[`__rk${n}`] = (fn: string, ...args: unknown[]) => {
     const opts = args.at(-1) as { token?: string | null };
+    if (fn === "myAppealsFromServer") {
+      appealReads.push({ fn, args: [], token: opts?.token });
+      return Promise.resolve({ ok: true, data: { appeals: [] } });
+    }
     calls.push({ fn, args: args.slice(0, -1), token: opts?.token });
     return Promise.resolve(answers(fn, args));
   };
-  const fns = ["appealsFromServer", "correctOnServer", "decideOnServer", "profileFromServer", "sendResultsOnServer", "appealOnServer", "setPublicOnServer"];
+  const fns = ["appealsFromServer", "correctOnServer", "decideOnServer", "profileFromServer", "sendResultsOnServer", "appealOnServer", "setPublicOnServer", "myAppealsFromServer"];
   const stubs = {
     ...react,
     "@runout/api/rankings-client": dataUrl(fns.map((f) => `export const ${f} = (...a) => globalThis.__rk${n}(${JSON.stringify(f)}, ...a);`).join("\n")),
+    "@/lib/my-rankings": fileUrl("lib/my-rankings.ts"),
     "@/lib/account-token": await moduleUrl("lib/account-token.ts", tokenStubs(react, a.auth)),
     "./common": commonStub,
     "@/components/ui": dataUrl(`export const useNow = () => ${Date.UTC(2027, 0, 10)};`),
@@ -213,7 +222,7 @@ async function drawScreen(file: string, rootProps: Record<string, unknown>, a: R
     assert.equal(found.length, 1, `one ${type} with "${words}" (page says: ${shown()})`);
     return found[0];
   };
-  return { m, calls, shown, find };
+  return { m, calls, appealReads, shown, find };
 }
 
 const VENUE = "c0000000-0000-4000-8000-0000000000c1";
