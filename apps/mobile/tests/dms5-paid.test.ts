@@ -59,6 +59,19 @@ test("A3: paid toggles work on a running, a finished and a cancelled event, as t
   assert.equal(paidStep(idOf(off, "Ann"), true)(off).players.find((x) => x.name === "Ann")?.paid, true);
 });
 
+test("the phone explains a locked receipt and refuses to change it without saving", async () => {
+  const t = updateSettings(event(2, { entryFee: 30 }, { paid: 1, lives: 1 }), { entryFee: 40 });
+  const done = play(started(t), 1);
+  const p = await phone(done);
+  const [ann, bo] = paidRows(done);
+  assert.match(ann.lockedNote ?? "", /locked.*\$30/i);
+  assert.equal(bo.lockedNote, undefined);
+  assert.deepEqual(await p.event.apply(paidStep(ann.id, false), PAID_OPTS), { ok: false, message: ann.lockedNote });
+  assert.equal(p.fake.saves().length, 0);
+  assert.deepEqual(await p.event.apply(paidStep(bo.id, true), PAID_OPTS), { ok: true });
+  assert.equal(serverCopy(p.fake, p.id).players[1].paidAmount, 40);
+});
+
 test("score Undo keeps later payments and corrections on the phone and server", async () => {
   const t = started(event(4, { entryFee: 30 }, { paid: 1 }));
   const p = await phone(t);

@@ -20,6 +20,7 @@ import {
   finishWith,
   livesForRating,
   payouts,
+  receiptLock,
   removePlayer,
   reportWinner,
   setPaid,
@@ -569,54 +570,60 @@ function PlayersTab({
 
       {t.players.length > 0 && (
         <div className="list">
-          {t.players.map((p) => (
-            <div key={p.id} className={`person${p.lives === 0 ? " out" : ""}`}>
-              <div className="person-top">
-                <span>
-                  <strong>{p.name}</strong>
-                  {p.rating != null && <span className="small muted"> · {p.rating}</span>}
-                </span>
-                {p.lives > 0 ? <Balls lives={p.lives} /> : <span className="small">Out</span>}
-              </div>
-              {cancelled.has(p.id) && (
-                <span className="small tag warn">
-                  Cancelled their sign-up · {formatWhen(cancelled.get(p.id)?.cancelledAt ?? 0)}
-                </span>
-              )}
-              <div className="person-actions">
-                <button
-                  className={`btn small${p.paid ? "" : " danger"}`}
-                  onClick={() => apply((x) => setPaid(x, p.id, !p.paid), { undoable: false })}
-                  aria-pressed={p.paid}
-                >
-                  {p.paid ? "Paid" : "Not paid"}
-                </button>
-                {t.status !== "done" && !frozen && (
-                  <>
-                    <button
-                      className="btn small"
-                      onClick={() => apply((x) => adjustLives(x, p.id, -1))}
-                      aria-label={`Remove a life from ${p.name}`}
-                    >
-                      − life
-                    </button>
-                    <button
-                      className="btn small"
-                      onClick={() => apply((x) => adjustLives(x, p.id, 1))}
-                      aria-label={`Add a life to ${p.name}`}
-                    >
-                      + life
-                    </button>
-                  </>
+          {t.players.map((p) => {
+            const locked = receiptLock(t, p);
+            return (
+              <div key={p.id} className={`person${p.lives === 0 ? " out" : ""}`}>
+                <div className="person-top">
+                  <span>
+                    <strong>{p.name}</strong>
+                    {p.rating != null && <span className="small muted"> · {p.rating}</span>}
+                  </span>
+                  {p.lives > 0 ? <Balls lives={p.lives} /> : <span className="small">Out</span>}
+                </div>
+                {cancelled.has(p.id) && (
+                  <span className="small tag warn">
+                    Cancelled their sign-up · {formatWhen(cancelled.get(p.id)?.cancelledAt ?? 0)}
+                  </span>
                 )}
-                {t.status === "setup" && !frozen && (
-                  <button className="btn small danger" onClick={() => apply((x) => removePlayer(x, p.id))}>
-                    Remove
+                <div className="person-actions">
+                  <button
+                    className={`btn small${p.paid ? "" : " danger"}`}
+                    onClick={() => apply((x) => setPaid(x, p.id, !p.paid), { undoable: false })}
+                    disabled={Boolean(locked)}
+                    aria-describedby={locked ? `lock-${p.id}` : undefined}
+                    aria-pressed={p.paid}
+                  >
+                    {p.paid ? "Paid" : "Not paid"}
                   </button>
-                )}
+                  {t.status !== "done" && !frozen && (
+                    <>
+                      <button
+                        className="btn small"
+                        onClick={() => apply((x) => adjustLives(x, p.id, -1))}
+                        aria-label={`Remove a life from ${p.name}`}
+                      >
+                        − life
+                      </button>
+                      <button
+                        className="btn small"
+                        onClick={() => apply((x) => adjustLives(x, p.id, 1))}
+                        aria-label={`Add a life to ${p.name}`}
+                      >
+                        + life
+                      </button>
+                    </>
+                  )}
+                  {t.status === "setup" && !frozen && (
+                    <button className="btn small danger" onClick={() => apply((x) => removePlayer(x, p.id))}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+                {locked && <span id={`lock-${p.id}`} className="small muted">{locked}</span>}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

@@ -75,6 +75,34 @@ test("Undo after a reload reopens the match and keeps the later payment correcti
   expect(saved.matches.every((m) => m.winner === null)).toBe(true);
 });
 
+test("a finished event keeps the earlier entry price when the director collects the last fee", async ({ page, context }) => {
+  const db: Db = new Map();
+  await connect(context, db);
+  const id = await runningTournament(page);
+  const playersTab = tabs(page).getByRole("button", { name: "Players" });
+  const paid = (name: string) => page.locator(".person", { hasText: name }).getByRole("button", { name: /^(Not paid|Paid)$/ });
+  await playersTab.click();
+  await paid(PLAYERS[1]).click();
+  await tabs(page).getByRole("button", { name: "Payouts" }).click();
+  await page.getByLabel("Entry ($)").fill("40");
+  await page.getByLabel("Entry ($)").blur();
+  await openFinish(page);
+  await card(page).getByLabel(/^Winner/).selectOption({ label: PLAYERS[0] });
+  await card(page).getByLabel(/^Runner-up/).selectOption({ label: PLAYERS[1] });
+  await card(page).getByRole("button", { name: "Finish it" }).click();
+  await expect(page.getByRole("heading", { name: "Final" })).toBeVisible();
+  await playersTab.click();
+  await expect(paid(PLAYERS[0])).toBeDisabled();
+  await expect(paid(PLAYERS[0])).toHaveAccessibleDescription(/locked at \$30/);
+  await paid(PLAYERS[1]).click();
+  await expect(syncStatus(page)).toHaveText("Live");
+  await tabs(page).getByRole("button", { name: "Payouts" }).click();
+  await expect(page.locator(".money", { hasText: "Collected so far" })).toContainText("$130");
+  await expect(page.locator(".money", { hasText: "1st place" })).toContainText("$77");
+  await expect(page.locator(".money", { hasText: "2nd place" })).toContainText("$33");
+  expect(JSON.stringify(db.get(id)?.state)).not.toContain("paid");
+});
+
 async function openFinish(page: Page) {
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
   await section(page).getByRole("button", { name: "Finish the tournament" }).click();

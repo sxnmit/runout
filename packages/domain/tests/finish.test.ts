@@ -15,6 +15,7 @@ import {
   payouts,
   paysSecond,
   reportWinner,
+  setPaid,
   standings,
   start,
   toPublic,
@@ -43,6 +44,39 @@ function field(names: string[], lives = 2): Tournament {
 const byName = (t: Tournament, name: string) => t.players.find((p) => p.name === name)!.id;
 const throwsMessage = (run: () => unknown, message: string | RegExp) =>
   assert.throws(run, (e: Error) => (typeof message === "string" ? e.message === message : message.test(e.message)));
+
+test("all finishes keep the settled entries while allowing a current-price collection and correction", () => {
+  for (const newFee of [0, 10, 40]) {
+    const t = field(["Ann", "Bo", "Cy", "Dee"], 1);
+    const [ann, bo] = t.players;
+    const running = start(updateSettings(setPaid(t, bo.id, false), { entryFee: newFee }), rngFrom(2));
+    assert.equal(setPaid(running, ann.id, false).players[0].paid, false);
+    for (const done of [playOut(running), endEarly(running, ""), finishWith(running, ann.id, bo.id)]) {
+      const settled = payouts(done);
+      assert.throws(() => setPaid(done, ann.id, false), /locked/i);
+      assert.equal(setPaid(done, ann.id, true).players[0].paidAmount, 30);
+      const collected = setPaid(done, bo.id, true);
+      assert.equal(payouts(collected).collected, settled.collected + newFee);
+      const corrected = setPaid(collected, bo.id, false);
+      for (const copy of [done, collected, corrected]) {
+        const { expected, first, second, split } = payouts(copy);
+        assert.deepEqual([expected, first, second, split?.each, split?.leftover],
+          [settled.expected, settled.first, settled.second, settled.split?.each, settled.split?.leftover]);
+      }
+      assert.deepEqual(payouts(corrected), settled);
+    }
+  }
+});
+
+test("a finished event keeps a zero-dollar receipt even when the cut absorbs every entry", () => {
+  const t = updateSettings(field(["Ann", "Bo"]), { entryFee: 0, houseFee: 50 });
+  const id = t.players[0].id;
+  const free = setPaid(setPaid(t, id, false), id, true);
+  const done = endEarly(start(updateSettings(free, { entryFee: 20 })), "");
+  assert.equal(payouts(done).prize, 0);
+  assert.throws(() => setPaid(done, id, false), /locked/i);
+  assert.equal(payouts(done).collected, 30);
+});
 
 /** Plays results until one player is left: the normal way a tournament finishes. */
 function playOut(t0: Tournament): Tournament {

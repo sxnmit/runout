@@ -104,10 +104,10 @@ function cancelledTeamEvent(): TeamEvent {
 }
 
 /** Played to the end, every result going to the first player of the match on table 1. Named playedOutEvent since #197's finishedEvent (finished by the director) came first. */
-function playedOutEvent(): Tournament {
+function playedOutEvent(setup = setupEvent()): Tournament {
   return madeEarlier(() => {
     const rng = seeded(7);
-    let t = start(setupEvent(), rng);
+    let t = start(setup, rng);
     while (t.status === "running") {
       const next = t.matches.find((m) => m.round === t.round && m.table != null && !m.winner);
       if (!next) break;
@@ -517,6 +517,16 @@ const SCREENS: Screen[] = [
     name: "director-payouts-entry-changed",
     title: "Director: Payouts tab after the entry changed, collected stays as paid",
     open: (d) => payoutsOf(d, madeEarlier(() => updateSettings(setupEvent(), { entryFee: 40 }))),
+  },
+  {
+    name: "director-players-locked-receipts",
+    title: "Players after a finish with two entry prices",
+    open: async (d) => {
+      const page = await d.director(playedOutEvent(updateSettings(setupEvent(), { entryFee: 40 })));
+      await tabs(page).getByRole("button", { name: /^Players/ }).click();
+      await expect(page.getByRole("button", { name: "Paid", exact: true }).first()).toBeDisabled();
+      return page;
+    },
   },
   {
     name: "director-payouts-finished",

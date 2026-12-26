@@ -5,7 +5,7 @@
 // Payouts tab does (apps/events/components/director.tsx PayoutsTab). It never works out money.
 // Contract: apps/mobile/tests/dms5-contract.md, "components/director/payouts/payouts-view.ts".
 
-import { payouts, setPaid, updateSettings, type Payouts, type Tournament } from "@runout/domain/engine";
+import { payouts, receiptLock, setPaid, updateSettings, type Payouts, type Tournament } from "@runout/domain/engine";
 import { MAX_ENTRY, cutProblem, parseWhole, type WholeRule } from "@runout/domain/money";
 import { directorPot } from "@runout/domain/director/pot";
 
@@ -125,10 +125,13 @@ export function settingChange(t: Tournament, field: SettingField, text: string):
 }
 
 /** One row of who has paid, in the event's player order. Only on the director's Payouts tab. */
-export type PaidRow = { id: string; name: string; paid: boolean; label: "Paid" | "Not paid" };
+export type PaidRow = { id: string; name: string; paid: boolean; label: "Paid" | "Not paid"; lockedNote?: string };
 
 export function paidRows(t: Tournament): PaidRow[] {
-  return t.players.map((p) => ({ id: p.id, name: p.name, paid: p.paid === true, label: p.paid === true ? "Paid" : "Not paid" }));
+  return t.players.map((p) => {
+    const lockedNote = receiptLock(t, p);
+    return { id: p.id, name: p.name, paid: p.paid === true, label: p.paid === true ? "Paid" : "Not paid", ...(lockedNote && { lockedNote }) };
+  });
 }
 
 /** The engine's setPaid for one player, applied with PAID_OPTS. */

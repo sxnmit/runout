@@ -271,10 +271,18 @@ export function removePlayer(t0: Tournament, id: string): Tournament {
   return touch(t);
 }
 
+/** Unmarking a payment replaces its amount with today's entry in the prize calculation. */
+export function receiptLock(t: Tournament, p: Player): string | undefined {
+  if (t.status !== "done" || !p.paid || amountPaid(t, p) === t.entryFee) return undefined;
+  return `Payment locked at $${amountPaid(t, p)} to keep final payouts unchanged.`;
+}
+
 export function setPaid(t0: Tournament, id: string, paid: boolean): Tournament {
   const t = clone(t0);
   const p = playerById(t, id);
   if (!p) throw new Error("No such player");
+  const locked = receiptLock(t, p);
+  if (!paid && locked) throw new Error(locked);
   // Marking someone paid who already is keeps what they paid the first time.
   if (paid && !p.paid) p.paidAmount = t.entryFee;
   if (!paid) delete p.paidAmount;
