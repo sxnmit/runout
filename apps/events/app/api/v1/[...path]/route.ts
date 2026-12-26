@@ -49,6 +49,7 @@ import {
   pushOn,
   pushTokensOn,
   senderFromEnv,
+  signInEmailAuthFromEnv,
   staffAuthFromEnv,
   STRIPE_WEBHOOK_SECRET_VARIABLE,
   type AccessDeps,
@@ -105,6 +106,9 @@ const accountDeps: AccountDeps = {
   auth: staffAuthFromEnv(),
   // Download my data's rating history is worked out from every rated match.
   ratings: rankingsStoreFromEnv(),
+  // Changing the sign-in email goes to Supabase Auth's own flow (decision 0042) with the
+  // person's token, the project URL and its publishable key; without them it answers use-legacy.
+  signInEmail: signInEmailAuthFromEnv(),
   // Method, route pattern, status, time and request id only.
   log: (line) => console.log(JSON.stringify({ api: line })),
   report: ({ requestId, route, kind, code }) =>

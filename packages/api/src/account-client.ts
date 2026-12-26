@@ -15,6 +15,7 @@ import type {
   LinkPlayerReply,
   PurgeReply,
   RoleReply,
+  SignInEmailReply,
 } from "./account-contract.ts";
 
 export type AccountCall<T> =
@@ -65,6 +66,9 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
   setConsent: (kind: string, granted: boolean) => call<GetAccountReply>(token, "PUT", `/api/v1/account/consents/${encodeURIComponent(kind)}`, { granted }, opts),
   linkPlayer: (eventId: string, code: string) => call<LinkPlayerReply>(token, "POST", "/api/v1/account/players", { eventId, code }, opts),
   unlinkPlayer: (playerId: string) => call<GetAccountReply>(token, "DELETE", `/api/v1/account/players/${encodeURIComponent(playerId)}`, undefined, opts),
+  signInEmail: () => call<SignInEmailReply>(token, "GET", "/api/v1/account/email", undefined, opts),
+  changeEmail: (email: string) => call<SignInEmailReply>(token, "POST", "/api/v1/account/email", { email }, opts),
+  cancelEmailChange: () => call<SignInEmailReply>(token, "DELETE", "/api/v1/account/email", undefined, opts),
   setRole: (userId: string, role: string, grant: boolean) =>
     call<RoleReply>(token, grant ? "PUT" : "DELETE", `/api/v1/admin/accounts/${encodeURIComponent(userId)}/roles/${encodeURIComponent(role)}`, undefined, opts),
   // A POST so the words (often an email) never sit in a URL.

@@ -19,6 +19,7 @@ We collect only what each feature needs (limiting collection).
 | What | From whom | Why | Where it lives |
 |---|---|---|---|
 | Email and password (stored only as a hash) | People who make an account | Signing in, confirm and reset links | Supabase Auth |
+| A new sign-in email you asked to change to, while it waits for its confirm link | Account holders changing their sign-in email | Sending the confirm link; swapping the address once it's opened | Supabase Auth, until the change is confirmed, cancelled or replaced. The device you asked on also keeps it for up to a day, to show the change as waiting |
 | Display name | Account holders | Shown on your account and to directors you play for | Runout database |
 | Consent history (which document version you agreed to, when; marketing yes or no) | Account holders | Proof of consent; asking again when a document changes | Runout database |
 | Name, phone, optional email, optional Fargo ID and rating, skill | Players signing up for an event | The director runs the event, contacts players, seeds and handicaps | Runout database, visible to that event's director |
@@ -67,6 +68,7 @@ Rules: `docs/legal/retention.md`, enforced in code.
 
 - Account, consent history and links: until you delete your account, then removed at once.
 - Sign-in (email, password hash, sessions): removed when you delete your account.
+- A sign-in email change waiting for its confirm link: in Supabase Auth until you confirm, cancel or ask for another; on the device you asked on, up to a day. Asking for a change and cancelling one are in the audit log with ids only, never the address.
 - Event sign-ups: kept with the event for its director's records. [Retention period after the event: open question.]
 - Team sign-up requests (declined ones too, so the director can restore them): kept with the event and deleted with it. [Retention period after the event: proposed, waiting on Sunny; open question 1.]
 - League teams, rosters and results: with the league. The operator can delete a season before it starts, or cancel a running season and then delete it, which removes its rosters, results and their history. A finished season can't be deleted, and a league with one is archived instead. A removed contact leaves the roster row with the typed name. [Retention period after a season ends: proposed, waiting on Sunny; open question 10.]

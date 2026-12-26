@@ -11,6 +11,7 @@
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { authErrorMessage, checkEmail, checkPassword, LINK_SENT, SIGNUP_SENT } from "@runout/domain/accounts";
+import { forgetEmailNote } from "./sign-in-email.ts";
 
 type AuthError = { code?: string; status?: number; message?: string } | null;
 type Session = { access_token: string; user: { id: string; email?: string } } | null;
@@ -114,12 +115,17 @@ export async function setNewPassword(api: AuthApi, input: { password: string; ag
   }
 }
 
-/** Signs out here, or on every device ("everywhere"), which also ends sessions a lost phone still holds. */
-export async function signOut(api: AuthApi, everywhere = false): Promise<Step> {
+/**
+ * Signs out here, or on every device ("everywhere"), which also ends sessions a lost phone
+ * still holds. Once signed out, this browser's sign-in email note goes too (`forget`;
+ * account delete signs out through here).
+ */
+export async function signOut(api: AuthApi, everywhere = false, forget: () => void = forgetEmailNote): Promise<Step> {
   try {
     const { error } = await api.signOut({ scope: everywhere ? "global" : "local" });
     // A session the server already ended still clears here.
     if (error && error.code !== "session_not_found") return fail(authErrorMessage(error));
+    forget();
     return { ok: true, message: everywhere ? "Signed out on every device." : "Signed out." };
   } catch {
     return fail(authErrorMessage(null));

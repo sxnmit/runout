@@ -71,3 +71,4 @@ Keep each record short enough to read in a minute.
 | [0039](0039-team-signups-on-dev.md) | decision | small | assumed | Team sign-up (#80) brought up to date with dev: migration 0226, no team requests on a cancelled event |
 | [0040](0040-signup-corrections.md) | decision | medium | assumed | A director corrects a sign-up's or a team request's details: not locked after the finish, only the sign-up's own fields change (never its person), team corrections through a rate-limited route, audit log names the fields only (migration 0230) |
 | [0041](0041-get-my-events-back.md) | assumption | medium | proposed | Get my events back: an account owns what it links, a new device gets its own keys, devices can be removed |
+| [0042](0042-change-sign-in-email.md) | decision | medium | assumed | Change the sign-in email: Supabase Auth's own flow through the server (limit, spacing, audit), a taken address answered like a sent one, cancel clears Supabase's fields (0233) |

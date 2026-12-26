@@ -100,6 +100,22 @@ test("sign out: here or everywhere; a session already ended still counts as sign
   assert.deepEqual(calls.map((c) => c.args[0]), [{ scope: "local" }, { scope: "global" }]);
   assert.equal((await signOut(fakeAuth({ signOut: { code: "session_not_found" } }).api)).ok, true);
   assert.equal((await signOut(fakeAuth({ signOut: { status: 500 } }).api)).ok, false);
+  // Signed out, this browser's sign-in email note goes (default: browser storage); not on a failed sign-out.
+  const forgot: string[] = [];
+  await signOut(api, false, () => forgot.push("here"));
+  await signOut(api, true, () => forgot.push("everywhere"));
+  await signOut(fakeAuth({ signOut: { code: "session_not_found" } }).api, false, () => forgot.push("ended"));
+  await signOut(fakeAuth({ signOut: { status: 500 } }).api, false, () => forgot.push("failed"));
+  assert.deepEqual(forgot, ["here", "everywhere", "ended"]);
+  const kept = new Map([["runout.email-change", "{}"], ["runout:auth", "session"]]);
+  const realWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = { localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } };
+  try {
+    assert.equal((await signOut(fakeAuth().api)).ok, true);
+  } finally {
+    (globalThis as { window?: unknown }).window = realWindow;
+  }
+  assert.deepEqual([...kept.keys()], ["runout:auth"], "only the note goes (Supabase clears its own session)");
   assert.equal(await accessToken(fakeAuth({}, { access_token: "tok", user: { id: "u" } }).api), "tok");
   assert.equal(await accessToken(fakeAuth().api), null);
 });

@@ -12,6 +12,8 @@ import {
   CREATES_PER_DAY,
   CREATES_PER_HOUR,
   DAY_MS,
+  EMAIL_CHANGES_PER_DAY,
+  EMAIL_CHANGES_PER_HOUR,
   HOUR_MS,
   MIN_SECRET_LENGTH,
   MINUTE_MS,
@@ -194,6 +196,16 @@ const STAFF_MESSAGE = (wait: string) => `Too many changes from this account in a
 /** The one counter every venue route adds to: this user's actions this minute, across every venue. */
 export function staffLimits(user: string, now: number): Limit[] {
   return [{ bucket: `staff:${user}`, ...windowAt(now, MINUTE_MS), max: STAFF_ACTIONS_PER_MINUTE, message: STAFF_MESSAGE }];
+}
+
+const EMAIL_MESSAGE = (wait: string) => `Too many email changes were asked for from this account. Nothing was changed. Try again ${wait}.`;
+
+/** The counters a sign-in email change request adds to (decision 0042): this account's requests this hour and this day. */
+export function emailChangeLimits(user: string, now: number): Limit[] {
+  return [
+    { bucket: `email-change-hour:${user}`, ...windowAt(now, HOUR_MS), max: EMAIL_CHANGES_PER_HOUR, message: EMAIL_MESSAGE },
+    { bucket: `email-change-day:${user}`, ...windowAt(now, DAY_MS), max: EMAIL_CHANGES_PER_DAY, message: EMAIL_MESSAGE },
+  ];
 }
 
 const UNSIGNED_MESSAGE = (wait: string) => `Too many requests without a valid sign-in came from this connection. Nothing was changed. Sign in again, then try ${wait}.`;

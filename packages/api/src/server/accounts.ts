@@ -43,7 +43,7 @@ import type {
 import { FIND_MAX, FIND_MIN } from "../account-contract.ts";
 import type { ErrorCode } from "../contract.ts";
 
-export type AccountOutcome<T> = { ok: true; reply: T } | { ok: false; code: ErrorCode; message: string; field?: string };
+export type AccountOutcome<T> = { ok: true; reply: T } | { ok: false; code: ErrorCode; message: string; field?: string; retryAfter?: number };
 
 const ok = <T>(reply: T): AccountOutcome<T> => ({ ok: true, reply });
 const no = (code: ErrorCode, message: string, field?: string): AccountOutcome<never> => ({ ok: false, code, message, ...(field ? { field } : {}) });
