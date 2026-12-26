@@ -27,15 +27,15 @@ import { DEFAULT_SETTINGS, SEASON_STATUSES, type SeasonSettings } from "../src/l
 
 const TEAMS: CarryTeam[] = [
   {
-    id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false,
+    id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false,
     players: [
-      { id: "r1", name: "Ann", role: "captain", onRecord: true, madeTeam: true },
-      { id: "r2", name: "Bo", role: "player", onRecord: true, madeTeam: false },
-      { id: "r3", name: "Former player", role: "player", onRecord: false, madeTeam: false },
+      { id: "r1", name: "Ann", role: "captain", onRecord: true },
+      { id: "r2", name: "Bo", role: "player", onRecord: true },
+      { id: "r3", name: "Former player", role: "player", onRecord: false },
     ],
   },
-  { id: "t2", name: "Rails", divisionId: "d1", withdrawn: false, makerLeft: false, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: false, madeTeam: true }, { id: "r5", name: "Di", role: "player", onRecord: true, madeTeam: false }] },
-  { id: "t3", name: "Cues", divisionId: "d2", withdrawn: true, makerLeft: false, players: [{ id: "r6", name: "Ed", role: "captain", onRecord: true, madeTeam: true }] },
+  { id: "t2", name: "Rails", divisionId: "d1", withdrawn: false, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: false }, { id: "r5", name: "Di", role: "player", onRecord: true }] },
+  { id: "t3", name: "Cues", divisionId: "d2", withdrawn: true, players: [{ id: "r6", name: "Ed", role: "captain", onRecord: true }] },
 ];
 
 test("a next season starts only from one that has started", () => {
@@ -120,31 +120,32 @@ test("the done words count teams", () => {
 
 // Reviewer, PR 402: a captain the operator leaves out (or who left) must not run the new team with the old code.
 const CREW: CarryTeam = {
-  id: "t9", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false,
+  id: "t9", name: "Sharks", divisionId: "d1", withdrawn: false,
   players: [
-    { id: "m1", name: "Ann", role: "captain", onRecord: true, madeTeam: true },
-    { id: "m2", name: "Bob", role: "captain", onRecord: true, madeTeam: false },
-    { id: "m3", name: "Cy", role: "player", onRecord: true, madeTeam: false },
-    { id: "m4", name: "Former player", role: "player", onRecord: false, madeTeam: false },
+    { id: "m1", name: "Ann", role: "captain", onRecord: true },
+    { id: "m2", name: "Bob", role: "captain", onRecord: true },
+    { id: "m3", name: "Cy", role: "player", onRecord: true },
+    { id: "m4", name: "Former player", role: "player", onRecord: false },
   ],
 };
 
-test("a brought-back team keeps its captain code only while its maker and every captain come back", () => {
+test("a brought-back team keeps its captain code only while every one of its captains comes back", () => {
   const plan = (players: string[], team = CREW) => {
     const r = carryPlan([team], { teams: [], players });
     assert.ok(r.ok, JSON.stringify(r));
     return r.plan.teams[0].newCode;
   };
   assert.equal(plan([]), false, "everyone back: same code");
-  assert.equal(plan(["m3"]), false, "a player who never held the code left out: same code");
-  assert.equal(plan(["m1"]), true, "the maker (who holds the code) left out: new code");
-  assert.equal(plan(["m2"]), true, "a captain left out: new code");
-  assert.equal(plan([], { ...CREW, makerLeft: true }), true, "the maker left during the season: new code");
-  // The maker who stepped down to player still holds the code.
+  assert.equal(plan(["m3"]), false, "an ordinary player left out: same code");
+  assert.equal(plan(["m1"]), true, "a captain left out: new code");
+  assert.equal(plan(["m2"]), true, "either captain left out: new code (nobody is tracked as holding it)");
+  assert.equal(plan(["m1", "m3"]), true);
+  // Stepping down during the season already gave the team a new code then (the team route), so
+  // a former captain now listed as a player is like any player.
   const steppedDown: CarryTeam = { ...CREW, players: CREW.players.map((p) => (p.id === "m1" ? { ...p, role: "player" } : p)) };
-  assert.equal(plan(["m1"], steppedDown), true, "a maker who stepped down to player, left out: new code");
+  assert.equal(plan(["m1"], steppedDown), false, "a player (stepped down earlier) left out: same code");
   // A captain with no record can't come back, so the code can't stay with them either.
-  const gone: CarryTeam = { ...CREW, players: [...CREW.players, { id: "m5", name: "Former captain", role: "captain", onRecord: false, madeTeam: false }] };
+  const gone: CarryTeam = { ...CREW, players: [...CREW.players, { id: "m5", name: "Former captain", role: "captain", onRecord: false }] };
   assert.equal(plan([], gone), true, "a captain no longer on record: new code");
   assert.equal(newCodeNeeded(CREW, CREW.players.slice(0, 3)), false);
 });

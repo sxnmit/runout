@@ -7,8 +7,8 @@
 // What carries: the settings (format, game, points, team sizes, playoffs: never changed here),
 // divisions by name, team names, captains and players still on record. Never a result, fixture,
 // standing, join code or leave code. Nobody is sent anything. A brought-back team keeps its
-// captain code, so its captain's code or device key (decision 0041) opens it too, unless the
-// person who made the team or any captain doesn't come back (newCodeNeeded): then it gets a new
+// captain code, so its captain's code or device key (decision 0041) opens it too, unless any of
+// last season's captains doesn't come back (newCodeNeeded): then it gets a new
 // captain code, answered once in this step's reply for the operator to hand on. Only its hash
 // is stored; the code itself is never logged, audited or kept.
 

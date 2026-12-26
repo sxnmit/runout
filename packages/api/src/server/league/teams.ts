@@ -59,6 +59,17 @@ const joinCode = () => randomBytes(9).toString("base64url");
 /** A private code used as a bearer key: the same shape as an event's director key. */
 const privateCode = () => randomUUID() as DirectorKey;
 
+/**
+ * A new captain code for the team (decision 0048 D-N03): only its hash is stored, the raw code
+ * goes back once to the caller's reply and is never logged, audited or kept. The old code, its
+ * device keys and any account claim stop at once (0232's trigger on captain_code_hash).
+ */
+async function rotateCaptainCode(tx: LeagueTx, teamId: string): Promise<string> {
+  const code = privateCode();
+  await newCaptainCode(tx, teamId, hashKey(code));
+  return code;
+}
+
 function person(p: z.infer<typeof Person>): { name: string; phone: string; phoneKey: string; email: string | null } {
   const name = cleanName(p.name);
   const phone = trimPhone(p.phone);
@@ -115,8 +126,7 @@ export const TEAM_ROUTES: LeagueRoute[] = [
       const id = await insertTeam(ctx.tx, { seasonId: season.id, divisionId: division.id, name: teamName(body.name), captainCodeHash: hashKey(codes.captain), joinCodeHash: hashKey(codes.join as DirectorKey) });
       if (!id) refused("This season already has a team with that name.", "name");
       const team = (await lockTeam(ctx.tx, season.id, id as string)) as LockedTeam;
-      // The person making the team is given its captain code: on record as its holder (0241).
-      await addToRoster(ctx.tx, { teamId: team.id, seasonId: season.id, playerId, displayName: captain.name, role: "captain", leaveCodeHash: hashKey(codes.leave), holdsCode: true });
+      await addToRoster(ctx.tx, { teamId: team.id, seasonId: season.id, playerId, displayName: captain.name, role: "captain", leaveCodeHash: hashKey(codes.leave) });
       return { status: 201, data: { team: await teamView(ctx.tx, team, "captain"), captainCode: codes.captain, joinCode: codes.join, leaveCode: codes.leave } };
     },
   },
@@ -197,6 +207,8 @@ export const TEAM_ROUTES: LeagueRoute[] = [
   },
   {
     // A captain or the operator makes a player a captain (co-captain) or steps a captain down.
+    // Stepping a captain down gives the team a new captain code (decision 0048 D-N03), answered
+    // once here to whoever made the change: the person stepped down may hold the old one.
     method: "PATCH",
     pattern: `${T}/players/:rosterId`,
     access: "code",
@@ -210,18 +222,17 @@ export const TEAM_ROUTES: LeagueRoute[] = [
         const why = captainLeaveRefusal(row.role === "captain", roster.filter((r) => r.role === "captain").length);
         if (why) refused("A team needs a captain. Make someone else captain first.");
       }
+      const captainCode = row.role === "captain" && role === "player" ? await rotateCaptainCode(ctx.tx, team.id) : null;
       await setRole(ctx.tx, row.id, role);
-      return { data: { team: await teamView(ctx.tx, team, who) } };
+      return { data: { team: await teamView(ctx.tx, team, who), ...(captainCode ? { captainCode } : {}) } };
     },
   },
   {
     // A captain or the operator removes a player, or the player leaves with their own leave code.
-    // Removing the person who holds the captain code (0241), before or after the start, gives the
-    // team a new captain code, answered once here to whoever removed them (operator or captain
-    // code), so the person taken off can't run the team with the old one. Only its hash is
-    // stored; the code is never logged, audited or kept by the server. Leaving with one's own
-    // leave code changes no code: the holder's row stays on record (left), or is gone before
-    // the start, and Start next season reads either as the holder gone.
+    // Any captain coming off, by anyone (operator, captain code or their own leave code), before
+    // or after the start, gives the team a new captain code (decision 0048 D-N03), answered once
+    // here to whoever made the change. Nobody is tracked as holding the code: any captain may
+    // have it, so the old one stops whenever a captain goes.
     method: "DELETE",
     pattern: `${T}/players/:rosterId`,
     access: "code",
@@ -244,8 +255,7 @@ export const TEAM_ROUTES: LeagueRoute[] = [
       if (season.status === "done" || season.status === "cancelled") refused("This season is over.");
       const why = captainLeaveRefusal(row.role === "captain", roster.filter((r) => r.role === "captain").length);
       if (why) refused(why);
-      const captainCode = row.holdsCode && by !== "self" ? privateCode() : null;
-      if (captainCode) await newCaptainCode(ctx.tx, team.id, hashKey(captainCode), by === "operator");
+      const captainCode = row.role === "captain" ? await rotateCaptainCode(ctx.tx, team.id) : null;
       await removeFromRoster(ctx.tx, row.id, leaveOutcome(season.status));
       return { data: { left: true, ...(captainCode ? { captainCode } : {}) } };
     },

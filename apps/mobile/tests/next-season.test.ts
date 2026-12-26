@@ -39,8 +39,8 @@ const VIEW: CarryView = {
   settings: { name: "Winter 2027", gameType: "8-ball", format: "team-round-robin", startsOn: "2027-01-12", weekday: 2, rounds: 1, gamesPerMatch: 9, pointsWin: 2, pointsTie: 1, pointsLoss: 0, rosterMin: 3, rosterMax: 8, playoffTeams: 4, skipDates: [] },
   divisions: [{ id: "d1", name: "North", sort: 0 }],
   teams: [
-    { id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false, players: [{ id: "r1", name: "Ann", role: "captain", onRecord: true, madeTeam: true }, { id: "r2", name: "Bo", role: "player", onRecord: true, madeTeam: false }, { id: "r3", name: "Former player", role: "player", onRecord: false, madeTeam: false }] },
-    { id: "t2", name: "Cues", divisionId: "d1", withdrawn: true, makerLeft: false, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: true, madeTeam: true }] },
+    { id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, players: [{ id: "r1", name: "Ann", role: "captain", onRecord: true }, { id: "r2", name: "Bo", role: "player", onRecord: true }, { id: "r3", name: "Former player", role: "player", onRecord: false }] },
+    { id: "t2", name: "Cues", divisionId: "d1", withdrawn: true, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: true }] },
   ],
 };
 
@@ -187,10 +187,10 @@ const CO: CarryView = {
   ...VIEW,
   teams: [
     {
-      id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false,
+      id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false,
       players: [
-        { id: "r1", name: "Ann", role: "captain", onRecord: true, madeTeam: true },
-        { id: "r2", name: "Bo", role: "captain", onRecord: true, madeTeam: false },
+        { id: "r1", name: "Ann", role: "captain", onRecord: true },
+        { id: "r2", name: "Bo", role: "captain", onRecord: true },
       ],
     },
   ],
@@ -203,7 +203,7 @@ test("the picker says on the team's card, before sending, that leaving out its m
   const tree = draw({ teams: [], players: ["r1"] });
   const notice = all(tree, (n) => n.type === "Text" && /gets a new captain code/.test(words(n)));
   assert.equal(notice.length, 1);
-  assert.match(words(notice[0]), /^Sharks gets a new captain code, because someone who could run the team with the old one isn't coming back\. You'll see the new code once, after you start\. Pass it to the captain\.$/);
+  assert.match(words(notice[0]), /^Sharks gets a new captain code, because one of its captains isn't coming back\. You'll see the new code once, after you start\. Pass it to the captain\.$/);
   assert.match(words(tree), /1 team gets a new captain code\. You'll see it once, after you start\./);
   assert.equal(all(tree, (n) => n.type === "Button" && /Start next season/.test(words(n)))[0].props.disabled, false);
 });

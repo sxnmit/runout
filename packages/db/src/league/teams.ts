@@ -16,8 +16,7 @@ export type LockedTeam = {
   withdrawn: boolean;
 };
 
-/** `holdsCode`: this row's person was given the team's current captain code (0241). */
-export type RosterRow = { id: string; playerId: string | null; displayName: string; role: "captain" | "player"; leaveCodeHash: string | null; phone: string | null; holdsCode: boolean };
+export type RosterRow = { id: string; playerId: string | null; displayName: string; role: "captain" | "player"; leaveCodeHash: string | null; phone: string | null };
 
 type TeamDb = { id: string; season_id: string; division_id: string; name: string; captain_code_hash: string; withdrawn: boolean };
 const team = (r: TeamDb): LockedTeam => ({ id: r.id, seasonId: r.season_id, divisionId: r.division_id, name: r.name, captainCodeHash: r.captain_code_hash, withdrawn: r.withdrawn });
@@ -85,13 +84,13 @@ export async function withdrawTeam(tx: LeagueTx, teamId: string): Promise<void> 
 
 /** Active roster rows, captains first. `phone` is the player's, for the operator only. */
 export async function activeRoster(tx: LeagueTx, teamId: string): Promise<RosterRow[]> {
-  const { rows } = await tx.sql.query<{ id: string; player_id: string | null; display_name: string; role: "captain" | "player"; leave_code_hash: string | null; phone: string | null; holds_code: boolean }>(
-    `select r.id, r.player_id, r.display_name, r.role, r.leave_code_hash, p.phone, r.holds_code
+  const { rows } = await tx.sql.query<{ id: string; player_id: string | null; display_name: string; role: "captain" | "player"; leave_code_hash: string | null; phone: string | null }>(
+    `select r.id, r.player_id, r.display_name, r.role, r.leave_code_hash, p.phone
        from league.roster r left join public.players p on p.id = r.player_id
       where r.team_id = $1::uuid and r.left_at is null order by r.role = 'captain' desc, r.joined_at, r.id`,
     [teamId],
   );
-  return rows.map((r) => ({ id: r.id, playerId: r.player_id, displayName: r.display_name, role: r.role, leaveCodeHash: r.leave_code_hash, phone: r.phone, holdsCode: r.holds_code === true }));
+  return rows.map((r) => ({ id: r.id, playerId: r.player_id, displayName: r.display_name, role: r.role, leaveCodeHash: r.leave_code_hash, phone: r.phone }));
 }
 
 /** The player's active team this season, if any. */
@@ -115,14 +114,13 @@ export async function playerFor(tx: LeagueTx, p: { name: string; phone: string; 
   return again.rows[0].id;
 }
 
-/** `holdsCode`: only for the person who makes the team, who is given its captain code (0241). */
 export async function addToRoster(
   tx: LeagueTx,
-  r: { teamId: string; seasonId: string; playerId: string; displayName: string; role: "captain" | "player"; leaveCodeHash: string; holdsCode?: boolean },
+  r: { teamId: string; seasonId: string; playerId: string; displayName: string; role: "captain" | "player"; leaveCodeHash: string },
 ): Promise<string> {
   const { rows } = await tx.sql.query<{ id: string }>(
-    `insert into league.roster (team_id, season_id, player_id, display_name, role, leave_code_hash, holds_code) values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::text, $7::boolean) returning id`,
-    [r.teamId, r.seasonId, r.playerId, r.displayName, r.role, r.leaveCodeHash, r.holdsCode === true],
+    `insert into league.roster (team_id, season_id, player_id, display_name, role, leave_code_hash) values ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::text) returning id`,
+    [r.teamId, r.seasonId, r.playerId, r.displayName, r.role, r.leaveCodeHash],
   );
   return rows[0].id;
 }
@@ -132,14 +130,13 @@ export async function setRole(tx: LeagueTx, rosterId: string, role: "captain" | 
 }
 
 /**
- * Gives the team a new captain code (its hash only; the caller answers the raw code once):
- * the old code, every device key for it and any account's claim on the team stop at once
- * (0232's trigger on captain_code_hash). No roster row holds the new code; `fromOperator`
- * says whether it went to the operator (who passes it to a captain) or to a captain code's bearer.
+ * Gives the team a new captain code (its hash only; the caller answers the raw code once to
+ * whoever made the change): the old code, every device key for it and any account's claim on
+ * the team stop at once (0232's trigger on captain_code_hash). Decision 0048 D-N03: any captain
+ * taken off, stepping down or leaving does this, so nobody has to know who holds the old code.
  */
-export async function newCaptainCode(tx: LeagueTx, teamId: string, captainCodeHash: string, fromOperator: boolean): Promise<void> {
-  await tx.sql.query("update league.roster set holds_code = false where team_id = $1::uuid and holds_code", [teamId]);
-  await tx.sql.query("update league.teams set captain_code_hash = $2::text, code_from_operator = $3::boolean where id = $1::uuid", [teamId, captainCodeHash, fromOperator]);
+export async function newCaptainCode(tx: LeagueTx, teamId: string, captainCodeHash: string): Promise<void> {
+  await tx.sql.query("update league.teams set captain_code_hash = $2::text where id = $1::uuid", [teamId, captainCodeHash]);
 }
 
 export async function removeFromRoster(tx: LeagueTx, rosterId: string, how: "delete" | "mark-left"): Promise<void> {

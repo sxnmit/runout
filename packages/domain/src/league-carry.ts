@@ -4,7 +4,7 @@
 // roster limits, playoffs), its divisions by name, and the teams the operator keeps, with their
 // names, captains and the players the operator keeps. Never a result, a fixture or a standing.
 // A team keeps its captain code, so its captain runs it in the new season with the code or the
-// device key they already hold (decision 0041), unless someone who could hold that code doesn't
+// device key they already hold (decision 0041), unless one of last season's captains doesn't
 // come back (newCodeNeeded). Then the new team gets a new captain code, shown to the operator once.
 
 import { cleanName, type SeasonSettings, type SeasonStatus } from "./league.ts";
@@ -19,7 +19,7 @@ export const CARRY_WORDS = {
   settingsKept: "Same settings as last season: game, format, points, team sizes and playoffs. Change them in the new season before it starts.",
   captainsKeep: "Each captain runs their team in the new season with the code or phone they already use, unless the team gets a new captain code.",
   newCode: (team: string) =>
-    `${team} gets a new captain code, because someone who could run the team with the old one isn't coming back. You'll see the new code once, after you start. Pass it to the captain.`,
+    `${team} gets a new captain code, because one of its captains isn't coming back. You'll see the new code once, after you start. Pass it to the captain.`,
   newCodes: (n: number) => (n === 1 ? "1 team gets a new captain code. You'll see it once, after you start." : `${n} teams get a new captain code. You'll see them once, after you start.`),
   codesShown: "New captain codes, shown this once. Pass each one to that team's captain: the old code doesn't open the new team.",
   offRecord: "No longer on record, so can't come back",
@@ -28,24 +28,20 @@ export const CARRY_WORDS = {
   done: (teams: number) =>
     teams === 0 ? "Next season made with no teams. Open it so captains can make teams." : `Next season made with ${teams === 1 ? "1 team" : `${teams} teams`}. Check it, then open it for teams.`,
   noTeams: "No teams to bring back.",
-  // Removing the person who holds the captain code (0241) gives the team a new one, shown once to whoever removed them.
-  holderRemoved: (player: string) =>
-    `${player} held the team's captain code, so the team has a new one. The old code, and any phone or account that used it, no longer runs the team.`,
-  holderCodeKept: "This device uses the new code now. Pass it to your other captains: it's shown here this once.",
-  holderCodeNotKept: "This device couldn't keep the new code. Copy it now: it's shown here this once.",
+  // Any captain taken off, stepping down or leaving gives the team a new captain code (decision
+  // 0048 D-N03), shown once to whoever made the change.
+  captainRemoved: (player: string) =>
+    `${player} was a captain, so the team has a new captain code. The old code, and any phone or account that used it, no longer runs the team.`,
+  captainSteppedDown: (player: string) =>
+    `${player} is no longer a captain, so the team has a new captain code. The old code, and any phone or account that used it, no longer runs the team.`,
+  captainLeft:
+    "You were a captain, so the team has a new captain code. The old code, and any phone or account that used it, no longer runs the team. Pass it to the team's other captains now: it's shown here this once.",
+  codeKept: "This device uses the new code now. Pass it to your other captains: it's shown here this once.",
+  codeNotKept: "This device couldn't keep the new code. Copy it now: it's shown here this once.",
 } as const;
 
-/**
- * `madeTeam`: this row's person holds the team's current captain code, on record (0241): the
- * person who made the team, or that person brought back with the same code. A captain made
- * later by a role change never gets it, and a row keeps it after stepping down to player.
- */
-export type CarryPlayer = { id: string; name: string; role: "captain" | "player"; onRecord: boolean; madeTeam: boolean };
-/**
- * `makerLeft`: the person holding the captain code left during the season, or no row holds it
- * and the code didn't go to the operator (their row is gone, or a captain code's bearer was given it).
- */
-export type CarryTeam = { id: string; name: string; divisionId: string; withdrawn: boolean; makerLeft: boolean; players: CarryPlayer[] };
+export type CarryPlayer = { id: string; name: string; role: "captain" | "player"; onRecord: boolean };
+export type CarryTeam = { id: string; name: string; divisionId: string; withdrawn: boolean; players: CarryPlayer[] };
 
 /** What the operator leaves out. Everything else on record comes back (all by default). */
 export type CarrySkip = { teams: readonly string[]; players: readonly string[] };
@@ -63,16 +59,15 @@ export const teamCanCome = (t: Pick<CarryTeam, "withdrawn">) => !t.withdrawn;
 export const playerCanCome = (p: Pick<CarryPlayer, "onRecord">) => p.onRecord;
 
 /**
- * Whether a brought-back team needs a new captain code: last season's code stays with the
- * person holding it, and with any captain. If one of them doesn't come back (left out, no longer
- * on record, or left during the season), the old code must not open the new team. Removing the
- * holder during a season already gives the team a new code (the team route), so a holder taken
- * off by the operator or a captain never reaches this with the old one.
+ * Whether a brought-back team needs a new captain code (decision 0048 D-N03): whenever any of
+ * last season's captains doesn't come back (left out, or no longer on record). Nobody is tracked
+ * as holding the code: any captain could have it, so any captain not back means a new one. A
+ * captain who left, was taken off or stepped down during the season already gave the team a new
+ * code then (the team routes), so only the captains still on the roster count here.
  */
-export function newCodeNeeded(team: CarryTeam, coming: readonly Pick<CarryPlayer, "id">[]): boolean {
-  if (team.makerLeft) return true;
+export function newCodeNeeded(team: Pick<CarryTeam, "players">, coming: readonly Pick<CarryPlayer, "id">[]): boolean {
   const back = new Set(coming.map((p) => p.id));
-  return team.players.some((p) => (p.role === "captain" || p.madeTeam) && !back.has(p.id));
+  return team.players.some((p) => p.role === "captain" && !back.has(p.id));
 }
 
 /**

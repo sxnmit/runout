@@ -529,6 +529,16 @@ test("9. leaving sends the leave code and forgets the team on success", async ()
   assert.equal(out.ok, true);
   assert.deepEqual([d.sent[0].method, d.sent[0].url, d.sent[0].auth], ["DELETE", `${BASE}/api/v1/leagues/${L}/seasons/${S}/teams/${T}/players/${R}`, `Bearer ${LEAVE}`]);
   assert.equal(await d.codes.get(T), null);
+  assert.deepEqual(out, { ok: true, data: undefined }, "a player's leave answers no code");
+});
+
+// Decision 0048 D-N03: a captain leaving gives the team a new captain code, answered only to them, to pass on.
+test("9. a captain leaving gets the new captain code to pass on; this phone still forgets the team and keeps no code", async () => {
+  const code = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
+  const d = deps(() => data(200, { left: true, captainCode: code }));
+  await d.codes.put(saved({ rosterId: R, leaveCode: LEAVE }));
+  assert.deepEqual(await leaveTeam(d, { leagueId: L, seasonId: S, teamId: T }), { ok: true, data: { passOn: code } });
+  assert.equal(await d.codes.get(T), null);
 });
 
 test("9. a refused leave keeps the team, and no leave code sends nothing", async () => {

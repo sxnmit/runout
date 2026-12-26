@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { CARRY_WORDS, emptyPick, type CarryPick } from "@runout/domain/league-carry";
-import { carriedTeam, latestOf, newCaptainCodes, newCodeAfterRemove, teamPagePath, type CarryView } from "../lib/leagues/next-season.ts";
+import { carriedTeam, latestOf, newCaptainCodes, newCodeAfterChange, newCodeIn, teamPagePath, type CarryView } from "../lib/leagues/next-season.ts";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => readFileSync(join(here, path), "utf8");
@@ -71,8 +71,8 @@ const VIEW: CarryView = {
   settings: { name: "Winter 2027", gameType: "8-ball", format: "team-round-robin", startsOn: "2027-01-12", weekday: 2, rounds: 1, gamesPerMatch: 9, pointsWin: 2, pointsTie: 1, pointsLoss: 0, rosterMin: 3, rosterMax: 8, playoffTeams: 4, skipDates: [] },
   divisions: [{ id: "d1", name: "North", sort: 0 }],
   teams: [
-    { id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false, players: [{ id: "r1", name: "Ann", role: "captain", onRecord: true, madeTeam: true }, { id: "r2", name: "Bo", role: "player", onRecord: true, madeTeam: false }, { id: "r3", name: "Former player", role: "player", onRecord: false, madeTeam: false }] },
-    { id: "t2", name: "Cues", divisionId: "d1", withdrawn: true, makerLeft: false, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: true, madeTeam: true }] },
+    { id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, players: [{ id: "r1", name: "Ann", role: "captain", onRecord: true }, { id: "r2", name: "Bo", role: "player", onRecord: true }, { id: "r3", name: "Former player", role: "player", onRecord: false }] },
+    { id: "t2", name: "Cues", divisionId: "d1", withdrawn: true, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: true }] },
   ],
 };
 
@@ -165,33 +165,32 @@ test("wiring: the operator gets Start next season only on a started season of a 
   assert.match(team, /\{later && <NextSeasonTeam saved=\{saved\} later=\{later\} \/>\}/, "only the captain's view (Captain) reads later teams");
 });
 
-// Reviewer, PR 402: a team whose maker or a captain doesn't come back gets a new captain code.
+// Reviewer, PR 402: a team any of whose captains doesn't come back gets a new captain code (decision 0048 D-N03).
 const CO: CarryView = {
   ...VIEW,
   teams: [
     {
-      id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false,
+      id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false,
       players: [
-        { id: "r1", name: "Ann", role: "captain", onRecord: true, madeTeam: true },
-        { id: "r2", name: "Bo", role: "captain", onRecord: true, madeTeam: false },
+        { id: "r1", name: "Ann", role: "captain", onRecord: true },
+        { id: "r2", name: "Bo", role: "captain", onRecord: true },
       ],
     },
   ],
 };
 
-test("leaving out the team's maker says, before sending, that the team gets a new captain code", async () => {
+test("leaving out any captain says, before sending, that the team gets a new captain code", async () => {
   const { NextSeasonForm } = await picker();
   const draw = (pick: CarryPick) => expand(NextSeasonForm({ view: CO, pick, form: { name: "Spring 2027", startsOn: "2027-04-06", weekday: "2" }, errors: {}, busy: false, onPick: () => {}, onForm: () => {}, onSend: () => {}, onCancel: () => {} }));
   assert.doesNotMatch(text(draw(emptyPick())), /Sharks gets a new captain code|You'll see/, "everyone back: no new code");
   const tree = draw({ teams: [], players: ["r1"] });
   const words = text(tree);
-  assert.match(words, /Sharks gets a new captain code, because someone who could run the team with the old one isn't coming back\. You'll see the new code once, after you start\. Pass it to the captain\./);
+  assert.match(words, /Sharks gets a new captain code, because one of its captains isn't coming back\. You'll see the new code once, after you start\. Pass it to the captain\./);
   assert.match(text(all(tree, (n) => n.props.role === "status")), /1 team and 1 player come back\. 1 team gets a new captain code\./);
   const [start] = all(tree, (n) => n.type === "button" && text(n) === "Start next season");
   assert.equal(start.props.disabled, false, "a new code doesn't stop the step");
-  // A team whose maker left during the season says so with everyone ticked.
-  const left = expand(NextSeasonForm({ view: { ...CO, teams: [{ ...CO.teams[0], makerLeft: true }] }, pick: emptyPick(), form: { name: "Spring 2027", startsOn: "2027-04-06", weekday: "2" }, errors: {}, busy: false, onPick: () => {}, onForm: () => {}, onSend: () => {}, onCancel: () => {} }));
-  assert.match(text(left), /Sharks gets a new captain code/);
+  // The co-captain left out (made by a role change) says so too: nobody is tracked as holding the code.
+  assert.match(text(draw({ teams: [], players: ["r2"] })), /Sharks gets a new captain code/);
 });
 
 test("new captain codes are shown once with a copy button each and go on Done; nothing else carries a code", async () => {
@@ -220,21 +219,21 @@ test("wiring: the manage screen shows the new codes before it reloads, and the o
   for (const src of [manage, picked]) assert.doesNotMatch(src, /localStorage|sessionStorage|saveTeam|console\./, "codes are never kept or logged");
 });
 
-// Reviewer, PR 402 (RR402): removing the person who holds the captain code gives the team a new
-// one, answered once to the captain who removed them. This device keeps it in place of the old one
-// (which stopped working) and the page shows it once to pass on.
-test("after Remove: a new captain code in the reply replaces this device's old one; none leaves the saved team as it was", () => {
+// Decision 0048 D-N03: any captain taken off, stepping down or leaving gives the team a new captain
+// code, answered once (tests/team-page-new-code.test.ts presses the real buttons).
+test("a new captain code in a reply replaces this device's old one; none leaves the saved team as it was", () => {
   const saved = { leagueId: "l1", seasonId: "s1", teamId: "t1", name: "Sharks", captainCode: "a".repeat(36), joinCode: "j".repeat(12) };
-  assert.deepEqual(newCodeAfterRemove(saved, { left: true, captainCode: "n".repeat(36) } as never), { code: "n".repeat(36), save: { ...saved, captainCode: "n".repeat(36) } });
-  for (const reply of [{ left: true }, { captainCode: "" }, { captainCode: 7 }, null, undefined]) assert.equal(newCodeAfterRemove(saved, reply as never), null);
-  assert.match(CARRY_WORDS.holderRemoved("Ann"), /^Ann held the team's captain code, so the team has a new one\. The old code, and any phone or account that used it, no longer runs the team\.$/);
+  assert.deepEqual(newCodeAfterChange(saved, { left: true, captainCode: "n".repeat(36) } as never), { code: "n".repeat(36), save: { ...saved, captainCode: "n".repeat(36) } });
+  for (const reply of [{ left: true }, { captainCode: "" }, { captainCode: 7 }, null, undefined]) {
+    assert.equal(newCodeAfterChange(saved, reply as never), null);
+    assert.equal(newCodeIn(reply as never), null);
+  }
+  assert.match(CARRY_WORDS.captainRemoved("Ann"), /^Ann was a captain, so the team has a new captain code\. The old code, and any phone or account that used it, no longer runs the team\.$/);
+  assert.match(CARRY_WORDS.captainSteppedDown("Ann"), /^Ann is no longer a captain, so the team has a new captain code\./);
+  assert.match(CARRY_WORDS.captainLeft, /Pass it to the team's other captains now: it's shown here this once\.$/);
 });
 
-test("wiring: Remove keeps the new code on this device and shows it once with a copy button; it is never logged", () => {
+test("the team page never logs or stores a code outside the saved-teams store", () => {
   const team = read("app/leagues/team/team-page.tsx");
-  assert.match(team, /const fresh = r\.ok \? newCodeAfterRemove\(saved, r\.data\) : null;\s*if \(fresh\) \{\s*setNewCode\(\{ code: fresh\.code, player: p\.name, kept: saveTeam\(deviceStore\(\), fresh\.save\) \}\);\s*onSaved\(\);/);
-  assert.match(team, /\{newCode && <HolderNewCode \{\.\.\.newCode\} onClose=\{\(\) => setNewCode\(null\)\} \/>\}/);
-  assert.match(team, /<CopyButton text=\{code\} label="Copy the new captain code" \/>/);
-  assert.match(team, /\{kept \? CARRY_WORDS\.holderCodeKept : CARRY_WORDS\.holderCodeNotKept\}/);
-  assert.doesNotMatch(team, /console\.|sessionStorage|localStorage/, "the code goes only through the saved-teams store");
+  assert.doesNotMatch(team, /console\.|sessionStorage|localStorage/);
 });

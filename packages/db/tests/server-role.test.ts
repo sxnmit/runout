@@ -216,8 +216,6 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.results.rev",
       "league.results.state",
       "league.roster.display_name",
-      // 0241: who holds the team's captain code (cleared when a removal gives the team a new one).
-      "league.roster.holds_code",
       "league.roster.left_at",
       "league.roster.player_id",
       "league.roster.role",
@@ -239,7 +237,6 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.seasons.updated_at",
       "league.seasons.weekday",
       "league.teams.captain_code_hash",
-      "league.teams.code_from_operator",
       "league.teams.division_id",
       "league.teams.join_code_hash",
       "league.teams.name",
@@ -555,7 +552,7 @@ test("every table has row security on, and the public roles' write policies can 
 });
 
 test("0012 may run before 0007 to 0010, which are waiting in open pull requests, 0016 skips the unused 0015, and 0018 skips #229's 0017; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0237", "0238", "0239", "0240"]);
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234"]);
   const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql", "0011_signup_codes.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
   assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"].sort(), "some have landed");
@@ -618,14 +615,6 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
   assert.deepEqual(migrationOrder([...teams, "0232_a.sql", "0233_b.sql", "0234_c.sql", ...exportPair]).slice(-4), ["0233_b.sql", "0234_c.sql", ...exportPair]);
   assert.throws(() => migrationOrder([...teams, "0232_a.sql", "0236_account_export_access.sql"]), /0235 is missing/, "0236 needs 0235");
   assert.throws(() => migrationOrder([...teams, "0232_a.sql", ...exportPair, "0237_next.sql"].filter((f) => f !== "0236_account_export_access.sql")), /0236 is missing/, "0236 itself is not waiting");
-  // 0241 (who holds a team's captain code, PR 402) skips 0237 to 0240 until they land, and runs after them once they do; 0242 may not skip 0241.
-  const withExport = [...teams, "0232_a.sql", ...exportPair];
-  assert.deepEqual(migrationOrder([...withExport, "0241_league_code_holder.sql"]).at(-1), "0241_league_code_holder.sql");
-  assert.deepEqual(
-    migrationOrder([...withExport, "0237_a.sql", "0238_b.sql", "0239_c.sql", "0240_d.sql", "0241_league_code_holder.sql"]).slice(-5),
-    ["0237_a.sql", "0238_b.sql", "0239_c.sql", "0240_d.sql", "0241_league_code_holder.sql"],
-  );
-  assert.throws(() => migrationOrder([...withExport, "0242_next.sql"]), /0241 is missing/, "0241 itself is not waiting");
 });
 
 test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {
