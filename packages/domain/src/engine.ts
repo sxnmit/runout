@@ -3,8 +3,9 @@
 //
 // The format: every living player is shuffled and paired off for the round. With
 // an odd number, one player sits out with a bye. When every match of the round
-// has been played, the survivors are shuffled again for the next round. Losing
-// costs a life, and the last player with a life wins.
+// has been played, the survivors are shuffled again for the next round, keeping
+// rematches as few as it can (none at all while a field of up to EXACT_MAX has
+// a draw without one). Losing costs a life, and the last player with a life wins.
 
 import { CANCELLED, cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
 import { isWholeDollars, MAX_ENTRY } from "./money.ts";
@@ -374,11 +375,141 @@ function assignTables(t: Tournament): void {
   }
 }
 
+/** How many shuffles a draw tries while looking for one with no rematch. */
+const MAX_SHUFFLES = 5000;
+
+/**
+ * Up to this many players, a draw whose shuffles all had a rematch is checked
+ * by an exact search for one without (see rematchFreeDraw). Bigger fields only
+ * get the shuffles and the swap step, which keep rematches far fewer but can
+ * miss a rematch-free draw on a crowded history.
+ */
+export const EXACT_MAX = 20;
+
+/**
+ * What drawing each pair of `pool` again would cost, by their place in the
+ * pool: 2 for every time they have met, plus 1 more if they met in the round
+ * just played. Pairs who never met cost nothing. So a draw with fewer earlier
+ * meetings always costs less (one pair who met twice costs the same as two
+ * pairs who met once), and a back-to-back rematch costs more than an older
+ * one. A late player has met nobody, so every pair with them is free.
+ */
+function rematchCosts(t: Tournament, pool: Player[]): Int32Array {
+  const n = pool.length;
+  const at = new Map(pool.map((p, i) => [p.id, i]));
+  const costs = new Int32Array(n * n);
+  for (const m of t.matches) {
+    const a = at.get(m.a);
+    const b = at.get(m.b);
+    if (a === undefined || b === undefined) continue;
+    const add = 2 + (m.round === t.round ? 1 : 0);
+    costs[a * n + b] += add;
+    costs[b * n + a] += add;
+  }
+  return costs;
+}
+
+/** The cost of pairing `order` off two at a time from the top. */
+function drawCost(order: number[], costs: Int32Array, n: number): number {
+  let cost = 0;
+  for (let i = 0; i + 1 < order.length; i += 2) cost += costs[order[i] * n + order[i + 1]];
+  return cost;
+}
+
+/**
+ * An exact search for a draw with no rematch at all, or null when there is
+ * none. `seq` is everyone in the pool, in the order of the best shuffle, so
+ * the search starts from that shuffle and the draw keeps its randomness. With
+ * an odd field one player pairs with an empty seat, the bye, and only those in
+ * `mayTakeBye` may. Depth first, always pairing the first unpaired seat, and
+ * remembering every set of seats already shown to have no way out, so it ends
+ * fast even when no rematch-free draw exists. Uses no randomness.
+ */
+function rematchFreeDraw(seq: number[], mayTakeBye: boolean[], costs: Int32Array, n: number): { order: number[]; bye: number | null } | null {
+  const seats = seq.length % 2 === 1 ? [...seq, -1] : seq;
+  const m = seats.length;
+  const full = (1 << m) - 1;
+  const deadEnd = new Uint8Array(1 << m);
+  const pairs: number[] = [];
+  const free = (a: number, b: number) => (a < 0 ? mayTakeBye[b] : b < 0 ? mayTakeBye[a] : costs[a * n + b] === 0);
+  const pairOff = (taken: number): boolean => {
+    if (taken === full) return true;
+    if (deadEnd[taken]) return false;
+    let i = 0;
+    while (taken & (1 << i)) i++;
+    for (let j = i + 1; j < m; j++) {
+      if (taken & (1 << j) || !free(seats[i], seats[j])) continue;
+      pairs.push(seats[i], seats[j]);
+      if (pairOff(taken | (1 << i) | (1 << j))) return true;
+      pairs.length -= 2;
+    }
+    deadEnd[taken] = 1;
+    return false;
+  };
+  if (!pairOff(0)) return null;
+  const order: number[] = [];
+  let bye: number | null = null;
+  for (let k = 0; k < pairs.length; k += 2) {
+    const [a, b] = [pairs[k], pairs[k + 1]];
+    if (a < 0 || b < 0) bye = a < 0 ? b : a;
+    else order.push(a, b);
+  }
+  return { order, bye };
+}
+
+/**
+ * Lowers the cost of a draw that still has rematches by swapping players
+ * between two matches, or swapping the bye with someone who may also take
+ * it, while that makes the draw cheaper. For matches a-b and x-y it tries a-x
+ * with b-y, then a-y with b-x; when both are cheaper by the same amount, a-x
+ * with b-y is kept. Changes `order` in place and returns the bye. Uses no
+ * randomness, so the draw stays fixed by the seed. Exported for tests only.
+ */
+export function fewerRematches(order: number[], bye: number | null, mayTakeBye: boolean[], costs: Int32Array, n: number): number | null {
+  const c = (x: number, y: number) => costs[x * n + y];
+  for (let better = true; better; ) {
+    better = false;
+    for (let i = 0; i < order.length; i += 2) {
+      for (let j = i + 2; j < order.length; j += 2) {
+        const [a, b, x, y] = [order[i], order[i + 1], order[j], order[j + 1]];
+        const now = c(a, b) + c(x, y);
+        const crossed = c(a, x) + c(b, y);
+        const swapped = c(a, y) + c(b, x);
+        if (crossed < now && crossed <= swapped) {
+          order[i + 1] = x;
+          order[j] = b;
+          better = true;
+        } else if (swapped < now) {
+          order[i + 1] = y;
+          order[j + 1] = b;
+          better = true;
+        }
+      }
+    }
+    if (bye === null) continue;
+    for (let k = 0; k < order.length; k++) {
+      const partner = order[k ^ 1];
+      if (mayTakeBye[order[k]] && c(bye, partner) < c(order[k], partner)) {
+        [bye, order[k]] = [order[k], bye];
+        better = true;
+      }
+    }
+  }
+  return bye;
+}
+
 /**
  * Draws the next round in place. Ends the tournament if one player is left.
- * The draw is one plain shuffle, recorded as it happened, so it can be shown.
- * It depends only on the seed, the round and who is alive, never on `rng`,
- * which is used for match ids alone.
+ * The bye and the order are shuffled until nobody meets someone they have
+ * already played, trying up to MAX_SHUFFLES times. The first shuffle is the
+ * plain one, so a round that has no rematch anyway is drawn exactly as before.
+ * When no shuffle is free of rematches and the field has up to EXACT_MAX
+ * players, an exact search looks for a draw that is, starting from the
+ * cheapest shuffle. If there is still a rematch, the cheapest shuffle (see
+ * rematchCosts) is made cheaper by swapping players, and kept. The draw is
+ * recorded as it happened, so it can be shown. It depends only on the seed,
+ * the round, who is alive and who has met, never on `rng`, which is used for
+ * match ids alone.
  */
 function drawRound(t: Tournament, rng: Rng): void {
   const random = drawRng(t.seed, t.round + 1);
@@ -387,25 +518,49 @@ function drawRound(t: Tournament, rng: Rng): void {
     t.status = "done";
     return;
   }
+  const n = pool.length;
+  const costs = rematchCosts(t, pool);
   t.round += 1;
 
-  let bye: Player | null = null;
-  if (pool.length % 2 === 1) {
-    // The bye goes to someone with the fewest byes so far, picked at random,
-    // so nobody sits out twice before everyone has sat out once.
-    const fewest = Math.min(...pool.map((p) => p.byes));
-    const candidates = pool.filter((p) => p.byes === fewest);
-    bye = candidates[Math.floor(random() * candidates.length)];
-    bye.byes += 1;
-  }
+  // With an odd number, the bye goes to someone with the fewest byes so far,
+  // picked at random, so nobody sits out twice before everyone has sat out once.
+  // A late player starts level with the fewest (see addPlayer), so they may
+  // take it too.
+  const fewest = Math.min(...pool.map((p) => p.byes));
+  const mayTakeBye = pool.map((p) => n % 2 === 1 && p.byes === fewest);
+  const candidates = pool.flatMap((_, i) => (mayTakeBye[i] ? [i] : []));
+  const everyone = pool.map((_, i) => i);
 
-  const order = shuffle(
-    pool.filter((p) => p !== bye).map((p) => p.id),
-    random,
-  );
-  t.draws.push({ round: t.round, at: Date.now(), order, bye: bye?.id ?? null });
-  for (let i = 0; i < order.length; i += 2) {
-    t.matches.push({ id: uid(6, rng), round: t.round, a: order[i], b: order[i + 1], table: null, winner: null });
+  let bye: number | null = null;
+  let order: number[] = [];
+  let best = Infinity;
+  for (let tries = 0; tries < MAX_SHUFFLES && best > 0; tries++) {
+    const sitsOut = candidates.length ? candidates[Math.floor(random() * candidates.length)] : null;
+    const dealt = shuffle(
+      everyone.filter((i) => i !== sitsOut),
+      random,
+    );
+    const cost = drawCost(dealt, costs, n);
+    if (cost < best) {
+      best = cost;
+      bye = sitsOut;
+      order = dealt;
+    }
+  }
+  if (best > 0 && n <= EXACT_MAX) {
+    const exact = rematchFreeDraw(bye === null ? order : [bye, ...order], mayTakeBye, costs, n);
+    if (exact) {
+      ({ order, bye } = exact);
+      best = 0;
+    }
+  }
+  if (best > 0) bye = fewerRematches(order, bye, mayTakeBye, costs, n);
+
+  if (bye !== null) pool[bye].byes += 1;
+  const ids = order.map((i) => pool[i].id);
+  t.draws.push({ round: t.round, at: Date.now(), order: ids, bye: bye === null ? null : pool[bye].id });
+  for (let i = 0; i < ids.length; i += 2) {
+    t.matches.push({ id: uid(6, rng), round: t.round, a: ids[i], b: ids[i + 1], table: null, winner: null });
   }
   assignTables(t);
 }
