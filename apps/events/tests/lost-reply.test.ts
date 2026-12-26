@@ -365,6 +365,21 @@ test("an event deleted elsewhere answers deleted, on a plain send and on a lost 
   }
 });
 
+test("an older snapshot with the same save ID cannot acknowledge the current edit", async () => {
+  const { cloud, device } = await savedOnce();
+  device.add("Ann");
+  cloud.loseReply();
+  await device.send();
+  const id = device.copy().saveId;
+  device.add("Ben");
+  device.keepAsIs({ ...device.copy(), saveId: id });
+  device.reopen();
+  assert.deepEqual(await device.send(), ["saved", "saved"]);
+  assert.deepEqual(cloud.decisions.slice(-2), ["replay", "update"]);
+  assert.deepEqual(cloud.row()?.priv.players, ["Ann", "Ben"]);
+  assert.equal(device.copy().unsent, false);
+});
+
 test("a stale retry only counts with the exact private save at the next revision", async () => {
   const { cloud, device } = await savedOnce();
   device.add("Ann");

@@ -60,6 +60,12 @@ export async function sendNext<T extends Stored>(deps: SendDeps<T>): Promise<Sen
     deps.keep(copy);
     earlier = undefined;
   }
+  // A mismatched record left on disk must never let an older payload acknowledge
+  // the current edit. Split the IDs and settle the original payload first.
+  if (earlier && earlier.saveId === copy.saveId && !sameSnapshot(earlier.t, copy.t)) {
+    copy = { ...copy, saveId: deps.newSaveId() };
+    deps.keep(copy);
+  }
   if (earlier && earlier.saveId !== copy.saveId) return sendEarlier(earlier, deps);
 
   // Copies queued before save ids existed get one now, kept with the copy for every retry.
@@ -128,10 +134,12 @@ async function resend<T extends Stored>(earlier: Unanswered<T>, deps: SendDeps<T
   const stored = await deps.load(earlier.t.id, key);
   if (!stored) return { status: "error" };
   if (!stored.exactPrivate || !stored.priv || stored.rev !== earlier.rev + 1) return result;
-  // sameState handles reordered JSON keys but deliberately ignores the timestamp.
-  return stored.priv.updatedAt === earlier.t.updatedAt && sameState(stored.priv, earlier.t)
-    ? { status: "saved", rev: stored.rev }
-    : result;
+  return sameSnapshot(stored.priv, earlier.t) ? { status: "saved", rev: stored.rev } : result;
+}
+
+// sameState handles reordered JSON keys but deliberately ignores the timestamp.
+function sameSnapshot(a: Stored, b: Stored): boolean {
+  return a === b || (a.updatedAt === b.updatedAt && sameState(a, b));
 }
 
 /** Sends again the save whose reply was lost, before the change made after it. */
