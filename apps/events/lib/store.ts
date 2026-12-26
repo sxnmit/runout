@@ -34,6 +34,13 @@ export type Saved<T extends Stored = Tournament> = {
    * lost is answered again instead of being called a conflict.
    */
   saveId?: string;
+  /**
+   * The last change this device sent with no answer back yet: the copy it
+   * carried, the revision it was based on, its save id and how many undo
+   * steps led to it. It may have been saved even though no reply came. Kept
+   * until a save gets an answer (lost-reply.ts).
+   */
+  unanswered?: { t: T; rev: number; saveId: string; undo: number };
 };
 export type IndexEntry = { id: string; name: string; date: string; updatedAt: number; kind?: string };
 
@@ -124,7 +131,7 @@ export function removeLocal(id: string): void {
 // What the database says to a save, or a sign-up, for an event that was deleted (0010_event_lifecycle.sql).
 const WAS_DELETED = "this event was deleted";
 
-type PushOutcome =
+export type PushOutcome =
   | { status: "saved"; rev: number }
   | { status: "stale" }
   /** The event was deleted: nothing is sent or followed after this. */
