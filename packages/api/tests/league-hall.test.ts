@@ -13,7 +13,8 @@ import { freshDatabase, pgliteConnection, pgliteStore } from "@runout/db/local";
 import { leagueStoreOver } from "@runout/db/league";
 import { handleLeague, type LeagueDeps } from "../src/server/index.ts";
 import { SIGN_IN_HEADER, WRITES_PER_MINUTE, type LeagueRequestLog } from "../src/server/league/handle.ts";
-import { NOT_HALL_OWNER, NOT_YOUR_HALL, SIGN_IN_RAN_OUT } from "../src/server/league/hall.ts";
+import { NOT_HALL_OWNER, NOT_YOUR_HALL, NOT_YOUR_HALL_LIST, SIGN_IN_RAN_OUT } from "../src/server/league/hall.ts";
+import { PUBLIC_READS_PER_MINUTE } from "../src/server/venue-finder-handle.ts";
 import type { ApiError } from "../src/contract.ts";
 
 const ISSUER = "https://abcdefghijklmnop.supabase.co/auth/v1";
@@ -56,7 +57,7 @@ async function token(user: string, ranOut = false): Promise<string> {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Sent = { status: number; body: { data: any; error?: ApiError } };
-type CallOpts = { body?: unknown; key?: string; as?: string; signIn?: string; ip?: string };
+type CallOpts = { body?: unknown; key?: string; as?: string; signIn?: string; authorization?: string; ip?: string };
 
 async function setup(over: Partial<LeagueDeps> = {}) {
   const pg = await freshDatabase();
@@ -93,6 +94,7 @@ async function setup(over: Partial<LeagueDeps> = {}) {
     if (o.key) headers.authorization = `Bearer ${o.key}`;
     if (o.as) headers[o.key ? SIGN_IN_HEADER : "authorization"] = `Bearer ${await token(o.as)}`;
     if (o.signIn !== undefined) headers[SIGN_IN_HEADER] = o.signIn;
+    if (o.authorization !== undefined) headers.authorization = o.authorization;
     const res = await handleLeague(new Request(`https://runout.test${path}`, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), deps);
     return { status: res.status, body: await res.json() };
   };
@@ -368,5 +370,86 @@ test("only 0228's functions change a league's hall: runout_server has no plain u
     leagueStoreOver(pgliteConnection(t.pg)).transaction((tx) => tx.sql.query("insert into league.leagues (name, venue_id) values ('Sneaky', $1::uuid)", [UPTOWN_PAGE])),
     /permission denied/,
   );
+  await t.pg.close();
+});
+
+// GET /api/v1/leagues/halls/:hallId: the hall owner's list, for the Remove step on the hall's edit page.
+
+test("a hall page's owner sees every league that names the page or its linked venue account, by name, public fields only", async () => {
+  const t = await setup();
+  const b = await t.league("Bankers Night");
+  const a = await t.league("Aces League");
+  const c = await t.league("Cutters");
+  const u = await t.league("Uptown Mondays");
+  assert.equal((await t.call("POST", b.hall, { body: { venueId: SHY_PAGE }, key: b.key, as: OP })).status, 200);
+  assert.equal((await t.call("POST", a.hall, { body: { venueId: SHY_ACCOUNT }, key: a.key, as: ADMIN })).status, 200);
+  assert.equal((await t.call("POST", c.hall, { body: { venueId: SHY_PAGE }, key: c.key, as: OP })).status, 200);
+  assert.equal((await t.call("POST", u.hall, { body: { venueId: UPTOWN_PAGE }, key: u.key, as: ADMIN })).status, 200);
+  assert.equal((await t.call("PATCH", `/api/v1/leagues/${c.id}`, { body: { archived: true }, key: c.key })).status, 200);
+
+  const r = await t.call("GET", `/api/v1/leagues/halls/${SHY_PAGE.toUpperCase()}`, { as: HALL_OWNER });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.data, {
+    leagues: [
+      { id: a.id, name: "Aces League", archived: false, through: "venue" },
+      { id: b.id, name: "Bankers Night", archived: false, through: "hall" },
+      { id: c.id, name: "Cutters", archived: true, through: "hall" },
+    ],
+  });
+  const text = JSON.stringify(r.body);
+  for (const secret of [a.key, b.key, c.key, OP, ADMIN]) assert.ok(!text.includes(secret), "no key or account id goes out");
+  // Uptown (no linked account) lists only its own league; a hall with none lists nothing.
+  assert.deepEqual((await t.call("GET", `/api/v1/leagues/halls/${UPTOWN_PAGE}`, { as: HALL_OWNER })).body.data.leagues.map((l: { id: string }) => l.id), [u.id]);
+  // The owner of a hidden hall page sees its list too.
+  assert.deepEqual((await t.call("GET", `/api/v1/leagues/halls/${CUE_ROOM_PAGE}`, { as: OP })).body.data, { leagues: [] });
+
+  // Remove (the owner's DELETE) takes it off the list and out of Leagues near you.
+  assert.equal((await t.call("DELETE", b.hall, { as: HALL_OWNER })).status, 200);
+  assert.deepEqual((await t.call("GET", `/api/v1/leagues/halls/${SHY_PAGE}`, { as: HALL_OWNER })).body.data.leagues.map((l: { id: string }) => l.id), [a.id, c.id]);
+  assert.ok(!(await t.near()).includes(b.id));
+  await t.pg.close();
+});
+
+test("only the hall page's owners get the list: staff, an owner of the linked venue account only, an admin, an outsider and an id that is no page all get the same 404", async () => {
+  const t = await setup();
+  const l = await t.league();
+  assert.equal((await t.call("POST", l.hall, { body: { venueId: SHY_PAGE }, key: l.key, as: OP })).status, 200);
+  const path = `/api/v1/leagues/halls/${SHY_PAGE}`;
+  for (const who of [OP, ACCOUNT_OWNER, ADMIN, OUTSIDER, BACK_ROOM_OWNER]) {
+    const r = await t.call("GET", path, { as: who });
+    assert.equal(r.status, 404, who);
+    assert.equal(r.body.error?.code, "not-found");
+    assert.equal(r.body.error?.message, NOT_YOUR_HALL_LIST);
+    assert.equal(r.body.data, undefined);
+  }
+  // A hidden page that isn't yours, a venue account id and an id that is nothing: the same answer.
+  for (const id of [CUE_ROOM_PAGE, SHY_ACCOUNT, NOWHERE]) {
+    const r = await t.call("GET", `/api/v1/leagues/halls/${id}`, { as: HALL_OWNER });
+    assert.equal(r.status, 404, id);
+    assert.equal(r.body.error?.message, NOT_YOUR_HALL_LIST);
+  }
+  // Signed out, or with a sign-in that has run out: 401. The operator key is no sign-in.
+  assert.equal((await t.call("GET", path)).status, 401);
+  assert.equal((await t.call("GET", path, { key: l.key })).status, 401);
+  assert.equal((await t.call("GET", path, { authorization: `Bearer ${await token(HALL_OWNER, true)}` })).status, 401);
+  // A path that isn't an id isn't a route.
+  assert.equal((await t.call("GET", "/api/v1/leagues/halls/shy-lounge", { as: HALL_OWNER })).status, 404);
+  await t.pg.close();
+});
+
+test("the hall list is counted per address like Leagues near you, and the request log keeps no hall id", async () => {
+  const t = await setup();
+  const ip = "203.0.113.77";
+  const path = `/api/v1/leagues/halls/${SHY_PAGE}`;
+  for (let i = 0; i < PUBLIC_READS_PER_MINUTE; i++) {
+    const r = await t.call("GET", path, { as: HALL_OWNER, ip });
+    assert.equal(r.status, 200, `read ${i + 1}`);
+  }
+  const over = await t.call("GET", path, { as: HALL_OWNER, ip });
+  assert.equal(over.status, 429);
+  assert.equal(over.body.error?.code, "rate-limited");
+  assert.equal((await t.call("GET", path, { as: HALL_OWNER })).status, 200, "another address still reads");
+  for (const line of t.logs) assert.ok(!JSON.stringify(line).includes(SHY_PAGE), JSON.stringify(line));
+  assert.ok(t.logs.some((line) => line.route === "GET /api/v1/leagues/halls/:hallId"));
   await t.pg.close();
 });

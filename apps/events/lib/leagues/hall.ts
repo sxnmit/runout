@@ -15,7 +15,7 @@ export type HallChoice = { id: string; kind: "hall" | "venue"; name: string; cit
 export type LeagueHall = { id: string; kind: "hall" | "venue" | null; name: string | null; city: string | null; listed: boolean; missing: boolean };
 
 /** The one call the hall screens make; tests pass a stand-in. */
-export type HallCall = <T>(method: "GET" | "POST", path: string, opts: { key?: string | null; signIn?: string | null; body?: unknown }) => Promise<LeagueResult<T>>;
+export type HallCall = <T>(method: "GET" | "POST" | "DELETE", path: string, opts: { key?: string | null; signIn?: string | null; body?: unknown }) => Promise<LeagueResult<T>>;
 
 export const HALLS_PATH = "/me/halls";
 export const hallPath = (leagueId: string) => `${leaguePath(leagueId)}/hall`;

@@ -28,6 +28,7 @@ import { SAVED_KEY, forgetLeague, forgetTeam, leagueKeyOf, readSaved, saveLeague
 import { fixturePath, seasonPath, teamPath } from "../lib/leagues/api.ts";
 import type { Fixture } from "../lib/leagues/types.ts";
 import { HALLS_PATH, hallPath } from "../lib/leagues/hall.ts";
+import { hallLeaguesPath } from "../lib/leagues/hall-leagues.ts";
 
 const L = "11111111-1111-4111-8111-111111111111";
 const S = "22222222-2222-4222-8222-222222222222";
@@ -238,6 +239,7 @@ test("every league path the screens build is a route on the server", () => {
     `${seasonPath(L, S)}/finish`,
     HALLS_PATH,
     hallPath(L),
+    hallLeaguesPath(F),
   ];
   assert.ok(patterns.length >= 25, `read ${patterns.length} server patterns`);
   for (const p of paths) assert.ok(known(p), `no server route for ${p}`);
