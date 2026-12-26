@@ -4,7 +4,10 @@
 // manager, signed in: open appeals to uphold or reject, correcting or voiding
 // any match played at the venue (found through a player's matches), and
 // sending a finished event's results to the venue's rankings (any staff
-// member with the event's director key).
+// member with the event's director key). The sign-in is this browser's
+// Supabase session (lib/account-token.ts); the appeals are read again when
+// someone signs in, out or as someone else, and each button sends the newest
+// token, so an hour-old page still works after Supabase refreshes it.
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -18,57 +21,91 @@ import {
 } from "@runout/api/rankings-client";
 import type { AppealReply, ProfileHistoryPoint } from "@runout/api/rankings";
 import type { GameType } from "@runout/domain/rating";
-import { useAccountToken } from "@/lib/account-token";
+import { signInKey, signInNow, tokenNow, useSignIn } from "@/lib/account-token";
 import { GAME_LABEL, GAME_OPTIONS, Page, when } from "./common";
 
 export default function Manage({ venueId }: { venueId: string }) {
-  const token = useAccountToken();
-  if (!token) {
+  const signIn = useSignIn();
+  const board = `/rankings?venue=${encodeURIComponent(venueId)}`;
+  if (signIn.kind === "loading") {
+    return (
+      <Page eyebrow="Venue rankings" title="Rankings desk">
+        <p className="empty">Loading</p>
+      </Page>
+    );
+  }
+  if (signIn.kind !== "in") {
+    const next = `/rankings/manage/${encodeURIComponent(venueId)}`;
     return (
       <Page eyebrow="Venue rankings" title="Sign in to manage rankings">
         <p className="banner" role="status">
-          This page is for the venue&apos;s owner and managers. Sign in with your venue account to answer appeals and correct results.
+          {signIn.kind === "off"
+            ? "Accounts aren't switched on here yet, so the rankings desk can't open."
+            : "This page is for the venue's owner and managers. Sign in with your venue account to answer appeals and correct results."}
         </p>
-        <Link className="btn primary" href="/account/sign-in">
-          Sign in
-        </Link>
-        <Link href={`/rankings?venue=${venueId}`}>See this venue&apos;s leaderboard</Link>
+        {signIn.kind === "signed-out" && (
+          <Link className="btn primary" href={`/account/sign-in?next=${encodeURIComponent(next)}`}>
+            Sign in
+          </Link>
+        )}
+        <Link href={board}>See this venue&apos;s leaderboard</Link>
       </Page>
     );
   }
   return (
     <Page eyebrow="Venue rankings" title="Rankings desk">
-      <Link className="small" href={`/rankings?venue=${venueId}`}>
+      <Link className="small" href={board}>
         This venue&apos;s leaderboard
       </Link>
-      <Appeals venueId={venueId} token={token} />
-      <SendResults venueId={venueId} token={token} />
-      <Correct token={token} />
+      {/* Keyed on who is signed in: when someone else signs in (another tab), the whole desk
+          starts again, so Correct never shows the last person's looked-up matches and Send
+          results never keeps the director key they typed. A refreshed token keeps the key. */}
+      <Desk key={signInKey(signIn)} venueId={venueId} who={signInKey(signIn)} />
     </Page>
   );
 }
 
-function Appeals({ venueId, token }: { venueId: string; token: string }) {
-  const [result, setResult] = useState<RankingsResult<{ appeals: AppealReply[] }> | null>(null);
-  const load = useCallback(() => appealsFromServer(venueId, { token }).then(setResult), [venueId, token]);
+function Desk({ venueId, who }: { venueId: string; who: string }) {
+  return (
+    <>
+      <Appeals venueId={venueId} who={who} />
+      <SendResults venueId={venueId} />
+      <Correct />
+    </>
+  );
+}
+
+function Appeals({ venueId, who }: { venueId: string; who: string }) {
+  // Each answer is kept under the person it was read for, so one read late for someone
+  // signed in before is never shown to whoever is signed in now.
+  const [answers, setAnswers] = useState<Record<string, RankingsResult<{ appeals: AppealReply[] }>>>({});
+  const load = useCallback(() => {
+    // The key and the token come from one read, so an answer is never filed under someone
+    // other than the person whose token asked for it.
+    const now = signInNow();
+    const asked = `${signInKey(now)}|${venueId}`;
+    return appealsFromServer(venueId, { token: now.kind === "in" ? now.token : null }).then((r) => setAnswers((a) => ({ ...a, [asked]: r })));
+  }, [venueId]);
+  // Read again for each person (who), even without the desk's key above.
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, who]);
+  const shown = answers[`${who}|${venueId}`] ?? null;
   return (
     <section className="stack" style={{ gap: 8 }}>
       <h2 className="card-head">Open appeals</h2>
-      {result === null ? (
+      {shown === null ? (
         <p className="empty">Loading</p>
-      ) : !result.ok ? (
+      ) : !shown.ok ? (
         <p className="banner" role="status">
-          {result.status === 403 ? "Only this venue's owner or a manager can see its appeals." : result.message}
+          {shown.status === 403 ? "Only this venue's owner or a manager can see its appeals." : shown.message}
         </p>
-      ) : result.data.appeals.length === 0 ? (
+      ) : shown.data.appeals.length === 0 ? (
         <p className="muted">No open appeals.</p>
       ) : (
         <ul className="card rk-history">
-          {result.data.appeals.map((a) => (
-            <AppealRow key={a.id} a={a} token={token} onDone={load} />
+          {shown.data.appeals.map((a) => (
+            <AppealRow key={a.id} a={a} onDone={load} />
           ))}
         </ul>
       )}
@@ -76,7 +113,7 @@ function Appeals({ venueId, token }: { venueId: string; token: string }) {
   );
 }
 
-function AppealRow({ a, token, onDone }: { a: AppealReply; token: string; onDone: () => void }) {
+function AppealRow({ a, onDone }: { a: AppealReply; onDone: () => void }) {
   const [note, setNote] = useState("");
   const [choice, setChoice] = useState<"keep" | "a" | "b" | "void">("keep");
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +122,7 @@ function AppealRow({ a, token, onDone }: { a: AppealReply; token: string; onDone
   const decide = async (decision: "upheld" | "rejected") => {
     setBusy(true);
     const winner = decision === "upheld" && m && (choice === "a" || choice === "b") ? m[choice].id : undefined;
-    const r = await decideOnServer(a.id, { decision, note, ...(winner ? { winner } : {}) }, { token });
+    const r = await decideOnServer(a.id, { decision, note, ...(winner ? { winner } : {}) }, { token: tokenNow() });
     setBusy(false);
     setError(r.ok ? null : r.message);
     if (r.ok) onDone();
@@ -133,7 +170,7 @@ function AppealRow({ a, token, onDone }: { a: AppealReply; token: string; onDone
   );
 }
 
-function SendResults({ venueId, token }: { venueId: string; token: string }) {
+function SendResults({ venueId }: { venueId: string }) {
   const [eventId, setEventId] = useState("");
   const [key, setKey] = useState("");
   const [gameType, setGameType] = useState<GameType>("9-ball");
@@ -147,7 +184,7 @@ function SendResults({ venueId, token }: { venueId: string; token: string }) {
         onSubmit={async (e) => {
           e.preventDefault();
           setState({ busy: true, message: null, ok: false });
-          const r = await sendResultsOnServer(eventId.trim().toLowerCase(), { directorKey: key.trim(), venueId, gameType }, { token });
+          const r = await sendResultsOnServer(eventId.trim().toLowerCase(), { directorKey: key.trim(), venueId, gameType }, { token: tokenNow() });
           setState({
             busy: false,
             ok: r.ok,
@@ -186,13 +223,13 @@ function SendResults({ venueId, token }: { venueId: string; token: string }) {
   );
 }
 
-function Correct({ token }: { token: string }) {
+function Correct() {
   const [player, setPlayer] = useState("");
   const [history, setHistory] = useState<{ name: string; id: string; rows: ProfileHistoryPoint[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const find = async () => {
     const id = player.trim().split("/").pop() ?? "";
-    const r = await profileFromServer(id, { token });
+    const r = await profileFromServer(id, { token: tokenNow() });
     setError(r.ok ? null : r.status === 404 ? "No rated matches for that player." : r.message);
     setHistory(r.ok ? { name: r.data.player.name, id: r.data.player.id, rows: r.data.history } : null);
   };
@@ -214,7 +251,7 @@ function Correct({ token }: { token: string }) {
       {history && (
         <ol className="rk-history" aria-label={`${history.name}'s matches`}>
           {history.rows.map((h) => (
-            <CorrectRow key={h.matchId} h={h} player={history} token={token} onDone={find} />
+            <CorrectRow key={h.matchId} h={h} player={history} onDone={find} />
           ))}
         </ol>
       )}
@@ -222,7 +259,7 @@ function Correct({ token }: { token: string }) {
   );
 }
 
-function CorrectRow({ h, player, token, onDone }: { h: ProfileHistoryPoint; player: { id: string; name: string }; token: string; onDone: () => void }) {
+function CorrectRow({ h, player, onDone }: { h: ProfileHistoryPoint; player: { id: string; name: string }; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -232,7 +269,7 @@ function CorrectRow({ h, player, token, onDone }: { h: ProfileHistoryPoint; play
       setError("The other player is hidden, so the winner can't be changed from here. Void it, or ask them to appeal.");
       return;
     }
-    const r = await correctOnServer(h.matchId, kind === "void" ? { kind: "void", reason } : { kind: "change-winner", winner: winner!, reason }, { token });
+    const r = await correctOnServer(h.matchId, kind === "void" ? { kind: "void", reason } : { kind: "change-winner", winner: winner!, reason }, { token: tokenNow() });
     setError(r.ok ? null : r.status === 403 ? "Only the owner or a manager of the venue where this was played can change it." : r.message);
     if (r.ok) {
       setOpen(false);

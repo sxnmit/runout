@@ -6,9 +6,13 @@
 // in @runout/db/league/near. Only public fields go out: the league, its hall's
 // public address and each season's settings and team count. The request log
 // keeps the route pattern only, never the searched point.
+//
+// GET /api/v1/leagues/at/:hallId: the same leagues for one hall page (0237),
+// for the hall's public page; public and counted like the search. No such
+// hall page, a hidden one and a hall with none all answer { leagues: [] }.
 
 import { checkLeagueNearQuery } from "@runout/domain/league-near";
-import { leaguesInCity, leaguesNear, type FoundLeague } from "@runout/db/league/near";
+import { leaguesInCity, leaguesNear, leaguesPlayedAt, type FoundLeague } from "@runout/db/league/near";
 import { refuse } from "../http.ts";
 import type { LeagueRoute } from "./handle.ts";
 
@@ -23,7 +27,20 @@ function page(rows: FoundLeague[], limit: number, offset: number): Page {
   return { limit, offset, nextOffset: more ? offset + limit : null, results: rows.slice(0, limit) };
 }
 
+/** The leagues at one hall page, as its public page lists them. */
+export type LeaguesAtHallReply = { leagues: FoundLeague[] };
+
 export const NEAR_ROUTES: LeagueRoute[] = [
+  {
+    method: "GET",
+    pattern: "/api/v1/leagues/at/:hallId",
+    access: "public",
+    publicReads: true,
+    async run(ctx) {
+      const reply: LeaguesAtHallReply = { leagues: await leaguesPlayedAt(ctx.tx, ctx.params.hallId) };
+      return { data: reply };
+    },
+  },
   {
     method: "GET",
     pattern: "/api/v1/leagues/near",

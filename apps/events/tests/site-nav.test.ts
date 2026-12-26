@@ -65,9 +65,11 @@ test("the rankings are reachable: the site nav links the leaderboard and its pag
 });
 
 test("sign-in prompts on practice and the rankings desk link to the sign-in page", () => {
-  for (const f of ["components/practice.tsx", "components/practice-shared.tsx", "components/rankings/manage.tsx"]) {
+  for (const f of ["components/practice.tsx", "components/practice-shared.tsx"]) {
     assert.match(read(f), /href="\/account\/sign-in"/, f);
   }
+  // The rankings desk's sign-in brings the person back to the desk (?next=, afterSignIn in lib/auth.ts).
+  assert.match(read("components/rankings/manage.tsx"), /href=\{`\/account\/sign-in\?next=\$\{encodeURIComponent\(next\)\}`\}/);
 });
 
 test("memberships are reachable from the account page and a venue's staff page", () => {
