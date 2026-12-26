@@ -213,6 +213,7 @@ test("every league path the screens build is a route on the server", () => {
     `/${L}`,
     "/join",
     "/me",
+    "/near",
     `/${L}/seasons`,
     seasonPath(L, S),
     `${seasonPath(L, S)}/status`,
