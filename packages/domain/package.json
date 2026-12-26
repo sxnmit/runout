@@ -37,7 +37,8 @@
     "./director/signup-settings": "./src/director/signup-settings.ts",
     "./director/correction": "./src/director/correction.ts",
     "./director/pot": "./src/director/pot.ts",
-    "./director/results-export": "./src/director/results-export.ts"
+    "./director/results-export": "./src/director/results-export.ts",
+    "./director/run-again": "./src/director/run-again.ts"
   },
   "scripts": {
     "lint": "eslint",

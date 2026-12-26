@@ -30,6 +30,7 @@ import {
   type MenuItem,
   type Question,
 } from "@/components/director/manage/manage-view";
+import { RunAgainCard } from "@/components/director/run-again/run-again-card";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -101,6 +102,7 @@ export default function ManageScreen() {
           <Menu items={manageMenu(t)} onOpen={open} onReopen={() => void change(reopenStep())} busy={busy} />
           {problem ? <Alert text={problem} /> : null}
           <Results t={t} directorKey={saved.key} />
+          <RunAgainCard event={t} />
         </>
       ) : null}
 
