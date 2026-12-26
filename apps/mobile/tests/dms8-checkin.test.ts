@@ -232,7 +232,11 @@ test("the door shows why a finished payment at the previous entry price is locke
   const both = checkIn(checkIn(lives("Thursday Lives"), ann), zoe);
   const paid = paidStep(both.players[0].id, false)(both);
   const running = start(updateSettings(paid, { entryFee: paid.entryFee + 10 }));
-  const view = checkInView(endEarly(running, ""), regs);
+  const done = endEarly(running, "");
+  const view = checkInView(done, regs);
+  assert.equal(view.walkInLabel, null);
+  assert.match(view.help, /finished/);
+  assert.equal(checkInView(done, regs, "zed").empty, "Nobody signed up matches “zed”.");
   assert.match(view.confirmed.find((r) => r.name === "Ann")?.paid?.lockedNote ?? "", /locked/);
   assert.equal(view.confirmed.find((r) => r.name === "Zoe")?.paid?.lockedNote, undefined);
 });
@@ -256,6 +260,8 @@ test("A2: on a cancelled event check-in is locked, and a check-in sent anyway is
   const t = cancelEvent(lives("Thursday Lives"), "Power cut");
   const v = checkInView(t, regs);
   assert.equal(v.locked, true);
+  assert.equal(v.walkInLabel, null);
+  assert.match(v.help, /cancelled/);
   for (const r of v.confirmed) assert.equal(checkInStep(r, regs), null);
   const p = await phone(t);
   assert.deepEqual(await p.event.apply((x) => checkIn(x, ann)), { ok: false, message: CANCELLED });

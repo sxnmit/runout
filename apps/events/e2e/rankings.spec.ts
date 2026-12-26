@@ -59,7 +59,7 @@ test("a spectator reads the leaderboard, shows provisional players, and opens a 
   await expect(board.getByRole("listitem").nth(2)).toContainText("Provisional");
   await page.getByRole("link", { name: "Ann Lee" }).click();
   await expect(page.getByRole("heading", { name: "Ann Lee" })).toBeVisible();
-  await expect(page.getByLabel("Rating")).toContainText("612");
+  await expect(page.getByRole("region", { name: "Rating", exact: true })).toContainText("612");
   await expect(page.getByText("Corrected by the venue")).toBeVisible();
   await expect(page.getByText("Hidden player")).toBeVisible();
   await expect(page.getByRole("link", { name: "Hidden player" })).toHaveCount(0);

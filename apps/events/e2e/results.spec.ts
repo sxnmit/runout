@@ -87,7 +87,7 @@ test("the director downloads the games list and standings and copies a summary",
 
   // The summary, copied for a group chat.
   await results(director).getByRole("button", { name: "Copy summary" }).click();
-  await expect(director.getByRole("status")).toHaveText("Summary copied");
+  await expect(director.getByRole("status").filter({ hasText: "Summary copied" })).toHaveText("Summary copied");
   const summary = await director.evaluate(() => navigator.clipboard.readText());
   expect(summary).toMatch(/^9-Ball Lives, [A-Z][a-z]{2} \d{1,2}: 1st =SUM\(1\+1\), "Ace" Zoë, 2nd Ann Lee, 2 players\.$/);
   await expect(results(director)).toContainText(summary);

@@ -52,6 +52,7 @@ export function CheckIn({
   }, [focusCount, onFocused]);
   // Closed once the tournament starts or is called off: the list is shown as it stands.
   const locked = t.status !== "setup" || t.cancelled != null;
+  const closed = t.cancelled ? "The tournament was cancelled." : t.status === "done" ? "The tournament has finished." : null;
   const count = checkInCount(t, registrations);
   const { confirmed, waiting } = checkInRows(t, registrations, query);
   const waitingCount = registrations.filter((r) => r.status === "waitlisted").length;
@@ -112,15 +113,19 @@ export function CheckIn({
         <p ref={countRef} className="checkin-count" aria-live="polite" tabIndex={-1}>
           {hereLabel(count)}
         </p>
-        {locked ? (
+        {closed ? (
+          <p className="small muted">{closed} Check-in is closed.</p>
+        ) : locked ? (
           <p className="small muted">The tournament has started, so check-in is closed. Anyone who arrives now joins as a late player.</p>
         ) : (
           <p className="small muted">Tap a name when they arrive and they join the player list. Tap again to take them off before you start.</p>
         )}
-        <div className="grid-2">
-          <button className="btn" onClick={onWalkIn}>
-            {locked ? "Add a late player" : "Add a walk-in"}
-          </button>
+        <div className={closed ? "stack" : "grid-2"}>
+          {!closed && (
+            <button className="btn" onClick={onWalkIn}>
+              {locked ? "Add a late player" : "Add a walk-in"}
+            </button>
+          )}
           <button className="btn" onClick={onBack}>
             Back to sign-ups
           </button>
@@ -145,7 +150,9 @@ export function CheckIn({
         <p className="empty">
           {count.of === 0
             ? "Nobody is confirmed yet."
-            : `Nobody signed up matches “${query.trim()}”. ${locked ? "Add them as a late player." : "Add them as a walk-in."}`}
+            : closed
+              ? `Nobody signed up matches “${query.trim()}”.`
+              : `Nobody signed up matches “${query.trim()}”. ${locked ? "Add them as a late player." : "Add them as a walk-in."}`}
         </p>
       )}
 
@@ -156,7 +163,7 @@ export function CheckIn({
           </button>
           {showWaiting && (
             <>
-              <p className="small muted">People on the waiting list can be checked in once you confirm them on the Sign-ups tab.</p>
+              {!locked && <p className="small muted">People on the waiting list can be checked in once you confirm them on the Sign-ups tab.</p>}
               {waiting.length > 0 ? <div className="list">{waiting.map(item)}</div> : <p className="empty">Nobody on the waiting list matches.</p>}
             </>
           )}

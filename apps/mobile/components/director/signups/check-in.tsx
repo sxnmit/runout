@@ -105,9 +105,11 @@ export function CheckIn({
           <Text variant="muted">{view.help}</Text>
         </CardHeader>
         <CardContent className="flex-row gap-2">
-          <Button variant="outline" className="flex-1" onPress={onWalkIn}>
-            <Text>{view.walkInLabel}</Text>
-          </Button>
+          {view.walkInLabel && (
+            <Button variant="outline" className="flex-1" onPress={onWalkIn}>
+              <Text>{view.walkInLabel}</Text>
+            </Button>
+          )}
           <Button variant="outline" className="flex-1" onPress={onBack}>
             <Text>{CHECK_IN.back}</Text>
           </Button>
@@ -150,7 +152,7 @@ export function CheckIn({
           </Button>
           {view.waiting ? (
             <View className="gap-2">
-              <Text variant="muted">{CHECK_IN.waitingNote}</Text>
+              {!view.locked && <Text variant="muted">{CHECK_IN.waitingNote}</Text>}
               {view.waitingEmpty ? (
                 <Text variant="muted">{view.waitingEmpty}</Text>
               ) : (

@@ -359,9 +359,8 @@ async function mySignups(d: Devices, offline: boolean) {
   await page.evaluate(([k, v]) => localStorage.setItem(k, v), ["runout:me:signups", JSON.stringify({ v: 1, entries })]);
   await page.goto("/me");
   if (offline) await expect(page.getByRole("status")).toContainText("This shows what this device saw last.");
-  await expect(page.locator(".my-row .pill")).toHaveText(
-    offline ? ["You're in", "Waiting list", "You're in", "Finished"] : ["You're in", "Waiting list", "Event deleted", "Finished"],
-  );
+  // My sign-ups lists the newest sign-up first. Saturday was 20 hours ago, Thursday 30.
+  await expect(page.locator(".my-row .pill")).toHaveText(["Waiting list", "You're in", offline ? "You're in" : "Event deleted", "Finished"]);
   return page;
 }
 
@@ -431,6 +430,8 @@ const SCREENS: Screen[] = [
       d.openSignups(t.id, 3);
       await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
       await page.getByRole("button", { name: /^Check in at the door/ }).click();
+      await expect(page.getByText("The tournament has finished. Check-in is closed.")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Add a late player" })).toHaveCount(0);
       const locked = page.locator(".checkin-row", { hasText: "Ann Lee" }).getByRole("button", { name: "Paid", exact: true });
       await expect(locked).toBeDisabled();
       await expect(locked).toHaveAccessibleDescription(/locked at \$30/);
