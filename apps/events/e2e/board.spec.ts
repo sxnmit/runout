@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, createTournament, matchesOnTables, reportWinner, start, type Tournament } from "@runout/domain/engine";
+import { addPlayer, createTournament, matchesOnTables, reportWinner, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import { seeded } from "./flows";
@@ -46,6 +46,19 @@ const nextCalls = async (board: Page) => {
 const fitsOneScreen = (board: Page) =>
   board.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight && document.documentElement.scrollWidth <= window.innerWidth);
 const nameSize = (board: Page) => board.locator(".board-table .name").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+
+test("a table still playing above the new limit stays on TV under its real number", async ({ context }) => {
+  const reduced = updateSettings(start(lives(NAMES, 3), seeded(5)), { tables: 1 });
+  const [, two, three] = reduced.matches;
+  const event = drawnEarlier(reportWinner(reduced, two.id, two.a));
+  await store(context, event);
+  const board = await openBoard(context, event.id);
+  await expect(tile(board, 1)).toBeVisible();
+  await expect(tile(board, 2)).toHaveCount(0);
+  await expect(tile(board, 3)).toBeVisible();
+  expect(await sides(tile(board, 3))).toEqual([three.a, three.b].map((id) => event.players.find((p) => p.id === id)?.name));
+  expect(await fitsOneScreen(board)).toBe(true);
+});
 
 test("the board shows every table and the next calls, and follows the director", async ({ page, context }) => {
   const t = drawnEarlier(start(lives(NAMES, 2), seeded(5)));

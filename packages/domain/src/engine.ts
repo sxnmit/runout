@@ -220,6 +220,16 @@ export const matchesOnTables = (t: Pick<Tournament, "matches" | "round">) =>
   currentMatches(t)
     .filter((m) => !m.winner && m.table != null)
     .sort((a, b) => (a.table ?? 0) - (b.table ?? 0));
+
+/** Lowering the limit stops new calls immediately. A rack already called keeps its table until it ends. */
+export function tableSlots(count: number, playing: Match[]): { number: number; match: Match | null }[] {
+  const slots = new Map<number, Match | null>();
+  for (let n = 1; n <= count; n++) slots.set(n, null);
+  // matchesOnTables returns the active tables in number order, including those above the new limit.
+  for (const match of playing) if (match.table != null) slots.set(match.table, match);
+  return Array.from(slots, ([number, match]) => ({ number, match }));
+}
+
 /** Matches of the current round still waiting for a table, in the order they will be called. */
 export const matchesWaiting = (t: Pick<Tournament, "matches" | "round">) =>
   currentMatches(t).filter((m) => !m.winner && m.table == null);

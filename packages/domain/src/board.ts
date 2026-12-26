@@ -3,7 +3,7 @@
 // itself knows nothing about lives, brackets or teams. Built only from the
 // public copy of an event.
 
-import { alive, currentDraw, matchesOnTables, matchesWaiting, playerById, standings, type Match, type PublicTournament } from "./engine.ts";
+import { alive, currentDraw, matchesOnTables, matchesWaiting, playerById, standings, tableSlots, type Match, type PublicTournament } from "./engine.ts";
 
 type BoardSide = { name: string; lives: number };
 export type BoardMatch = { id: string; sides: BoardSide[] };
@@ -64,10 +64,7 @@ export function livesBoard(t: PublicTournament): Board {
           : running
             ? `${alive(t).length} of ${count} left`
             : `${count} played`,
-    tables: Array.from({ length: running ? t.tables : 0 }, (_, i) => {
-      const m = onTables.find((x) => x.table === i + 1);
-      return { number: i + 1, match: m ? match(m) : null };
-    }),
+    tables: tableSlots(running ? t.tables : 0, onTables).map(({ number, match: m }) => ({ number, match: m ? match(m) : null })),
     next: running ? matchesWaiting(t).map(match) : [],
     byes: bye ? [side(bye).name] : [],
     entrants: t.players.map((p) => p.name),

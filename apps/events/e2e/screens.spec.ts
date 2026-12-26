@@ -1118,6 +1118,17 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: "board-lower-limit",
+    title: "A rack still playing on the second table after reducing the limit to one",
+    devices: ["tv"],
+    open: async (d) => {
+      const event = madeEarlier(() => updateSettings(start(setupEvent(), seeded(7)), { tables: 1 }));
+      const page = await publicPage(d, event, "/live/:id/board");
+      await expect(page.getByRole("region", { name: "Table 2" })).toBeVisible();
+      return page;
+    },
+  },
+  {
     name: "board-cancelled",
     title: "Big-screen board of a cancelled event",
     devices: ["tv"],

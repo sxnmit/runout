@@ -3,7 +3,7 @@
 // frees the table for the next waiting match), 7 (12 tables on a 375 pt phone).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cancelTournament, currentDraw, matchesOnTables, matchesWaiting, reportWinner, standings, start, type Tournament } from "@runout/domain/engine";
+import { cancelTournament, updateSettings, currentDraw, matchesOnTables, matchesWaiting, reportWinner, standings, start, type Tournament } from "@runout/domain/engine";
 import {
   confirmWinnerLabel,
   GRID_GAP,
@@ -24,6 +24,21 @@ const side = (t: Tournament, id: string) => {
   return { id: p.id, name: p.name, lives: p.lives };
 };
 const row = (t: Tournament, m: { id: string; a: string; b: string }) => ({ id: m.id, a: side(t, m.a), b: side(t, m.b) });
+
+test("an occupied table over the new limit can be scored, then disappears until Undo", async () => {
+  const t = updateSettings(start(event(8, 3)), { tables: 1 });
+  const two = onTable(t, 2);
+  const three = onTable(t, 3);
+  const p = await phone(reportWinner(t, two.id, two.a));
+  const grid = () => roundView(held(p)).tables.map((cell) => cell.table);
+  assert.deepEqual(grid(), [1, 3]);
+  assert.equal(roundView(held(p)).tables[1].match?.id, three.id);
+  assert.deepEqual(await p.event.apply(winnerStep(three.id, three.a)), { ok: true });
+  assert.deepEqual(grid(), [1]);
+  assert.equal(roundView(held(p)).waiting.length, 1);
+  assert.ok(await p.event.undo());
+  assert.deepEqual(grid(), [1, 3]);
+});
 
 test("A1: Start on the phone makes the same draw the web makes for the same event (shared engine, one fixture)", async () => {
   for (const [count, tables] of [

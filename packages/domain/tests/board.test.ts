@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { boardGrid, deckGrid, livesBoard, slotGrid } from "../src/board.ts";
-import { addPlayer, createTournament, currentDraw, matchesOnTables, playerById, reportWinner, start, toPublic, type Tournament } from "../src/engine.ts";
+import { addPlayer, cancelTournament, createTournament, endEarly, updateSettings, currentDraw, matchesOnTables, playerById, reportWinner, start, toPublic, type Tournament } from "../src/engine.ts";
 
 function rngFrom(seed: number) {
   let s = seed >>> 0;
@@ -19,6 +19,26 @@ function field(players: number, tables: number): Tournament {
 }
 
 const names = (t: Tournament, ids: string[]) => ids.map((id) => playerById(t, id)?.name);
+
+test("a lower table limit retires occupied tables only when their racks finish", () => {
+  const rng = rngFrom(12);
+  const full = start(field(8, 3), rng);
+  const reduced = updateSettings(full, { tables: 1 });
+  const [one, two, three, next] = reduced.matches;
+  const board = (t: Tournament) => livesBoard(toPublic(t));
+  const slots = (t: Tournament) => board(t).tables.map(({ number, match }) => [number, match?.id]);
+  assert.deepEqual(reduced.matches, full.matches);
+  assert.deepEqual(slots(reduced), [[1, one.id], [2, two.id], [3, three.id]]);
+  const sparse = reportWinner(reduced, two.id, two.a, rng);
+  assert.deepEqual(slots(sparse), [[1, one.id], [3, three.id]]);
+  assert.deepEqual(board(sparse).next.map((m) => m.id), [next.id]);
+  assert.deepEqual(slots(cancelTournament(sparse, "")), []);
+  assert.deepEqual(slots(endEarly(sparse, "")), []);
+  assert.deepEqual(slots(updateSettings(sparse, { tables: 3 })), [[1, one.id], [2, next.id], [3, three.id]]);
+  const finished = reportWinner(sparse, three.id, three.a, rng);
+  assert.deepEqual(slots(finished), [[1, one.id]]);
+  assert.deepEqual(slots(reportWinner(finished, one.id, one.a, rng)), [[1, next.id]]);
+});
 
 test("before the start the board has no tables, only who is signed up", () => {
   const board = livesBoard(toPublic(field(5, 2)));
