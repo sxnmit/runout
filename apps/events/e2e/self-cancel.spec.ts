@@ -67,12 +67,17 @@ test("a player cancels from the phone they signed up with, and the next person i
   await signUp(ben, id, "Ben Ortiz", "416-555-0102");
   await expect(ben.getByRole("status")).toContainText("You're on the waiting list");
 
+  // Ann's page reads the list every few seconds; the confirm says what happens
+  // to her spot once it knows Ben is waiting.
+  await expect(ann.getByText("1 on the waiting list")).toBeVisible({ timeout: 12_000 });
+
   // Changing her mind at the confirm keeps everything as it was. Focus follows
   // the question and comes back, so a screen reader reads what changed.
   await ann.getByRole("button", { name: "Can't make it? Cancel my spot" }).click();
   const confirm = ann.getByRole("group", { name: "Cancel your spot" });
   await expect(confirm).toContainText("Your spot goes to the next person on the waiting list.");
-  await expect(confirm.getByText("Cancel your spot?")).toBeFocused();
+  // The whole question takes focus (the bold words alone are a <strong> inside it).
+  await expect(confirm.getByText(/^Cancel your spot\? Your spot goes to the next person/)).toBeFocused();
   await confirm.getByRole("button", { name: "Keep my spot" }).click();
   await expect(ann.getByRole("button", { name: "Can't make it? Cancel my spot" })).toBeFocused();
   await expect(ann.getByRole("status")).toContainText("You're in");
@@ -264,7 +269,7 @@ test("on a shared phone, someone else can sign up, and the first sign-up is one 
   await shared.getByRole("button", { name: "Not Ann Lee? Clear these details" }).click();
   const clear = shared.getByRole("group", { name: "Clear these details" });
   await expect(clear).toContainText("This phone also forgets Ann Lee's sign-up.");
-  await expect(clear.getByText("Clear these details?")).toBeFocused();
+  await expect(clear.getByText(/^Clear these details\? This phone also forgets/)).toBeFocused();
   await clear.getByRole("button", { name: "Keep it here" }).click();
   await expect(shared.getByRole("button", { name: "Not Ann Lee? Clear these details" })).toBeFocused();
   await expect(shared.getByRole("button", { name: "Back to Ann Lee's sign-up" })).toBeVisible();
@@ -295,7 +300,7 @@ test("the next person on a shared phone can forget the sign-up it holds", async 
   // Changing their mind at the confirm keeps it.
   await shared.getByRole("button", { name: "Forget this sign-up on this phone" }).click();
   const confirm = shared.getByRole("group", { name: "Forget this sign-up on this phone" });
-  await expect(confirm.getByText("Forget this sign-up on this phone?")).toBeFocused();
+  await expect(confirm.getByText(/^Forget this sign-up on this phone\? Your spot stays/)).toBeFocused();
   await confirm.getByRole("button", { name: "Keep it here" }).click();
   await expect(shared.getByRole("button", { name: "Forget this sign-up on this phone" })).toBeFocused();
 
