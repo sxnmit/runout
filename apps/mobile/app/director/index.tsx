@@ -110,6 +110,19 @@ export default function DirectorEvents() {
         </Text>
       ) : null}
 
+      {/* R5: a hall's owner or manager answers rankings appeals (signed in). */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Appeals and corrections</CardTitle>
+          <CardDescription>Run a hall? Answer players&apos; appeals on rated results: uphold one to correct the result, or reject it with a note.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button variant="outline" className="self-start" onPress={() => router.push("/rankings/desk")}>
+            <Text>Open the appeals desk</Text>
+          </Button>
+        </CardContent>
+      </Card>
+
       <View className="gap-3">
         <Text variant="h2">On this phone</Text>
         {rows === null ? (
