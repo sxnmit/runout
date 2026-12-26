@@ -129,6 +129,16 @@ export async function setRole(tx: LeagueTx, rosterId: string, role: "captain" | 
   await tx.sql.query("update league.roster set role = $2::text where id = $1::uuid", [rosterId, role]);
 }
 
+/**
+ * Gives the team a new captain code (its hash only; the caller answers the raw code once to
+ * whoever made the change): the old code, every device key for it and any account's claim on
+ * the team stop at once (0232's trigger on captain_code_hash). Decision 0048 D-N03: any captain
+ * taken off, stepping down or leaving does this, so nobody has to know who holds the old code.
+ */
+export async function newCaptainCode(tx: LeagueTx, teamId: string, captainCodeHash: string): Promise<void> {
+  await tx.sql.query("update league.teams set captain_code_hash = $2::text where id = $1::uuid", [teamId, captainCodeHash]);
+}
+
 export async function removeFromRoster(tx: LeagueTx, rosterId: string, how: "delete" | "mark-left"): Promise<void> {
   if (how === "delete") await tx.sql.query("delete from league.roster where id = $1::uuid", [rosterId]);
   else await tx.sql.query("update league.roster set left_at = now(), role = 'player' where id = $1::uuid", [rosterId]);

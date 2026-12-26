@@ -14,6 +14,8 @@ import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls } from "@/components/leagues/calls";
 import { nightMovable, nights, runLeaguePath, runStep, seasonForm, seasonPlayed, teamForCaptain, type Step } from "@/components/leagues/operator";
 import { gateScreen } from "@/components/leagues/operator-gate";
+import { StartNextCard } from "@/components/leagues/next-season-operator";
+import { CARRY_WORDS, carryFromRefusal } from "@runout/domain/league-carry";
 import { CaptainCodesCard, DivisionsCard, MatchRow, NightTools, SeasonCard, SeasonEditor, TeamForCaptain, TeamsCard } from "@/components/leagues/operator-tools";
 import { Choice, Notice, Said } from "@/components/leagues/parts";
 import { PlayoffsTab } from "@/components/leagues/playoffs-tab";
@@ -27,14 +29,15 @@ type Tab = "setup" | "schedule" | "standings" | "playoffs";
 type Page = { league: PublicLeague; season: LeagueSeason; schedule: ScheduleView | null; standings: StandingsView | null };
 
 export default function RunSeason() {
-  const { leagueId = "", seasonId = "" } = useLocalSearchParams<{ leagueId: string; seasonId: string }>();
+  const { leagueId = "", seasonId = "", made } = useLocalSearchParams<{ leagueId: string; seasonId: string; made?: string }>();
   const { access, forget } = useOperatorKey(leagueId);
   const key = access.state === "ready" ? access.key : null;
   const [stopped, setStopped] = useState(false);
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState<Tab | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
-  const [said, setSaid] = useState<{ tone: "info" | "error"; text: string } | null>(null);
+  // Start next season lands here with how many teams came (next.tsx); the words are this app's own.
+  const [said, setSaid] = useState<{ tone: "info" | "error"; text: string } | null>(typeof made === "string" && /^\d{1,3}$/.test(made) ? { tone: "info", text: CARRY_WORDS.done(Number(made)) } : null);
   // A team made for a captain: its codes are shown once, so they stay here even if the reload fails.
   const [codes, setCodes] = useState<NewTeamReply | null>(null);
   const { load, again } = useLoad<Page | null>(async () => {
@@ -55,7 +58,9 @@ export default function RunSeason() {
       if (!key) return { ok: false as const, message: "This phone doesn't run this league.", field: null, code: "no-key" };
       const out = await runStep(appLeagueDeps().api, leagueId, key, step);
       if (!out.ok && out.code === "wrong-key") setStopped(true);
-      if (out.ok) again();
+      // A new captain code changes nothing on the list, and a read again that failed would take the
+      // Teams card, and the code it shows this once, off the screen.
+      if (out.ok && step.kind !== "new-captain-code") again();
       return out;
     },
     [key, leagueId, again],
@@ -100,6 +105,7 @@ export default function RunSeason() {
         </Link>
       </View>
       {league.archived ? <Notice title="This league is archived" text="Bring it back on the league page to change anything." /> : null}
+      {!league.archived && carryFromRefusal(season.status) === null ? <StartNextCard leagueId={leagueId} seasonId={seasonId} /> : null}
       {tabs.length > 1 ? <Choice<Tab> label="Season tools" options={tabs} value={shown} onChange={setTab} /> : null}
 
       {shown === "setup" ? (

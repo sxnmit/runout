@@ -26,6 +26,7 @@ import {
   findTeamByJoinCode,
   insertTeam,
   lockTeam,
+  newCaptainCode,
   playerFor,
   removeFromRoster,
   setJoinCode,
@@ -35,6 +36,7 @@ import {
   type LockedTeam,
   type RosterRow,
 } from "@runout/db/league/teams";
+import { laterTeams } from "@runout/db/league/carry";
 import { refuse } from "../http.ts";
 import { hashKey } from "../save-event.ts";
 import type { LeagueContext, LeagueRoute } from "./handle.ts";
@@ -56,6 +58,17 @@ const refused = (message: string, path?: string): never => refuse({ code: "refus
 const joinCode = () => randomBytes(9).toString("base64url");
 /** A private code used as a bearer key: the same shape as an event's director key. */
 const privateCode = () => randomUUID() as DirectorKey;
+
+/**
+ * A new captain code for the team (decision 0048 D-N03): only its hash is stored, the raw code
+ * goes back once to the caller's reply and is never logged, audited or kept. The old code, its
+ * device keys and any account claim stop at once (0232's trigger on captain_code_hash).
+ */
+async function rotateCaptainCode(tx: LeagueTx, teamId: string): Promise<string> {
+  const code = privateCode();
+  await newCaptainCode(tx, teamId, hashKey(code));
+  return code;
+}
 
 function person(p: z.infer<typeof Person>): { name: string; phone: string; phoneKey: string; email: string | null } {
   const name = cleanName(p.name);
@@ -123,7 +136,8 @@ export const TEAM_ROUTES: LeagueRoute[] = [
     access: "code",
     async run(ctx) {
       const { team, who } = await teamFor(ctx);
-      return { data: { team: await teamView(ctx.tx, team, who), as: who } };
+      // The same team in a later season (Start next season, decision 0048): it opens with the same code.
+      return { data: { team: await teamView(ctx.tx, team, who), as: who, later: await laterTeams(ctx.tx, ctx.params.leagueId, team.id) } };
     },
   },
   {
@@ -193,6 +207,8 @@ export const TEAM_ROUTES: LeagueRoute[] = [
   },
   {
     // A captain or the operator makes a player a captain (co-captain) or steps a captain down.
+    // Stepping a captain down gives the team a new captain code (decision 0048 D-N03), answered
+    // once here to whoever made the change: the person stepped down may hold the old one.
     method: "PATCH",
     pattern: `${T}/players/:rosterId`,
     access: "code",
@@ -206,12 +222,20 @@ export const TEAM_ROUTES: LeagueRoute[] = [
         const why = captainLeaveRefusal(row.role === "captain", roster.filter((r) => r.role === "captain").length);
         if (why) refused("A team needs a captain. Make someone else captain first.");
       }
+      const captainCode = row.role === "captain" && role === "player" ? await rotateCaptainCode(ctx.tx, team.id) : null;
       await setRole(ctx.tx, row.id, role);
-      return { data: { team: await teamView(ctx.tx, team, who) } };
+      return { data: { team: await teamView(ctx.tx, team, who), ...(captainCode ? { captainCode } : {}) } };
     },
   },
   {
     // A captain or the operator removes a player, or the player leaves with their own leave code.
+    // Any captain coming off, by anyone (operator, captain code or their own leave code), before
+    // or after the start, gives the team a new captain code (decision 0048 D-N03). Nobody is
+    // tracked as holding the code: any captain may have it, so the old one stops whenever a
+    // captain goes. The new code is answered once to the operator or the captain-code bearer who
+    // made the change. A captain leaving by themselves gets none (only `captainCodeChanged`): they
+    // are off the team, and the captains who stay get the new code from the operator
+    // (POST .../captain-code below).
     method: "DELETE",
     pattern: `${T}/players/:rosterId`,
     access: "code",
@@ -221,15 +245,40 @@ export const TEAM_ROUTES: LeagueRoute[] = [
       const team = (await lockTeam(ctx.tx, season.id, ctx.params.teamId)) ?? notFound();
       const roster = await activeRoster(ctx.tx, team.id);
       const row = roster.find((r) => r.id === ctx.params.rosterId);
-      const allowed =
-        (league.keyHash !== null && ctx.keyHash === league.keyHash) || ctx.keyHash === team.captainCodeHash || (row?.leaveCodeHash != null && ctx.keyHash === row.leaveCodeHash);
-      if (!allowed) throw new WrongCode(`team:${team.id}`);
+      const by: Who | "self" | null =
+        league.keyHash !== null && ctx.keyHash === league.keyHash
+          ? "operator"
+          : ctx.keyHash === team.captainCodeHash
+            ? "captain"
+            : row?.leaveCodeHash != null && ctx.keyHash === row.leaveCodeHash
+              ? "self"
+              : null;
+      if (!by) throw new WrongCode(`team:${team.id}`);
       if (!row) return notFound();
       if (season.status === "done" || season.status === "cancelled") refused("This season is over.");
       const why = captainLeaveRefusal(row.role === "captain", roster.filter((r) => r.role === "captain").length);
       if (why) refused(why);
+      const captainCode = row.role === "captain" ? await rotateCaptainCode(ctx.tx, team.id) : null;
       await removeFromRoster(ctx.tx, row.id, leaveOutcome(season.status));
-      return { data: { left: true } };
+      if (captainCode && by === "self") return { data: { left: true, captainCodeChanged: true } };
+      return { data: { left: true, ...(captainCode ? { captainCode } : {}) } };
+    },
+  },
+  {
+    // New captain code (decision 0048 D-N03): the operator key only. The team gets a new captain
+    // code, answered once here to the operator to hand to the right captain; only its hash is
+    // stored and the code is never logged, audited or kept. The old code, its device keys and any
+    // account claim stop at once (0232's trigger). For a team whose captains are locked out, for
+    // example after a captain left with their own leave code.
+    method: "POST",
+    pattern: `${T}/captain-code`,
+    access: "operator",
+    async run(ctx) {
+      const league = ctx.league ?? notFound();
+      notArchived(league.archived);
+      const season = (await ctx.tx.lockSeason(league.id, ctx.params.seasonId)) ?? notFound();
+      const team = (await lockTeam(ctx.tx, season.id, ctx.params.teamId)) ?? notFound();
+      return { data: { captainCode: await rotateCaptainCode(ctx.tx, team.id) } };
     },
   },
 ];
