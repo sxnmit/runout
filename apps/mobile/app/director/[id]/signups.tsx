@@ -5,7 +5,8 @@
 // Remove from players change the event through DMS1's apply, so they save offline too.
 // DMS8: "Check in at the door" (N of M here) opens check-in in place of the tab, on the same list,
 // so it works offline from the list loaded here; ?view=check-in opens it directly (the Round tab's
-// "Back to check-in"). The event's cancelled: no button, as the web.
+// "Back to check-in"). The event's cancelled: no button, as the web. Back to sign-ups puts the focus
+// back on that button, and Add a walk-in opens the Players tab with Name focused (QA minor 3).
 import type { Tournament } from "@runout/domain/engine";
 import { addRegistrations } from "@runout/domain/signup";
 import { router, useLocalSearchParams } from "expo-router";
@@ -21,11 +22,12 @@ import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
-import { checkInEntry } from "@/lib/director/check-in";
+import { WALK_IN_QUERY, checkInEntry } from "@/lib/director/check-in";
 import { directorPath } from "@/lib/director/events-here";
 import { LOADING, type ChangeResult, type SignupRow as Row } from "@/lib/director/signups";
 import type { DirectorEvent } from "@/lib/director/use-director-event";
 import { useSignups } from "@/lib/director/use-signups";
+import { useFocusNext } from "@/lib/use-focus-next";
 
 function Section({ title, rows, empty, note, onOpen }: { title: string; rows: Row[]; empty?: string; note?: string; onOpen: (id: string) => void }) {
   if (rows.length === 0 && !empty) return null;
@@ -60,6 +62,7 @@ export default function SignupsTab() {
   // Check-in is open when the address says so, so "Back to check-in" from the Round tab lands in it.
   const { view: shown } = useLocalSearchParams<{ view?: string }>();
   const checkingIn = shown === "check-in";
+  const { focusNext, target } = useFocusNext<"checkIn">();
 
   const say = (result: ChangeResult) => setMessage(result.ok ? null : result.message);
 
@@ -83,8 +86,11 @@ export default function SignupsTab() {
           t={t}
           registrations={registrations}
           apply={event.apply}
-          onBack={() => router.setParams({ view: "" })}
-          onWalkIn={() => router.replace(`${directorPath(t.id)}/players`)}
+          onBack={() => {
+            focusNext("checkIn");
+            router.setParams({ view: "" });
+          }}
+          onWalkIn={() => router.replace(`${directorPath(t.id)}/players?${WALK_IN_QUERY}`)}
         />
       </Screen>
     );
@@ -104,6 +110,7 @@ export default function SignupsTab() {
     <Screen>
       {entry ? (
         <Pressable
+          ref={target("checkIn")}
           role="button"
           accessibilityRole="button"
           aria-label={`${entry.label}, ${entry.count}`}

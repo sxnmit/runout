@@ -33,6 +33,7 @@ import { Text } from "@/components/ui/text";
 import { apiBaseFromEnv } from "@/lib/api";
 import { CHECKING, checkInPath, listForStart, readRegistrations, startPrompt } from "@/lib/director/check-in";
 import { createSignupServer } from "@/lib/director/signup-server";
+import { useFocusNext } from "@/lib/use-focus-next";
 import { cn } from "@/lib/utils";
 
 type Pick = { matchId: string; winnerId: string };
@@ -50,6 +51,11 @@ export default function RoundTab() {
   const [picked, setPicked] = useState<Pick | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The question swaps out the Start button: the safe choice (Back) takes the focus when it shows,
+  // so a second Enter can't start without them, and Start gets it back when Back closes it (the
+  // web's focusNext in apps/events/components/director.tsx). Opened from the Players tab's Start,
+  // the question is there from the first render.
+  const { focusNext, target } = useFocusNext<"back" | "start">(asksOnOpen(ask) ? "back" : null);
 
   const saved = event.saved;
   const t = saved?.t;
@@ -100,6 +106,7 @@ export default function RoundTab() {
   const back = () => {
     close();
     if (prompt?.backTo === "check-in") router.replace(checkInPath(t.id));
+    else focusNext("start");
   };
   const confirm = async () => {
     if (!pick) return;
@@ -140,19 +147,21 @@ export default function RoundTab() {
                   <Button onPress={begin} disabled={busy}>
                     <Text>{prompt.start}</Text>
                   </Button>
-                  <Button variant="outline" onPress={back} disabled={busy}>
+                  <Button ref={target("back")} variant="outline" onPress={back} disabled={busy}>
                     <Text>{prompt.back}</Text>
                   </Button>
                 </View>
               </View>
             ) : (
               <Button
+                ref={target("start")}
                 className="self-start"
                 disabled={t.players.length < 2 || checking}
                 onPress={() => {
                   setProblem(null);
                   setRead(null);
                   setAsking(true);
+                  focusNext("back");
                 }}
               >
                 <Text>{checking ? CHECKING : startLabel(t)}</Text>

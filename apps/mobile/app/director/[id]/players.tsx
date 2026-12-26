@@ -3,6 +3,8 @@
 // the engine calls are in components/director/players/player-form.ts; the copy changes only
 // through the open event's apply. Paid toggles on rows are the Payouts tab's (DMS5).
 // Contract: apps/mobile/tests/dms4-contract.md.
+// DMS8 QA minor 3: opened from check-in's "Add a walk-in" (?add=walk-in), Name takes the focus, as
+// the web's Players tab does after its focusAdd.
 import type { Tournament } from "@runout/domain/engine";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
@@ -31,11 +33,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
+import { opensForWalkIn } from "@/lib/director/check-in";
 import { cn } from "@/lib/utils";
 
 export default function PlayersTab() {
   const event = useOpenDirectorEvent<Tournament>();
-  const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const { id = "", add: opener } = useLocalSearchParams<{ id: string; add?: string }>();
   const [name, setName] = useState("");
   // A note tells two players with the same name apart on the board (the web's #166 rule).
   const [nameNote, setNameNote] = useState("");
@@ -119,6 +122,7 @@ export default function PlayersTab() {
                 Name
               </Text>
               <Input
+                autoFocus={opensForWalkIn(opener)}
                 value={name}
                 onChangeText={edit(setName)}
                 autoCapitalize="words"

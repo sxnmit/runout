@@ -4,6 +4,8 @@
 // the team on the event through the open event's apply (so it saves like any change, waiting on
 // its deposit), then marks the request added. The request list, with captains' phones and emails,
 // comes from the shell's useTeamSignups and is held in memory only.
+// QA minor 3: Add team, Yes decline and Restore take their card off the list, so the focus goes to
+// the "Asking to join" heading instead of being dropped on the page.
 import type { TeamEvent } from "@runout/domain/teams";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -17,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { TEAM_SIGNUP_WORDS, teamSignupsView, teamSignupsWaitLine, type TeamChange } from "@/lib/director/team-signups";
+import { useFocusNext } from "@/lib/use-focus-next";
 import { cn } from "@/lib/utils";
 
 export default function TeamSignupsTab() {
@@ -26,6 +29,7 @@ export default function TeamSignupsTab() {
   const [said, setSaid] = useState<string | null>(null);
   const [declinedOpen, setDeclinedOpen] = useState(false);
   const [toggling, setToggling] = useState(false);
+  const { focusNext, target } = useFocusNext<"asking">();
 
   // The list is polled in the background; opening the tab reads it now, as the web.
   const refresh = signups.refresh;
@@ -107,15 +111,30 @@ export default function TeamSignupsTab() {
       ) : null}
 
       <View className="gap-3">
-        <Text variant="h2">{view.askingHeading}</Text>
+        {/* The heading role sits on the accessible wrapper: VoiceOver reads only the wrapper. */}
+        <View ref={target("asking")} tabIndex={-1} accessible role="heading" aria-level={2}>
+          <Text variant="h2" role={undefined} aria-level={undefined}>
+            {view.askingHeading}
+          </Text>
+        </View>
         {view.empty ? <Text variant="muted">{view.empty}</Text> : null}
         {view.asking.map((card) => (
           <RequestCard
             key={card.id}
             card={card}
             busy={state.busy === card.id}
-            onAdd={card.canAdd ? () => void signups.add(e, card.id, apply).then(say) : null}
-            onDecline={() => void signups.decline(card.id).then(say)}
+            onAdd={
+              card.canAdd
+                ? () => {
+                    focusNext("asking");
+                    void signups.add(e, card.id, apply).then(say);
+                  }
+                : null
+            }
+            onDecline={() => {
+              focusNext("asking");
+              void signups.decline(card.id).then(say);
+            }}
           />
         ))}
         {view.addedLine ? <Text variant="muted">{view.addedLine}</Text> : null}
@@ -141,7 +160,10 @@ export default function TeamSignupsTab() {
                   <View className="flex-row items-center justify-between gap-3">
                     <Text className="flex-1 font-semibold">{row.teamName}</Text>
                     {row.canRestore ? (
-                      <Button size="sm" variant="outline" disabled={state.busy === row.id} onPress={() => void signups.restore(e, row.id).then(say)}>
+                      <Button size="sm" variant="outline" disabled={state.busy === row.id} onPress={() => {
+                          focusNext("asking");
+                          void signups.restore(e, row.id).then(say);
+                        }}>
                         <Text>{TEAM_SIGNUP_WORDS.restore}</Text>
                       </Button>
                     ) : null}
