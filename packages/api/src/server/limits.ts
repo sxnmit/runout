@@ -17,6 +17,8 @@ import {
   DAY_MS,
   EMAIL_CHANGES_PER_DAY,
   EMAIL_CHANGES_PER_HOUR,
+  HALL_ASKS_PER_DAY,
+  HALL_ASKS_PER_HOUR,
   HOUR_MS,
   MIN_SECRET_LENGTH,
   MINUTE_MS,
@@ -218,6 +220,16 @@ export function claimLimits(user: string, now: number): Limit[] {
   return [
     { bucket: `claim-hour:${user}`, ...windowAt(now, HOUR_MS), max: CLAIMS_PER_HOUR, message: CLAIM_MESSAGE },
     { bucket: `claim-day:${user}`, ...windowAt(now, DAY_MS), max: CLAIMS_PER_DAY, message: CLAIM_MESSAGE },
+  ];
+}
+
+const HALL_ASK_MESSAGE = (wait: string) => `Too many hall requests were sent from this account. Nothing was sent. Try again ${wait}.`;
+
+/** The counters a request to put an event at a hall adds to (decision 0050): this account's this hour and this day. */
+export function hallAskLimits(user: string, now: number): Limit[] {
+  return [
+    { bucket: `hall-ask-hour:${user}`, ...windowAt(now, HOUR_MS), max: HALL_ASKS_PER_HOUR, message: HALL_ASK_MESSAGE },
+    { bucket: `hall-ask-day:${user}`, ...windowAt(now, DAY_MS), max: HALL_ASKS_PER_DAY, message: HALL_ASK_MESSAGE },
   ];
 }
 

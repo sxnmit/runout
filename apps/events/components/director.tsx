@@ -41,6 +41,7 @@ import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-
 import { useRegistrations } from "@/lib/use-registrations";
 import { ClaimCode } from "./claim-code";
 import { RunAgainCard } from "@/components/run-again-card";
+import { EventHallCard } from "@/components/event-hall-card";
 
 type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
@@ -205,6 +206,7 @@ export default function Director() {
           }}
         />
       )}
+      {tab === "signups" && cloudEnabled && inDatabase && <EventHallCard eventId={t.id} directorKey={saved.key} />}
       {tab === "payouts" && (
         <PayoutsTab
           t={t}

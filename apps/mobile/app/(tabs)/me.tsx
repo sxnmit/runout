@@ -9,12 +9,14 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/ca
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { meView } from "@/lib/account";
+import { HALL_REQUESTS_SCREEN } from "@/lib/director/event-hall";
 import { useAccount } from "@/lib/use-account";
 
 // The Me tab (PH7): signed out it offers Sign in and Create account; signed in it shows the
 // name and links to My sign-ups, Account and Settings. Delete is on Account, two taps from
 // here (Apple 5.1.1(v)). What it shows comes from meView in lib/account.ts. Below the card,
-// the Run an event row (DMS1) opens the director area.
+// signed in, a row opens the events asking to play at your hall (decision 0050), and the Run an
+// event row (DMS1) opens the director area.
 export default function Me() {
   const { state, reload } = useAccount();
   const view = meView(state);
@@ -41,6 +43,18 @@ export default function Me() {
         </View>
       </Card>
       <LinkOffer account={state} onLinked={reload} />
+      {/* Decision 0050: a hall's owner or manager answers the events asking to play there. */}
+      {view.signedIn ? (
+        <Link href={HALL_REQUESTS_SCREEN} asChild>
+          <Pressable role="button" className="min-h-16 flex-row items-center gap-3 rounded-box border border-border bg-card px-4 py-3 active:bg-accent">
+            <View className="flex-1 gap-1">
+              <Text variant="h3">Events asking to play at your hall</Text>
+              <Text variant="muted">For hall owners and managers: accept or turn down.</Text>
+            </View>
+            <Icon as={ChevronRight} size={20} className="text-muted-foreground" />
+          </Pressable>
+        </Link>
+      ) : null}
       {/* The director area (DMS1): events this phone runs. */}
       <Link href="/director" asChild>
         <Pressable role="button" className="min-h-16 flex-row items-center gap-3 rounded-box border border-border bg-card px-4 py-3 active:bg-accent">

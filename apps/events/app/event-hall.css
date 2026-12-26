@@ -1,0 +1,113 @@
+/* The director's hall card and the hall's request list (components/event-hall-card.tsx,
+   components/hall-requests.tsx). Its own file, so globals.css doesn't conflict. */
+
+.hall-card {
+  border-left: 4px solid var(--line);
+}
+
+.hall-card-at {
+  border-left-color: var(--accent);
+}
+
+.hall-card-waiting {
+  border-left-color: var(--accent-strong);
+  border-left-style: dashed;
+}
+
+.hall-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hall-card-title {
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}
+
+.hall-card-said {
+  margin: 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.hall-card-confirm {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.hall-picker-search {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hall-picker-search .field {
+  flex: 1 1 200px;
+}
+
+.hall-picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hall-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.hall-picker-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hall-picker-note {
+  text-align: right;
+  flex: none;
+  max-width: 45%;
+}
+
+.hall-requests-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hall-requests-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hall-requests-h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.hall-requests-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}

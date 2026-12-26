@@ -28,6 +28,16 @@ export type EventPrice = Price & { venueId: string | null; venueName: string | n
 /** An event at a venue, as the venue's staff see it. */
 export type VenueEvent = { eventId: string; name: string; date: string; setAt: number };
 export type EventVenueReply = { eventId: string; venueId: string | null; venueName: string | null };
+/** Where an event is and its last request to a hall, as its director sees it (decision 0050). */
+export type EventHallState = {
+  venue: { venueId: string; venueName: string } | null;
+  request: { venueId: string; venueName: string; status: "waiting" | "accepted" | "refused"; askedAt: number; answeredAt: number | null } | null;
+};
+/** linked: put there at once (the director runs the hall); waiting: the hall's owner or managers answer; already: it is there. */
+export type HallAskReply = { status: "linked" | "waiting" | "already"; eventId: string; venueId: string; venueName: string };
+/** A request waiting at a hall, as its owner and managers see it: the event, never who asked. */
+export type HallRequest = { eventId: string; name: string; date: string; askedAt: number };
+export type HallAnswerReply = { status: "accepted" | "refused"; eventId: string; venueId: string };
 export type PlanBody = { name: string; priceCents: number; interval: "month" | "year"; eventDiscountPct: number };
 export type PlanEdit = Partial<{ name: string; priceCents: number; eventDiscountPct: number; active: boolean }>;
 
@@ -85,6 +95,19 @@ export const membershipClient = (token: string | null, opts: MembershipClientOpt
   /** Puts an event at a venue (venueId) or takes it off (null). directorKey is the event's director key. */
   setEventVenue: (eventId: string, venueId: string | null, directorKey?: string) =>
     call<EventVenueReply>(token, "PUT", `/events/${encodeURIComponent(eventId)}/venue`, directorKey === undefined ? { venueId } : { venueId, directorKey }, opts),
+  /** Where the event is and its last hall request; the director key, no sign-in needed. */
+  eventHall: (eventId: string, directorKey: string) => call<EventHallState>(token, "POST", `/events/${encodeURIComponent(eventId)}/hall`, { directorKey }, opts),
+  /** The signed-in director asks to put the event at a hall (venueId: the hall's venue account, from the hall finder). */
+  askHall: (eventId: string, venueId: string, directorKey: string) =>
+    call<HallAskReply>(token, "POST", `/events/${encodeURIComponent(eventId)}/hall-request`, { venueId, directorKey }, opts),
+  /** The signed-in director takes a waiting request back. */
+  withdrawHall: (eventId: string, directorKey: string) =>
+    call<{ status: "withdrawn" | "none" }>(token, "DELETE", `/events/${encodeURIComponent(eventId)}/hall-request`, { directorKey }, opts),
+  /** The requests waiting at a hall: its owner and managers only. */
+  hallRequests: (venueId: string) => call<{ requests: HallRequest[] }>(token, "GET", `${v(venueId)}/hall-requests`, undefined, opts),
+  /** The hall's owner or manager accepts (the event is put there) or turns down a waiting request. */
+  answerHall: (venueId: string, eventId: string, accept: boolean) =>
+    call<HallAnswerReply>(token, "POST", `${v(venueId)}/hall-requests/${encodeURIComponent(eventId)}/${accept ? "accept" : "refuse"}`, undefined, opts),
   /** The events at a venue: its staff only. */
   venueEvents: (venueId: string) => call<{ events: VenueEvent[] }>(token, "GET", `${v(venueId)}/events`, undefined, opts),
   mine: () => call<{ memberships: MyMembership[] }>(token, "GET", "/me", undefined, opts),
