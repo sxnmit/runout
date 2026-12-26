@@ -11,8 +11,12 @@ import type { AccountReply } from "@runout/api/account-contract";
 import { DELETE_CONFIRMATION } from "@runout/domain/accounts";
 import {
   ACCOUNT_SECTIONS,
+  agreeToChanges,
   canDelete,
   canRename,
+  changedDocuments,
+  changedHeading,
+  CONSENT_INTRO,
   deleteMyAccount,
   downloadMyData,
   finishProfile,
@@ -160,14 +164,6 @@ export default function AccountScreen() {
               <Text>{f.value}</Text>
             </View>
           ))}
-          {account.needsConsent ? (
-            <View className="gap-2">
-              <Text role="alert">The terms or privacy notice changed. Read them and agree on your web account page to keep using your account.</Text>
-              <Button variant="outline" onPress={() => void openPage(accountPageUrl("account"))}>
-                <Text>Open my web account page</Text>
-              </Button>
-            </View>
-          ) : null}
         </CardContent>
       </Card>
     ),
@@ -246,6 +242,15 @@ export default function AccountScreen() {
   return (
     <Screen>
       <Text variant="h1">{account.displayName}</Text>
+      {account.needsConsent ? (
+        <ConsentCard
+          account={account}
+          onDone={(r) => {
+            applyEdit(r);
+            if (r.ok && !r.account.needsConsent) setNote({ ok: true, message: r.message });
+          }}
+        />
+      ) : null}
       <StatusLine step={note} />
       {ACCOUNT_SECTIONS.map((s) => sections[s])}
     </Screen>
@@ -328,6 +333,43 @@ function useEdit(onDone: (r: EditResult) => void) {
   };
   const edit = (fn: () => Promise<EditResult>) => once(() => run(fn));
   return { busy, result, edit, clear: () => setResult(null) };
+}
+
+/**
+ * The terms or privacy notice changed: read them in the app and agree here, on the web's route and
+ * records (agreeToChanges). Shown only while the server says needsConsent, as the web's banner is.
+ * Until they agree everything else works as before, as on the web.
+ */
+function ConsentCard({ account, onDone }: EditProps) {
+  const deps = useMemo(() => accountDeps(), []);
+  const changed = changedDocuments(account);
+  const { busy, result, edit } = useEdit(onDone);
+  return (
+    <Card className="border-primary" role="alert">
+      <CardHeader>
+        <CardTitle>{changedHeading(account)}</CardTitle>
+        <CardDescription>{CONSENT_INTRO}</CardDescription>
+      </CardHeader>
+      <CardContent className="gap-3">
+        <View className="flex-row flex-wrap gap-x-4">
+          {changed.includes("terms") ? (
+            <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("terms"))}>
+              <Text>Read the terms</Text>
+            </Button>
+          ) : null}
+          {changed.includes("privacy") ? (
+            <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("privacy"))}>
+              <Text>Read the privacy notice</Text>
+            </Button>
+          ) : null}
+        </View>
+        <Button disabled={busy} onPress={() => void edit(() => agreeToChanges(deps.api))}>
+          <Text>{busy ? "Saving" : "I agree to the new terms and privacy notice"}</Text>
+        </Button>
+        <StatusLine step={result ? { ok: result.ok, message: result.message } : null} />
+      </CardContent>
+    </Card>
+  );
 }
 
 /** Your name: the name directors and other players see. */

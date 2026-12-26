@@ -188,6 +188,26 @@ test("a new privacy version asks again: needsConsent until they agree to it", as
   await t.pg.close();
 });
 
+test("re-agreeing (web and phone send the same two calls): only the caller's own records change, and the reply holds nothing of anyone else", async () => {
+  const t = await setup();
+  await t.make(ANN);
+  await t.make(BOB, "Bob");
+  await t.pg.query("update public.account_consents set version = 'older' where kind in ('terms', 'privacy')");
+  const bobBefore = (await t.pg.query<{ n: number }>("select count(*)::int as n from public.account_consents where user_id = $1", [BOB])).rows[0].n;
+  await t.as(ANN, "PUT", "/api/v1/account/consents/terms", { granted: true });
+  const reply = await t.as(ANN, "PUT", "/api/v1/account/consents/privacy", { granted: true });
+  const ann = account(reply);
+  assert.equal(ann.needsConsent, false);
+  assert.equal(ann.userId, ANN);
+  assert.ok(!JSON.stringify(reply.body).includes(BOB), "Bob's id never appears in Ann's answer");
+  assert.ok(!JSON.stringify(reply.body).includes("Bob"), "nor his name");
+  const bob = account(await t.as(BOB, "GET", "/api/v1/account"));
+  assert.equal(bob.needsConsent, true, "Bob is still asked: Ann's agreement is hers alone");
+  const bobAfter = (await t.pg.query<{ n: number }>("select count(*)::int as n from public.account_consents where user_id = $1", [BOB])).rows[0].n;
+  assert.equal(bobAfter, bobBefore, "no consent row was written for Bob");
+  await t.pg.close();
+});
+
 test("link journey: link by the sign-up's private code, again is fine, someone else is refused, unlink", async () => {
   const t = await setup();
   assert.equal((await t.as(ANN, "POST", "/api/v1/account/players", { eventId: "ev1abc", code: CODE })).body.error?.fields[0].path, "account");

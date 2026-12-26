@@ -482,6 +482,50 @@ export async function setMarketing(api: EditApi, granted: boolean): Promise<Edit
   return edited(await api.put<GetAccountReply>("/account/consents/marketing", { granted }, { auth: "required" }), granted ? MARKETING_ON : MARKETING_OFF);
 }
 
+/**
+ * The terms or the privacy notice changed (a new CURRENT_VERSIONS entry): which of the two the
+ * person still has to agree to, by the server's own `current` flag, in the web's order. Empty when
+ * the server doesn't ask (`needsConsent` false), so the card shows only on the server's word.
+ */
+export function changedDocuments(account: AccountReply): ("terms" | "privacy")[] {
+  if (!account.needsConsent) return [];
+  const changed = REQUIRED_CONSENTS.filter((kind) => {
+    const c = account.consents.find((x) => x.kind === kind);
+    return !c || !c.granted || !c.current;
+  }) as ("terms" | "privacy")[];
+  // needsConsent with every record current can't happen today; ask for both, as the web does.
+  return changed.length > 0 ? changed : ["terms", "privacy"];
+}
+
+/** The card's heading: what changed, in plain words. */
+export function changedHeading(account: AccountReply): string {
+  const changed = changedDocuments(account);
+  if (changed.length === 1) return changed[0] === "terms" ? "The terms of use changed" : "The privacy notice changed";
+  return "The terms and privacy notice changed";
+}
+
+export const CONSENT_INTRO = "Read them and agree to keep using your account. Nothing else changes until you do.";
+export const AGREED = "Thanks. You agreed to the new terms of use and privacy notice.";
+const STILL_ASKED = "Runout still needs your agreement to the newest version. Read the terms and privacy notice again, then agree.";
+const PART_SAVED = "Your agreement to the terms saved, but not to the privacy notice. Check your connection and tap agree again.";
+
+/**
+ * Agree to the changed terms and privacy notice, on the same route and with the same records as
+ * the web account page: PUT /api/v1/account/consents/terms { granted: true }, then (only when that
+ * worked) PUT /api/v1/account/consents/privacy { granted: true }. The server records its own
+ * current version of each (CURRENT_VERSIONS), never one the phone sends, and its reply says
+ * whether it still asks.
+ */
+export async function agreeToChanges(api: EditApi): Promise<EditResult> {
+  const terms = await api.put<GetAccountReply>("/account/consents/terms", { granted: true }, { auth: "required" });
+  const first = edited(terms, AGREED);
+  if (!first.ok) return first;
+  const privacy = edited(await api.put<GetAccountReply>("/account/consents/privacy", { granted: true }, { auth: "required" }), AGREED);
+  // Terms saved, privacy didn't: say so plainly. The card stays, and the next tap sends both again, as the web's does.
+  if (!privacy.ok) return privacy.code === "not-signed-in" ? privacy : { ...privacy, message: PART_SAVED };
+  return privacy.account.needsConsent ? { ...privacy, message: STILL_ASKED } : privacy;
+}
+
 /** The confirm step's words before a player record is unlinked. */
 export function unlinkQuestion(player: { name: string }): { title: string; detail: string; confirm: string } {
   return {
