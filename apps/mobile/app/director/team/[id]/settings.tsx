@@ -27,6 +27,7 @@ import {
   type TeamNumberField,
   type TeamTextField,
 } from "@/components/director/team/team-view";
+import { RunAgainCard } from "@/components/director/run-again/run-again-card";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -122,6 +123,7 @@ export default function TeamSettingsTab() {
         ) : null}
       </View>
 
+      <RunAgainCard event={e} />
       <TeamThisEvent id={id} saved={saved} apply={apply} onShareDirector={() => void share(links.director)} />
     </Screen>
   );

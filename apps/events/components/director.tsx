@@ -40,6 +40,7 @@ import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
 import { ClaimCode } from "./claim-code";
+import { RunAgainCard } from "@/components/run-again-card";
 
 type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
@@ -234,6 +235,7 @@ export default function Director() {
       )}
       {(tab === "payouts" || (tab === "round" && t.status === "done" && !playing)) && <ResultsPanel t={t} directorKey={saved.key} say={say} />}
       {(tab === "payouts" || (tab === "round" && !playing)) && t.status === "done" && <RateMatches t={t} directorKey={saved.key} />}
+      {(tab === "payouts" || (tab === "round" && !playing)) && <RunAgainCard event={t} />}
     </DirectorShell>
   );
 }

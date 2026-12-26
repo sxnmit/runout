@@ -95,7 +95,7 @@ const LEAGUE_HALL_FUNCTIONS = ["public.server_league_hall", "public.server_leagu
 const LEAGUE_HALL_HELPERS = ["public.league_hall_choice_rows", "public.league_hall_json"];
 
 /** 0200's push functions (PH8, the phone app): save and forget a sign-up's push token, claim a notification once, forget an event's or dead tokens. */
-/** 0232's device access functions (claim, recover, list, remove, and the key lookup every keyed route makes). */
+/** 0232's device access functions (claim, recover, list, remove, and the key lookup every keyed route makes); 0234 adds one key for one thing. */
 const ACCESS_FUNCTIONS = [
   "public.server_access_claim",
   "public.server_access_grant",

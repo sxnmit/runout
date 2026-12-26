@@ -1,0 +1,72 @@
+/* "Run this again" (components/run-again.tsx). Its own file, so globals.css doesn't conflict. */
+
+.again-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.again-switch input {
+  width: 22px;
+  height: 22px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.again-switch > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.again-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.again-copied {
+  margin: 0;
+}
+
+.again-copied dt {
+  color: var(--muted);
+}
+
+.again-copied dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.again-lines {
+  margin: 0;
+  list-style: none;
+}
+
+.again-lines .list-row {
+  justify-content: flex-start;
+  align-items: baseline;
+  padding: 10px 0;
+}
+
+.again-lines .tag {
+  flex: none;
+  min-width: 44px;
+}
+
+.again-line {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+/* The card on an event's screen that opens the review. */
+.again-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
