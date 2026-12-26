@@ -2,19 +2,21 @@
 // form, a chart of the rating and every rated match. The player themself, signed in, can
 // leave or rejoin public leaderboards and appeal a match within 14 days, and sees each of
 // their appeals as open, upheld or rejected with the hall's note (R6).
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Screen } from "@/components/screen";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { MyAppealsCard } from "@/components/rankings/appeal-parts";
 import { appealsByMatch, myAppealsView } from "@/components/rankings/appeals";
 import { loadMyAppeals, loadProfile, setPublic } from "@/components/rankings/calls";
-import { gameLabel, gamesText, pct, profileView, PROVISIONAL_NOTE, streakText } from "@/components/rankings/model";
+import { FIND_MINE, gameLabel, gamesText, NOTHING_RATED_YET, pct, profileView, PROVISIONAL_NOTE, streakText } from "@/components/rankings/model";
 import { BackButton, FargoNote, FormRow, MatchRow, PrivacyCard, ProvisionalTag, RatingChart, StatTile, StateCard } from "@/components/rankings/parts";
 import { useCall } from "@/components/rankings/use-call";
 import { api, type ApiCall } from "@/lib/api";
+import { useSession } from "@/lib/use-session";
 
 /** The clock, once a minute: an appeal button goes when its 14 days run out. */
 function useNow() {
@@ -35,6 +37,7 @@ export default function PlayerScreen() {
   const { call, retry, busy } = useCall(playerId, (signal) => loadProfile(api, playerId, signal));
   const view = profileView(call);
   const now = useNow();
+  const session = useSession();
   const [privacy, setPrivacy] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   // R6: the player's own appeals, read only once the page says it is theirs.
   const mine = view.kind === "ok" && view.profile.mine;
@@ -50,7 +53,23 @@ export default function PlayerScreen() {
         {view.kind === "loading" ? (
           <StateCard title="Loading this player" />
         ) : view.kind === "missing" ? (
-          <StateCard title={view.title} message={view.message} />
+          <>
+            <StateCard title={view.title} message={view.message} />
+            {/* The same words for "no matches" and "hidden", so a stranger learns nothing; a signed-in
+                person who may be the player is pointed to their own page, signed out to the sign-in. */}
+            {session.status === "in" ? (
+              <>
+                <Text variant="small">{FIND_MINE}</Text>
+                <Button variant="outline" className="self-start" onPress={() => router.push("/rankings/me")}>
+                  <Text>Open My rankings</Text>
+                </Button>
+              </>
+            ) : session.status === "out" ? (
+              <Button variant="outline" className="self-start" onPress={() => router.push("/account")}>
+                <Text>If this is you, sign in</Text>
+              </Button>
+            ) : null}
+          </>
         ) : (
           <StateCard title={view.title} message={view.message} onRetry={view.retry ? retry : undefined} busy={busy} />
         )}
@@ -61,6 +80,21 @@ export default function PlayerScreen() {
 
   const p = view.profile;
   const byGame = Object.entries(p.stats.byGameType);
+  // Off public leaderboards, the owner is told first that only they can see the page.
+  const hiddenOwn = p.mine && !p.public;
+  const privacyCard = p.mine ? (
+    <PrivacyCard
+      isPublic={p.public}
+      busy={privacy.busy || busy}
+      error={privacy.error}
+      onToggle={async () => {
+        setPrivacy({ busy: true, error: null });
+        const r = await setPublic(api, !p.public);
+        setPrivacy({ busy: false, error: r.ok ? null : r.message });
+        if (r.ok) retry();
+      }}
+    />
+  ) : null;
   return (
     <Screen>
       <BackButton />
@@ -68,6 +102,8 @@ export default function PlayerScreen() {
         <Text variant="caption">Player</Text>
         <Text variant="h1">{p.player.name}</Text>
       </View>
+
+      {hiddenOwn && privacyCard}
 
       <Card aria-label={`Runout rating ${p.rating}, ${gamesText(p.games)}${p.provisional ? ", provisional" : ""}`}>
         <CardHeader>
@@ -81,19 +117,7 @@ export default function PlayerScreen() {
         </CardHeader>
       </Card>
 
-      {p.mine && (
-        <PrivacyCard
-          isPublic={p.public}
-          busy={privacy.busy || busy}
-          error={privacy.error}
-          onToggle={async () => {
-            setPrivacy({ busy: true, error: null });
-            const r = await setPublic(api, !p.public);
-            setPrivacy({ busy: false, error: r.ok ? null : r.message });
-            if (r.ok) retry();
-          }}
-        />
-      )}
+      {!hiddenOwn && privacyCard}
 
       {p.mine && <MyAppealsCard view={appealsNow} onRetry={appeals.retry} busy={appeals.busy} />}
 
@@ -132,7 +156,7 @@ export default function PlayerScreen() {
       <View className="gap-2">
         <Text variant="h2">Rated matches</Text>
         {p.history.length === 0 ? (
-          <StateCard title="No rated matches yet" message="Matches show up here once a hall sends in an event's results." />
+          <StateCard title="No rated matches yet" message={p.mine ? NOTHING_RATED_YET : "Matches show up here once a hall sends in an event's results."} />
         ) : (
           <Card className="gap-0 py-0" role="list" aria-label="Rated matches, newest first">
             {p.history.map((h, i) => (

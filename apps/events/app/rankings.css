@@ -192,3 +192,19 @@
   border-color: currentColor;
   color: var(--warn);
 }
+
+/* The hall's reason on a decided appeal: set apart from the player's own words. */
+.rk-note {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.rk-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}

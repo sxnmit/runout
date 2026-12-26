@@ -17,7 +17,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { sendAppeal } from "./calls";
 import { STATUS_LABEL, STATUS_TONE } from "./appeals";
-import { APPEAL_SENT, canAppeal, chartOf, MAX_REASON, matchLine, NOT_FARGO, privacyText } from "./model";
+import { APPEAL_SENT, canAppeal, chartOf, MAX_REASON, matchLine, NOT_FARGO, ONLY_YOU, privacyText } from "./model";
 
 // Kit colours reach the drawing by class (stroke-primary), as text takes them, so no colour
 // value is written here (NativeWind's documented setup for react-native-svg).
@@ -293,9 +293,11 @@ function AppealForm({ matchId, onClose, onSent }: { matchId: string; onClose: ()
 export function PrivacyCard({ isPublic, busy, error, onToggle }: { isPublic: boolean; busy: boolean; error: string | null; onToggle: () => void }) {
   const words = privacyText(isPublic);
   return (
-    <Card aria-label="Public rankings">
+    // Off public leaderboards, the card stands out: it is the one thing a stranger never sees.
+    <Card aria-label="Public rankings" className={isPublic ? undefined : "border-primary"}>
       <CardHeader>
         <CardTitle>Public rankings</CardTitle>
+        {!isPublic && <Text className="font-semibold">{ONLY_YOU}</Text>}
         <CardDescription>{words.body}</CardDescription>
       </CardHeader>
       {error && (

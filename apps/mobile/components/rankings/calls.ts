@@ -3,9 +3,10 @@
 
 import type { GetAccountReply } from "@runout/api/account-contract";
 import type { MyVenuesReply } from "@runout/api/contract";
-import type { AppealReply, LeaderboardReply, MyAppealReply, ProfileReply } from "@runout/api/rankings";
+import type { AppealReply, LeaderboardReply, MyAppealReply, ProfileHistoryPoint, ProfileReply, RatedMatchReply } from "@runout/api/rankings";
 import { route, type Api } from "../../lib/api.ts";
 import { decisionBody, type Fix } from "./appeals.ts";
+import { correctionBody, type CorrectionKind } from "./corrections.ts";
 import { leaderboardPath, myPlayerId, reasonProblem, type BoardFilter } from "./model.ts";
 
 /** Public: never sends a sign-in, so the server's cached copy can answer. */
@@ -62,4 +63,15 @@ export async function decideAppeal(api: Api, appeal: AppealReply, decision: "uph
   const out = decisionBody(decision, fix, note, appeal.match);
   if (!out.ok) return { ok: false as const, code: "invalid" as const, message: out.problem, field: out.field, status: 0 };
   return api.post<{ appeal: AppealReply }>(route`/rankings/appeals/${appeal.id}/decision`, out.body, { auth: "required" });
+}
+
+/**
+ * Corrects or voids one of a player's matches from the desk (owner or manager of the hall where
+ * it was played), after checking the choice and the reason so a bad one isn't sent. A resend
+ * after no answer is safe: the server refuses the same winner twice and a second void.
+ */
+export async function sendCorrection(api: Api, h: ProfileHistoryPoint, player: { id: string; name: string }, kind: CorrectionKind | null, reason: string) {
+  const out = correctionBody(kind, reason, h, player);
+  if (!out.ok) return { ok: false as const, code: "invalid" as const, message: out.problem, field: out.field, status: 0 };
+  return api.post<{ match: RatedMatchReply; ratings: Record<string, number> }>(route`/rankings/matches/${h.matchId}/corrections`, out.body, { auth: "required" });
 }
