@@ -31,7 +31,8 @@ export type EventVenueReply = { eventId: string; venueId: string | null; venueNa
 /** Where an event is and its last request to a hall, as its director sees it (decision 0050). */
 export type EventHallState = {
   venue: { venueId: string; venueName: string } | null;
-  request: { venueId: string; venueName: string; status: "waiting" | "accepted" | "refused"; askedAt: number; answeredAt: number | null } | null;
+  /** expired: nobody at the hall answered in 14 days. */
+  request: { venueId: string; venueName: string; status: "waiting" | "accepted" | "refused" | "expired"; askedAt: number; answeredAt: number | null } | null;
 };
 /** linked: put there at once (the director runs the hall); waiting: the hall's owner or managers answer; already: it is there. */
 export type HallAskReply = { status: "linked" | "waiting" | "already"; eventId: string; venueId: string; venueName: string };

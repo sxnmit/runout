@@ -20,6 +20,7 @@ import {
   hallRequestsPath,
   hallStatePath,
   myHallRequests,
+  myHallsRun,
   phoneHallCalls,
 } from "../lib/director/event-hall.ts";
 
@@ -109,7 +110,9 @@ test("the Sign-ups tab shows the card with the event's key, and the Me tab opens
   const tab = read("app/director/[id]/signups.tsx");
   assert.match(tab, /<EventHallCard id=\{t\.id\} directorKey=\{saved\.key\} \/>/);
   const me = read("app/(tabs)/me.tsx");
-  assert.match(me, /view\.signedIn \? \(\s*<Link href=\{HALL_REQUESTS_SCREEN\}/);
+  // Only an account that owns or manages a hall sees the row (useRunsAHall, tested below).
+  assert.match(me, /const runsAHall = useRunsAHall\(\);/);
+  assert.match(me, /view\.signedIn && runsAHall \? \(\s*<Link href=\{HALL_REQUESTS_SCREEN\}/);
   assert.equal(HALL_REQUESTS_SCREEN, "/venues/requests");
 });
 
@@ -142,6 +145,7 @@ const STUBS: Record<string, string> = {
   "@/components/ui/text": moduleUrl(el(["Text"])),
   "@/lib/api": moduleUrl(`export const api = new Proxy({}, { get: (_, m) => (...a) => ${G2}.api[m](...a) });`),
   "@/lib/use-session": moduleUrl(`export const useSession = () => ${G2}.session;`),
+  "@/lib/sign-in-key": file("apps/mobile/lib/sign-in-key.ts"),
   "@/lib/director/event-hall": file("apps/mobile/lib/director/event-hall.ts"),
   "@runout/domain/director/event-hall": file("packages/domain/src/director/event-hall.ts"),
 };
@@ -206,6 +210,9 @@ async function mount(Comp: (p: Record<string, unknown>) => unknown, props: Recor
   const buttons = (label: string) => all(tree, (n) => n.type === "Button" && text(n) === label);
   return {
     shown: () => text(tree),
+    /** Draws again, as after Supabase reports a new session. */
+    redraw: draw,
+    buttons,
     has: (label: string) => buttons(label).length > 0,
     async press(label: string, times = 1) {
       const found = buttons(label);
@@ -255,12 +262,14 @@ test("the card: read with the key and no sign-in; signed out, Pick a hall sends 
 test("the card: search, a hall with no account can't be asked, one tap asks once with the sign-in and the card says waiting", async () => {
   const Card = await load("components/director/signups/hall-card.tsx", "EventHallCard");
   const view = { current: { venue: null, request: null } as unknown };
-  const { sent, w } = world(true, view);
+  // Bob runs no hall.
+  const { sent, w } = world(true, view, (_m, p) => (p === "/venues" ? { ok: true, status: 200, data: { venues: [] } } : null));
   const c = await mount(Card, { id: EVENT, directorKey: KEY }, w);
   await c.press("Pick a hall");
   await c.type("Hall's city", "Toronto");
   await c.press("Find halls");
   assert.match(c.shown(), /Can't take Runout events yet/);
+  assert.ok(!c.has("Put it here"));
   assert.ok(!c.has("Ask No Account Billiards"));
   view.current = { venue: null, request: { venueId: SHY, venueName: "Shy Lounge", status: "waiting", askedAt: Date.UTC(2027, 1, 1), answeredAt: null } };
   await c.press("Ask Shy Lounge", 2);
@@ -306,4 +315,140 @@ test("Hall requests: the owner sees each event and answers it; nothing about who
   const o = await mount(Screen, {}, out.w);
   assert.equal(out.sent.length, 0, "signed out: nothing is read");
   assert.match(o.shown(), /Sign in as a hall's owner or a manager/);
+});
+
+test("the card: a hall the director owns or manages says Put it here, and it goes straight there", async () => {
+  const Card = await load("components/director/signups/hall-card.tsx", "EventHallCard");
+  const view = { current: { venue: null, request: null } as unknown };
+  const { sent, w } = world(true, view, (m, p) =>
+    p.endsWith("/hall-request") && m === "POST" ? { ok: true, status: 200, data: { status: "linked", eventId: EVENT, venueId: SHY, venueName: "Shy Lounge" } } : null,
+  );
+  const c = await mount(Card, { id: EVENT, directorKey: KEY }, w);
+  await c.press("Pick a hall");
+  await c.type("Hall's city", "Toronto");
+  await c.press("Find halls");
+  // world's /venues: Bob owns Shy Lounge. Plain staff or another role would still say Ask.
+  assert.ok(!c.has("Ask Shy Lounge"));
+  const put = c.buttons("Put it here");
+  assert.equal(put.length, 1);
+  assert.equal(put[0].props["aria-label"], "Put it at Shy Lounge");
+  view.current = { venue: { venueId: SHY, venueName: "Shy Lounge" }, request: null };
+  await c.press("Put it here");
+  assert.deepEqual(sent.filter((s) => s.path.endsWith("/hall-request")).map((s) => s.body), [{ venueId: SHY, directorKey: KEY }]);
+  assert.match(c.shown(), /It's at Shy Lounge now\. You run that hall, so it went straight there\./);
+  // Only an owner or manager counts; plain staff and a failed read count as none.
+  const staff = fakeApi(() => ({ ok: true, status: 200, data: { venues: [{ venueId: SHY, name: "Shy Lounge", role: "staff" }, { venueId: CORNER, name: "Corner Pocket", role: "manager" }] } }));
+  assert.deepEqual([...(await myHallsRun(staff.api))], [CORNER]);
+  const down = fakeApi(() => ({ ok: false, code: "unavailable", message: "x", field: null, status: 503 }));
+  assert.equal((await myHallsRun(down.api)).size, 0);
+});
+
+test("the card and Hall requests write dates on Toronto's clock, whatever the phone's zone", async () => {
+  // 03:30 UTC on Feb 2 is still Feb 1 in Toronto.
+  const late = Date.UTC(2027, 1, 2, 3, 30);
+  const Card = await load("components/director/signups/hall-card.tsx", "EventHallCard");
+  const view = { current: { venue: null, request: { venueId: SHY, venueName: "Shy Lounge", status: "waiting", askedAt: late, answeredAt: null } } };
+  const card = await mount(Card, { id: EVENT, directorKey: KEY }, world(true, view).w);
+  assert.match(card.shown(), /Asked Feb\.? 1\./);
+  const Screen = await load("app/venues/requests.tsx", "default");
+  const list = world(true, { current: null }, (_m, p) =>
+    p.endsWith("/hall-requests") ? { ok: true, status: 200, data: { requests: [{ eventId: EVENT, name: "Friday 9-ball", date: "2027-02-06", askedAt: late }] } } : null,
+  );
+  const screen = await mount(Screen, {}, list.w);
+  assert.match(screen.shown(), /Asked Feb\.? 1\./);
+  for (const f of ["components/director/signups/hall-card.tsx", "app/venues/requests.tsx"]) assert.doesNotMatch(read(f), /toLocaleDateString/, f);
+});
+
+test("the card: a request nobody answered in 14 days says so, and the hall can be picked again", async () => {
+  const Card = await load("components/director/signups/hall-card.tsx", "EventHallCard");
+  const view = { current: { venue: null, request: { venueId: SHY, venueName: "Shy Lounge", status: "expired", askedAt: Date.UTC(2027, 1, 1, 17), answeredAt: null } } };
+  const c = await mount(Card, { id: EVENT, directorKey: KEY }, world(true, view).w);
+  assert.match(c.shown(), /Shy Lounge didn't answer/);
+  assert.match(c.shown(), /Requests wait 14 days\. Ask them again, or ask another hall\./);
+  assert.ok(c.has("Pick a hall"));
+  assert.ok(!c.has("Take the request back"));
+});
+
+test("Hall requests: a switch straight from one account to another reads again and never shows the first account's halls", async () => {
+  const Screen = await load("app/venues/requests.tsx", "default");
+  // Ann's /venues reply is held until the test lets it go.
+  let letAnnIn: () => void = () => {};
+  const annHeld = new Promise<void>((r) => (letAnnIn = r));
+  const f = fakeApi((m, p) => {
+    if (p === "/venues" && (globalThis as unknown as { __hallWorld: { session: { userId?: string } } }).__hallWorld.session.userId === "u-ann") {
+      return annHeld.then(() => ({ ok: true, status: 200, data: { venues: [{ venueId: CORNER, name: "Corner Pocket", role: "manager" }] } })) as unknown as Reply;
+    }
+    if (p === "/venues") return { ok: true, status: 200, data: { venues: [{ venueId: SHY, name: "Shy Lounge", role: "owner" }] } };
+    if (p === `/memberships/venues/${SHY}/hall-requests`) return { ok: true, status: 200, data: { requests: [{ eventId: EVENT, name: "Friday 9-ball", date: "2027-02-06", askedAt: 1 }] } };
+    if (p === `/memberships/venues/${CORNER}/hall-requests`) return { ok: true, status: 200, data: { requests: [] } };
+    return { ok: true, status: 200, data: { status: m === "POST" ? "accepted" : "x" } };
+  });
+  const w = { api: f.api, session: { status: "in", email: null, userId: "u-bob" } as unknown, nav: [] as string[] };
+  const c = await mount(Screen, {}, w);
+  assert.match(c.shown(), /Shy Lounge/);
+  assert.match(c.shown(), /Friday 9-ball/);
+  await c.press("Accept");
+  assert.match(c.shown(), /Friday 9-ball is at Shy Lounge now/);
+  // Supabase sends SIGNED_IN for Ann with no SIGNED_OUT between.
+  w.session = { status: "in", email: null, userId: "u-ann" };
+  await c.redraw();
+  assert.doesNotMatch(c.shown(), /Shy Lounge|Friday 9-ball/, "nothing of Bob's while Ann's halls load");
+  assert.match(c.shown(), /Loading/);
+  letAnnIn();
+  await annHeld;
+  await new Promise((r) => setTimeout(r, 5));
+  await c.redraw();
+  assert.match(c.shown(), /Corner Pocket/);
+  assert.match(c.shown(), /No events are asking right now/);
+  assert.doesNotMatch(c.shown(), /Shy Lounge|Friday 9-ball/);
+  assert.equal(f.sent.filter((s) => s.path === "/venues").length, 3, "on open, after Accept, and again for Ann");
+});
+
+test("Hall requests: a reply that arrives after the account switched is dropped", async () => {
+  const Screen = await load("app/venues/requests.tsx", "default");
+  let letBobIn: () => void = () => {};
+  const bobHeld = new Promise<void>((r) => (letBobIn = r));
+  const f = fakeApi((_m, p) => {
+    const who = (globalThis as unknown as { __hallWorld: { session: { userId?: string } } }).__hallWorld.session.userId;
+    if (p === "/venues" && who === "u-bob") return bobHeld.then(() => ({ ok: true, status: 200, data: { venues: [{ venueId: SHY, name: "Shy Lounge", role: "owner" }] } })) as unknown as Reply;
+    if (p === "/venues") return { ok: true, status: 200, data: { venues: [] } };
+    return { ok: true, status: 200, data: { requests: [{ eventId: EVENT, name: "Friday 9-ball", date: "2027-02-06", askedAt: 1 }] } };
+  });
+  const w = { api: f.api, session: { status: "in", email: null, userId: "u-bob" } as unknown, nav: [] as string[] };
+  const c = await mount(Screen, {}, w);
+  w.session = { status: "in", email: null, userId: "u-ann" };
+  await c.redraw();
+  assert.match(c.shown(), /You don't own or manage a hall/);
+  letBobIn();
+  await bobHeld;
+  await new Promise((r) => setTimeout(r, 5));
+  await c.redraw();
+  assert.doesNotMatch(c.shown(), /Shy Lounge|Friday 9-ball/);
+  assert.match(c.shown(), /You don't own or manage a hall/);
+});
+
+test("the Me row shows only for an account that owns or manages a hall, read again for each account", async () => {
+  const hook = await load("lib/director/use-runs-hall.ts", "useRunsAHall");
+  const Probe = () => (hook({}) ? "row" : "none");
+  const roles: Record<string, string> = { "u-own": "owner", "u-man": "manager", "u-staff": "staff" };
+  const f = fakeApi((_m, p) => {
+    const who = (globalThis as unknown as { __hallWorld: { session: { userId?: string } } }).__hallWorld.session.userId ?? "";
+    assert.equal(p, "/venues");
+    return { ok: true, status: 200, data: { venues: roles[who] ? [{ venueId: SHY, name: "Shy Lounge", role: roles[who] }] : [] } };
+  });
+  const w = { api: f.api, session: { status: "out" } as unknown, nav: [] as string[] };
+  const c = await mount(Probe, {}, w);
+  assert.equal(c.shown(), "none");
+  assert.equal(f.sent.length, 0, "signed out: nothing is read");
+  for (const [who, shows] of [["u-own", "row"], ["u-staff", "none"], ["u-man", "row"], ["u-player", "none"]] as const) {
+    w.session = { status: "in", email: null, userId: who };
+    await c.redraw();
+    await new Promise((r) => setTimeout(r, 5));
+    await c.redraw();
+    assert.equal(c.shown(), shows, who);
+  }
+  assert.equal(f.sent.length, 4);
+  w.session = { status: "out" };
+  await c.redraw();
+  assert.equal(c.shown(), "none");
 });

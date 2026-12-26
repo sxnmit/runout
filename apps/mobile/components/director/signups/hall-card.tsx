@@ -9,7 +9,9 @@ import {
   SIGN_IN_TO_ASK,
   askHall,
   choiceNote,
+  hallDay,
   hallSummary,
+  pickLabel,
   unlinkHall,
   withdrawHall,
   type HallChoice,
@@ -24,10 +26,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
-import { SIGN_IN_ROUTE, findHalls, phoneHallCalls } from "@/lib/director/event-hall";
+import { SIGN_IN_ROUTE, findHalls, myHallsRun, phoneHallCalls } from "@/lib/director/event-hall";
 import { useSession } from "@/lib/use-session";
-
-const day = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
 
 export function EventHallCard({ id, directorKey }: { id: string; directorKey: string }) {
   const session = useSession();
@@ -89,7 +89,7 @@ export function EventHallCard({ id, directorKey }: { id: string; directorKey: st
     );
   }
 
-  const summary = hallSummary(view, day);
+  const summary = hallSummary(view, hallDay);
   const waitingAt = view.request?.status === "waiting" ? view.request.venueName : null;
   const at = view.venue;
   return (
@@ -167,6 +167,8 @@ function HallPicker({ busy, onPick, onClose }: { busy: boolean; onPick: (c: Hall
   const [found, setFound] = useState<HallChoice[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  // The halls this account owns or manages: asking one puts the event there at once.
+  const [runs, setRuns] = useState<ReadonlySet<string>>(new Set());
 
   const search = async () => {
     if (!city.trim()) return setProblem("Type the hall's city.");
@@ -179,6 +181,8 @@ function HallPicker({ busy, onPick, onClose }: { busy: boolean; onPick: (c: Hall
       return setProblem(r.message);
     }
     setFound(r.data);
+    // When it can't be read, every hall says Ask; the server still puts it straight there.
+    if (r.data.some((c) => c.venueAccountId)) setRuns(await myHallsRun(api));
   };
 
   return (
@@ -205,8 +209,8 @@ function HallPicker({ busy, onPick, onClose }: { busy: boolean; onPick: (c: Hall
             {note ? (
               <Text variant="muted">{note}</Text>
             ) : (
-              <Button variant="outline" disabled={busy} onPress={() => onPick(h)}>
-                <Text>{`Ask ${h.name}`}</Text>
+              <Button variant="outline" disabled={busy} aria-label={pickLabel(h, runs) === "Put it here" ? `Put it at ${h.name}` : undefined} onPress={() => onPick(h)}>
+                <Text>{pickLabel(h, runs)}</Text>
               </Button>
             )}
           </View>

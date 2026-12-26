@@ -134,16 +134,16 @@ async function everyCall(store: MembershipsStore) {
 
   // A director's request (0243): Ann asks, the owner accepts; Ann asks V2 for evtmemb02 and withdraws.
   assert.equal(await store.run((tx) => tx.hallAsk("evtmemb02", V1, ANN, T0 + 10)), "waiting");
-  assert.deepEqual(await store.run((tx) => tx.hallRequests(V1, OWNER)), [{ eventId: "evtmemb02", name: "Sunday 8-ball", date: "2027-02-06", askedAt: T0 + 10 }]);
-  assert.equal(await store.run((tx) => tx.hallRequests(V1, STAFF)), null);
-  assert.deepEqual(await store.run((tx) => tx.hallState("evtmemb02")), {
+  assert.deepEqual(await store.run((tx) => tx.hallRequests(V1, OWNER, T0 + 20)), [{ eventId: "evtmemb02", name: "Sunday 8-ball", date: "2027-02-06", askedAt: T0 + 10 }]);
+  assert.equal(await store.run((tx) => tx.hallRequests(V1, STAFF, T0 + 20)), null);
+  assert.deepEqual(await store.run((tx) => tx.hallState("evtmemb02", T0 + 20)), {
     venue: null,
     request: { venueId: V1, venueName: "Shy Lounge", status: "waiting", askedAt: T0 + 10, answeredAt: null },
   });
   assert.equal(await store.run((tx) => tx.hallAnswer("evtmemb02", V1, STAFF, true, T0 + 11)), "forbidden");
   assert.equal(await store.run((tx) => tx.hallAnswer("evtmemb02", V1, OWNER, true, T0 + 12)), "accepted");
   assert.equal(await store.run((tx) => tx.hallAnswer("evtmemb02", V1, OWNER, false, T0 + 13)), "gone");
-  assert.deepEqual(await store.run((tx) => tx.hallState("evtmemb02")), { venue: { venueId: V1, venueName: "Shy Lounge" }, request: null });
+  assert.deepEqual(await store.run((tx) => tx.hallState("evtmemb02", T0 + 20)), { venue: { venueId: V1, venueName: "Shy Lounge" }, request: null });
   assert.equal(await store.run((tx) => tx.hallAsk("evtmemb02", V1, ANN, T0 + 14)), "already");
   assert.equal(await store.run((tx) => tx.hallAsk("evtmemb02", V2, ANN, T0 + 15)), "waiting");
   assert.equal(await store.run((tx) => tx.hallWithdraw("evtmemb02", ANN)), "withdrawn");

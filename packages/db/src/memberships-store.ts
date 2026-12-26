@@ -21,7 +21,8 @@ export type HallAskStatus = "linked" | "waiting" | "already" | "refused-recently
 export type HallAnswerStatus = "accepted" | "refused" | "forbidden" | "gone";
 /** A request waiting at a hall, as its owner and managers see it: nothing about who asked. */
 export type HallRequestRow = { eventId: string; name: string; date: string; askedAt: number };
-export type HallRequestStatus = "waiting" | "accepted" | "refused";
+/** expired: a waiting request nobody answered in 14 days (0243). */
+export type HallRequestStatus = "waiting" | "accepted" | "refused" | "expired";
 export type HallState = {
   venue: { venueId: string; venueName: string } | null;
   request: { venueId: string; venueName: string; status: HallRequestStatus; askedAt: number; answeredAt: number | null } | null;
@@ -83,10 +84,10 @@ export interface MembershipsTx {
   hallWithdraw(eventId: string, actor: string | null): Promise<"withdrawn" | "none">;
   /** The venue's owner or manager accepts or turns down a waiting request (0243). */
   hallAnswer(eventId: string, venueId: string, actor: string, accept: boolean, at: number): Promise<HallAnswerStatus>;
-  /** The requests waiting at a venue, oldest first, or null when `actor` is not its owner or manager. */
-  hallRequests(venueId: string, actor: string): Promise<HallRequestRow[] | null>;
-  /** Where an event is and its last request, for its director. */
-  hallState(eventId: string): Promise<HallState>;
+  /** The requests waiting at a venue at `at` (asked in the 14 days before), oldest first, or null when `actor` is not its owner or manager. */
+  hallRequests(venueId: string, actor: string, at: number): Promise<HallRequestRow[] | null>;
+  /** Where an event is and its last request at `at`, for its director. */
+  hallState(eventId: string, at: number): Promise<HallState>;
   /** The events at a venue, newest link first, with each event's name and date from its public copy. */
   venueEvents(venueId: string): Promise<VenueEventRow[]>;
 }
@@ -339,14 +340,14 @@ function membershipsTx(sql: Sql): MembershipsTx {
     async hallAnswer(eventId, venueId, actor, accept, at) {
       return status<HallAnswerStatus>(sql, `select public.server_event_hall_answer($1::text, $2::uuid, $3::uuid, $4::boolean, ${AT(5)}) as r`, [eventId, venueId, actor, accept, at]);
     },
-    async hallRequests(venueId, actor) {
-      const { rows } = await sql.query<{ r: unknown }>(`select public.server_event_hall_requests($1::uuid, $2::uuid) as r`, [venueId, actor]);
+    async hallRequests(venueId, actor, at) {
+      const { rows } = await sql.query<{ r: unknown }>(`select public.server_event_hall_requests($1::uuid, $2::uuid, ${AT(3)}) as r`, [venueId, actor, at]);
       const list = jsonOf(rows[0]?.r);
       if (!Array.isArray(list)) return null;
       return list.map((x: Record<string, unknown>) => ({ eventId: String(x.eventId), name: String(x.name ?? ""), date: String(x.date ?? ""), askedAt: Number(x.askedAt) }));
     },
-    async hallState(eventId) {
-      const { rows } = await sql.query<{ r: unknown }>(`select public.server_event_hall_state($1::text) as r`, [eventId]);
+    async hallState(eventId, at) {
+      const { rows } = await sql.query<{ r: unknown }>(`select public.server_event_hall_state($1::text, ${AT(2)}) as r`, [eventId, at]);
       const r = (jsonOf(rows[0]?.r) ?? {}) as { venue?: Record<string, unknown> | null; request?: Record<string, unknown> | null };
       const venue = r.venue ? { venueId: String(r.venue.venueId), venueName: String(r.venue.venueName ?? "") } : null;
       const q = r.request;

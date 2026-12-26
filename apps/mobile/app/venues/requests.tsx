@@ -3,7 +3,7 @@
 // memberships pages. Each shows the event's name and date and when it asked, never who asked.
 // Accept puts it at the hall (its members see their member price); Turn down tells its director
 // on the event's card. Nobody is emailed or texted. Opened from the Me tab.
-import { answeredWords, requestLine, type HallRequestItem } from "@runout/domain/director/event-hall";
+import { answeredWords, hallDay, requestLine, type HallRequestItem } from "@runout/domain/director/event-hall";
 import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
@@ -13,41 +13,54 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Text } from "@/components/ui/text";
 import { api } from "@/lib/api";
 import { SIGN_IN_ROUTE, answerHall, myHallRequests, type HallWithRequests } from "@/lib/director/event-hall";
+import { signInKey } from "@/lib/sign-in-key";
 import { useSession } from "@/lib/use-session";
-
-const day = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
 
 export default function HallRequestsScreen() {
   const session = useSession();
   const signedIn = session.status === "in";
-  const [halls, setHalls] = useState<HallWithRequests[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
+  // Who is signed in, as a restart key (lib/sign-in-key.ts): it changes on a switch straight
+  // from one account to another (Supabase sends SIGNED_IN with no SIGNED_OUT), not only on in/out.
+  const who = signInKey(session);
+  const whoNow = useRef(who);
+  // What was read, and for whom: another account's halls and requests are never shown.
+  const [got, setGot] = useState<{ who: string | null; halls: HallWithRequests[] | null; problem: string | null } | null>(null);
+  const [saidAt, setSaid] = useState<{ who: string | null; text: string; failed: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  const mine = got?.who === who ? got : null;
+  const halls = mine?.halls ?? null;
+  const problem = mine?.problem ?? null;
+  const said = saidAt?.who === who ? saidAt : null;
 
   const load = async () => {
+    const asked = whoNow.current;
     const r = await myHallRequests(api);
-    if (r.ok) {
-      setHalls(r.data);
-      setProblem(null);
-    } else setProblem(r.message);
+    // A reply for an account that has since signed out or switched is dropped.
+    if (whoNow.current !== asked) return;
+    setGot((was) => (r.ok ? { who: asked, halls: r.data, problem: null } : { who: asked, halls: was?.who === asked ? was.halls : null, problem: r.message }));
   };
+  // Kept current before the read below, so a reply for an earlier account can be told apart.
+  useEffect(() => {
+    whoNow.current = who;
+  }, [who]);
   useEffect(() => {
     if (!signedIn) return;
     // Read again whenever who is signed in changes, after the draw.
     const t = setTimeout(() => void load(), 0);
     return () => clearTimeout(t);
-  }, [signedIn]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [who]);
 
   const answer = async (hall: HallWithRequests, r: HallRequestItem, accept: boolean) => {
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
+    const asked = whoNow.current;
     const sent = await answerHall(api, hall.venueId, r.eventId, accept);
     sending.current = false;
     setBusy(false);
-    setSaid(sent.ok ? { text: answeredWords(accept, r.name, hall.name), failed: false } : { text: sent.message, failed: true });
+    setSaid(sent.ok ? { who: asked, text: answeredWords(accept, r.name, hall.name), failed: false } : { who: asked, text: sent.message, failed: true });
     await load();
   };
 
@@ -103,7 +116,7 @@ export default function HallRequestsScreen() {
                 {hall.requests && hall.requests.length > 0 ? (
                   <CardContent className="gap-3">
                     {hall.requests.map((r) => {
-                      const line = requestLine(r, day);
+                      const line = requestLine(r, hallDay);
                       return (
                         <View key={r.eventId} className="gap-2 rounded-box border border-border px-3 py-3">
                           <Text className="font-semibold">{line.title}</Text>

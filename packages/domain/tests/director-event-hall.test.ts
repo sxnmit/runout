@@ -4,6 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   NO_ACCOUNT_HALL,
+  REQUEST_DAYS,
+  hallDay,
+  hallsRun,
+  pickLabel,
   NOT_DIRECTOR,
   answeredWords,
   askHall,
@@ -113,4 +117,33 @@ test("a refused step says why and still reads the card again; a wrong key reads 
   const w = fake({ venue: null, request: null });
   assert.match((await withdrawHall(w.calls, "Shy Lounge")).said, /Took the request to Shy Lounge back/);
   assert.deepEqual(w.sent, ["withdraw", "state"]);
+});
+
+test("an unanswered request expires after REQUEST_DAYS: the card says the hall didn't answer and offers the picker", () => {
+  assert.equal(REQUEST_DAYS, 14);
+  const s = hallSummary({ venue: null, request: { venueId: "v", venueName: "Shy Lounge", status: "expired", askedAt: Date.UTC(2027, 1, 1, 17), answeredAt: null } }, hallDay);
+  assert.deepEqual(s, { kind: "none", title: "Shy Lounge didn't answer", detail: "Asked Feb 1. Requests wait 14 days. Ask them again, or ask another hall." });
+  // At a hall, the hall it's at comes first.
+  assert.equal(hallSummary({ venue: { venueId: "c", venueName: "Corner Pocket" }, request: { venueId: "v", venueName: "Shy Lounge", status: "expired", askedAt: 1, answeredAt: null } }, hallDay).kind, "at");
+});
+
+test("hallDay writes the day on Toronto's clock", () => {
+  assert.equal(hallDay(Date.UTC(2027, 1, 2, 3, 30)).replace(".", ""), "Feb 1");
+  assert.equal(hallDay(Date.UTC(2027, 1, 2, 5, 30)).replace(".", ""), "Feb 2");
+  // Summer time: 03:30 UTC on Jul 2 is 23:30 on Jul 1.
+  assert.equal(hallDay(Date.UTC(2027, 6, 2, 3, 30)).replace(".", ""), "Jul 1");
+});
+
+test("the picker says Put it here only for a hall the director owns or manages", () => {
+  const runs = hallsRun([
+    { venueId: "own", role: "owner" },
+    { venueId: "man", role: "manager" },
+    { venueId: "stf", role: "staff" },
+  ]);
+  assert.deepEqual([...runs].sort(), ["man", "own"]);
+  const choice = (venueAccountId: string | null) => ({ id: "p", name: "Shy Lounge", city: "Toronto", addressLine: "", venueAccountId });
+  assert.equal(pickLabel(choice("own"), runs), "Put it here");
+  assert.equal(pickLabel(choice("man"), runs), "Put it here");
+  assert.equal(pickLabel(choice("stf"), runs), "Ask Shy Lounge");
+  assert.equal(pickLabel(choice(null), runs), "Ask Shy Lounge");
 });

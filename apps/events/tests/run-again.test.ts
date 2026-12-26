@@ -13,7 +13,7 @@ import ts from "typescript";
 import { addPlayer, createTournament, reportWinner, start, type Tournament } from "@runout/domain/engine";
 import { createTeamEvent } from "@runout/domain/teams";
 import { secureRandom } from "@runout/domain/random";
-import { runAgain, type AgainEvent } from "@runout/domain/director/run-again";
+import { HALL_CARD_HINT, runAgain, type AgainEvent } from "@runout/domain/director/run-again";
 import { directorLink, eventPath, SIGN_IN_FOR_HALL, todayHere, webReads, webRunAgain, type PushAnswer, type WebCopy, type WebDeps } from "../lib/run-again.ts";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -56,7 +56,7 @@ function browser(over: Partial<WebDeps> = {}, opts: { token?: string | null; pus
     saveSignup: rec("saveSignup", async () => ({ ok: true as const, value: null })),
     saveTeamSignup: rec("saveTeamSignup", async () => ({ ok: true as const, value: null })),
     eventPrice: rec("eventPrice", async () => ({ ok: true as const, data: { venueId: "venue-1", venueName: "Shy Lounge" } })),
-    setEventVenue: rec("setEventVenue", async () => ({ ok: true as const, data: null })),
+    askHall: rec("askHall", async () => ({ ok: true as const, data: { status: "linked" as const } })),
     token: rec("token", async () => (opts.token === undefined ? TOKEN : opts.token)),
     loadLocal: (id) => structuredClone(local.get(id) ?? null),
     saveLocal: rec("saveLocal", (copy: WebCopy) => (local.set(copy.t.id, structuredClone(copy)), true)),
@@ -72,7 +72,7 @@ function browser(over: Partial<WebDeps> = {}, opts: { token?: string | null; pus
   return { d, calls, local };
 }
 
-const WRITES = new Set(["saveSignup", "saveTeamSignup", "setEventVenue", "saveLocal", "pushCloud", "madeHere", "linkSoon"]);
+const WRITES = new Set(["saveSignup", "saveTeamSignup", "askHall", "saveLocal", "pushCloud", "madeHere", "linkSoon"]);
 
 // ---------------------------------------------------------------------------
 // lib/run-again.ts
@@ -109,7 +109,9 @@ test("making it: kept unsent with a save id, sent once at revision 0 with that i
   assert.deepEqual(b.calls.find((c) => c.name === "madeHere")!.args, [r.id]);
   assert.deepEqual(b.calls.find((c) => c.name === "linkSoon")!.args, [r.id, r.key], "linked to the signed-in account like a new event (decision 0041)");
   assert.deepEqual(b.calls.find((c) => c.name === "saveSignup")!.args, [r.id, r.key, true, 24]);
-  assert.deepEqual(b.calls.find((c) => c.name === "setEventVenue")!.args, [TOKEN, r.id, "venue-1", r.key]);
+  // The hall is asked (decision 0050), never handed a director link.
+  assert.deepEqual(b.calls.find((c) => c.name === "askHall")!.args, [TOKEN, r.id, "venue-1", r.key]);
+  assert.deepEqual(r.lines.at(-1), { ok: true, text: "It's at Shy Lounge, like last time." });
   assert.deepEqual(b.local.get(old.id), { t: old, key: OLD_KEY, undo: [], rev: 4, unsent: false }, "the old event is untouched");
 });
 
@@ -118,8 +120,19 @@ test("making it while signed out: the hall step asks for a sign-in and sends not
   const old = finished();
   const r = await runAgain(webRunAgain(b.d), old, { name: "F", date: TODAY, openSignups: false }, { signups: null, hall: { venueId: "venue-1", venueName: "Shy Lounge" } }, TODAY);
   assert.ok(r.ok);
-  assert.equal(b.calls.filter((c) => c.name === "setEventVenue").length, 0);
-  assert.deepEqual(r.lines, [{ ok: false, text: `It isn't at Shy Lounge yet. ${SIGN_IN_FOR_HALL} The hall's owner or a manager can add it with its director link.` }]);
+  assert.equal(b.calls.filter((c) => c.name === "askHall").length, 0);
+  assert.deepEqual(r.lines, [{ ok: false, text: `It isn't at Shy Lounge yet. ${SIGN_IN_FOR_HALL} ${HALL_CARD_HINT}` }]);
+  assert.doesNotMatch(JSON.stringify(r.lines), /director link/);
+});
+
+test("a director who doesn't run the hall leaves a request for it, and is told the hall answers in the app", async () => {
+  const b = browser({ askHall: async () => ({ ok: true as const, data: { status: "waiting" as const } }) });
+  const r = await runAgain(webRunAgain(b.d), finished(), { name: "F", date: TODAY, openSignups: false }, { signups: null, hall: { venueId: "venue-1", venueName: "Shy Lounge" } }, TODAY);
+  assert.ok(r.ok);
+  assert.deepEqual(r.lines, [{ ok: true, text: "Asked Shy Lounge to take it, like last time. Its owner or a manager says yes or no in the app; the Hall card on the Sign-ups tab shows the answer." }]);
+  const refused = browser({ askHall: async () => ({ ok: false as const, message: "That hall has too many requests waiting." }) });
+  const r2 = await runAgain(webRunAgain(refused.d), finished(), { name: "F", date: TODAY, openSignups: false }, { signups: null, hall: { venueId: "venue-1", venueName: "Shy Lounge" } }, TODAY);
+  assert.deepEqual(r2.ok && r2.lines, [{ ok: false, text: `It isn't at Shy Lounge yet. That hall has too many requests waiting. ${HALL_CARD_HINT}` }]);
 });
 
 test("making it offline: kept unsent for the director screen to send, with the same save id; nothing else sent", async () => {
@@ -130,7 +143,7 @@ test("making it offline: kept unsent for the director screen to send, with the s
   const kept = b.local.get(r.id)!;
   assert.deepEqual([kept.rev, kept.unsent], [0, true]);
   assert.equal(kept.saveId, (b.calls.find((c) => c.name === "saveLocal")!.args[0] as WebCopy).saveId, "a lost reply is answered again, never saved twice");
-  assert.deepEqual(b.calls.filter((c) => ["saveSignup", "setEventVenue", "linkSoon"].includes(c.name)), []);
+  assert.deepEqual(b.calls.filter((c) => ["saveSignup", "askHall", "linkSoon"].includes(c.name)), []);
   const refused = browser({}, { push: { status: "stale" } });
   const r2 = await runAgain(webRunAgain(refused.d), old, { name: "F", date: TODAY, openSignups: true }, { signups: null, hall: null }, TODAY);
   assert.ok(r2.ok && !r2.published);

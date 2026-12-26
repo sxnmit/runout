@@ -8,10 +8,23 @@
 // Member prices are not worked out here or changed: an event at a hall gets them as before
 // (GET /api/v1/memberships/events/:id/price).
 
+import { DEFAULT_TIMEZONE } from "../venue-finder.ts";
+
+/** Days a request waits for an answer before it expires (0243). */
+export const REQUEST_DAYS = 14;
+
+/**
+ * A time as a short date on Toronto's clock, as the rest of the app writes hall dates (the
+ * hall finder's default zone), so a request made late in the evening shows the same day on
+ * every device. Halls outside Ontario get their own zone once the hall's zone is in these replies.
+ */
+export const hallDay = (ms: number): string => new Date(ms).toLocaleDateString("en-CA", { timeZone: DEFAULT_TIMEZONE, month: "short", day: "numeric" });
+
 /** Where the event is and its last request (POST /api/v1/memberships/events/:id/hall). */
 export type HallView = {
   venue: { venueId: string; venueName: string } | null;
-  request: { venueId: string; venueName: string; status: "waiting" | "accepted" | "refused"; askedAt: number; answeredAt: number | null } | null;
+  /** expired: nobody at the hall answered in REQUEST_DAYS days. */
+  request: { venueId: string; venueName: string; status: "waiting" | "accepted" | "refused" | "expired"; askedAt: number; answeredAt: number | null } | null;
 };
 
 /** A hall from the hall finder: its page, and the venue account that runs it (null when its staff linked none). */
@@ -47,6 +60,13 @@ export function hallSummary(view: HallView, day: (ms: number) => string): HallSu
     };
   }
   if (venue) return { kind: "at", title: `At ${venue.venueName}`, detail: MEMBER_LINE };
+  if (request?.status === "expired") {
+    return {
+      kind: "none",
+      title: `${request.venueName} didn't answer`,
+      detail: `Asked ${day(request.askedAt)}. Requests wait ${REQUEST_DAYS} days. Ask them again, or ask another hall.`,
+    };
+  }
   if (request?.status === "refused") {
     return {
       kind: "refused",
@@ -66,6 +86,16 @@ export function askedWords(status: "linked" | "waiting" | "already", venueName: 
 
 /** Why a hall from the finder can't be picked, or null when it can. */
 export const choiceNote = (c: HallChoice): string | null => (c.venueAccountId ? null : NO_ACCOUNT_HALL);
+
+/** The venue accounts this account owns or manages (GET /api/v1/venues): asking one of these puts the event there at once. */
+export function hallsRun(venues: readonly { venueId: string; role: string }[]): ReadonlySet<string> {
+  return new Set(venues.filter((v) => v.role === "owner" || v.role === "manager").map((v) => v.venueId));
+}
+
+/** The picker's button for a hall: "Put it here" where the director runs it (it goes straight there), else "Ask {hall}". */
+export function pickLabel(c: HallChoice, runs: ReadonlySet<string>): string {
+  return c.venueAccountId !== null && runs.has(c.venueAccountId) ? "Put it here" : `Ask ${c.name}`;
+}
 
 /** Halls from the finder in the order the picker lists them: the ones that can take an event first, each kept in the finder's order. */
 export function pickable(results: HallChoice[]): HallChoice[] {

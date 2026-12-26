@@ -10,7 +10,7 @@
 
 import type { MyVenuesReply } from "@runout/api/contract";
 import type { FinderReply } from "@runout/api/venue-finder-contract";
-import { pickable, type Answer, type HallCalls, type HallChoice, type HallRequestItem, type HallView } from "@runout/domain/director/event-hall";
+import { hallsRun, pickable, type Answer, type HallCalls, type HallChoice, type HallRequestItem, type HallView } from "@runout/domain/director/event-hall";
 import { route, type Api, type ApiCall } from "../api.ts";
 
 export const hallStatePath = (id: string) => route`/memberships/events/${id}/hall`;
@@ -46,6 +46,12 @@ export async function findHalls(api: Api, city: string): Promise<Answer<HallChoi
     ok: true,
     data: pickable(r.data.results.map((v) => ({ id: v.id, name: v.name, city: v.city, addressLine: v.addressLine, venueAccountId: v.venueAccountId }))),
   };
+}
+
+/** The venue accounts this account owns or manages (GET /venues); none when that can't be read. */
+export async function myHallsRun(api: Api): Promise<ReadonlySet<string>> {
+  const r = await api.get<MyVenuesReply>("/venues", { auth: "required" });
+  return r.ok ? hallsRun(r.data.venues) : new Set();
 }
 
 export type HallWithRequests = { venueId: string; name: string; requests: HallRequestItem[] | null; problem: string | null };

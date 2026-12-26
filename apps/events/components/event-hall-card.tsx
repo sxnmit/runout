@@ -14,12 +14,16 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { membershipClient } from "@runout/api/membership-client";
 import { venueClient } from "@runout/api/venue-finder-client";
+import { venueStaffClient } from "@runout/api/venue-staff-client";
 import {
   NOBODY_TOLD,
   SIGN_IN_TO_ASK,
   askHall,
   choiceNote,
+  hallDay,
   hallSummary,
+  hallsRun,
+  pickLabel,
   pickable,
   unlinkHall,
   withdrawHall,
@@ -30,8 +34,6 @@ import {
 } from "@runout/domain/director/event-hall";
 import { signInKey, tokenNow, useSignIn } from "@/lib/account-token";
 import "@/app/event-hall.css";
-
-const day = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
 
 function callsFor(eventId: string, directorKey: string): HallCalls {
   return {
@@ -113,7 +115,7 @@ export function EventHallCard({ eventId, directorKey }: { eventId: string; direc
     );
   }
 
-  const summary = hallSummary(view, day);
+  const summary = hallSummary(view, hallDay);
   const waitingAt = view.request?.status === "waiting" ? view.request.venueName : null;
   return (
     <section className={`card stack hall-card hall-card-${summary.kind}`} aria-labelledby={head}>
@@ -190,6 +192,8 @@ function HallPicker({
   const [found, setFound] = useState<HallChoice[] | null>(null);
   const [problem, setProblem] = useState("");
   const [searching, setSearching] = useState(false);
+  // The halls this account owns or manages: asking one puts the event there at once.
+  const [runs, setRuns] = useState<ReadonlySet<string>>(new Set());
 
   if (accountsOff) {
     return (
@@ -227,7 +231,14 @@ function HallPicker({
       setFound(null);
       return setProblem(r.code === "use-legacy" ? "The hall finder isn't switched on here yet." : r.message);
     }
-    setFound(pickable(r.data.results.map((v) => ({ id: v.id, name: v.name, city: v.city, addressLine: v.addressLine, venueAccountId: v.venueAccountId }))));
+    const list = pickable(r.data.results.map((v) => ({ id: v.id, name: v.name, city: v.city, addressLine: v.addressLine, venueAccountId: v.venueAccountId })));
+    setFound(list);
+    const token = tokenNow();
+    if (token && list.some((c) => c.venueAccountId)) {
+      const mine = await venueStaffClient(token).myVenues();
+      // When it can't be read, every hall says Ask; the server still puts it straight there.
+      setRuns(mine.ok ? hallsRun(mine.data.venues) : new Set());
+    }
   };
   return (
     <div className="stack hall-picker">
@@ -266,8 +277,8 @@ function HallPicker({
                 {note ? (
                   <span className="small muted hall-picker-note">{note}</span>
                 ) : (
-                  <button className="btn small" disabled={busy} onClick={() => onPick(h)}>
-                    Ask {h.name}
+                  <button className="btn small" disabled={busy} aria-label={pickLabel(h, runs) === "Put it here" ? `Put it at ${h.name}` : undefined} onClick={() => onPick(h)}>
+                    {pickLabel(h, runs)}
                   </button>
                 )}
               </li>

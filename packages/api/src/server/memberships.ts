@@ -495,9 +495,9 @@ async function directorOf(tx: MembershipsTx, eventId: string | null, key: string
 }
 
 /** Where the event is and its last request to a hall, for its director (the key, no sign-in needed). */
-async function hallState({ store }: Ctx, eventId: string | null, input: Record<string, unknown>) {
+async function hallState({ store, now }: Ctx, eventId: string | null, input: Record<string, unknown>) {
   const { key } = hallBody(input, false);
-  return store.run(async (tx) => tx.hallState(await directorOf(tx, eventId, key)));
+  return store.run(async (tx) => tx.hallState(await directorOf(tx, eventId, key), now));
 }
 
 const ASK_REFUSED: Partial<Record<HallAskStatus, string>> = {
@@ -532,10 +532,10 @@ async function hallWithdraw({ store, userId }: Ctx, eventId: string | null, inpu
 }
 
 /** The requests waiting at a hall: its owner and managers only. */
-async function hallRequests({ store, userId }: Ctx, venueId: string | null) {
+async function hallRequests({ store, now, userId }: Ctx, venueId: string | null) {
   return store.run(async (tx) => {
     const venue = await requireRole(tx, venueId, userId as string, PLAN_MANAGERS);
-    const requests = await tx.hallRequests(venue, userId as string);
+    const requests = await tx.hallRequests(venue, userId as string, now);
     if (requests === null) return refuse({ code: "forbidden" });
     return { requests };
   });

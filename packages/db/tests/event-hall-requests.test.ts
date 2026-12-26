@@ -18,6 +18,9 @@ const SHY = "0c000000-0000-4000-8000-0000000000c1";
 const CORNER = "0c000000-0000-4000-8000-0000000000c2";
 const T0 = Date.UTC(2027, 0, 31, 12);
 const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+/** When the lists are read: after every step in these tests, well inside a request's 14 days. */
+const LATER = T0 + 30 * HOUR;
 
 const EVENTS = ["evthall01", "evthall02", "evthall03"];
 
@@ -80,23 +83,23 @@ test("an owner or manager links at once; plain staff and players wait for the ha
   assert.equal(await run((tx) => tx.eventVenue("evthall02")), null);
   // Asking again is still waiting, with no second entry.
   assert.equal(await run((tx) => tx.hallAsk("evthall03", SHY, ANN, T0 + 3)), "waiting");
-  assert.deepEqual((await run((tx) => tx.hallRequests(SHY, OWNER)))?.map((r) => [r.eventId, r.askedAt]), [["evthall02", T0 + 1], ["evthall03", T0 + 2]]);
+  assert.deepEqual((await run((tx) => tx.hallRequests(SHY, OWNER, LATER)))?.map((r) => [r.eventId, r.askedAt]), [["evthall02", T0 + 1], ["evthall03", T0 + 2]]);
   // Only the hall's owner and managers see or answer them; another hall's owner too is turned away.
   for (const who of [STAFF, ANN, OTHER_OWNER]) {
-    assert.equal(await run((tx) => tx.hallRequests(SHY, who)), null, who);
+    assert.equal(await run((tx) => tx.hallRequests(SHY, who, LATER)), null, who);
     assert.equal(await run((tx) => tx.hallAnswer("evthall02", SHY, who, true, T0 + 4)), "forbidden", who);
   }
   assert.equal(await run((tx) => tx.eventVenue("evthall02")), null);
   // Corner Pocket has nothing waiting; answering there is gone.
-  assert.deepEqual(await run((tx) => tx.hallRequests(CORNER, OTHER_OWNER)), []);
+  assert.deepEqual(await run((tx) => tx.hallRequests(CORNER, OTHER_OWNER, LATER)), []);
   assert.equal(await run((tx) => tx.hallAnswer("evthall02", CORNER, OTHER_OWNER, true, T0 + 4)), "gone");
 
   assert.equal(await run((tx) => tx.hallAnswer("evthall02", SHY, OWNER, true, T0 + 5)), "accepted");
   assert.equal(await run((tx) => tx.eventVenue("evthall02")), SHY);
   assert.equal(await run((tx) => tx.hallAnswer("evthall03", SHY, MANAGER, false, T0 + 6)), "refused");
   assert.equal(await run((tx) => tx.eventVenue("evthall03")), null);
-  assert.deepEqual(await run((tx) => tx.hallRequests(SHY, OWNER)), []);
-  assert.deepEqual(await run((tx) => tx.hallState("evthall03")), {
+  assert.deepEqual(await run((tx) => tx.hallRequests(SHY, OWNER, LATER)), []);
+  assert.deepEqual(await run((tx) => tx.hallState("evthall03", LATER)), {
     venue: null,
     request: { venueId: SHY, venueName: "Shy Lounge", status: "refused", askedAt: T0 + 2, answeredAt: T0 + 6 },
   });
@@ -127,7 +130,7 @@ test("a refused hall can be asked again only after a day; another hall at once; 
   // Corner Pocket at once, then Shy Lounge again replaces it once the day has passed.
   assert.equal(await run((tx) => tx.hallAsk("evthall01", CORNER, ANN, T0 + 2 * HOUR)), "waiting");
   assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0 + 26 * HOUR)), "waiting");
-  assert.deepEqual(await run((tx) => tx.hallRequests(CORNER, OTHER_OWNER)), []);
+  assert.deepEqual(await run((tx) => tx.hallRequests(CORNER, OTHER_OWNER, LATER)), []);
   assert.equal(await run((tx) => tx.hallAnswer("evthall01", CORNER, OTHER_OWNER, true, T0 + 27 * HOUR)), "gone");
   assert.equal(await run((tx) => tx.eventVenue("evthall01")), null);
   const asked = (await audit(pg)).filter((e) => e.action === "event.hall_asked");
@@ -137,6 +140,99 @@ test("a refused hall can be asked again only after a day; another hall at once; 
     { eventId: "evthall01", venueId: SHY, replaced: CORNER },
   ]);
   idsOnly(await audit(pg));
+});
+
+// The reviewer's three ways round the day after a no (PR 407 review, comment 8092738319):
+// each one answered waiting at once while the refusal lived on the one request row.
+test("a hall's no holds for the full day whatever else happens: ask another hall, take that back, or take the event off its hall", async () => {
+  const pg = await db();
+  const run = pgliteMembershipsStore(pg).run;
+  const refused = async (event: string) => {
+    assert.equal(await run((tx) => tx.hallAsk(event, SHY, ANN, T0)), "waiting");
+    assert.equal(await run((tx) => tx.hallAnswer(event, SHY, OWNER, false, T0 + HOUR)), "refused");
+  };
+  // A: ask another hall, then the hall that said no.
+  await refused("evthall01");
+  assert.equal(await run((tx) => tx.hallAsk("evthall01", CORNER, ANN, T0 + HOUR + 1)), "waiting");
+  assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0 + HOUR + 2)), "refused-recently");
+  // The waiting request to Corner Pocket is untouched by that.
+  assert.equal((await run((tx) => tx.hallState("evthall01", T0 + HOUR + 3))).request?.venueId, CORNER);
+  // B: ask another hall, take it back, then the hall that said no.
+  await refused("evthall02");
+  assert.equal(await run((tx) => tx.hallAsk("evthall02", CORNER, ANN, T0 + HOUR + 1)), "waiting");
+  assert.equal(await run((tx) => tx.hallWithdraw("evthall02", ANN)), "withdrawn");
+  assert.equal(await run((tx) => tx.hallAsk("evthall02", SHY, ANN, T0 + HOUR + 2)), "refused-recently");
+  // C: the director takes it off its hall while it is at none, then asks again.
+  await refused("evthall03");
+  assert.equal(await run((tx) => tx.unlinkEvent("evthall03", ANN, "director")), "none");
+  assert.equal(await run((tx) => tx.hallAsk("evthall03", SHY, ANN, T0 + HOUR + 2)), "refused-recently");
+  // And all three together, then at a hall and off it again, still inside the day.
+  assert.equal(await run((tx) => tx.hallAsk("evthall03", CORNER, OTHER_OWNER, T0 + 2 * HOUR)), "linked");
+  assert.equal(await run((tx) => tx.unlinkEvent("evthall03", null, "director")), "unlinked");
+  assert.equal(await run((tx) => tx.hallAsk("evthall03", CORNER, ANN, T0 + 2 * HOUR + 1)), "waiting");
+  assert.equal(await run((tx) => tx.hallWithdraw("evthall03", ANN)), "withdrawn");
+  assert.equal(await run((tx) => tx.hallAsk("evthall03", SHY, ANN, T0 + 25 * HOUR - 1)), "refused-recently");
+  // Once the day has passed, each can ask that hall again.
+  for (const event of ["evthall01", "evthall02", "evthall03"]) {
+    assert.equal(await run((tx) => tx.hallAsk(event, SHY, ANN, T0 + 25 * HOUR)), "waiting", event);
+  }
+  // Nothing else wrote to the audit log for the refused asks.
+  const asks = (await audit(pg)).filter((e) => e.action === "event.hall_asked" && e.detail.venueId === SHY);
+  assert.equal(asks.length, 6);
+  idsOnly(await audit(pg));
+});
+
+test("a no ends early only when that hall puts the event there itself; a later no starts a new day", async () => {
+  const pg = await db();
+  const run = pgliteMembershipsStore(pg).run;
+  assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0)), "waiting");
+  assert.equal(await run((tx) => tx.hallAnswer("evthall01", SHY, OWNER, false, T0 + HOUR)), "refused");
+  // The hall's owner pastes the director link after all: it's there, and its no is gone.
+  assert.equal(await run((tx) => tx.linkEvent("evthall01", SHY, OWNER, T0 + 2 * HOUR)), "linked");
+  assert.equal(await run((tx) => tx.unlinkEvent("evthall01", null, "director")), "unlinked");
+  assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0 + 3 * HOUR)), "waiting");
+  // A second no, a day after the first was made, holds a day from the second.
+  assert.equal(await run((tx) => tx.hallAnswer("evthall01", SHY, MANAGER, false, T0 + 30 * HOUR)), "refused");
+  assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0 + 54 * HOUR - 1)), "refused-recently");
+  assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0 + 54 * HOUR)), "waiting");
+  // Only the record for the hall that said no; Corner Pocket was never in it.
+  const { rows } = await pg.query<{ n: number }>(`select count(*)::int as n from public.event_hall_refusals`);
+  assert.equal(rows[0].n, 0, "a no older than a day goes when the event asks again");
+  // Refusals go with their event or their hall.
+  assert.equal(await run((tx) => tx.hallAnswer("evthall01", SHY, OWNER, false, T0 + 55 * HOUR)), "refused");
+  assert.equal(await run((tx) => tx.hallAsk("evthall02", CORNER, ANN, T0 + 55 * HOUR)), "waiting");
+  assert.equal(await run((tx) => tx.hallAnswer("evthall02", CORNER, OTHER_OWNER, false, T0 + 56 * HOUR)), "refused");
+  await pg.exec(`delete from public.tournaments where id = 'evthall01'; delete from venue.venues where id = '${CORNER}';`);
+  const after = await pg.query<{ n: number }>(`select count(*)::int as n from public.event_hall_refusals`);
+  assert.equal(after.rows[0].n, 0);
+});
+
+test("a request nobody answers in 14 days expires: off the hall's list and cap, can't be answered, and the director sees it", async () => {
+  const pg = await db(50);
+  const run = pgliteMembershipsStore(pg).run;
+  // Fifty asked on day 0 fill the hall.
+  for (let i = 0; i < 50; i++) assert.equal(await run((tx) => tx.hallAsk(`evtbusy${String(i).padStart(3, "0")}`, SHY, ANN, T0 + i)), "waiting");
+  assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0 + 13 * DAY)), "busy");
+  assert.equal((await run((tx) => tx.hallRequests(SHY, OWNER, T0 + 14 * DAY - 1)))?.length, 50);
+  // Fourteen days on, the first has expired: off the list, out of the cap, and gone if answered.
+  assert.equal((await run((tx) => tx.hallRequests(SHY, OWNER, T0 + 14 * DAY)))?.length, 49);
+  assert.equal(await run((tx) => tx.hallAnswer("evtbusy000", SHY, OWNER, true, T0 + 14 * DAY)), "gone");
+  assert.equal(await run((tx) => tx.eventVenue("evtbusy000")), null);
+  assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0 + 14 * DAY)), "waiting");
+  // Its director sees the hall didn't answer.
+  assert.deepEqual(await run((tx) => tx.hallState("evtbusy000", T0 + 14 * DAY)), {
+    venue: null,
+    request: { venueId: SHY, venueName: "Shy Lounge", status: "expired", askedAt: T0, answeredAt: null },
+  });
+  assert.equal((await run((tx) => tx.hallState("evtbusy001", T0 + 14 * DAY))).request?.status, "waiting");
+  // Asking the same hall again starts a fresh 14 days (it was full until evtbusy001 expires).
+  assert.equal(await run((tx) => tx.hallAsk("evtbusy000", SHY, ANN, T0 + 14 * DAY)), "busy");
+  assert.equal(await run((tx) => tx.hallAsk("evtbusy000", SHY, ANN, T0 + 14 * DAY + 1)), "waiting");
+  assert.equal((await run((tx) => tx.hallState("evtbusy000", T0 + 14 * DAY + 2))).request?.askedAt, T0 + 14 * DAY + 1);
+  assert.equal(await run((tx) => tx.hallAnswer("evtbusy000", SHY, OWNER, true, T0 + 15 * DAY)), "accepted");
+  // A re-ask of the same hall says nothing was replaced.
+  const again = (await audit(pg)).filter((e) => e.action === "event.hall_asked" && e.detail.eventId === "evtbusy000");
+  assert.deepEqual(again.map((e) => e.detail), [{ eventId: "evtbusy000", venueId: SHY }, { eventId: "evtbusy000", venueId: SHY }]);
 });
 
 test("at most 50 requests wait at one hall", async () => {
@@ -152,7 +248,7 @@ test("at most 50 requests wait at one hall", async () => {
   // Once one is answered, there is room again.
   assert.equal(await run((tx) => tx.hallAnswer("evtbusy001", SHY, OWNER, false, T0 + 64)), "refused");
   assert.equal(await run((tx) => tx.hallAsk("evthall02", SHY, ANN, T0 + 65)), "waiting");
-  assert.equal((await run((tx) => tx.hallRequests(SHY, OWNER)))?.length, 50);
+  assert.equal((await run((tx) => tx.hallRequests(SHY, OWNER, LATER)))?.length, 50);
 });
 
 test("taking a request back, accepting a move from another hall, unlinking by the director or the hall", async () => {
@@ -161,28 +257,28 @@ test("taking a request back, accepting a move from another hall, unlinking by th
   assert.equal(await run((tx) => tx.hallAsk("evthall01", CORNER, OTHER_OWNER, T0)), "linked");
   assert.equal(await run((tx) => tx.hallAsk("evthall01", SHY, ANN, T0 + 1)), "waiting");
   // While it waits, the event is still at Corner Pocket, and the director sees both.
-  assert.deepEqual(await run((tx) => tx.hallState("evthall01")), {
+  assert.deepEqual(await run((tx) => tx.hallState("evthall01", LATER)), {
     venue: { venueId: CORNER, venueName: "Corner Pocket" },
     request: { venueId: SHY, venueName: "Shy Lounge", status: "waiting", askedAt: T0 + 1, answeredAt: null },
   });
   // Taking it off Corner Pocket keeps the waiting request to Shy Lounge.
   assert.equal(await run((tx) => tx.unlinkEvent("evthall01", null, "director")), "unlinked");
-  assert.equal((await run((tx) => tx.hallState("evthall01"))).request?.status, "waiting");
+  assert.equal((await run((tx) => tx.hallState("evthall01", LATER))).request?.status, "waiting");
   assert.equal(await run((tx) => tx.hallWithdraw("evthall01", null)), "withdrawn");
   assert.equal(await run((tx) => tx.hallAnswer("evthall01", SHY, OWNER, true, T0 + 2)), "gone");
-  assert.deepEqual(await run((tx) => tx.hallState("evthall01")), { venue: null, request: null });
+  assert.deepEqual(await run((tx) => tx.hallState("evthall01", LATER)), { venue: null, request: null });
 
   // Accepting moves it from the hall it was at, and says from where.
   assert.equal(await run((tx) => tx.hallAsk("evthall02", CORNER, OTHER_OWNER, T0 + 3)), "linked");
   assert.equal(await run((tx) => tx.hallAsk("evthall02", SHY, ANN, T0 + 4)), "waiting");
   assert.equal(await run((tx) => tx.hallAnswer("evthall02", SHY, MANAGER, true, T0 + 5)), "accepted");
   assert.equal(await run((tx) => tx.eventVenue("evthall02")), SHY);
-  assert.deepEqual((await run((tx) => tx.hallState("evthall02"))).request, null);
+  assert.deepEqual((await run((tx) => tx.hallState("evthall02", LATER))).request, null);
   // The hall's plain staff and another hall's owner can't take it off; its owner can, and the answered request goes too.
   assert.equal(await run((tx) => tx.unlinkEvent("evthall02", STAFF, "hall")), "forbidden");
   assert.equal(await run((tx) => tx.unlinkEvent("evthall02", OTHER_OWNER, "hall")), "forbidden");
   assert.equal(await run((tx) => tx.unlinkEvent("evthall02", OWNER, "hall")), "unlinked");
-  assert.deepEqual(await run((tx) => tx.hallState("evthall02")), { venue: null, request: null });
+  assert.deepEqual(await run((tx) => tx.hallState("evthall02", LATER)), { venue: null, request: null });
   // A hall can't take off what is at no hall.
   assert.equal(await run((tx) => tx.unlinkEvent("evthall02", OWNER, "hall")), "forbidden");
   assert.equal(await run((tx) => tx.unlinkEvent("evthall02", null, "director")), "none");
@@ -190,7 +286,7 @@ test("taking a request back, accepting a move from another hall, unlinking by th
   // A hall that pastes the director link puts it there at once and clears a waiting request.
   assert.equal(await run((tx) => tx.hallAsk("evthall03", SHY, ANN, T0 + 6)), "waiting");
   assert.equal(await run((tx) => tx.linkEvent("evthall03", CORNER, OTHER_OWNER, T0 + 7)), "linked");
-  assert.deepEqual(await run((tx) => tx.hallRequests(SHY, OWNER)), []);
+  assert.deepEqual(await run((tx) => tx.hallRequests(SHY, OWNER, LATER)), []);
 
   const entries = await audit(pg);
   assert.deepEqual(
@@ -234,6 +330,9 @@ test("nobody changes where an event is but through 0243's functions: not the ser
     `delete from public.event_venues`,
     `select * from public.event_hall_requests`,
     `insert into public.event_hall_requests (event_id, venue_id, status, asked_at) values ('evthall01', '${SHY}', 'waiting', now())`,
+    `select * from public.event_hall_refusals`,
+    `insert into public.event_hall_refusals (event_id, venue_id, refused_at) values ('evthall01', '${SHY}', now())`,
+    `delete from public.event_hall_refusals`,
     `select public.event_hall_runs('${SHY}', '${OWNER}')`,
     `select public.event_hall_put('evthall01', '${SHY}', '${OWNER}', now(), 'event.hall_linked', 'hall')`,
   ];
@@ -249,8 +348,8 @@ test("nobody changes where an event is but through 0243's functions: not the ser
       `public.server_event_hall_answer('evthall01', '${SHY}', '${OWNER}', true, now())`,
       `public.server_event_hall_link('evthall01', '${SHY}', '${OWNER}', now())`,
       `public.server_event_hall_unlink('evthall01', null, 'director')`,
-      `public.server_event_hall_requests('${SHY}', '${OWNER}')`,
-      `public.server_event_hall_state('evthall01')`,
+      `public.server_event_hall_requests('${SHY}', '${OWNER}', now())`,
+      `public.server_event_hall_state('evthall01', now())`,
     ]) {
       await assert.rejects(as(role, `select ${fn}`), /permission denied/, `${role}: ${fn}`);
     }

@@ -36,6 +36,8 @@ async function draw(
     withdrawHall: () => ({ ok: true, data: { status: "withdrawn" } }),
     setEventVenue: () => ({ ok: true, data: { eventId: EVENT, venueId: null, venueName: null } }),
     find: () => ({ ok: true, data: { mode: "city", city: "Toronto", results: FOUND } }),
+    // Bob runs no hall unless a test says so.
+    myVenues: () => ({ ok: true, data: { venues: [] } }),
     hallRequests: () => ({ ok: true, data: { requests: [{ eventId: EVENT, name: "Friday 9-ball", date: "2027-02-06", askedAt: Date.UTC(2027, 1, 1) }] } }),
     answerHall: (a) => ({ ok: true, data: { status: a[2] ? "accepted" : "refused", eventId: a[1], venueId: a[0] } }),
     ...opts.answers,
@@ -55,6 +57,7 @@ async function draw(
     ...react,
     "@runout/api/membership-client": dataUrl(client("membershipClient", ["eventHall", "askHall", "withdrawHall", "setEventVenue", "hallRequests", "answerHall"])),
     "@runout/api/venue-finder-client": dataUrl(client("venueClient", ["find"])),
+    "@runout/api/venue-staff-client": dataUrl(client("venueStaffClient", ["myVenues"])),
     "@runout/domain/director/event-hall": fileUrl("../../packages/domain/src/director/event-hall.ts"),
     "@/lib/account-token": dataUrl(
       `export const useSignIn = () => ${H}.state(); export const tokenNow = () => ${H}.token(); export const signInKey = (s) => s.kind === "in" ? "in:" + s.userId : s.kind;`,
@@ -199,4 +202,51 @@ test("plain staff (403) see no list; on the staff page an empty list shows nothi
   assert.equal(quiet.shown(), "");
   const loud = await draw("requests", { signedIn: true, answers: { hallRequests: () => ({ ok: true, data: { requests: [] } }) } });
   assert.match(loud.shown(), /No events are asking right now/);
+});
+
+async function search(c: Awaited<ReturnType<typeof draw>>) {
+  await c.press("Pick a hall");
+  (c.all().find((x) => x.type === "input")?.props.onChange as (e: unknown) => void)({ target: { value: "Toronto" } });
+  await settle();
+  (c.all().find((x) => x.type === "form")?.props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+  await settle();
+}
+
+test("the picker says Put it here for a hall the director owns or manages; plain staff still Ask", async () => {
+  const owner = await draw("card", {
+    signedIn: true,
+    answers: {
+      myVenues: () => ({ ok: true, data: { venues: [{ venueId: SHY_ACCOUNT, name: "Shy Lounge", role: "manager" }] } }),
+      askHall: () => ({ ok: true, data: { status: "linked", eventId: EVENT, venueId: SHY_ACCOUNT, venueName: "Shy Lounge" } }),
+    },
+  });
+  await search(owner);
+  assert.deepEqual(owner.sent.find((x) => x.call === "myVenues"), { client: "venueStaffClient", token: TOKEN, call: "myVenues", args: [] });
+  assert.ok(!owner.has("Ask Shy Lounge"));
+  assert.equal(owner.button("Put it here").props["aria-label"], "Put it at Shy Lounge");
+  owner.setView({ venue: { venueId: SHY_ACCOUNT, venueName: "Shy Lounge" }, request: null });
+  await owner.press("Put it here");
+  assert.match(owner.shown(), /It's at Shy Lounge now\. You run that hall, so it went straight there\./);
+
+  const staff = await draw("card", { signedIn: true, answers: { myVenues: () => ({ ok: true, data: { venues: [{ venueId: SHY_ACCOUNT, name: "Shy Lounge", role: "staff" }] } }) } });
+  await search(staff);
+  assert.ok(staff.has("Ask Shy Lounge"));
+  assert.ok(!staff.has("Put it here"));
+  const unread = await draw("card", { signedIn: true, answers: { myVenues: () => ({ ok: false, code: "unavailable", message: "x", field: null, status: 503 }) } });
+  await search(unread);
+  assert.ok(unread.has("Ask Shy Lounge"), "when the account's halls can't be read, it asks");
+});
+
+test("dates on the card and the hall's list are on Toronto's clock, and an unanswered request expires", async () => {
+  // 03:30 UTC on Feb 2 is still Feb 1 in Toronto.
+  const late = Date.UTC(2027, 1, 2, 3, 30);
+  const waiting = await draw("card", { signedIn: true, view: { venue: null, request: { venueId: SHY_ACCOUNT, venueName: "Shy Lounge", status: "waiting", askedAt: late, answeredAt: null } } });
+  assert.match(waiting.shown(), /Asked Feb\.? 1\./);
+  const list = await draw("requests", { signedIn: true, answers: { hallRequests: () => ({ ok: true, data: { requests: [{ eventId: EVENT, name: "Friday 9-ball", date: "2027-02-06", askedAt: late }] } }) } });
+  assert.match(list.shown(), /Asked Feb\.? 1\./);
+  const expired = await draw("card", { signedIn: true, view: { venue: null, request: { venueId: SHY_ACCOUNT, venueName: "Shy Lounge", status: "expired", askedAt: late, answeredAt: null } } });
+  assert.match(expired.shown(), /Shy Lounge didn't answer/);
+  assert.match(expired.shown(), /Requests wait 14 days\. Ask them again, or ask another hall\./);
+  assert.ok(expired.has("Pick a hall"));
+  assert.ok(!expired.has("Take the request back"));
 });

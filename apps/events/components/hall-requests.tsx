@@ -9,10 +9,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { membershipClient, type HallRequest } from "@runout/api/membership-client";
-import { answeredWords, requestLine } from "@runout/domain/director/event-hall";
+import { answeredWords, hallDay, requestLine } from "@runout/domain/director/event-hall";
 import "@/app/event-hall.css";
 
-const day = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
 
 export function HallRequests({
   venueId,
@@ -78,7 +77,7 @@ export function HallRequests({
       {requests !== null && requests.length > 0 && (
         <ul className="hall-requests-list" aria-label="Events asking to play here">
           {requests.map((r) => {
-            const line = requestLine(r, day);
+            const line = requestLine(r, hallDay);
             return (
               <li key={r.eventId} className="card hall-requests-row">
                 <span>
