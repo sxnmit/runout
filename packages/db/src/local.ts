@@ -27,9 +27,11 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
  * 0233 (changing the sign-in email) until they land; 0234 (one device key for
  * one thing, PR 394) skips 0227 to 0233 the same way, and 0235 (the retention
  * jobs) and 0236 (devices in Download my data) skip 0233 and 0234 until they
- * land. A number in it that is present changes nothing.
+ * land. 0237 and 0238 are this wave's open pull requests (Dec 25), skipped by
+ * 0239 (claiming past results) until they land. A number in it that is present
+ * changes nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0237", "0238"];
 
 /**
  * Blocks of numbers handed to teams building in parallel (wave 11: 0100

@@ -11,6 +11,11 @@
 //   PUT    /api/v1/account/consents/:kind         give or withdraw one consent (marketing; terms and privacy only on)
 //   POST   /api/v1/account/players                link a player record by a sign-up's private code
 //   DELETE /api/v1/account/players/:playerId      unlink one
+//   POST   /api/v1/account/claims                 link a walk-in's player record with the one-time code its
+//                                                  event's director showed you ({ code }); counted per account
+//                                                  before the code is read (decision 0046)
+//   DELETE /api/v1/admin/accounts/:userId/players/:playerId   remove one account's link to one player
+//                                                  record, however it was made (admin; logged)
 //   POST   /api/v1/admin/accounts/search          find accounts by exact email or part of a name (admin);
 //                                                  the words go in the body, never the address, so no
 //                                                  request log (ours or Vercel's) holds a searched email
@@ -52,6 +57,10 @@ export type ConsentBody = z.infer<typeof ConsentBody>;
 export const LinkPlayerBody = z.strictObject({ eventId: EventId, code: z.string().max(64) });
 export type LinkPlayerBody = z.infer<typeof LinkPlayerBody>;
 
+/** POST /api/v1/account/claims: the claim code a director showed, as typed (decision 0046). */
+export const ClaimPlayerBody = z.strictObject({ code: z.string().max(40) });
+export type ClaimPlayerBody = z.infer<typeof ClaimPlayerBody>;
+
 /** Long enough for any typed address; the rule (254 characters, a real address shape) is the domain's. */
 export const ChangeEmailBody = z.strictObject({ email: z.string().max(400) });
 export type ChangeEmailBody = z.infer<typeof ChangeEmailBody>;
@@ -76,6 +85,10 @@ export type AccountReply = {
 
 export type GetAccountReply = { account: AccountReply | null };
 export type LinkPlayerReply = { playerId: string; name: string; already: boolean };
+/** A claim answers as a link does: the record, its name on the list, and whether it was already yours. */
+export type ClaimPlayerReply = LinkPlayerReply;
+/** DELETE /api/v1/admin/accounts/:userId/players/:playerId: the link is gone. */
+export type AdminUnlinkReply = { removed: true };
 export type DeleteAccountReply = { deleted: true; signInRemoved: boolean };
 export type RoleReply = { userId: string; role: GrantableRole; granted: boolean; changed: boolean };
 /** actorName and subjectName: the account's display name now, or null once it is gone (the log holds ids only). */
