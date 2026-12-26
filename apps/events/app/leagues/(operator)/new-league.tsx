@@ -11,6 +11,7 @@ import { deviceStore, saveLeague } from "@/lib/leagues/saved";
 import type { NewLeagueReply } from "@/lib/leagues/types";
 import { LIMITS } from "@/lib/leagues/view";
 import { CopyButton, LeagueFrame, Problem } from "../shared";
+import { HallPicker } from "./hall-picker";
 
 export default function NewLeague() {
   const nameId = useId();
@@ -49,6 +50,7 @@ export default function NewLeague() {
             </Link>
           </div>
         </section>
+        <HallPicker leagueId={made.id} operatorKey={made.key} keyShownOnce={!made.kept} />
       </LeagueFrame>
     );
   }

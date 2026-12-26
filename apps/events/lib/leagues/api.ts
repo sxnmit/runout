@@ -3,9 +3,11 @@
 // The league screens' calls to /api/v1/leagues (docs/specs/leagues.md). Rules
 // and checks live in @runout/domain/league and the server routes; this only
 // sends and receives. A key or code (operator key, captain code, leave code,
-// or a sign-in token for My leagues) goes as `Authorization: Bearer`.
+// or a sign-in token for My leagues) goes as `Authorization: Bearer`. A route
+// that needs the operator key and a sign-in (the league's hall) gets the
+// sign-in token in LEAGUE_SIGN_IN_HEADER.
 
-import type { ApiError } from "@runout/api/contract";
+import { LEAGUE_SIGN_IN_HEADER, type ApiError } from "@runout/api/contract";
 
 export type LeagueFailure = Pick<ApiError, "code" | "message" | "fields" | "rev"> | { code: "offline"; message: string; fields: []; rev?: undefined };
 export type LeagueResult<T> = { ok: true; data: T } | { ok: false; error: LeagueFailure };
@@ -13,9 +15,10 @@ export type LeagueResult<T> = { ok: true; data: T } | { ok: false; error: League
 const TIMEOUT_MS = 8000;
 
 /** One league request. Never throws: a dropped connection answers code "offline". */
-export async function leagueCall<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, opts: { key?: string | null; body?: unknown } = {}): Promise<LeagueResult<T>> {
+export async function leagueCall<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, opts: { key?: string | null; signIn?: string | null; body?: unknown } = {}): Promise<LeagueResult<T>> {
   const headers: Record<string, string> = {};
   if (opts.key) headers.authorization = `Bearer ${opts.key}`;
+  if (opts.signIn) headers[opts.key ? LEAGUE_SIGN_IN_HEADER : "authorization"] = `Bearer ${opts.signIn}`;
   if (opts.body !== undefined) headers["content-type"] = "application/json";
   try {
     const res = await fetch(`/api/v1/leagues${path}`, {

@@ -80,6 +80,11 @@ const VENUE_FINDER_FUNCTIONS = [
 /** 0227's league finder: leagues with an open or running season by their hall's location or city (GET /api/v1/leagues/near). */
 const LEAGUE_FINDER_FUNCTIONS = ["public.server_league_find_city", "public.server_league_find_near"];
 
+/** 0228's league hall: the places a user owns or staffs, a league's hall, and setting and clearing it (the only way venue_id changes). */
+const LEAGUE_HALL_FUNCTIONS = ["public.server_league_hall", "public.server_league_hall_choices", "public.server_league_hall_clear", "public.server_league_hall_set"];
+/** 0228's helpers, called only from inside its functions. */
+const LEAGUE_HALL_HELPERS = ["public.league_hall_choice_rows", "public.league_hall_json"];
+
 /** 0200's push functions (PH8, the phone app): save and forget a sign-up's push token, claim a notification once, forget an event's or dead tokens. */
 const PUSH_FUNCTIONS = [
   "public.server_push_claim",
@@ -142,7 +147,8 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       // Leagues (0120): every league table through one policy; history is insert-only.
       "league.divisions: DELETE, INSERT, SELECT",
       "league.fixtures: DELETE, INSERT, SELECT",
-      "league.leagues: DELETE, INSERT, SELECT",
+      // 0228: inserting a league is a column insert of its name alone (below), so a new league never starts with a hall.
+      "league.leagues: DELETE, SELECT",
       "league.operator_keys: DELETE, INSERT, SELECT",
       "league.result_history: INSERT, SELECT",
       "league.results: DELETE, INSERT, SELECT",
@@ -183,7 +189,7 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "league.leagues.account_id",
       "league.leagues.archived_at",
       "league.leagues.name",
-      "league.leagues.venue_id",
+      // 0228: no league.leagues.venue_id; a league's hall changes only through 0228's functions.
       "league.operator_keys.key_hash",
       "league.results.away_games",
       "league.results.confirmed_at",
@@ -285,9 +291,14 @@ test("runout_server can read and insert the event and sign-up tables, update onl
       "public.tournaments.updated_at",
     ]);
     assert.deepEqual(
+      await insertableColumns(db, "runout_server", "league.leagues"),
+      ["name"],
+      "0228: runout_server inserts a league's name alone; its hall (venue_id) is set only through 0228's functions",
+    );
+    assert.deepEqual(
       await executable(db, "runout_server"),
-      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...LEAGUE_FINDER_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
-      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions, 0200's push functions and 0227's league finder: the other rules are in the server",
+      [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...LEAGUE_FINDER_FUNCTIONS, ...LEAGUE_HALL_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort(),
+      "only 0017's venue access functions, 0018's private code for a sign-up it just wrote, 0100's accounts functions, 0102's venue staff functions, 0140's rankings venue name, 0180's memberships functions, 0190's venue finder functions, 0200's push functions, 0227's league finder and 0228's league hall: the other rules are in the server",
     );
     await db.exec(MIGRATION);
   }
@@ -572,8 +583,8 @@ test("0017, as runout_server: no venue table, only the approved functions, each 
       `select p.proname as name, p.prosecdef as definer, p.proconfig as config from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname like 'server\\_%' order by 1`,
     );
-    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions, 0190 the venue finder functions, 0200 the push functions and 0227 the league finder: held to the same rules.
-    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...LEAGUE_FINDER_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
+    // 0018 (#137) adds the sign-up code, 0100 the accounts functions, 0102 the venue staff functions 0140 the rankings venue name, 0180 the memberships functions, 0190 the venue finder functions, 0200 the push functions, 0227 the league finder and 0228 the league hall: held to the same rules.
+    assert.deepEqual(fns.rows.map((f) => `public.${f.name}`), [...VENUE_FUNCTIONS, ...VENUE_STAFF_FUNCTIONS, ...ACCOUNT_FUNCTIONS, ...VENUE_FINDER_FUNCTIONS, ...LEAGUE_FINDER_FUNCTIONS, ...LEAGUE_HALL_FUNCTIONS, ...PUSH_FUNCTIONS, "public.server_memberships_names", "public.server_memberships_venue", "public.server_rankings_venue", "public.server_signup_code"].sort());
     for (const f of fns.rows) {
       assert.equal(f.definer, true, `${f.name} is security definer`);
       assert.deepEqual(f.config, ['search_path=""'], `${f.name} fixes its search_path`);
@@ -640,9 +651,11 @@ test("0017's functions are for runout_server alone: anon and authenticated can't
     assert.deepEqual((await executable(db, role)).filter((f) => PUSH_FUNCTIONS.includes(f) || PUSH_HELPERS.includes(f)), [], `${role}: 0200`);
     // 0227's league finder and its row helper are the server's alone too.
     assert.deepEqual((await executable(db, role)).filter((f) => LEAGUE_FINDER_FUNCTIONS.includes(f) || f === "public.league_found_json"), [], `${role}: 0227`);
+    assert.deepEqual((await executable(db, role)).filter((f) => LEAGUE_HALL_FUNCTIONS.includes(f) || LEAGUE_HALL_HELPERS.includes(f)), [], `${role}: 0228`);
   }
   assert.deepEqual((await executable(db, "runout_server")).filter((f) => PUSH_HELPERS.includes(f)), [], "0200's purge and trigger run only as the cron job and a trigger");
   assert.ok(!(await executable(db, "runout_server")).includes("public.league_found_json"), "0227's row helper is only called from inside its finder functions");
+  assert.deepEqual((await executable(db, "runout_server")).filter((f) => LEAGUE_HALL_HELPERS.includes(f)), [], "0228's helpers are only called from inside its functions");
   assert.ok(!(await executable(db, "runout_server")).includes("venue.server_require_role"), "the role check is only called from inside the functions");
   await db.exec("set role authenticated");
   await refuses(() => db.query("select * from public.server_venue_create('00000000-0000-4000-8000-00000000000a', 'Hall', 'UTC')"), /permission denied/);
