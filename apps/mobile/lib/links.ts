@@ -65,6 +65,8 @@ export const LINK_PATHS = [
   { prefix: "/leagues/team/join", web: "app/leagues/team/join/page.tsx", app: "app/leagues/team/join.tsx" },
   /** The reset password email's link: /account/reset#<session>. /account itself is not claimed. */
   { prefix: "/account/reset", web: "app/account/reset/page.tsx", app: "app/account/reset.tsx" },
+  /** A venue staff invite: /venue-invite#<token> (lib/hall-tools/invite.ts). */
+  { prefix: "/venue-invite", web: "app/venue-invite/page.tsx", app: "app/venue-invite.tsx" },
 ] as const;
 
 /** Which link an event was opened from: the live view, the sign-up page, or the app's own. */

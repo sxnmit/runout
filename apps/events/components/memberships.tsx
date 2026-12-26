@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SiteHeader } from "@/components/site-nav";
 import { INTERVALS, MAX_PLAN_NAME, MEMBERSHIP_STATUSES, type MembershipStatus, type Plan } from "@runout/domain/membership";
 import { membershipClient, type MemberRow, type MembershipClient, type MyMembership, type VenueEvent } from "@runout/api/membership-client";
+import { centsOf, draftOf, EMPTY_PLAN, planBodyOf, type PlanDraft } from "@runout/api/plan-form";
 import { parseDirectorLink } from "@/lib/event-venue";
 import { authClient, authEnabled } from "@/lib/auth";
 import { useNow } from "@/components/ui";
@@ -320,16 +321,11 @@ export function MyMemberships({ checkout }: { checkout: string | null }) {
 // The venue's staff: plans and members
 // ---------------------------------------------------------------------------
 
-type Draft = { name: string; price: string; interval: "month" | "year"; discount: string };
-const EMPTY: Draft = { name: "", price: "", interval: "month", discount: "0" };
+type Draft = PlanDraft;
+const EMPTY = EMPTY_PLAN;
 
-/** Dollars typed as "25" or "25.50" to whole cents, or null. */
-export function centsOf(typed: string): number | null {
-  const t = typed.trim().replace(/^\$/, "");
-  if (!/^\d{1,6}(\.\d{1,2})?$/.test(t)) return null;
-  const [whole, part = ""] = t.split(".");
-  return Number(whole) * 100 + Number(part.padEnd(2, "0"));
-}
+// The plan form's conversions are shared with the phone (@runout/api/plan-form).
+export { centsOf };
 
 function PlanForm({ start, onSave, onCancel, fixedInterval }: { start: Draft; onSave: (d: Draft) => Promise<string | null>; onCancel?: () => void; fixedInterval: boolean }) {
   const [d, setD] = useState(start);
@@ -393,8 +389,7 @@ function PlanForm({ start, onSave, onCancel, fixedInterval }: { start: Draft; on
   );
 }
 
-const draftOf = (p: Plan): Draft => ({ name: p.name, price: (p.priceCents / 100).toFixed(p.priceCents % 100 === 0 ? 0 : 2), interval: p.interval, discount: String(p.eventDiscountPct) });
-const bodyOf = (d: Draft) => ({ name: d.name.trim(), priceCents: centsOf(d.price) ?? -1, interval: d.interval, eventDiscountPct: Number(d.discount) });
+const bodyOf = planBodyOf;
 
 export function ManageMemberships({ venueId }: { venueId: string }) {
   const session = useSession();

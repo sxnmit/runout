@@ -7,7 +7,7 @@
 import { TABLE_SIZES, TABLE_SIZE_LABELS, WEEKDAYS } from "@runout/domain/venue-finder";
 import type { VenueDetailReply } from "@runout/api/venue-finder-contract";
 import { router, useLocalSearchParams } from "expo-router";
-import { ChevronLeft, ChevronRight, ExternalLink, Globe, Mail, Phone } from "lucide-react-native";
+import { ChevronLeft, ChevronRight, Globe, Mail, Phone } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Image, Linking, Pressable, ScrollView, View } from "react-native";
 import { Badge } from "@/components/finder/badge";
@@ -23,6 +23,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { api, type ApiCall } from "@/lib/api";
+import { HALL_ROUTES } from "@/lib/hall-tools/common";
 import { LINK_HOST } from "@/lib/links";
 
 type Load = { kind: "loading" } | { kind: "ready"; data: VenueDetailReply } | { kind: "error"; message: string; status: number };
@@ -129,9 +130,8 @@ export default function HallScreen() {
         </Card>
       ) : null}
       {canEdit ? (
-        <Button variant="outline" className="self-start" onPress={() => openWeb(`/venues/manage/${encodeURIComponent(v.id)}`)}>
-          <Icon as={ExternalLink} size={18} />
-          <Text>Edit this hall on the web</Text>
+        <Button variant="outline" className="self-start" onPress={() => open(HALL_ROUTES.hall(v.id))}>
+          <Text>Edit this hall page</Text>
         </Button>
       ) : null}
 
