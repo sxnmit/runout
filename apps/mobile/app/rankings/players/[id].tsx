@@ -16,7 +16,8 @@ import { FIND_MINE, gameLabel, gamesText, NOTHING_RATED_YET, pct, profileView, P
 import { BackButton, FargoNote, FormRow, MatchRow, PrivacyCard, ProvisionalTag, RatingChart, StatTile, StateCard } from "@/components/rankings/parts";
 import { useCall } from "@/components/rankings/use-call";
 import { api, type ApiCall } from "@/lib/api";
-import { useSession } from "@/lib/use-session";
+import { accountKey, untilSignInKnown } from "@/lib/sign-in-key";
+import { useSession, useSignInKey } from "@/lib/use-session";
 
 /** The clock, once a minute: an appeal button goes when its 14 days run out. */
 function useNow() {
@@ -33,15 +34,19 @@ const NO_APPEALS: ApiCall<{ appeals: never[] }> = { ok: true, data: { appeals: [
 export default function PlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const playerId = typeof id === "string" ? id : "";
+  // Who is signed in: a hidden player's page (and their appeals) reads differently for its owner,
+  // so both reads are keyed by the account too, and the next person on a shared phone never sees
+  // the last one's answer.
+  const who = useSignInKey();
   // After a privacy change the page reads itself again (retry), keeping the old copy up meanwhile.
-  const { call, retry, busy } = useCall(playerId, (signal) => loadProfile(api, playerId, signal));
+  const { call, retry, busy } = useCall(accountKey(who, playerId), (signal) => (who === null ? untilSignInKnown() : loadProfile(api, playerId, signal)));
   const view = profileView(call);
   const now = useNow();
   const session = useSession();
   const [privacy, setPrivacy] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   // R6: the player's own appeals, read only once the page says it is theirs.
   const mine = view.kind === "ok" && view.profile.mine;
-  const appeals = useCall(mine ? `appeals|${playerId}` : "not-mine", (signal) => (mine ? loadMyAppeals(api, signal) : Promise.resolve(NO_APPEALS)));
+  const appeals = useCall(mine ? accountKey(who, `appeals|${playerId}`) : "not-mine", (signal) => (mine ? loadMyAppeals(api, signal) : Promise.resolve(NO_APPEALS)));
   const appealsNow = myAppealsView(appeals.call);
   const byMatch = appealsByMatch(appealsNow.kind === "list" ? appealsNow.appeals : null);
 

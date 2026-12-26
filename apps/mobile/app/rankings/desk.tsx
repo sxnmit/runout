@@ -17,10 +17,14 @@ import { loadMyVenues, loadVenueAppeals } from "@/components/rankings/calls";
 import { BackButton, Chip, StateCard } from "@/components/rankings/parts";
 import { useCall } from "@/components/rankings/use-call";
 import { api } from "@/lib/api";
+import { accountKey, untilSignInKnown } from "@/lib/sign-in-key";
+import { useSignInKey } from "@/lib/use-session";
 
 export default function AppealsDeskScreen() {
   const params = useLocalSearchParams<{ venueId?: string }>();
-  const venues = useCall("venues", (signal) => loadMyVenues(api, signal));
+  // Each read is keyed by who is signed in: the next person on a shared phone never sees the last one's halls or appeals.
+  const who = useSignInKey();
+  const venues = useCall(accountKey(who, "venues"), (signal) => (who === null ? untilSignInKnown() : loadMyVenues(api, signal)));
   const view = deskView(venues.call);
 
   return (
@@ -53,7 +57,8 @@ export default function AppealsDeskScreen() {
 
 function HallAppeals({ venues, wanted }: { venues: { venueId: string; name: string }[]; wanted: string | null }) {
   const venue = pickVenue(venues, wanted)!;
-  const { call, retry, busy } = useCall(venue.venueId, (signal) => loadVenueAppeals(api, venue.venueId, signal));
+  const who = useSignInKey();
+  const { call, retry, busy } = useCall(accountKey(who, venue.venueId), (signal) => (who === null ? untilSignInKnown() : loadVenueAppeals(api, venue.venueId, signal)));
   const view = deskAppealsView(call);
   const [done, setDone] = useState<string | null>(null);
 

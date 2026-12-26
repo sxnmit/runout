@@ -59,6 +59,11 @@
               "scheme": "https",
               "host": "runout-dev.vercel.app",
               "pathPattern": "/leagues/........-....-....-....-............"
+            },
+            {
+              "scheme": "https",
+              "host": "runout-dev.vercel.app",
+              "pathPrefix": "/venue-invite"
             }
           ],
           "category": [

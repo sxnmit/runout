@@ -84,6 +84,8 @@ export const LINK_PATHS: readonly LinkPath[] = [
   { prefix: "/practice/shared/", web: "app/practice/shared/[token]/page.tsx", app: "app/drills/shared/[token].tsx" },
   /** A league's public page: /leagues/<league id>, with ?season=<id> when the link names one. */
   { prefix: "/leagues/", tail: "uuid", web: "app/leagues/(public)/[leagueId]/page.tsx", app: "app/leagues/[leagueId]/index.tsx" },
+  /** A venue staff invite: /venue-invite#<token> (lib/hall-tools/invite.ts). */
+  { prefix: "/venue-invite", web: "app/venue-invite/page.tsx", app: "app/venue-invite.tsx" },
 ];
 
 /** The 36 characters of an id, as an iOS universal link component matches them (? is any one character). */

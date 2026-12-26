@@ -12,7 +12,7 @@ test("with the app ids, iOS and Android get the app and its paths", () => {
   assert.deepEqual(ios.applinks.details[0].appIDs, [`ABCDE12345.${IOS_BUNDLE_ID}`]);
   assert.deepEqual(
     ios.applinks.details[0].components.map((c) => c["/"]),
-    ["/live/*", "/join/*", "/leagues/team/join", "/account/reset", "/practice/shared/*", "/leagues/????????-????-????-????-????????????"],
+    ["/live/*", "/join/*", "/leagues/team/join", "/account/reset", "/practice/shared/*", "/leagues/????????-????-????-????-????????????", "/venue-invite"],
   );
   const android = assetLinks("AA:BB");
   assert.equal(android[0].target.namespace, "android_app");

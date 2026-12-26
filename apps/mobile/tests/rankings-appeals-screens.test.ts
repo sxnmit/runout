@@ -70,8 +70,10 @@ type World = {
   params: Record<string, string>;
   pushed: unknown[];
   session: { status: string };
+  /** Who is signed in, as lib/use-session's useSignInKey says it (null while it is being read). */
+  who: string | null;
 };
-const world: World = { hooks: null, sent: [], reply: () => new Response("{}"), api: null, calls: {}, runs: [], params: {}, pushed: [], session: { status: "in" } };
+const world: World = { hooks: null, sent: [], reply: () => new Response("{}"), api: null, calls: {}, runs: [], params: {}, pushed: [], session: { status: "in" }, who: "in:u-me" };
 (globalThis as unknown as { __rkAppeals: World }).__rkAppeals = world;
 const W = "globalThis.__rkAppeals";
 
@@ -117,7 +119,8 @@ export function useLocalSearchParams() { return ${W}.params; }`,
   "@/components/screen": parts(["Screen"]),
   "@/lib/utils": `export const cn = (...xs) => xs.filter(Boolean).join(" ");`,
   "@/lib/api": `export const api = ${W}.api;`,
-  "@/lib/use-session": `export function useSession() { return ${W}.session; }`,
+  "@/lib/use-session": `export function useSession() { return ${W}.session; }
+export function useSignInKey() { return ${W}.who; }`,
   "./parts": parts(["Chip", "StateCard"]),
   "@/components/rankings/parts": parts(["BackButton", "Chip", "StateCard", "FargoNote", "FormRow", "MatchRow", "PrivacyCard", "ProvisionalTag", "RatingChart", "StatTile"]),
   "@/components/rankings/use-call": `export function useCall(key, run) { ${W}.runs.push({ key, run }); return ${W}.calls[key] ?? { call: null, retry: () => {}, busy: true }; }`,
@@ -132,7 +135,10 @@ const REALS: Record<string, string> = {
   "@/components/rankings/appeals": real("components/rankings/appeals.ts"),
   "@/components/rankings/calls": real("components/rankings/calls.ts"),
   "@/components/rankings/model": real("components/rankings/model.ts"),
+  "@/lib/sign-in-key": real("lib/sign-in-key.ts"),
 };
+/** A read's key for the signed-in test account (lib/sign-in-key.ts accountKey). */
+const K = (key: string, who: string = "in:u-me") => `${who}|${key}`;
 
 const dir = mkdtempSync(join(tmpdir(), "rk-appeals-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -355,22 +361,22 @@ const desk = await load<{ default: Part; HallAppeals: Part }>("app/rankings/desk
 const callOf = (call: unknown) => ({ call, retry: () => {}, busy: false });
 
 test("R5: the desk screen: signed out offers Sign in; staff only says it's for owners and managers; offline can retry", () => {
-  world.calls = { venues: callOf({ ok: false, code: "not-signed-in", message: "x", field: null, status: 0 }) };
+  world.calls = { [K("venues")]: callOf({ ok: false, code: "not-signed-in", message: "x", field: null, status: 0 }) };
   let s = mount(desk.default, {});
   assert.ok(s.text().includes(DESK_WORDS.signedOut));
   s.press("Sign in");
   assert.deepEqual(world.pushed.pop(), "/account");
 
-  world.calls = { venues: callOf({ ok: true, status: 200, data: { venues: [{ venueId: HALL, name: "Corner", role: "staff" }] } }) };
+  world.calls = { [K("venues")]: callOf({ ok: true, status: 200, data: { venues: [{ venueId: HALL, name: "Corner", role: "staff" }] } }) };
   s = mount(desk.default, {});
   assert.ok(s.text().includes(DESK_WORDS.notDirector));
 
-  world.calls = { venues: callOf({ ok: false, code: "offline", message: "Couldn't reach Runout.", field: null, status: 0 }) };
+  world.calls = { [K("venues")]: callOf({ ok: false, code: "offline", message: "Couldn't reach Runout.", field: null, status: 0 }) };
   s = mount(desk.default, {});
   const card = s.els().find((e) => kind(e) === "StateCard" && e.props.message === "Couldn't reach Runout.");
   assert.ok(card && typeof card.props.onRetry === "function");
 
-  world.calls = { venues: callOf(null) };
+  world.calls = { [K("venues")]: callOf(null) };
   s = mount(desk.default, {});
   assert.ok(s.els().some((e) => kind(e) === "StateCard" && e.props.title === "Finding your halls"));
 });
@@ -378,7 +384,7 @@ test("R5: the desk screen: signed out offers Sign in; staff only says it's for o
 test("R5: a manager sees the hall's open appeals as cards; a decision shows its words and rereads the list", () => {
   let reread = 0;
   world.runs = [];
-  world.calls = { [HALL]: { call: { ok: true, status: 200, data: { appeals: [appeal()] } }, retry: () => reread++, busy: false } };
+  world.calls = { [K(HALL)]: { call: { ok: true, status: 200, data: { appeals: [appeal()] } }, retry: () => reread++, busy: false } };
   const s = mount(desk.HallAppeals, { venues: [{ venueId: HALL, name: "Ace Billiards" }], wanted: null });
   assert.ok(s.text().includes("Open appeals at Ace Billiards"));
   const cards = s.els().filter((e) => kind(e) === "DeskAppealCard");
@@ -389,7 +395,7 @@ test("R5: a manager sees the hall's open appeals as cards; a decision shows its 
   (cards[0].props.onStale as () => void)();
   assert.equal(reread, 2);
   // The read is the hall's appeals list.
-  const run = world.runs.find((r) => r.key === HALL)!;
+  const run = world.runs.find((r) => r.key === K(HALL))!;
   world.sent = [];
   world.reply = () => json(200, { data: { appeals: [] } });
   return run.run(new AbortController().signal).then(() => assert.equal(world.sent[0].url, `https://runout-dev.vercel.app/api/v1/rankings/appeals?venueId=${HALL}`));
@@ -400,14 +406,14 @@ test("R5: with two halls the director picks one; no appeals says so; 403 has no 
     { venueId: HALL, name: "Ace Billiards" },
     { venueId: "7a1c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e52", name: "Shy Lounge" },
   ];
-  world.calls = { [two[1].venueId]: callOf({ ok: true, status: 200, data: { appeals: [] } }) };
+  world.calls = { [K(two[1].venueId)]: callOf({ ok: true, status: 200, data: { appeals: [] } }) };
   let s = mount(desk.HallAppeals, { venues: two, wanted: two[1].venueId });
   assert.ok(s.text().includes("Open appeals at Shy Lounge"));
   assert.ok(s.text().includes(DESK_WORDS.noAppeals));
   (s.els().find((e) => kind(e) === "Chip" && e.props.label === "Ace Billiards")!.props.onPress as () => void)();
   assert.deepEqual(world.pushed.pop(), { params: { venueId: HALL } });
 
-  world.calls = { [HALL]: callOf({ ok: false, code: "forbidden", message: "x", field: null, status: 403 }) };
+  world.calls = { [K(HALL)]: callOf({ ok: false, code: "forbidden", message: "x", field: null, status: 403 }) };
   s = mount(desk.HallAppeals, { venues: [two[0]], wanted: null });
   const card = s.els().find((e) => kind(e) === "StateCard" && e.props.message === DESK_WORDS.forbidden);
   assert.ok(card);
@@ -462,8 +468,8 @@ test("R6: on their own page the player's appeals are read and shown, and the app
   world.runs = [];
   let reread = 0;
   world.calls = {
-    [BOB]: callOf({ ok: true, status: 200, data: PROFILE(true) }),
-    [`appeals|${BOB}`]: { call: { ok: true, status: 200, data: { appeals: [myAppeal({ status: "rejected", note: "Sheet says Ann" })] } }, retry: () => reread++, busy: false },
+    [K(BOB)]: callOf({ ok: true, status: 200, data: PROFILE(true) }),
+    [K(`appeals|${BOB}`)]: { call: { ok: true, status: 200, data: { appeals: [myAppeal({ status: "rejected", note: "Sheet says Ann" })] } }, retry: () => reread++, busy: false },
   };
   const s = mount(player.default, {});
   const card = s.els().find((e) => kind(e) === "MyAppealsCard");
@@ -476,17 +482,17 @@ test("R6: on their own page the player's appeals are read and shown, and the app
   // The read is the player's own list, signed in.
   world.sent = [];
   world.reply = () => json(200, { data: { appeals: [] } });
-  await world.runs.find((r) => r.key === `appeals|${BOB}`)!.run(new AbortController().signal);
+  await world.runs.find((r) => r.key === K(`appeals|${BOB}`))!.run(new AbortController().signal);
   assert.equal(world.sent[0].url, "https://runout-dev.vercel.app/api/v1/rankings/me/appeals");
 });
 
 test("R6: on someone else's page nothing about appeals is read or shown", async () => {
   world.params = { id: BOB };
   world.runs = [];
-  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: PROFILE(false) }) };
+  world.calls = { [K(BOB)]: callOf({ ok: true, status: 200, data: PROFILE(false) }) };
   const s = mount(player.default, {});
   assert.equal(s.els().filter((e) => kind(e) === "MyAppealsCard").length, 0);
-  const run = world.runs.find((r) => r.key !== BOB)!;
+  const run = world.runs.find((r) => r.key !== K(BOB))!;
   assert.equal(run.key, "not-mine");
   world.sent = [];
   await run.run(new AbortController().signal);
@@ -498,7 +504,7 @@ test("R6: on someone else's page nothing about appeals is read or shown", async 
 test("a hidden player's own page puts the public rankings switch first, before the rating", () => {
   world.params = { id: BOB };
   world.runs = [];
-  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: { ...PROFILE(true), public: false } }) };
+  world.calls = { [K(BOB)]: callOf({ ok: true, status: 200, data: { ...PROFILE(true), public: false } }) };
   const s = mount(player.default, {});
   const order = s.els().map(kind);
   const privacy = order.indexOf("PrivacyCard");
@@ -508,7 +514,7 @@ test("a hidden player's own page puts the public rankings switch first, before t
   assert.equal(s.els().find((e) => kind(e) === "PrivacyCard")!.props.isPublic, false);
 
   // Public again: the switch goes back under the rating.
-  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: PROFILE(true) }) };
+  world.calls = { [K(BOB)]: callOf({ ok: true, status: 200, data: PROFILE(true) }) };
   const t = mount(player.default, {});
   const again = t.els().map(kind);
   assert.ok(again.indexOf("PrivacyCard") > again.indexOf("Card"));
@@ -516,10 +522,10 @@ test("a hidden player's own page puts the public rankings switch first, before t
 
 test("the owner's empty page says when matches show up; a stranger's page never has the switch", () => {
   world.params = { id: BOB };
-  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: { ...PROFILE(true), public: false, history: [] } }) };
+  world.calls = { [K(BOB)]: callOf({ ok: true, status: 200, data: { ...PROFILE(true), public: false, history: [] } }) };
   const s = mount(player.default, {});
   assert.match(s.text(), new RegExp(NOTHING_RATED_YET.replace(/[.']/g, ".")));
-  world.calls = { [BOB]: callOf({ ok: true, status: 200, data: { ...PROFILE(false), history: [] } }) };
+  world.calls = { [K(BOB)]: callOf({ ok: true, status: 200, data: { ...PROFILE(false), history: [] } }) };
   const t = mount(player.default, {});
   assert.equal(t.els().filter((e) => kind(e) === "PrivacyCard").length, 0);
   assert.doesNotMatch(t.text(), /They show up here once/);
@@ -527,8 +533,10 @@ test("the owner's empty page says when matches show up; a stranger's page never 
 
 test("No rankings here: signed in, it points to My rankings; signed out, to sign in; the words give nothing away", async () => {
   world.params = { id: ANN };
-  world.calls = { [ANN]: callOf({ ok: false, status: 404, code: "not-found", message: "There is no such player.", field: null }) };
+  const notFound = callOf({ ok: false, status: 404, code: "not-found", message: "There is no such player.", field: null });
+  world.calls = { [K(ANN)]: notFound, [K(ANN, "out")]: notFound };
   world.session = { status: "in" };
+  world.who = "in:u-me";
   world.pushed = [];
   const s = mount(player.default, {});
   assert.match(s.text(), /No rankings here/);
@@ -539,6 +547,7 @@ test("No rankings here: signed in, it points to My rankings; signed out, to sign
   assert.deepEqual(world.pushed, ["/rankings/me"]);
 
   world.session = { status: "out" };
+  world.who = "out";
   world.pushed = [];
   const t = mount(player.default, {});
   assert.equal(t.has("Open My rankings"), false);
@@ -547,9 +556,11 @@ test("No rankings here: signed in, it points to My rankings; signed out, to sign
   assert.deepEqual(world.pushed, ["/account"]);
 
   world.session = { status: "loading" };
+  world.who = null;
   const u = mount(player.default, {});
   assert.equal(u.has("Open My rankings") || u.has("If this is you, sign in"), false, "nothing until the sign-in is known");
   world.session = { status: "in" };
+  world.who = "in:u-me";
 });
 
 // ---- Correct a result from the desk (audit gap: phone desk could only answer appeals) -------
@@ -572,8 +583,8 @@ const point = (over: Record<string, unknown> = {}) => ({
 test("the desk screen has Correct a result under the hall's appeals", () => {
   world.params = {};
   world.calls = {
-    venues: callOf({ ok: true, status: 200, data: { venues: [{ venueId: HALL, name: "Corner", role: "manager" }] } }),
-    [HALL]: callOf({ ok: true, status: 200, data: { appeals: [] } }),
+    [K("venues")]: callOf({ ok: true, status: 200, data: { venues: [{ venueId: HALL, name: "Corner", role: "manager" }] } }),
+    [K(HALL)]: callOf({ ok: true, status: 200, data: { appeals: [] } }),
   };
   const s = mount(desk.default, {});
   const hall = s.els().find((e) => kind(e) === "HallAppeals")!;
@@ -713,4 +724,78 @@ test("a 403 says it's for the hall where it was played; the server's refusal sho
   await r.press("Continue");
   await r.press("Yes, correct it");
   assert.match(r.text(), /already left out of the ratings/);
+});
+
+// ---- R7: a shared phone ---------------------------------------------------------------------
+
+const keysRead = () => world.runs.map((r) => r.key);
+
+test("R7: on a shared phone the profile and appeals reads are the signed-in account's: the next account never sees the last one's page", async () => {
+  world.params = { id: BOB };
+  world.runs = [];
+  world.who = "in:u-bob";
+  // Bob, signed in, has his own (hidden) page open, with his appeals.
+  world.calls = {
+    [K(BOB, "in:u-bob")]: callOf({ ok: true, status: 200, data: { ...PROFILE(true), public: false } }),
+    [K(`appeals|${BOB}`, "in:u-bob")]: callOf({ ok: true, status: 200, data: { appeals: [myAppeal({ status: "open" })] } }),
+  };
+  const s = mount(player.default, {});
+  assert.equal(s.els().filter((e) => kind(e) === "MyAppealsCard").length, 1);
+  assert.deepEqual(keysRead(), [K(BOB, "in:u-bob"), K(`appeals|${BOB}`, "in:u-bob")]);
+  // Cy signs in on the same phone with Bob's page still in the stack: the reads ask again, for Cy.
+  world.who = "in:u-cy";
+  world.runs = [];
+  const text = s.text();
+  assert.deepEqual(keysRead(), [K(BOB, "in:u-cy"), "not-mine"], "a new read for the new account, and no appeals read until the page says it's theirs");
+  assert.equal(s.els().filter((e) => kind(e) === "MyAppealsCard").length, 0, "Bob's appeals never show to Cy");
+  assert.ok(text.includes("Loading this player"), "Bob's own view of his page is gone until Cy's read answers");
+  // While the sign-in is still being read nothing is sent, so no answer can be filed under the wrong person.
+  world.who = null;
+  world.runs = [];
+  world.sent = [];
+  s.render();
+  assert.deepEqual(keysRead(), [K(BOB, "reading"), "not-mine"]);
+  void world.runs[0].run(new AbortController().signal);
+  await settle();
+  assert.equal(world.sent.length, 0);
+  world.who = "in:u-me";
+});
+
+const myRankings = await load<{ default: Part }>("app/rankings/me.tsx");
+
+test("R7: My rankings finds the signed-in account's own player, keyed by the account, and sends nothing while the sign-in is read", async () => {
+  world.runs = [];
+  world.who = "in:u-bob";
+  world.calls = {};
+  mount(myRankings.default, {}).render();
+  assert.deepEqual(keysRead(), [K("me", "in:u-bob")]);
+  world.who = "in:u-cy";
+  world.runs = [];
+  mount(myRankings.default, {}).render();
+  assert.deepEqual(keysRead(), [K("me", "in:u-cy")], "Bob's player page is never opened for Cy");
+  world.who = null;
+  world.runs = [];
+  world.sent = [];
+  mount(myRankings.default, {}).render();
+  void world.runs[0].run(new AbortController().signal);
+  await settle();
+  assert.equal(world.sent.length, 0);
+  world.who = "in:u-me";
+});
+
+test("R7: the appeals desk's halls and each hall's appeals are keyed by the account", () => {
+  world.runs = [];
+  world.who = "in:u-bob";
+  world.calls = { [K("venues", "in:u-bob")]: callOf({ ok: true, status: 200, data: { venues: [{ venueId: HALL, name: "Corner", role: "owner" }] } }) };
+  const d = mount(desk.default, {});
+  d.render();
+  assert.deepEqual(keysRead(), [K("venues", "in:u-bob")]);
+  world.runs = [];
+  mount(desk.HallAppeals, { venues: [{ venueId: HALL, name: "Corner" }], wanted: null }).render();
+  assert.deepEqual(keysRead(), [K(HALL, "in:u-bob")]);
+  world.who = "in:u-cy";
+  world.runs = [];
+  mount(desk.HallAppeals, { venues: [{ venueId: HALL, name: "Corner" }], wanted: null }).render();
+  assert.deepEqual(keysRead(), [K(HALL, "in:u-cy")], "Bob's hall appeals are never filed under Cy");
+  world.who = "in:u-me";
 });

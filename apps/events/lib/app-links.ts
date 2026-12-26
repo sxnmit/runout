@@ -20,7 +20,7 @@ export const ANDROID_CERT_SHA256: string | null = null;
 /** The paths the app opens. Same list as LINK_PATHS in apps/mobile/lib/links.ts. */
 // A league page is only /leagues/ and one id (? is any one character), so /leagues/new and an
 // operator's /leagues/<id>/manage keep opening in the browser.
-export const APP_LINK_PATHS = ["/live/*", "/join/*", "/leagues/team/join", "/account/reset", "/practice/shared/*", "/leagues/????????-????-????-????-????????????"] as const;
+export const APP_LINK_PATHS = ["/live/*", "/join/*", "/leagues/team/join", "/account/reset", "/practice/shared/*", "/leagues/????????-????-????-????-????????????", "/venue-invite"] as const;
 
 export function appleAppSiteAssociation(teamId: string | null = APPLE_TEAM_ID) {
   return {
