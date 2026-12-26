@@ -532,13 +532,18 @@ test("9. leaving sends the leave code and forgets the team on success", async ()
   assert.deepEqual(out, { ok: true, data: undefined }, "a player's leave answers no code");
 });
 
-// Decision 0048 D-N03: a captain leaving gives the team a new captain code, answered only to them, to pass on.
-test("9. a captain leaving gets the new captain code to pass on; this phone still forgets the team and keeps no code", async () => {
-  const code = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
-  const d = deps(() => data(200, { left: true, captainCode: code }));
+// Decision 0048 D-N03 (Reviewer, PR 402 r4): a captain leaving changes the team's captain code; the
+// server says only that, and this phone forgets the team, keeps no code and hands none on.
+test("9. a captain leaving is told the code changed; this phone still forgets the team and keeps no code", async () => {
+  const d = deps(() => data(200, { left: true, captainCodeChanged: true }));
   await d.codes.put(saved({ rosterId: R, leaveCode: LEAVE }));
-  assert.deepEqual(await leaveTeam(d, { leagueId: L, seasonId: S, teamId: T }), { ok: true, data: { passOn: code } });
+  assert.deepEqual(await leaveTeam(d, { leagueId: L, seasonId: S, teamId: T }), { ok: true, data: { codeChanged: true } });
   assert.equal(await d.codes.get(T), null);
+  // Even a code in the answer (an older server) is never handed on or kept.
+  const old = deps(() => data(200, { left: true, captainCode: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e" }));
+  await old.codes.put(saved({ rosterId: R, leaveCode: LEAVE }));
+  assert.deepEqual(await leaveTeam(old, { leagueId: L, seasonId: S, teamId: T }), { ok: true, data: undefined });
+  assert.equal(await old.codes.get(T), null);
 });
 
 test("9. a refused leave keeps the team, and no leave code sends nothing", async () => {

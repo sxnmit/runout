@@ -4,7 +4,8 @@
 // the league itself. Every card gets `send`, which runs one operator step (operator.ts
 // runStep with this phone's device key), and shows that step's result inside itself, under the
 // button that was pressed. A step that can't be undone asks once more first; the first press
-// sends nothing. Teams show names and player counts only, never a roster (D-P07).
+// sends nothing. Teams show names and player counts only, never a roster (D-P07). A team's New
+// captain code (decision 0048 D-N03) is shown on its row this once and kept nowhere.
 
 import { useState } from "react";
 import { Pressable, Share, View } from "react-native";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { copyText } from "@/lib/copy-text";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import { inviteLink } from "./invite.ts";
 import { joinLinkMessage, shareJoinLink } from "./join-link-share.ts";
 import {
@@ -285,6 +287,9 @@ export function DivisionsCard({ season, send }: { season: LeagueSeason; send: Se
 export function TeamsCard({ season, send }: { season: LeagueSeason; send: Send }) {
   const [asking, setAsking] = useState<string | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
+  // New captain code (decision 0048 D-N03): the team asked about, then the code shown this once.
+  const [renewing, setRenewing] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<{ teamId: string; name: string; code: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   const locked = !settingUp(season);
@@ -297,6 +302,17 @@ export function TeamsCard({ season, send }: { season: LeagueSeason; send: Send }
     setAsking(null);
     setMoving(null);
     setNote(noteOf(out));
+  };
+  const renew = async (t: { id: string; name: string }) => {
+    setBusy(true);
+    setNote(null);
+    setFresh(null);
+    const out = await send({ kind: "new-captain-code", seasonId: season.id, teamId: t.id, teamName: t.name });
+    setBusy(false);
+    setRenewing(null);
+    const code = out.ok ? (out.data as { captainCode?: unknown } | null)?.captainCode : null;
+    if (out.ok && typeof code === "string" && code) setFresh({ teamId: t.id, name: t.name, code });
+    else setNote(out.ok ? { tone: "error", text: "The server didn't send a new code. Try again." } : noteOf(out));
   };
   return (
     <Card>
@@ -328,8 +344,21 @@ export function TeamsCard({ season, send }: { season: LeagueSeason; send: Send }
                       </Badge>
                     ) : null}
                   </View>
+                  {fresh?.teamId === t.id ? <NewCaptainCodeShown name={fresh.name} code={fresh.code} onDone={() => setFresh(null)} /> : null}
                   {!t.withdrawn && !over ? (
-                    asking === t.id ? (
+                    renewing === t.id ? (
+                      <Reveal className="gap-2">
+                        <Text variant="small">{CARRY_WORDS.operatorAsk(t.name)}</Text>
+                        <View className="flex-row flex-wrap gap-2">
+                          <Button size="sm" disabled={busy} aria-busy={busy} onPress={() => void renew(t)}>
+                            <Text>Make a new code</Text>
+                          </Button>
+                          <Button size="sm" variant="ghost" disabled={busy} onPress={() => setRenewing(null)}>
+                            <Text>Keep the code</Text>
+                          </Button>
+                        </View>
+                      </Reveal>
+                    ) : asking === t.id ? (
                       <Reveal className="gap-2">
                         <Text variant="small">{locked ? `${t.name}'s matches left to play become forfeits.` : `${t.name} and its roster are removed.`}</Text>
                         <View className="flex-row flex-wrap gap-2">
@@ -360,6 +389,9 @@ export function TeamsCard({ season, send }: { season: LeagueSeason; send: Send }
                             <Text>Move division</Text>
                           </Button>
                         ) : null}
+                        <Button size="sm" variant="outline" disabled={busy} onPress={() => setRenewing(t.id)}>
+                          <Text>New captain code</Text>
+                        </Button>
                         <Button size="sm" variant="outline" disabled={busy} onPress={() => setAsking(t.id)}>
                           <Text className="text-status-danger">{locked ? "Withdraw" : "Remove"}</Text>
                         </Button>
@@ -374,6 +406,28 @@ export function TeamsCard({ season, send }: { season: LeagueSeason; send: Send }
       </CardContent>
       <CardNote note={note} />
     </Card>
+  );
+}
+
+/** The operator's new captain code for one team, shown this once with Copy and Done; kept nowhere on this phone. */
+function NewCaptainCodeShown({ name, code, onDone }: { name: string; code: string; onDone(): void }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  return (
+    <View className="gap-2 rounded-control border border-border p-3" role="status" aria-label="New captain code">
+      <Text variant="small">{CARRY_WORDS.operatorShown(name)}</Text>
+      <Text selectable aria-label={`New captain code for ${name}`} className="font-semibold">
+        {code}
+      </Text>
+      <View className="flex-row flex-wrap gap-2">
+        <Button size="sm" variant="outline" onPress={async () => setCopied((await copyText(code)) === "copied" ? `${name}'s captain code copied.` : "Couldn't copy. Press and hold the code to copy it.")}>
+          <Text>Copy the code</Text>
+        </Button>
+        <Button size="sm" variant="ghost" onPress={onDone}>
+          <Text>Done</Text>
+        </Button>
+      </View>
+      <Said text={copied} />
+    </View>
   );
 }
 

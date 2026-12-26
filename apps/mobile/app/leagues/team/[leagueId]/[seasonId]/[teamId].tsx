@@ -13,7 +13,7 @@ import { Text } from "@/components/ui/text";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
 import { leagueCalls, leaveTeam, saveCaptainCode, sendResult, type FixtureRef } from "@/components/leagues/calls";
 import { captainState, leavePlayer, leaveWords, type CaptainState } from "@/components/leagues/captain";
-import { CaptainTools, NewCodeCard } from "@/components/leagues/captain-tools";
+import { CaptainTools } from "@/components/leagues/captain-tools";
 import type { TeamCode } from "@/components/leagues/codes";
 import { Field, Notice, Said } from "@/components/leagues/parts";
 import { Reveal } from "@/components/leagues/reveal-view";
@@ -254,21 +254,30 @@ function Leave({ teamRef, name, player }: { teamRef: { leagueId: string; seasonI
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A captain leaving gives the team a new captain code (decision 0048 D-N03): shown here to pass on until Done.
-  const [passOn, setPassOn] = useState<string | null>(null);
+  // A captain leaving gives the team a new captain code (decision 0048 D-N03) that this phone never
+  // sees: it says so until Done, and the captains who stay get the code from the league operator.
+  const [codeChanged, setCodeChanged] = useState(false);
   const words = leaveWords(name, player);
   const leave = async () => {
     setBusy(true);
     const out = await leaveTeam(appLeagueDeps(), teamRef);
     setBusy(false);
     if (!out.ok) return setError(out.message);
-    if (out.data) return setPassOn(out.data.passOn);
+    if (out.data?.codeChanged) return setCodeChanged(true);
     router.replace("/leagues" as Href);
   };
-  if (passOn)
+  if (codeChanged)
     return (
       <Card>
-        <NewCodeCard code={passOn} said={CARRY_WORDS.captainLeft} kept={null} onDone={() => router.replace("/leagues" as Href)} />
+        <CardHeader>
+          <CardTitle>Off {name}</CardTitle>
+          <CardDescription>{CARRY_WORDS.captainLeft}</CardDescription>
+        </CardHeader>
+        <CardFooter>
+          <Button onPress={() => router.replace("/leagues" as Href)}>
+            <Text>Done</Text>
+          </Button>
+        </CardFooter>
       </Card>
     );
   return (

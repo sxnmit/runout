@@ -230,9 +230,12 @@ export const TEAM_ROUTES: LeagueRoute[] = [
   {
     // A captain or the operator removes a player, or the player leaves with their own leave code.
     // Any captain coming off, by anyone (operator, captain code or their own leave code), before
-    // or after the start, gives the team a new captain code (decision 0048 D-N03), answered once
-    // here to whoever made the change. Nobody is tracked as holding the code: any captain may
-    // have it, so the old one stops whenever a captain goes.
+    // or after the start, gives the team a new captain code (decision 0048 D-N03). Nobody is
+    // tracked as holding the code: any captain may have it, so the old one stops whenever a
+    // captain goes. The new code is answered once to the operator or the captain-code bearer who
+    // made the change. A captain leaving by themselves gets none (only `captainCodeChanged`): they
+    // are off the team, and the captains who stay get the new code from the operator
+    // (POST .../captain-code below).
     method: "DELETE",
     pattern: `${T}/players/:rosterId`,
     access: "code",
@@ -257,7 +260,25 @@ export const TEAM_ROUTES: LeagueRoute[] = [
       if (why) refused(why);
       const captainCode = row.role === "captain" ? await rotateCaptainCode(ctx.tx, team.id) : null;
       await removeFromRoster(ctx.tx, row.id, leaveOutcome(season.status));
+      if (captainCode && by === "self") return { data: { left: true, captainCodeChanged: true } };
       return { data: { left: true, ...(captainCode ? { captainCode } : {}) } };
+    },
+  },
+  {
+    // New captain code (decision 0048 D-N03): the operator key only. The team gets a new captain
+    // code, answered once here to the operator to hand to the right captain; only its hash is
+    // stored and the code is never logged, audited or kept. The old code, its device keys and any
+    // account claim stop at once (0232's trigger). For a team whose captains are locked out, for
+    // example after a captain left with their own leave code.
+    method: "POST",
+    pattern: `${T}/captain-code`,
+    access: "operator",
+    async run(ctx) {
+      const league = ctx.league ?? notFound();
+      notArchived(league.archived);
+      const season = (await ctx.tx.lockSeason(league.id, ctx.params.seasonId)) ?? notFound();
+      const team = (await lockTeam(ctx.tx, season.id, ctx.params.teamId)) ?? notFound();
+      return { data: { captainCode: await rotateCaptainCode(ctx.tx, team.id) } };
     },
   },
 ];

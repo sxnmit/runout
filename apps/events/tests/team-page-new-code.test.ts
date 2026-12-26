@@ -2,7 +2,7 @@
 // team a new captain code, answered once to whoever made the change. These press the real team
 // page components (compiled from the .tsx, with a small hook runtime and stand-ins for the app's
 // network and frame), so the code is kept on this device and shown once where it should be, and
-// a captain who leaves sees it to pass on before the page says they left.
+// a captain who leaves by themselves is shown none (the operator hands it to the ones who stay).
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -174,22 +174,34 @@ test("Remove a captain: the new code is kept and shown; removing an ordinary pla
   assert.ok(text(c.tree()).includes(CARRY_WORDS.captainRemoved("Ann")));
 });
 
-test("a captain leaving with their own leave code sees the new code to pass on, and only Done says they left; a player leaves at once", async () => {
+// Reviewer, PR 402 r4 (LEAVER): a captain leaving by themselves is handed no code; the page says
+// the code changed and that the captains who stay ask the league operator.
+test("a captain leaving with their own leave code is told the code changed and shown no code; only Done says they left; a player leaves at once", async () => {
   const { LeaveTeam, NewCaptainCode } = await parts;
-  const w = world(() => ({ ok: true, data: { left: true, captainCode: NEW } }));
+  const w = world(() => ({ ok: true, data: { left: true, captainCodeChanged: true } }));
   let left = 0;
   const l = await mount(LeaveTeam, { path: "/api/v1/leagues/l1/seasons/s1/teams/t1/players/r1", code: "leave-code", started: true, onLeft: () => void left++ }, [NewCaptainCode]);
   await l.press("Leave the team");
   await l.press("Leave the team");
   assert.deepEqual(w.sent.at(-1), { method: "DELETE", path: "/api/v1/leagues/l1/seasons/s1/teams/t1/players/r1", key: "leave-code", body: undefined });
-  assert.equal(left, 0, "not gone yet: the code is on screen");
-  assert.deepEqual(codeShown(l.tree()), [NEW]);
+  assert.equal(left, 0, "not gone yet: the words are on screen");
+  assert.deepEqual(codeShown(l.tree()), [], "no code on screen");
+  assert.equal(all(l.tree(), (n) => n.type === NewCaptainCode || n.props["data-copy"] !== undefined).length, 0, "no code card and nothing to copy");
   const words = text(l.tree());
   assert.ok(words.includes(CARRY_WORDS.captainLeft), words);
-  assert.ok(!words.includes(CARRY_WORDS.codeKept) && !words.includes(CARRY_WORDS.codeNotKept), "a device that left keeps no code");
+  assert.match(words, /ask the league operator for the new one/);
   assert.equal(w.store.size, 0, "nothing written on this device");
   await l.press("Done");
   assert.equal(left, 1);
+  // A code in the answer (an older server) is never shown to the person leaving.
+  const old = world(() => ({ ok: true, data: { left: true, captainCode: NEW } }));
+  let oldLeft = 0;
+  const o = await mount(LeaveTeam, { path: "/x/players/r1", code: "leave-code", started: true, onLeft: () => void oldLeft++ }, [NewCaptainCode]);
+  await o.press("Leave the team");
+  await o.press("Leave the team");
+  assert.equal(oldLeft, 1);
+  assert.ok(!text(o.tree()).includes(NEW));
+  assert.equal(old.store.size, 0);
 
   const p = world(() => ({ ok: true, data: { left: true } }));
   let gone = 0;
@@ -199,4 +211,17 @@ test("a captain leaving with their own leave code sees the new code to pass on, 
   assert.equal(gone, 1);
   assert.deepEqual(codeShown(pl.tree()), []);
   assert.equal(p.sent.length, 1);
+});
+
+test("a captain code this device holds that the team no longer takes says the code changed and to ask the league operator", async () => {
+  const { Captain, NewCaptainCode } = await parts;
+  world(() => ({ ok: false, error: { code: "wrong-key", message: "That isn't this team's captain code." } }));
+  const c = await mount(Captain, { league: { id: "l1" }, season: { id: "s1", status: "running", rosterMin: 2, rosterMax: 4 }, saved: SAVED, onChange: async () => {}, onSaved: () => {} }, [NewCaptainCode]);
+  const problems = (tree: unknown) => all(tree, (n) => typeof n.type === "function" && n.type.name === "Problem").map((n) => n.props.text);
+  const alerts = problems(c.tree());
+  assert.deepEqual(alerts, [CARRY_WORDS.codeChanged]);
+  // Any other failure keeps the server's words.
+  world(() => ({ ok: false, error: { code: "unavailable", message: "Could not reach the database." } }));
+  const d = await mount(Captain, { league: { id: "l1" }, season: { id: "s1", status: "running", rosterMin: 2, rosterMax: 4 }, saved: SAVED, onChange: async () => {}, onSaved: () => {} }, [NewCaptainCode]);
+  assert.deepEqual(problems(d.tree()), ["Could not reach the database."]);
 });

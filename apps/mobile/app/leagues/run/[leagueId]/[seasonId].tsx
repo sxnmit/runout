@@ -58,7 +58,9 @@ export default function RunSeason() {
       if (!key) return { ok: false as const, message: "This phone doesn't run this league.", field: null, code: "no-key" };
       const out = await runStep(appLeagueDeps().api, leagueId, key, step);
       if (!out.ok && out.code === "wrong-key") setStopped(true);
-      if (out.ok) again();
+      // A new captain code changes nothing on the list, and a read again that failed would take the
+      // Teams card, and the code it shows this once, off the screen.
+      if (out.ok && step.kind !== "new-captain-code") again();
       return out;
     },
     [key, leagueId, again],

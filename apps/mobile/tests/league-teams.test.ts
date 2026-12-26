@@ -340,6 +340,30 @@ test("remove a captain: when this phone can't keep the new code it still answers
   assert.equal((await plain.codes.get(T))?.captainCode, CAPTAIN);
 });
 
+// Reviewer, PR 402 r3 (minor): `kept` is what the store answered, not that put() didn't throw.
+test("a new captain code counts as kept only when the store answers that code back", async () => {
+  const TEAM = { id: T, seasonId: S, divisionId: D, name: "Break Point", withdrawn: false, roster: [] };
+  for (const [name, run, answer] of [
+    ["remove", (d: LeagueDeps) => removePlayer(d, ref, R2), { left: true, captainCode: NEW_CODE }],
+    ["step down", (d: LeagueDeps) => setPlayerRole(d, ref, R2, "player"), { team: TEAM, captainCode: NEW_CODE }],
+  ] as const) {
+    const d = deps(() => data(200, answer));
+    await d.codes.put(held({}));
+    const put = d.codes.put.bind(d.codes);
+    // A store that saves but answers the code it already had (another write won): not kept.
+    d.codes.put = async (c) => ({ ...(await put(c)), captainCode: CAPTAIN });
+    const out = await run(d);
+    const code = out.ok ? (name === "remove" ? out.data : (out.data as { newCode?: unknown }).newCode) : null;
+    assert.deepEqual(code, { captainCode: NEW_CODE, kept: false }, name);
+    // The same store answering the new code: kept.
+    const ok = deps(() => data(200, answer));
+    await ok.codes.put(held({}));
+    const out2 = await run(ok);
+    const code2 = out2.ok ? (name === "remove" ? out2.data : (out2.data as { newCode?: unknown }).newCode) : null;
+    assert.deepEqual(code2, { captainCode: NEW_CODE, kept: true }, name);
+  }
+});
+
 test("step a captain down: the new captain code replaces this phone's old one and comes back with the team", async () => {
   const TEAM = { id: T, seasonId: S, divisionId: D, name: "Break Point", withdrawn: false, roster: [] };
   const d = deps(() => data(200, { team: TEAM, captainCode: NEW_CODE }));

@@ -312,6 +312,7 @@ function Seasons({ league, act, refresh, operatorKey }: { league: PublicLeague; 
           season={season}
           act={act}
           refresh={refresh}
+          operatorKey={operatorKey}
           next={
             !league.archived && carryFromRefusal(season.status) === null
               ? {
@@ -427,7 +428,7 @@ function SeasonEditor({ title, start, onSave, onCancel }: { title: string; start
 
 type NextProps = { operatorKey: string; onMade: (seasonId: string, said: string, codes: NewCaptainCode[]) => Promise<void> } | null;
 
-function SeasonPanel({ leagueId, season, act, refresh, next }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void>; next: NextProps }) {
+function SeasonPanel({ leagueId, season, act, refresh, operatorKey, next }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void>; operatorKey: string; next: NextProps }) {
   const base = seasonPath(leagueId, season.id);
   const [editing, setEditing] = useState(false);
   const [nexting, setNexting] = useState(false);
@@ -523,7 +524,7 @@ function SeasonPanel({ leagueId, season, act, refresh, next }: { leagueId: strin
       </section>
       {next && nexting && <NextSeason leagueId={leagueId} seasonId={season.id} operatorKey={next.operatorKey} onCancel={() => setNexting(false)} onMade={(id, text, made) => void next.onMade(id, text, made)} />}
       <Divisions leagueId={leagueId} season={season} act={act} />
-      <Teams leagueId={leagueId} season={season} act={act} refresh={refresh} />
+      <Teams leagueId={leagueId} season={season} act={act} refresh={refresh} operatorKey={operatorKey} />
       {played && (
         <>
           <section className="stack" aria-label="Schedule and results">
@@ -650,9 +651,22 @@ function DivisionRow({ d, path, act, editable }: { d: Division; path: string; ac
   );
 }
 
-function Teams({ leagueId, season, act, refresh }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void> }) {
+function Teams({ leagueId, season, act, refresh, operatorKey }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void>; operatorKey: string }) {
   const [adding, setAdding] = useState(false);
   const [made, setMade] = useState<NewTeamReply | null>(null);
+  // New captain code (decision 0048 D-N03): the code is shown on its team's row this once and kept
+  // nowhere. Nothing on the list changes, so the league isn't read again (a failed read would take
+  // the code off the screen).
+  const [fresh, setFresh] = useState<{ teamId: string; name: string; code: string } | null>(null);
+  const [codeProblem, setCodeProblem] = useState<{ teamId: string; text: string } | null>(null);
+  const newCode = async (t: { id: string; name: string }) => {
+    setFresh(null);
+    setCodeProblem(null);
+    const r = await leagueCall<{ captainCode?: unknown }>("POST", `${teamPath(leagueId, season.id, t.id)}/captain-code`, { key: operatorKey });
+    const code = r.ok ? r.data.captainCode : null;
+    if (r.ok && typeof code === "string" && code) setFresh({ teamId: t.id, name: t.name, code });
+    else setCodeProblem({ teamId: t.id, text: r.ok ? "The server didn't send a new code. Try again." : r.error.code === "wrong-key" ? "This device's operator key isn't this league's." : r.error.message });
+  };
   const byDivision = useMemo(() => season.divisions.map((d) => ({ d, teams: season.teams.filter((t) => t.divisionId === d.id) })), [season]);
   const locked = !(season.status === "draft" || season.status === "open");
   const over = season.status === "done" || season.status === "cancelled";
@@ -708,10 +722,26 @@ function Teams({ leagueId, season, act, refresh }: { leagueId: string; season: L
                             ))}
                           </select>
                         )}
+                        <NewCodeButton name={t.name} onGo={() => newCode(t)} />
                         <WithdrawButton name={t.name} locked={locked} onGo={() => act("DELETE", teamPath(leagueId, season.id, t.id), undefined, `${t.name} withdrawn.`)} />
                       </span>
                     )}
                   </div>
+                  {fresh?.teamId === t.id && (
+                    <section className="card stack" role="status" aria-label={`New captain code for ${t.name}`}>
+                      <p className="small">{CARRY_WORDS.operatorShown(fresh.name)}</p>
+                      <p className="lg-key" aria-label={`${fresh.name}'s new captain code`}>
+                        {fresh.code}
+                      </p>
+                      <div className="btn-row">
+                        <CopyButton text={fresh.code} label={`Copy ${fresh.name}'s captain code`} />
+                        <button type="button" className="btn small primary" onClick={() => setFresh(null)}>
+                          Done
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                  {codeProblem?.teamId === t.id && <Problem text={codeProblem.text} />}
                 </li>
               ))}
             </ul>
@@ -719,6 +749,42 @@ function Teams({ leagueId, season, act, refresh }: { leagueId: string; season: L
         ),
       )}
     </section>
+  );
+}
+
+/** New captain code: asks once (the old code stops for every captain), then the operator's step. */
+function NewCodeButton({ name, onGo }: { name: string; onGo: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!asking)
+    return (
+      <button type="button" className="btn small" onClick={() => setAsking(true)}>
+        New captain code
+      </button>
+    );
+  return (
+    <span className="stack" role="group" aria-label={`New captain code for ${name}?`}>
+      <span className="small">{CARRY_WORDS.operatorAsk(name)}</span>
+      <span className="btn-row">
+        <button
+          type="button"
+          className="btn small primary"
+          disabled={busy}
+          aria-busy={busy}
+          onClick={async () => {
+            setBusy(true);
+            await onGo();
+            setBusy(false);
+            setAsking(false);
+          }}
+        >
+          Make a new code
+        </button>
+        <button type="button" className="btn small" disabled={busy} onClick={() => setAsking(false)}>
+          Keep the code
+        </button>
+      </span>
+    </span>
   );
 }
 

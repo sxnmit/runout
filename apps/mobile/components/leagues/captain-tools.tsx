@@ -83,11 +83,11 @@ type Part = { teamRef: TeamRef; onChanged(change: CaptainChange): void };
 
 /** The roster, with each player's role and Remove (asked once more) as the server allows them. */
 /**
- * A new captain code (decision 0048 D-N03), shown this once with Copy and Done: after a captain
- * came off or stepped down (`kept` says whether this phone holds it now), or after this phone's
- * captain left the team (`kept` null: a phone that left keeps no code, so it's only to pass on).
+ * A new captain code (decision 0048 D-N03), shown this once with Copy and Done, after this phone's
+ * captain took a captain off or stepped one down (`kept` says whether this phone holds it now). A
+ * captain who leaves by themselves is shown no code: the operator hands it to the ones who stay.
  */
-export function NewCodeCard({ code, said, kept, onDone }: { code: string; said: string; kept: boolean | null; onDone(): void }) {
+export function NewCodeCard({ code, said, kept, onDone }: { code: string; said: string; kept: boolean; onDone(): void }) {
   const [copied, setCopied] = useState<string | null>(null);
   return (
     <CardContent className="gap-2" aria-label="New captain code">
@@ -96,7 +96,7 @@ export function NewCodeCard({ code, said, kept, onDone }: { code: string; said: 
       <Text selectable aria-label="The team's new captain code" className="font-semibold">
         {code}
       </Text>
-      {kept === null ? null : <Text variant="caption">{kept ? CARRY_WORDS.codeKept : CARRY_WORDS.codeNotKept}</Text>}
+      <Text variant="caption">{kept ? CARRY_WORDS.codeKept : CARRY_WORDS.codeNotKept}</Text>
       <View className="flex-row flex-wrap gap-2">
         <Button
           variant="outline"

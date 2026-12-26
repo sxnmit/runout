@@ -230,7 +230,10 @@ test("a new captain code in a reply replaces this device's old one; none leaves 
   }
   assert.match(CARRY_WORDS.captainRemoved("Ann"), /^Ann was a captain, so the team has a new captain code\. The old code, and any phone or account that used it, no longer runs the team\.$/);
   assert.match(CARRY_WORDS.captainSteppedDown("Ann"), /^Ann is no longer a captain, so the team has a new captain code\./);
-  assert.match(CARRY_WORDS.captainLeft, /Pass it to the team's other captains now: it's shown here this once\.$/);
+  // A captain who leaves by themselves is shown no code (Reviewer, PR 402 r4): the ones who stay ask the operator.
+  assert.match(CARRY_WORDS.captainLeft, /^You were a captain, so the team's captain code changed\..*The captains who stay can ask the league operator for the new one\.$/);
+  assert.doesNotMatch(CARRY_WORDS.captainLeft, /shown here|Pass it/);
+  assert.match(CARRY_WORDS.codeChanged, /the captain code changed\. Ask your league operator for the new one\.$/);
 });
 
 test("the team page never logs or stores a code outside the saved-teams store", () => {

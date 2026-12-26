@@ -719,19 +719,21 @@ test("leave card: with no name it says the player who joined on this phone; Stay
   assert.deepEqual(world.replaced, []);
 });
 
-// Decision 0048 D-N03: a captain leaving gives the team a new captain code, answered only to them.
-test("leave card: a captain who leaves sees the new code to pass on; only Done goes back to the list", async () => {
+// Decision 0048 D-N03 (Reviewer, PR 402 r4): a captain leaving changes the team's captain code but
+// is shown none; the card says so and that the captains who stay ask the league operator.
+test("leave card: a captain who leaves is told the code changed and shown no code; only Done goes back to the list", async () => {
   const { Leave } = await teamPage;
-  const code = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
-  fresh({ leaveTeam: async () => ({ ok: true, data: { passOn: code } }) });
+  fresh({ leaveTeam: async () => ({ ok: true, data: { codeChanged: true } }) });
   const m = mount(Leave, { teamRef: ref, name: "Break Point", player: "Ana" });
   await m.press("Take Ana off the team");
   await m.press("Take Ana off");
   assert.deepEqual(world.calls, [{ name: "leaveTeam", args: ["app-deps", ref] }]);
-  assert.deepEqual(world.replaced, [], "still here: the code is on screen");
-  const card = all(m.render()).find((e) => kind(e) === "NewCodeCard");
-  assert.ok(card, "the new code card is drawn");
-  assert.deepEqual([card.props.code, card.props.said, card.props.kept], [code, CARRY_WORDS.captainLeft, null]);
-  (card.props.onDone as () => void)();
+  assert.deepEqual(world.replaced, [], "still here: the words are on screen");
+  assert.equal(all(m.render()).find((e) => kind(e) === "NewCodeCard"), undefined, "no code card");
+  const said = words(m.render());
+  assert.ok(said.includes(CARRY_WORDS.captainLeft), said);
+  assert.match(said, /ask the league operator for the new one/);
+  assert.doesNotMatch(said, /[0-9a-f]{8}-[0-9a-f]{4}-/, "no code on screen");
+  await m.press("Done");
   assert.deepEqual(world.replaced, ["/leagues"]);
 });

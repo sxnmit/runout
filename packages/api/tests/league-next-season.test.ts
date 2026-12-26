@@ -43,14 +43,14 @@ async function setup() {
   const divA = (await call("POST", `${S}/divisions`, { name: "A" }, key)).body.data.division.id as string;
   const divB = (await call("POST", `${S}/divisions`, { name: "B", sort: 1 }, key)).body.data.division.id as string;
   await call("POST", `${S}/status`, { status: "open" }, key);
-  const teams: Record<string, { id: string; captainCode: string; joinCode: string; leaveCode: string }> = {};
+  const teams: Record<string, { id: string; captainCode: string; joinCode: string; leaveCode: string; playerLeave: string; playerRow: string }> = {};
   let n = 0;
   for (const [name, div] of [["Sharks", divA], ["Rails", divA], ["Bankers", divB], ["Cues", divB]] as const) {
     const t = await call("POST", `${S}/teams`, { name, divisionId: div, captain: { name: `${name} Captain`, phone: phone(++n), email: `${name.toLowerCase()}@example.com` } });
     assert.equal(t.status, 201, JSON.stringify(t.body));
-    teams[name] = { id: t.body.data.team.id, captainCode: t.body.data.captainCode, joinCode: t.body.data.joinCode, leaveCode: t.body.data.leaveCode };
     const j = await call("POST", "/api/v1/leagues/join", { code: t.body.data.joinCode, name: `${name} Player`, phone: phone(++n), email: `p${n}@example.com` });
     assert.equal(j.status, 201, JSON.stringify(j.body));
+    teams[name] = { id: t.body.data.team.id, captainCode: t.body.data.captainCode, joinCode: t.body.data.joinCode, leaveCode: t.body.data.leaveCode, playerLeave: j.body.data.leaveCode, playerRow: j.body.data.rosterId };
   }
   const started = await call("POST", `${S}/start`, undefined, key);
   assert.equal(started.status, 200, JSON.stringify(started.body));
@@ -376,14 +376,21 @@ test("a captain who leaves during the season, or steps down, gives a new code th
   const players = (name: string) => picker.teams.find((t: { name: string }) => t.name === name).players as { id: string }[];
   const old = (name: keyof Setup["teams"]) => s.teams[name].captainCode;
   const T = (name: keyof Setup["teams"]) => `${s.S}/teams/${s.teams[name].id}`;
-  // Sharks: Ann hands the captain role to Bob and leaves mid-season with her own leave code.
+  // Sharks: Ann hands the captain role to Bob and leaves mid-season with her own leave code. The
+  // code changes (she may hold it) but she, off the team, is answered none (Reviewer, PR 402 r4):
+  // the operator makes a new one and hands it to Bob.
   const [ann, bob] = players("Sharks");
   const made = await s.call("PATCH", `${T("Sharks")}/players/${bob.id}`, { role: "captain" }, s.key);
   assert.equal(made.body.data.captainCode, undefined, "making a captain changes no code");
-  const { out: left, said: leftSaid } = await consoleDuring(() => s.call("DELETE", `${T("Sharks")}/players/${ann.id}`, undefined, s.teams.Sharks.leaveCode));
+  const hashBefore = (await s.pg.query<{ h: string }>("select captain_code_hash as h from league.teams where id = $1", [s.teams.Sharks.id])).rows[0].h;
+  const left = await s.call("DELETE", `${T("Sharks")}/players/${ann.id}`, undefined, s.teams.Sharks.leaveCode);
   assert.equal(left.status, 200, JSON.stringify(left.body));
-  const sharksCode = await checkNewCode(s, s.teams.Sharks.id, left.body.data.captainCode, old("Sharks"), leftSaid);
+  assert.deepEqual(left.body.data, { left: true, captainCodeChanged: true }, "the captain who left is told the code changed and given no code");
+  assert.notEqual((await s.pg.query<{ h: string }>("select captain_code_hash as h from league.teams where id = $1", [s.teams.Sharks.id])).rows[0].h, hashBefore, "the code changed");
   assert.equal((await s.call("GET", T("Sharks"), undefined, old("Sharks"))).status, 403, "the old code stops at once");
+  const { out: fresh, said: freshSaid } = await consoleDuring(() => s.call("POST", `${T("Sharks")}/captain-code`, undefined, s.key));
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+  const sharksCode = await checkNewCode(s, s.teams.Sharks.id, fresh.body.data.captainCode, old("Sharks"), freshSaid);
   assert.equal((await s.call("GET", T("Sharks"), undefined, sharksCode)).body.data?.as, "captain");
   // Rails: the maker steps down to player (the operator does it), then is left out.
   const [railsMaker, railsPlayer] = players("Rails");
@@ -571,5 +578,90 @@ test("on a first-season team: removing any captain or stepping one down gives a 
   const last = await s.call("PATCH", `${T("Bankers")}/players/${bBob.id}`, { role: "player" }, bCode);
   assert.equal(last.status, 422);
   assert.equal((await s.call("GET", T("Bankers"), undefined, bCode)).body.data?.as, "captain");
+  await s.pg.close();
+});
+
+// Reviewer, PR 402 r4 (LEAVER): a co-captain who never had the captain code left with their own
+// leave code and was handed the new one, which locked out the captain who stayed.
+test("LEAVER: a captain leaving with their own leave code changes the code, is handed nothing, and the operator gives the one who stays a new code", async () => {
+  const s = await setup();
+  const T = `${s.S}/teams/${s.teams.Sharks.id}`;
+  const annCode = s.teams.Sharks.captainCode;
+  // Ann (who made Sharks and holds its only captain code) makes Pat co-captain. Pat has no captain code.
+  assert.equal((await s.call("PATCH", `${T}/players/${s.teams.Sharks.playerRow}`, { role: "captain" }, annCode)).status, 200);
+  const { out: left, said } = await consoleDuring(() => s.call("DELETE", `${T}/players/${s.teams.Sharks.playerRow}`, undefined, s.teams.Sharks.playerLeave));
+  assert.equal(left.status, 200, JSON.stringify(left.body));
+  assert.deepEqual(left.body.data, { left: true, captainCodeChanged: true }, "no code of any kind goes to the person leaving");
+  assert.doesNotMatch(JSON.stringify(left.body), /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, "no code-shaped value in the reply");
+  assert.equal(said, "");
+  // The code changed, so Ann's old one is refused; Pat's leave code runs nothing.
+  assert.equal((await s.call("GET", T, undefined, annCode)).status, 403);
+  assert.equal((await s.call("GET", T, undefined, s.teams.Sharks.playerLeave)).status, 403);
+  assert.equal((await s.call("PATCH", T, { name: "Taken over" }, s.teams.Sharks.playerLeave)).status, 403);
+  assert.equal((await s.call("POST", `${T}/join-code`, undefined, s.teams.Sharks.playerLeave)).status, 403);
+  // The stored hash is no longer Ann's code.
+  const hash = (await s.pg.query<{ h: string }>("select captain_code_hash as h from league.teams where id = $1", [s.teams.Sharks.id])).rows[0].h;
+  assert.notEqual(hash, hashKey(annCode as never));
+  // The operator makes a new captain code for Sharks and hands it to Ann.
+  const { out: fresh, said: freshSaid } = await consoleDuring(() => s.call("POST", `${T}/captain-code`, undefined, s.key));
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+  assert.deepEqual(Object.keys(fresh.body.data), ["captainCode"]);
+  const annNew = await checkNewCode(s, s.teams.Sharks.id, fresh.body.data.captainCode, annCode, freshSaid);
+  const asAnn = await s.call("GET", T, undefined, annNew);
+  assert.equal(asAnn.body.data?.as, "captain");
+  assert.deepEqual(asAnn.body.data.team.roster.map((r: { name: string; role: string }) => [r.name, r.role]), [["Sharks Captain", "captain"]]);
+  assert.equal((await s.call("PATCH", T, { name: "Sharks" }, annNew)).status, 200);
+  // Next season with everyone back: no new code; Ann's new code runs Spring, the old one and Pat's leave code don't.
+  const r = await startNext(s);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual(newCodes(r), []);
+  const sm = (r.body.data.teams as Made[]).find((t) => t.name === "Sharks") as Made;
+  const N = `${s.L}/seasons/${r.body.data.season.id}/teams/${sm.id}`;
+  assert.equal((await s.call("GET", N, undefined, annNew)).body.data?.as, "captain");
+  assert.equal((await s.call("GET", N, undefined, annCode)).status, 403);
+  assert.equal((await s.call("GET", N, undefined, s.teams.Sharks.playerLeave)).status, 403);
+  await s.pg.close();
+});
+
+test("New captain code: the operator key only, answered once, the old code and its device keys stop; refused when archived", async () => {
+  const s = await setup();
+  const T = `${s.S}/teams/${s.teams.Rails.id}`;
+  const P = `${T}/captain-code`;
+  const hashOf = async () => (await s.pg.query<{ h: string }>("select captain_code_hash as h from league.teams where id = $1", [s.teams.Rails.id])).rows[0].h;
+  const before = await hashOf();
+  // A captain code (this team's or another's), a leave code, another league's key and no key change nothing.
+  for (const key of [s.teams.Rails.captainCode, s.teams.Sharks.captainCode, s.teams.Rails.leaveCode, s.teams.Rails.playerLeave]) assert.equal((await s.call("POST", P, undefined, key)).status, 403);
+  const other = await s.call("POST", "/api/v1/leagues", { name: "Other" });
+  assert.equal((await s.call("POST", P, undefined, other.body.data.operatorKey)).status, 403);
+  assert.equal((await s.call("POST", P)).status, 401);
+  assert.equal(await hashOf(), before, "a refused step changes no code");
+  // A team or season not in this league: not found, nothing changes.
+  assert.equal((await s.call("POST", `${s.S}/teams/00000000-0000-4000-8000-000000000999/captain-code`, undefined, s.key)).status, 404);
+  assert.equal((await s.call("POST", `${s.L}/seasons/00000000-0000-4000-8000-000000000999/teams/${s.teams.Rails.id}/captain-code`, undefined, s.key)).status, 404);
+  assert.equal(await hashOf(), before);
+  // The captain's device key (decision 0041) for the old code stops with it.
+  await s.pg.exec(`insert into auth.users (id) values ('${ANN}'); insert into public.accounts (user_id, display_name) values ('${ANN}', 'Ann');`);
+  assert.equal(await s.store.access!.claim(ANN, "team", s.teams.Rails.id, hashKey(s.teams.Rails.captainCode as never)), "claimed");
+  const device = newDeviceKey();
+  assert.equal((await s.store.access!.recover(ANN, null, "phone", [hashKey(device)])).status, "ok");
+  assert.equal((await s.call("GET", T, undefined, device)).body.data?.as, "captain");
+  // The operator's step: a new code each time, the last one only works.
+  const one = await consoleDuring(() => s.call("POST", P, undefined, s.key));
+  const first = await checkNewCode(s, s.teams.Rails.id, one.out.body.data.captainCode, s.teams.Rails.captainCode, one.said);
+  for (const key of [s.teams.Rails.captainCode, device]) assert.equal((await s.call("GET", T, undefined, key)).status, 403, "the old code and its device key stop");
+  const two = await consoleDuring(() => s.call("POST", P, undefined, s.key));
+  const second = await checkNewCode(s, s.teams.Rails.id, two.out.body.data.captainCode, first, two.said);
+  assert.equal((await s.call("GET", T, undefined, first)).status, 403);
+  assert.equal((await s.call("GET", T, undefined, second)).body.data?.as, "captain");
+  // Other teams keep their codes; the public league read shows no code.
+  assert.equal((await s.call("GET", `${s.S}/teams/${s.teams.Sharks.id}`, undefined, s.teams.Sharks.captainCode)).body.data?.as, "captain");
+  const pub = JSON.stringify((await s.call("GET", s.L)).body);
+  assert.ok(!pub.includes(second) && !pub.includes(hashKey(second as never)));
+  // Archived: refused, no change.
+  await s.call("PATCH", s.L, { archived: true }, s.key);
+  const archived = await s.call("POST", P, undefined, s.key);
+  assert.equal(archived.status, 422);
+  assert.match(archived.body.error?.message ?? "", /archived/);
+  assert.equal((await s.call("GET", T, undefined, second)).body.data?.as, "captain");
   await s.pg.close();
 });

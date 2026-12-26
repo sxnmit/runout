@@ -29,13 +29,20 @@ export const CARRY_WORDS = {
     teams === 0 ? "Next season made with no teams. Open it so captains can make teams." : `Next season made with ${teams === 1 ? "1 team" : `${teams} teams`}. Check it, then open it for teams.`,
   noTeams: "No teams to bring back.",
   // Any captain taken off, stepping down or leaving gives the team a new captain code (decision
-  // 0048 D-N03), shown once to whoever made the change.
+  // 0048 D-N03), shown once to whoever made the change, except a captain who left by themselves:
+  // they're told the code changed and the captains who stay get it from the operator.
   captainRemoved: (player: string) =>
     `${player} was a captain, so the team has a new captain code. The old code, and any phone or account that used it, no longer runs the team.`,
   captainSteppedDown: (player: string) =>
     `${player} is no longer a captain, so the team has a new captain code. The old code, and any phone or account that used it, no longer runs the team.`,
   captainLeft:
-    "You were a captain, so the team has a new captain code. The old code, and any phone or account that used it, no longer runs the team. Pass it to the team's other captains now: it's shown here this once.",
+    "You were a captain, so the team's captain code changed. The old code, and any phone or account that used it, no longer runs the team. The captains who stay can ask the league operator for the new one.",
+  // A captain code this device or phone holds (or one typed in) that the team no longer takes.
+  codeChanged: "This captain code doesn't work for this team any more: the captain code changed. Ask your league operator for the new one.",
+  // The operator's New captain code step, on the operator's team list (web and phone).
+  operatorAsk: (team: string) =>
+    `Make a new captain code for ${team}? The old code stops at once, for every captain and every phone or account that uses it. You'll see the new code once, to pass to the team's captains.`,
+  operatorShown: (team: string) => `The new captain code for ${team}, shown this once. Pass it to the team's captains: the old code no longer runs the team.`,
   codeKept: "This device uses the new code now. Pass it to your other captains: it's shown here this once.",
   codeNotKept: "This device couldn't keep the new code. Copy it now: it's shown here this once.",
 } as const;

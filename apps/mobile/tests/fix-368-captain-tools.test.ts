@@ -566,21 +566,23 @@ test("roster: stepping a captain down shows the new code once; the page gets the
   assert.deepEqual(codeText(up.render()), []);
 });
 
-test("leave card: a captain who left sees the new code only to pass on (no 'this device uses it'), with Copy and Done", async () => {
+test("new code card: says whether this phone kept the code, with Copy and Done", async () => {
   const { NewCodeCard } = await parts;
-  fresh();
-  let done = 0;
-  const c = mount(NewCodeCard, { code: NEW_CODE, said: CARRY_WORDS.captainLeft, kept: null, onDone: () => void done++ });
-  assert.deepEqual(codeText(c.render()), [NEW_CODE]);
-  const said = words(c.render());
-  assert.ok(said.includes(CARRY_WORDS.captainLeft));
-  assert.doesNotMatch(said, /This device/);
-  await c.press("Copy code");
-  assert.deepEqual(world.copied, [NEW_CODE]);
-  await c.press("Done");
-  assert.equal(done, 1);
-  // The team screen's Leave: a code in the answer is shown on this card before going back to the list.
+  for (const kept of [true, false]) {
+    fresh();
+    let done = 0;
+    const c = mount(NewCodeCard, { code: NEW_CODE, said: CARRY_WORDS.captainRemoved("Ana"), kept, onDone: () => void done++ });
+    assert.deepEqual(codeText(c.render()), [NEW_CODE]);
+    const said = words(c.render());
+    assert.ok(said.includes(CARRY_WORDS.captainRemoved("Ana")));
+    assert.ok(said.includes(kept ? CARRY_WORDS.codeKept : CARRY_WORDS.codeNotKept), `kept ${kept}`);
+    assert.ok(!said.includes(kept ? CARRY_WORDS.codeNotKept : CARRY_WORDS.codeKept));
+    await c.press("Copy code");
+    assert.deepEqual(world.copied, [NEW_CODE]);
+    await c.press("Done");
+    assert.equal(done, 1);
+  }
+  // The team screen's Leave never draws this card: a captain who leaves is shown no code (Reviewer, PR 402 r4).
   const screen = readFileSync(join(here, "app/leagues/team/[leagueId]/[seasonId]/[teamId].tsx"), "utf8");
-  assert.match(screen, /if \(out\.data\) return setPassOn\(out\.data\.passOn\);\s*router\.replace\("\/leagues" as Href\);/);
-  assert.match(screen, /<NewCodeCard code=\{passOn\} said=\{CARRY_WORDS\.captainLeft\} kept=\{null\} onDone=\{\(\) => router\.replace\("\/leagues" as Href\)\} \/>/);
+  assert.doesNotMatch(screen, /NewCodeCard/);
 });

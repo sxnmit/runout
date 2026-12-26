@@ -7,7 +7,7 @@
 // in, so Node tests run every step.
 
 import { LEAGUE_SIGN_IN_HEADER } from "@runout/api/contract";
-import type { CarrySkip, CarryTeam } from "@runout/domain/league-carry";
+import { CARRY_WORDS, type CarrySkip, type CarryTeam } from "@runout/domain/league-carry";
 import { DEFAULT_SETTINGS, GAME_TYPES, LIMITS, PLAYOFF_SIZES, cleanName, statusChangeRefusal, type SeasonSettings, type SeasonStatus } from "@runout/domain/league";
 import { route, type Api, type ApiCall, type CallOptions } from "../../lib/api.ts";
 import type { Division, Fixture, LeagueSeason, NewTeamReply, PublicLeague, Season } from "./types.ts";
@@ -271,6 +271,8 @@ export type Step =
   | { kind: "delete-division"; seasonId: string; divisionId: string }
   | { kind: "move-team"; seasonId: string; teamId: string; teamName: string; divisionId: string }
   | { kind: "withdraw-team"; seasonId: string; teamId: string; teamName: string; locked: boolean }
+  /** New captain code (decision 0048 D-N03): answered once to this phone, shown on the Teams card and kept nowhere. */
+  | { kind: "new-captain-code"; seasonId: string; teamId: string; teamName: string }
   | { kind: "remake-schedule"; seasonId: string }
   | { kind: "move-night"; seasonId: string; date: string; to: string | null }
   | { kind: "result"; seasonId: string; fixtureId: string; homeGames: number; awayGames: number; correcting: boolean }
@@ -332,6 +334,8 @@ export function stepCall(leagueId: string, step: Step): Call {
       return { method: "PATCH", path: `${S(step.seasonId)}${route`/teams/${step.teamId}`}`, body: { divisionId: step.divisionId }, done: `${step.teamName} moved.` };
     case "withdraw-team":
       return { method: "DELETE", path: `${S(step.seasonId)}${route`/teams/${step.teamId}`}`, done: `${step.teamName} ${step.locked ? "withdrawn" : "removed"}.` };
+    case "new-captain-code":
+      return { method: "POST", path: `${S(step.seasonId)}${route`/teams/${step.teamId}`}/captain-code`, done: CARRY_WORDS.operatorShown(step.teamName) };
     case "remake-schedule":
       return { method: "POST", path: `${S(step.seasonId)}/schedule`, body: {}, done: "The schedule was made again." };
     case "move-night":

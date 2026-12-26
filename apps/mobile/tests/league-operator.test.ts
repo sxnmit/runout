@@ -186,6 +186,7 @@ const STEPS: [Step, string, string, unknown, string][] = [
   [{ kind: "move-team", seasonId: S, teamId: T, teamName: "Sharks", divisionId: D }, "PATCH", `${SP}/teams/${T}`, { divisionId: D }, "Sharks moved."],
   [{ kind: "withdraw-team", seasonId: S, teamId: T, teamName: "Sharks", locked: true }, "DELETE", `${SP}/teams/${T}`, undefined, "Sharks withdrawn."],
   [{ kind: "withdraw-team", seasonId: S, teamId: T, teamName: "Sharks", locked: false }, "DELETE", `${SP}/teams/${T}`, undefined, "Sharks removed."],
+  [{ kind: "new-captain-code", seasonId: S, teamId: T, teamName: "Sharks" }, "POST", `${SP}/teams/${T}/captain-code`, undefined, "The new captain code for Sharks, shown this once. Pass it to the team's captains: the old code no longer runs the team."],
   [{ kind: "remake-schedule", seasonId: S }, "POST", `${SP}/schedule`, {}, "The schedule was made again."],
   [{ kind: "move-night", seasonId: S, date: "2027-01-12", to: "2027-01-19" }, "POST", `${SP}/nights`, { date: "2027-01-12", to: "2027-01-19" }, "The night of Tue, Jan 12 moved to Tue, Jan 19."],
   [{ kind: "move-night", seasonId: S, date: "2027-01-12", to: null }, "POST", `${SP}/nights`, { date: "2027-01-12" }, "The night of Tue, Jan 12 is postponed."],

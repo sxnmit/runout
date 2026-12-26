@@ -6,6 +6,7 @@
 import { route, type Api, type ApiCall, type CallOptions } from "../../lib/api.ts";
 import { cleanName as cleanTeamName, LIMITS } from "@runout/domain/league";
 import { trimPhone } from "@runout/domain/signup";
+import { CARRY_WORDS } from "@runout/domain/league-carry";
 import type { TeamCode, TeamCodes } from "./codes.ts";
 import { bracketLayout, myTeamIds, type BracketLayout } from "./bracket-layout.ts";
 import { inviteCodeFrom, inviteLink } from "./invite.ts";
@@ -28,7 +29,7 @@ export type LeagueCalls = {
   enterResult(ref: FixtureRef, captainCode: string, body: { homeGames: number; awayGames: number; rev?: number }): Promise<ApiCall<ResultReply>>;
   confirm(ref: FixtureRef, captainCode: string): Promise<ApiCall<ResultReply>>;
   dispute(ref: FixtureRef, captainCode: string): Promise<ApiCall<ResultReply>>;
-  leave(ref: TeamRef, rosterId: string, leaveCode: string): Promise<ApiCall<{ left: true; captainCode?: string }>>;
+  leave(ref: TeamRef, rosterId: string, leaveCode: string): Promise<ApiCall<{ left: true; captainCodeChanged?: true }>>;
   mine(): Promise<ApiCall<MyLeaguesReply>>;
   newTeam(ref: SeasonRef, body: NewTeamBody): Promise<ApiCall<NewTeamReply>>;
   renameTeam(ref: TeamRef, captainCode: string, name: string): Promise<ApiCall<{ team: TeamView }>>;
@@ -153,10 +154,11 @@ export async function sendResult(
 
 /**
  * Leaves a team with this phone's leave code, then forgets the team here. A captain leaving gives
- * the team a new captain code (decision 0048 D-N03), answered only here: it comes back for the
- * screen to show once, to pass to the other captains. This phone keeps no code for a team it left.
+ * the team a new captain code (decision 0048 D-N03) that nobody is answered: the server says only
+ * that it changed (`codeChanged`), so the screen can say the captains who stay get it from the
+ * league operator. This phone keeps no code for a team it left, and never sees the new one.
  */
-export async function leaveTeam(deps: LeagueDeps, ref: TeamRef): Promise<Outcome<{ passOn: string } | undefined>> {
+export async function leaveTeam(deps: LeagueDeps, ref: TeamRef): Promise<Outcome<{ codeChanged: true } | undefined>> {
   const held = await deps.codes.get(ref.teamId);
   if (!held?.rosterId || !held.leaveCode) {
     return { ok: false, message: "This phone doesn't have your leave code for this team. Ask your captain to take you off.", field: null, code: "no-code" };
@@ -168,8 +170,7 @@ export async function leaveTeam(deps: LeagueDeps, ref: TeamRef): Promise<Outcome
   } catch {
     // Left on the server either way; a code left behind here only fails the next time it's used.
   }
-  const passOn = freshCode(call.data);
-  return { ok: true, data: passOn ? { passOn } : undefined };
+  return { ok: true, data: call.data?.captainCodeChanged === true ? { codeChanged: true } : undefined };
 }
 
 // ---- A new team and the captain's tools ---------------------------------------------------
@@ -232,7 +233,7 @@ export async function registerTeam(deps: LeagueDeps, ref: SeasonRef, form: NewTe
 /** A captain call's failure in the captain's words: a code the server no longer takes says so. */
 function captainFailed<T>(call: Extract<ApiCall<T>, { ok: false }>): Extract<Outcome<never>, { ok: false }> {
   if (call.code === "wrong-key" || call.code === "no-key") {
-    return { ok: false, message: "This phone's captain code doesn't work for this team any more. Nothing was changed.", field: null, code: call.code };
+    return { ok: false, message: `${CARRY_WORDS.codeChanged} Nothing was changed.`, field: null, code: call.code };
   }
   return failed(call);
 }
