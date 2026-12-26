@@ -85,21 +85,23 @@ export function accountReply(row: AccountRow): AccountReply {
 
 const rolesFrom = (row: AccountRow | null): Role[] => (row ? rolesOf(row.roles) : []);
 
+/** The account (or none yet) and the current versions, which a form with no account reads to show and send back. */
+const answer = (row: AccountRow | null): GetAccountReply => ({ account: row ? accountReply(row) : null, versions: { ...CURRENT_VERSIONS } });
+
 export async function getAccount(store: AccountStore, userId: string): Promise<AccountOutcome<GetAccountReply>> {
-  const row = await store.get(userId);
-  return ok({ account: row ? accountReply(row) : null });
+  return ok(answer(await store.get(userId)));
 }
 
 export async function createAccount(store: AccountStore, input: { userId: string; body: CreateAccountBody }): Promise<AccountOutcome<GetAccountReply>> {
   const name = checkDisplayName(input.body.displayName);
   if (!name.ok) return no("invalid", name.message, "displayName");
-  const consent = consentAtSignup(input.body.consents);
-  if (!consent.ok) return no("invalid", consent.message, `consents.${consent.field}`);
+  // Each yes must name the version the form showed and it must still be current: refused before any write.
+  const consent = consentAtSignup(input.body.consents, input.body.versions ?? {});
+  if (!consent.ok) return no(consent.code, consent.message, consent.path);
   const made = await store.create(input.userId, name.name, consent.records);
   if (made === "no-user") return no("not-signed-in", GONE);
   // A second POST (a double tap, another tab) changes nothing and answers the account as it is.
-  const row = await store.get(input.userId);
-  return ok({ account: row ? accountReply(row) : null });
+  return ok(answer(await store.get(input.userId)));
 }
 
 /** Runs `fn` for a caller who has an account and is allowed `action`. */
@@ -120,8 +122,7 @@ export function updateAccount(store: AccountStore, input: { userId: string; disp
     const name = checkDisplayName(input.displayName);
     if (!name.ok) return no("invalid", name.message, "displayName");
     if (!(await store.update(input.userId, name.name))) return no("not-found", NO_ACCOUNT, "account");
-    const row = await store.get(input.userId);
-    return ok({ account: row ? accountReply(row) : null });
+    return ok(answer(await store.get(input.userId)));
   });
 }
 
@@ -142,8 +143,7 @@ export function changeConsent(
     const shown = checkConsentVersion(input.kind, input.granted, input.version);
     if (!shown.ok) return no(shown.code, shown.message, "version");
     if (!(await store.consent(input.userId, input.kind, shown.version, input.granted))) return no("not-found", NO_ACCOUNT, "account");
-    const row = await store.get(input.userId);
-    return ok({ account: row ? accountReply(row) : null });
+    return ok(answer(await store.get(input.userId)));
   });
 }
 
@@ -212,8 +212,7 @@ export function unlinkPlayer(store: AccountStore, input: { userId: string; playe
   return withAccount(store, input.userId, "link-own-player", async () => {
     const notLinked = no("not-found", "That player isn't linked to your account.", "playerId");
     if (!input.playerId || !(await store.unlinkPlayer(input.userId, input.playerId))) return notLinked;
-    const row = await store.get(input.userId);
-    return ok({ account: row ? accountReply(row) : null });
+    return ok(answer(await store.get(input.userId)));
   });
 }
 

@@ -916,7 +916,7 @@ test("J7: Me links to My memberships when signed in, finished or not", () => {
   const link = { label: "My memberships", href: "/me/memberships" };
   const ready = meView({ kind: "ready", email: "a@b.c", account: { displayName: "Sam" } as never });
   assert.ok(ready.links.some((l) => l.label === link.label && l.href === link.href), JSON.stringify(ready.links));
-  assert.ok(meView({ kind: "new", email: "a@b.c" }).links.some((l) => l.href === link.href));
+  assert.ok(meView({ kind: "new", email: "a@b.c", versions: { terms: "v", privacy: "v" } }).links.some((l) => l.href === link.href));
   assert.ok(!meView({ kind: "signed-out" }).links.some((l) => l.href === link.href));
 });
 

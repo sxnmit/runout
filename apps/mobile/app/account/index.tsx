@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import type { AccountReply } from "@runout/api/account-contract";
-import { consentAsks, consentButton, consentVersionLines } from "@runout/api/account-consent";
+import { consentAsks, consentButton, consentVersionLines, signupVersionLines, type SignupShown } from "@runout/api/account-consent";
 import { DELETE_CONFIRMATION } from "@runout/domain/accounts";
 import {
   ACCOUNT_SECTIONS,
@@ -112,7 +112,7 @@ export default function AccountScreen() {
       <Screen>
         <Text variant="h1">Your account</Text>
         {state.kind === "new" ? (
-          <FinishProfile email={state.email} onDone={() => void reload()} />
+          <FinishProfile key={state.email} email={state.email} versions={state.versions} displayName={state.displayName} note={state.note} onDone={() => void reload()} />
         ) : (
           <Card className="pb-0">
             <CardHeader>
@@ -261,21 +261,31 @@ export default function AccountScreen() {
 }
 
 /** Signed in, but no Runout account yet: the name and the person's own ticks. */
-function FinishProfile({ email, onDone }: { email: string; onDone: () => void }) {
+type FinishProps = { email: string; versions: SignupShown; displayName?: string; note?: string; onDone: () => void };
+
+/** Name and ticks, each box with the version it agrees to; a version that changed meanwhile comes back new and unticked (finishProfile). */
+function FinishProfile({ email, versions, displayName: named, note, onDone }: FinishProps) {
   const deps = useMemo(() => accountDeps(), []);
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(named ?? "");
   const [terms, setTerms] = useState(false);
   const [privacy, setPrivacy] = useState(false);
   const [marketing, setMarketing] = useState(false);
+  const [shown, setShown] = useState<SignupShown>(versions);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<{ message: string; field: FormProblem["field"] } | null>(null);
+  const [problem, setProblem] = useState<{ message: string; field: FormProblem["field"] } | null>(note ? { message: note, field: null } : null);
+  const [termsLine, privacyLine] = signupVersionLines(shown);
   const send = async () => {
     if (busy) return;
     setBusy(true);
-    const r = await finishProfile(deps, { displayName, terms, privacy, marketing });
+    const r = await finishProfile(deps, { displayName, terms, privacy, marketing, shown });
     setBusy(false);
-    if (r.ok) onDone();
-    else setProblem({ message: r.message, field: r.field });
+    if (r.ok) return onDone();
+    if (r.changed) {
+      setShown(r.changed.shown);
+      setTerms(r.changed.terms);
+      setPrivacy(r.changed.privacy);
+    }
+    setProblem({ message: r.message, field: r.field });
   };
   const at = (field: FormProblem["field"]) => (problem?.field === field ? problem.message : null);
   return (
@@ -289,9 +299,11 @@ function FinishProfile({ email, onDone }: { email: string; onDone: () => void })
         <CheckRow checked={terms} onChange={setTerms} problem={at("terms")}>
           <Text>I agree to the terms of use</Text>
         </CheckRow>
+        <Text variant="muted">{termsLine}</Text>
         <CheckRow checked={privacy} onChange={setPrivacy} problem={at("privacy")}>
           <Text>I agree to the privacy notice</Text>
         </CheckRow>
+        <Text variant="muted">{privacyLine}</Text>
         <CheckRow checked={marketing} onChange={setMarketing}>
           <Text>Email me about new events and features (optional)</Text>
         </CheckRow>

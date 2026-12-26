@@ -49,3 +49,33 @@ export function consentThanks(asks: readonly ConsentAsk[]): string {
 
 /** The server refused a yes because a newer version is current now: read the account again and show it. */
 export const isConsentChanged = (r: { ok: boolean; code?: string; field?: string | null }) => !r.ok && r.code === "conflict" && r.field === "version";
+
+// ---------------------------------------------------------------------------
+// Making an account: the finish form (web) and the sign-up and finish forms (phone)
+// ---------------------------------------------------------------------------
+
+/** The versions a sign-up form shows next to its two boxes, and sends back with the ticks. */
+export type SignupShown = Record<AskedDocument, string>;
+
+/** The two versions to show and send, from the server's `versions` (GetAccountReply). */
+export const signupShown = (versions: Record<AskedDocument, string>): SignupShown => ({ terms: versions.terms, privacy: versions.privacy });
+
+/** "Terms of use: version …" and "Privacy notice: version …", as the agree card words them. */
+export const signupVersionLines = (shown: SignupShown): string[] => consentVersionLines(ORDER.map((kind) => ({ kind, version: shown[kind] })));
+
+/** The server refused a sign-up because a version the form showed is no longer current: read the versions again and show them. */
+export const isSignupVersionChanged = (r: { ok: boolean; code?: string; field?: string | null }) =>
+  !r.ok && r.code === "conflict" && typeof r.field === "string" && r.field.startsWith("versions.");
+
+/**
+ * The form after the server answered that a version changed: it shows the new versions, and each
+ * box whose document changed is unticked, so the person ticks it again for the version now shown.
+ * A box whose document didn't change keeps its tick.
+ */
+export function afterSignupChange(
+  form: { terms: boolean; privacy: boolean },
+  was: SignupShown,
+  now: SignupShown,
+): { shown: SignupShown; terms: boolean; privacy: boolean } {
+  return { shown: { ...now }, terms: form.terms && was.terms === now.terms, privacy: form.privacy && was.privacy === now.privacy };
+}

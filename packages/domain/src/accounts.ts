@@ -124,20 +124,41 @@ export function hasCurrentConsent(history: readonly ConsentRecord[]): boolean {
 }
 
 export type SignupConsent = { terms: unknown; privacy: unknown; marketing?: unknown };
+/** The version of each document the sign-up form showed, as the form sends it back. */
+export type SignupVersions = Partial<Record<ConsentKind, unknown>>;
 
-/** The consent records to store when an account is made, or a problem. Only an explicit true counts (no pre-ticked boxes). */
+/**
+ * The consent records to store when an account is made, or a problem. Only an explicit true counts
+ * (no pre-ticked boxes). Each yes records the version the form showed (`shown`), and only while it
+ * is still the current one, the same rule as agreeing again later (checkConsentVersion): a yes to
+ * the terms or the privacy notice with no version is refused, and one naming an older version (a
+ * new one deployed while the form was open) is a conflict, so nothing is written and the form shows
+ * the new version. `path` is where the problem is in the request body.
+ */
 export function consentAtSignup(
   input: SignupConsent,
-): { ok: true; records: { kind: ConsentKind; version: string; granted: boolean }[] } | { ok: false; message: string; field: ConsentKind } {
+  shown: SignupVersions,
+):
+  | { ok: true; records: { kind: ConsentKind; version: string; granted: boolean }[] }
+  | { ok: false; code: "invalid" | "conflict"; message: string; field: ConsentKind; path: string } {
   for (const kind of REQUIRED_CONSENTS) {
     if (input[kind] !== true) {
-      return { ok: false, field: kind, message: kind === "terms" ? "Agree to the terms to make an account" : "Agree to the privacy notice to make an account" };
+      const message = kind === "terms" ? "Agree to the terms to make an account" : "Agree to the privacy notice to make an account";
+      return { ok: false, code: "invalid", field: kind, path: `consents.${kind}`, message };
     }
   }
-  return {
-    ok: true,
-    records: CONSENT_KINDS.map((kind) => ({ kind, version: CURRENT_VERSIONS[kind], granted: input[kind] === true })),
-  };
+  const records: { kind: ConsentKind; version: string; granted: boolean }[] = [];
+  for (const kind of CONSENT_KINDS) {
+    const granted = input[kind] === true;
+    const sent = shown[kind];
+    const check = checkConsentVersion(kind, granted, typeof sent === "string" ? sent : undefined);
+    if (!check.ok) {
+      const message = check.code === "invalid" ? SIGNUP_VERSION_MISSING : check.message;
+      return { ok: false, code: check.code, field: kind, path: `versions.${kind}`, message };
+    }
+    records.push({ kind, version: check.version, granted });
+  }
+  return { ok: true, records };
 }
 
 /** What the server answers when a yes names a version that is no longer the current one (a new one deployed while the person read). */
@@ -147,6 +168,8 @@ export const CONSENT_CHANGED: Record<ConsentKind, string> = {
   marketing: "What marketing emails cover changed. Read it again, then choose.",
 };
 export const CONSENT_VERSION_MISSING = "Agree from your account page, so Runout records the version you read.";
+/** A sign-up whose form sent no version (an old copy of the page or app): read and agree again. */
+export const SIGNUP_VERSION_MISSING = "Read the terms and the privacy notice again, then agree, so Runout records the version you read.";
 
 /**
  * A yes records the version the person was shown, and only while it is still the current one. A yes

@@ -13,6 +13,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
 import { CLAIM_NOT_SAVED, CLAIM_SIGNED_UP, CLAIM_TAKEN, CLAIM_WRONG, formatClaimCode } from "@runout/domain/claims";
+import { CURRENT_VERSIONS } from "@runout/domain/accounts";
 import { handle, handleAccount, type AccountDeps, type AccountRequestLog, type Deps, type ErrorReport, type RequestLog } from "../src/server/index.ts";
 import type { ApiError, ClaimCodeReply } from "../src/contract.ts";
 import type { AccountReply, GetAccountReply } from "../src/account-contract.ts";
@@ -108,7 +109,7 @@ async function setup() {
     );
     return { status: response.status, headers: response.headers, body: await response.json() };
   };
-  const make = (user: string, name: string) => as(user, "POST", "/api/v1/account", { displayName: name, consents: { terms: true, privacy: true } });
+  const make = (user: string, name: string) => as(user, "POST", "/api/v1/account", { displayName: name, consents: { terms: true, privacy: true }, versions: { terms: CURRENT_VERSIONS.terms, privacy: CURRENT_VERSIONS.privacy } });
   const issue = (entry: string, event = "claim001", key: string | null = KEY) => send("POST", `/api/v1/events/${event}/players/${entry}/claim-code`, key);
   const undo = (entry: string, event = "claim001", key: string | null = KEY) => send("DELETE", `/api/v1/events/${event}/players/${entry}/account`, key);
   const claim = (user: string, code: unknown) => as(user, "POST", "/api/v1/account/claims", { code });

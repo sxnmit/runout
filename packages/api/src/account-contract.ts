@@ -39,9 +39,17 @@ import { EventId } from "./contract.ts";
 /** Long enough for any real name; the rule (60 characters) is checked after cleaning, with the domain's own words. */
 const Name = z.string().max(400);
 
+const Version = z.string().max(100);
+
+/**
+ * versions: the version of each document the sign-up form showed (GetAccountReply's `versions`).
+ * The server records a yes only for the current version: none sent is refused (400), an older one
+ * is a conflict (409) with nothing written, so the form shows the new version to agree to.
+ */
 export const CreateAccountBody = z.strictObject({
   displayName: Name,
   consents: z.strictObject({ terms: z.boolean(), privacy: z.boolean(), marketing: z.boolean().optional() }),
+  versions: z.strictObject({ terms: Version.optional(), privacy: Version.optional(), marketing: Version.optional() }).optional(),
 });
 export type CreateAccountBody = z.infer<typeof CreateAccountBody>;
 
@@ -52,7 +60,7 @@ export const DeleteAccountBody = z.strictObject({ confirm: z.string().max(100) }
 export type DeleteAccountBody = z.infer<typeof DeleteAccountBody>;
 
 /** version: the version of the document the person was shown (the account reply's `versions`). A yes to terms or privacy must send it. */
-export const ConsentBody = z.strictObject({ granted: z.boolean(), version: z.string().max(100).optional() });
+export const ConsentBody = z.strictObject({ granted: z.boolean(), version: Version.optional() });
 export type ConsentBody = z.infer<typeof ConsentBody>;
 
 export const LinkPlayerBody = z.strictObject({ eventId: EventId, code: z.string().max(64) });
@@ -86,7 +94,11 @@ export type AccountReply = {
   versions: Record<ConsentKind, string>;
 };
 
-export type GetAccountReply = { account: AccountReply | null };
+/**
+ * versions: the current version of each document, also when there is no account yet: what the
+ * finish-your-account form shows and sends back with the ticks (CreateAccountBody's `versions`).
+ */
+export type GetAccountReply = { account: AccountReply | null; versions: Record<ConsentKind, string> };
 export type LinkPlayerReply = { playerId: string; name: string; already: boolean };
 /** A claim answers as a link does: the record, its name on the list, and whether it was already yours. */
 export type ClaimPlayerReply = LinkPlayerReply;

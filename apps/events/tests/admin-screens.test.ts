@@ -275,7 +275,7 @@ test("a non-admin, a signed-out visitor and a build without accounts all get the
       ready(["player", "director", "venue_staff"], client),
       { kind: "signed-out" } as AccountState,
       { kind: "off" } as AccountState,
-      { kind: "new", email: "x@example.com", client: client as never, token: "t" } as AccountState,
+      { kind: "new", email: "x@example.com", client: client as never, token: "t", versions: { terms: "v", privacy: "v" } } as AccountState,
       { kind: "error", message: "down" } as AccountState,
     ]) {
       const t = await draw(which, state);

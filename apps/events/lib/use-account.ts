@@ -13,13 +13,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { accountClient, type AccountClient } from "@runout/api/account-client";
 import type { AccountReply } from "@runout/api/account-contract";
+import { signupShown, type SignupShown } from "@runout/api/account-consent";
+import { CURRENT_VERSIONS } from "@runout/domain/accounts";
 import { authClient, authEnabled } from "./auth.ts";
 
 export type AccountState =
   | { kind: "off" }
   | { kind: "loading" }
   | { kind: "signed-out" }
-  | { kind: "new"; email: string; client: AccountClient; token: string; userId?: string }
+  // versions: the server's current terms and privacy versions, which the finish form shows and sends back.
+  | { kind: "new"; email: string; client: AccountClient; token: string; versions: SignupShown; userId?: string }
   | { kind: "ready"; email: string; account: AccountReply; client: AccountClient; token: string; userId?: string }
   | { kind: "error"; message: string };
 
@@ -45,7 +48,11 @@ export function useAccount() {
     const token = session.access_token;
     // userId: the Supabase user, so a screen can tell a refreshed token (same person) from someone else.
     const who = session.user.id ? { userId: session.user.id } : {};
-    setState(got.data.account ? { kind: "ready", email, account: got.data.account, client, token, ...who } : { kind: "new", email, client, token, ...who });
+    setState(
+      got.data.account
+        ? { kind: "ready", email, account: got.data.account, client, token, ...who }
+        : { kind: "new", email, client, token, versions: signupShown(got.data.versions), ...who },
+    );
   }, []);
 
   useEffect(() => {
@@ -68,7 +75,9 @@ export function useAccount() {
       if (now.kind !== "ready" && now.kind !== "new") return now;
       const { email, client, token } = now;
       const who = now.userId ? { userId: now.userId } : {};
-      return account ? { kind: "ready", email, account, client, token, ...who } : { kind: "new", email, client, token, ...who };
+      // No account in an answer (rare): the form shows the versions it had, or this build's; the server checks them either way.
+      const versions = now.kind === "new" ? now.versions : signupShown(CURRENT_VERSIONS);
+      return account ? { kind: "ready", email, account, client, token, ...who } : { kind: "new", email, client, token, versions, ...who };
     });
   }, []);
 
