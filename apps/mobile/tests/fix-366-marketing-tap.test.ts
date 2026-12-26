@@ -51,6 +51,7 @@ const account = (marketing: boolean | null, a: Partial<AccountReply> = {}): Acco
   players: [{ playerId: "p1", name: "Ann L.", linkedAt: "2026-12-19T01:00:00.000Z" }],
   consents: [consent("terms", true), consent("privacy", true), ...(marketing === null ? [] : [consent("marketing", marketing)])],
   needsConsent: false,
+  versions: { terms: "v1", privacy: "v1", marketing: "v1" },
   ...a,
 });
 

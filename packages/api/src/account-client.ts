@@ -65,7 +65,9 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
   rename: (displayName: string) => call<GetAccountReply>(token, "PATCH", "/api/v1/account", { displayName }, opts),
   remove: (confirm: string) => call<DeleteAccountReply>(token, "DELETE", "/api/v1/account", { confirm }, opts),
   exportData: () => call<Record<string, unknown>>(token, "GET", "/api/v1/account/export", undefined, opts),
-  setConsent: (kind: string, granted: boolean) => call<GetAccountReply>(token, "PUT", `/api/v1/account/consents/${encodeURIComponent(kind)}`, { granted }, opts),
+  /** version: the version the person was shown (the reply's `versions`); a yes to terms or privacy must send it. */
+  setConsent: (kind: string, granted: boolean, version?: string) =>
+    call<GetAccountReply>(token, "PUT", `/api/v1/account/consents/${encodeURIComponent(kind)}`, version === undefined ? { granted } : { granted, version }, opts),
   linkPlayer: (eventId: string, code: string) => call<LinkPlayerReply>(token, "POST", "/api/v1/account/players", { eventId, code }, opts),
   unlinkPlayer: (playerId: string) => call<GetAccountReply>(token, "DELETE", `/api/v1/account/players/${encodeURIComponent(playerId)}`, undefined, opts),
   /** The one-time code a director showed, as typed (decision 0046). */

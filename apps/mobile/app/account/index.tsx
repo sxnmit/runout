@@ -8,11 +8,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import type { AccountReply } from "@runout/api/account-contract";
+import { consentAsks, consentButton, consentVersionLines, signupVersionLines, type SignupShown } from "@runout/api/account-consent";
 import { DELETE_CONFIRMATION } from "@runout/domain/accounts";
 import {
   ACCOUNT_SECTIONS,
+  agreeToChanges,
   canDelete,
   canRename,
+  changedDocuments,
+  changedHeading,
+  CONSENT_INTRO,
+  consentNote,
   deleteMyAccount,
   downloadMyData,
   finishProfile,
@@ -106,7 +112,7 @@ export default function AccountScreen() {
       <Screen>
         <Text variant="h1">Your account</Text>
         {state.kind === "new" ? (
-          <FinishProfile email={state.email} onDone={() => void reload()} />
+          <FinishProfile key={state.email} email={state.email} versions={state.versions} displayName={state.displayName} note={state.note} onDone={() => void reload()} />
         ) : (
           <Card className="pb-0">
             <CardHeader>
@@ -160,14 +166,6 @@ export default function AccountScreen() {
               <Text>{f.value}</Text>
             </View>
           ))}
-          {account.needsConsent ? (
-            <View className="gap-2">
-              <Text role="alert">The terms or privacy notice changed. Read them and agree on your web account page to keep using your account.</Text>
-              <Button variant="outline" onPress={() => void openPage(accountPageUrl("account"))}>
-                <Text>Open my web account page</Text>
-              </Button>
-            </View>
-          ) : null}
         </CardContent>
       </Card>
     ),
@@ -246,6 +244,16 @@ export default function AccountScreen() {
   return (
     <Screen>
       <Text variant="h1">{account.displayName}</Text>
+      {account.needsConsent ? (
+        <ConsentCard
+          account={account}
+          onDone={(r) => {
+            applyEdit(r);
+            const thanks = consentNote(r);
+            if (thanks) setNote(thanks);
+          }}
+        />
+      ) : null}
       <StatusLine step={note} />
       {ACCOUNT_SECTIONS.map((s) => sections[s])}
     </Screen>
@@ -253,21 +261,31 @@ export default function AccountScreen() {
 }
 
 /** Signed in, but no Runout account yet: the name and the person's own ticks. */
-function FinishProfile({ email, onDone }: { email: string; onDone: () => void }) {
+type FinishProps = { email: string; versions: SignupShown; displayName?: string; note?: string; onDone: () => void };
+
+/** Name and ticks, each box with the version it agrees to; a version that changed meanwhile comes back new and unticked (finishProfile). */
+function FinishProfile({ email, versions, displayName: named, note, onDone }: FinishProps) {
   const deps = useMemo(() => accountDeps(), []);
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(named ?? "");
   const [terms, setTerms] = useState(false);
   const [privacy, setPrivacy] = useState(false);
   const [marketing, setMarketing] = useState(false);
+  const [shown, setShown] = useState<SignupShown>(versions);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<{ message: string; field: FormProblem["field"] } | null>(null);
+  const [problem, setProblem] = useState<{ message: string; field: FormProblem["field"] } | null>(note ? { message: note, field: null } : null);
+  const [termsLine, privacyLine] = signupVersionLines(shown);
   const send = async () => {
     if (busy) return;
     setBusy(true);
-    const r = await finishProfile(deps, { displayName, terms, privacy, marketing });
+    const r = await finishProfile(deps, { displayName, terms, privacy, marketing, shown });
     setBusy(false);
-    if (r.ok) onDone();
-    else setProblem({ message: r.message, field: r.field });
+    if (r.ok) return onDone();
+    if (r.changed) {
+      setShown(r.changed.shown);
+      setTerms(r.changed.terms);
+      setPrivacy(r.changed.privacy);
+    }
+    setProblem({ message: r.message, field: r.field });
   };
   const at = (field: FormProblem["field"]) => (problem?.field === field ? problem.message : null);
   return (
@@ -281,9 +299,11 @@ function FinishProfile({ email, onDone }: { email: string; onDone: () => void })
         <CheckRow checked={terms} onChange={setTerms} problem={at("terms")}>
           <Text>I agree to the terms of use</Text>
         </CheckRow>
+        <Text variant="muted">{termsLine}</Text>
         <CheckRow checked={privacy} onChange={setPrivacy} problem={at("privacy")}>
           <Text>I agree to the privacy notice</Text>
         </CheckRow>
+        <Text variant="muted">{privacyLine}</Text>
         <CheckRow checked={marketing} onChange={setMarketing}>
           <Text>Email me about new events and features (optional)</Text>
         </CheckRow>
@@ -328,6 +348,51 @@ function useEdit(onDone: (r: EditResult) => void) {
   };
   const edit = (fn: () => Promise<EditResult>) => once(() => run(fn));
   return { busy, result, edit, clear: () => setResult(null) };
+}
+
+/**
+ * The terms or privacy notice changed: read them in the app and agree here, on the web's route and
+ * records (agreeToChanges), naming the version the card shows. Shown only while the server says
+ * needsConsent, as the web's banner is. A newer version deployed meanwhile: the server refuses, the
+ * screen reads the account again (reloadsAfter) and the card shows the new version.
+ * Until they agree everything else works as before, as on the web.
+ */
+function ConsentCard({ account, onDone }: EditProps) {
+  const deps = useMemo(() => accountDeps(), []);
+  const asks = consentAsks(account);
+  const changed = changedDocuments(account);
+  const { busy, result, edit } = useEdit(onDone);
+  return (
+    <Card className="border-primary" role="alert">
+      <CardHeader>
+        <CardTitle>{changedHeading(account)}</CardTitle>
+        <CardDescription>{CONSENT_INTRO}</CardDescription>
+      </CardHeader>
+      <CardContent className="gap-3">
+        {consentVersionLines(asks).map((line) => (
+          <Text key={line} variant="caption">
+            {line}
+          </Text>
+        ))}
+        <View className="flex-row flex-wrap gap-x-4">
+          {changed.includes("terms") ? (
+            <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("terms"))}>
+              <Text>Read the terms</Text>
+            </Button>
+          ) : null}
+          {changed.includes("privacy") ? (
+            <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("privacy"))}>
+              <Text>Read the privacy notice</Text>
+            </Button>
+          ) : null}
+        </View>
+        <Button disabled={busy} onPress={() => void edit(() => agreeToChanges(deps.api, account))}>
+          <Text>{busy ? "Saving" : consentButton(asks)}</Text>
+        </Button>
+        <StatusLine step={result ? { ok: result.ok, message: result.message } : null} />
+      </CardContent>
+    </Card>
+  );
 }
 
 /** Your name: the name directors and other players see. */

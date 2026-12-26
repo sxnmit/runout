@@ -9,6 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type CryptoKey } from "jose";
 import { freshDatabase, pgliteStore } from "@runout/db/local";
+import { CURRENT_VERSIONS } from "@runout/domain/accounts";
 import { handleAccount, type AccountDeps, type AccountRequestLog } from "../src/server/index.ts";
 import { accountClient } from "../src/account-client.ts";
 import type { ApiError } from "../src/contract.ts";
@@ -66,7 +67,7 @@ async function setup() {
       new Request("http://localhost/api/v1/account", {
         method: "POST",
         headers: { authorization: `Bearer ${await token(user, START)}`, "content-type": "application/json" },
-        body: JSON.stringify({ displayName: name, consents: { terms: true, privacy: true } }),
+        body: JSON.stringify({ displayName: name, consents: { terms: true, privacy: true }, versions: { terms: CURRENT_VERSIONS.terms, privacy: CURRENT_VERSIONS.privacy } }),
       }),
       deps,
     );

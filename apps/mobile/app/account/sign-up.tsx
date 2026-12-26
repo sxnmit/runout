@@ -8,13 +8,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Text } from "@/components/ui/text";
 import { canSubmitSignUp, createAccount, emptySignUp, ME_ROUTES, OFF_MESSAGE, signUpProblems, type FormProblem, type SignUpForm } from "@/lib/account";
 import { accountPageUrl } from "@/lib/account-auth";
+import { signupVersionLines } from "@runout/api/account-consent";
 import { accountDeps } from "@/lib/use-account";
 
 type Field = NonNullable<FormProblem["field"]>;
 
 // /account/sign-up (PH7): name, email, password and the person's own ticks for the terms and
 // the privacy notice (marketing optional, off). Create account stays off until every rule
-// passes. The ticks are sent exactly as given (lib/account.ts createAccount).
+// passes. The ticks are sent exactly as given, with the versions shown under the boxes
+// (lib/account.ts createAccount).
 export default function SignUpScreen() {
   const deps = useMemo(() => accountDeps(), []);
   const [form, setForm] = useState<SignUpForm>(emptySignUp);
@@ -24,6 +26,8 @@ export default function SignUpScreen() {
   const [sent, setSent] = useState<string | null>(null);
 
   const problems = signUpProblems(form);
+  // The versions these boxes agree to, sent with the ticks (createAccount).
+  const [termsLine, privacyLine] = signupVersionLines(form.shown);
   const problemOf = (field: Field) => {
     if (result && !result.ok && result.field === field) return result.message;
     return touched[field] ? (problems.find((p) => p.field === field)?.message ?? null) : null;
@@ -42,6 +46,10 @@ export default function SignUpScreen() {
     if (made.ok && made.kind === "signed-in") {
       setForm(emptySignUp());
       router.replace("/me");
+    } else if (made.ok && made.kind === "finish") {
+      // A version changed since this form showed it: the account screen shows the new one to agree to.
+      setForm(emptySignUp());
+      router.replace(ME_ROUTES.account);
     } else if (made.ok) {
       setForm(emptySignUp());
       setSent(made.message);
@@ -123,6 +131,7 @@ export default function SignUpScreen() {
             >
               <Text>I agree to the terms of use</Text>
             </CheckRow>
+            <Text variant="muted">{termsLine}</Text>
             <CheckRow
               checked={form.privacy}
               onChange={(v) => {
@@ -133,6 +142,7 @@ export default function SignUpScreen() {
             >
               <Text>I agree to the privacy notice</Text>
             </CheckRow>
+            <Text variant="muted">{privacyLine}</Text>
             <CheckRow checked={form.marketing} onChange={(v) => set("marketing", v)}>
               <Text>Email me about new events and features (optional)</Text>
             </CheckRow>

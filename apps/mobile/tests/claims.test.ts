@@ -25,6 +25,7 @@ const ACCOUNT = {
   players: [{ playerId: "33333333-3333-4333-8333-333333333333", name: "Walk In Will", linkedAt: "2026-12-25T23:00:00Z" }],
   consents: [],
   needsConsent: false,
+  versions: { terms: "v1", privacy: "v1", marketing: "v1" },
 };
 
 type Answer = { ok: true; data: unknown; status: number } | { ok: false; code: string; message: string; field: string | null; status: number };

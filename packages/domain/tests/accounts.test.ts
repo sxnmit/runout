@@ -20,6 +20,9 @@ import {
   authErrorMessage,
   can,
   checkConsentChange,
+  checkConsentVersion,
+  SIGNUP_VERSION_MISSING,
+  CONSENT_CHANGED,
   checkDeletion,
   checkDisplayName,
   checkEmail,
@@ -76,8 +79,10 @@ test("display name: cleaned, required, length and hidden characters", () => {
   assert.equal(checkDisplayName("Ann\u202eLee").ok, false);
 });
 
+const SHOWN = { terms: CURRENT_VERSIONS.terms, privacy: CURRENT_VERSIONS.privacy };
+
 test("consent at sign-up: terms and privacy must be an explicit true; marketing off unless true", () => {
-  const ok = consentAtSignup({ terms: true, privacy: true });
+  const ok = consentAtSignup({ terms: true, privacy: true }, SHOWN);
   assert.ok(ok.ok);
   if (ok.ok) {
     assert.deepEqual(
@@ -89,13 +94,47 @@ test("consent at sign-up: terms and privacy must be an explicit true; marketing 
       ],
     );
   }
-  const yes = consentAtSignup({ terms: true, privacy: true, marketing: true });
+  const yes = consentAtSignup({ terms: true, privacy: true, marketing: true }, SHOWN);
   assert.ok(yes.ok && yes.records[2].granted);
-  const stringy = consentAtSignup({ terms: true, privacy: true, marketing: "true" });
+  const stringy = consentAtSignup({ terms: true, privacy: true, marketing: "true" }, SHOWN);
   assert.ok(stringy.ok && !stringy.records[2].granted);
-  assert.deepEqual(consentAtSignup({ terms: "yes", privacy: true }), { ok: false, field: "terms", message: "Agree to the terms to make an account" });
-  const noPrivacy = consentAtSignup({ terms: true, privacy: false });
-  assert.ok(!noPrivacy.ok && noPrivacy.field === "privacy");
+  assert.deepEqual(consentAtSignup({ terms: "yes", privacy: true }, SHOWN), {
+    ok: false,
+    code: "invalid",
+    field: "terms",
+    path: "consents.terms",
+    message: "Agree to the terms to make an account",
+  });
+  const noPrivacy = consentAtSignup({ terms: true, privacy: false }, SHOWN);
+  assert.ok(!noPrivacy.ok && noPrivacy.field === "privacy" && noPrivacy.path === "consents.privacy");
+});
+
+test("consent at sign-up: each yes records the version the form showed, only while it is current", () => {
+  // No version sent (an old copy of the form): refused, never stamped with the current one.
+  assert.deepEqual(consentAtSignup({ terms: true, privacy: true }, {}), {
+    ok: false,
+    code: "invalid",
+    field: "terms",
+    path: "versions.terms",
+    message: SIGNUP_VERSION_MISSING,
+  });
+  const noPrivacy = consentAtSignup({ terms: true, privacy: true }, { terms: CURRENT_VERSIONS.terms });
+  assert.ok(!noPrivacy.ok && noPrivacy.code === "invalid" && noPrivacy.path === "versions.privacy");
+  // Not a string: the same as none.
+  const odd = consentAtSignup({ terms: true, privacy: true }, { terms: 7, privacy: CURRENT_VERSIONS.privacy });
+  assert.ok(!odd.ok && odd.code === "invalid" && odd.path === "versions.terms");
+  // The form showed an older version (a new one deployed while it was open): a conflict.
+  for (const kind of ["terms", "privacy"] as const) {
+    const old = consentAtSignup({ terms: true, privacy: true }, { ...SHOWN, [kind]: "2026-01-01-old" });
+    assert.deepEqual(old, { ok: false, code: "conflict", field: kind, path: `versions.${kind}`, message: CONSENT_CHANGED[kind] });
+  }
+  // Marketing: a no needs no version; a yes naming an old version is a conflict too.
+  const oldMarketing = consentAtSignup({ terms: true, privacy: true, marketing: true }, { ...SHOWN, marketing: "2026-01-01-old" });
+  assert.ok(!oldMarketing.ok && oldMarketing.code === "conflict" && oldMarketing.path === "versions.marketing");
+  assert.ok(consentAtSignup({ terms: true, privacy: true, marketing: false }, { ...SHOWN, marketing: "2026-01-01-old" }).ok);
+  // A missing tick is answered before the versions.
+  const both = consentAtSignup({ terms: false, privacy: true }, {});
+  assert.ok(!both.ok && both.path === "consents.terms");
 });
 
 test("consent history: latest wins; current version needed", () => {
@@ -179,4 +218,19 @@ test("auth errors: the same words whether or not an email has an account", () =>
   assert.match(authErrorMessage(null), /went wrong/);
   assert.match(authErrorMessage({ code: "something_new" }), /went wrong/);
   assert.match(LINK_SENT, /If that email has/);
+});
+
+test("consent version: a yes records the version shown, only while it is current; no version on a terms or privacy yes is refused", () => {
+  for (const kind of ["terms", "privacy"] as const) {
+    assert.deepEqual(checkConsentVersion(kind, true, CURRENT_VERSIONS[kind]), { ok: true, version: CURRENT_VERSIONS[kind] });
+    assert.deepEqual(checkConsentVersion(kind, true, "2026-01-01-old"), { ok: false, code: "conflict", message: CONSENT_CHANGED[kind] });
+    assert.equal(checkConsentVersion(kind, true, undefined).ok, false);
+    assert.equal(checkConsentVersion(kind, true, null).ok, false);
+    const none = checkConsentVersion(kind, true, undefined);
+    assert.equal(!none.ok && none.code, "invalid");
+  }
+  // Marketing: a yes may leave the version out (current recorded); an older one is refused; a no needs none.
+  assert.deepEqual(checkConsentVersion("marketing", true, undefined), { ok: true, version: CURRENT_VERSIONS.marketing });
+  assert.equal(checkConsentVersion("marketing", true, "2026-01-01-old").ok, false);
+  assert.deepEqual(checkConsentVersion("marketing", false, "2026-01-01-old"), { ok: true, version: CURRENT_VERSIONS.marketing });
 });
