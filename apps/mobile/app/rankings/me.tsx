@@ -9,11 +9,15 @@ import { findMyPlayer, type MyPlayer } from "@/components/rankings/calls";
 import { BackButton, FargoNote, StateCard } from "@/components/rankings/parts";
 import { api, type ApiCall } from "@/lib/api";
 import { useCall } from "@/components/rankings/use-call";
+import { accountKey, untilSignInKnown } from "@/lib/sign-in-key";
+import { useSignInKey } from "@/lib/use-session";
 
 const asCall = (m: MyPlayer): ApiCall<MyPlayer> => ({ ok: true, data: m, status: 200 });
 
 export default function MyRankingsScreen() {
-  const { call, retry, busy } = useCall("me", async (signal) => asCall(await findMyPlayer(api, signal)));
+  // Keyed by who is signed in, so the last person's player page is never opened for the next one.
+  const who = useSignInKey();
+  const { call, retry, busy } = useCall(accountKey(who, "me"), async (signal) => (who === null ? untilSignInKnown() : asCall(await findMyPlayer(api, signal))));
   const me = call?.ok ? call.data : null;
 
   useEffect(() => {

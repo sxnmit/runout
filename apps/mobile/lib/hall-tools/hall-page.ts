@@ -42,12 +42,19 @@ export function createHallPage(deps: HallPageDeps, emit: (s: HallPageState) => v
   let state: HallPageState = deps.signInOn ? first : { ...first, load: { kind: "off", message: OFF_WORDS } };
   let reading = false;
   let gen = 0;
+  // Something typed since the boxes were last filled from the server's copy. While it is, no
+  // reread replaces the boxes: the screen rereads every time it comes back into view (after
+  // "See the public page", say), and that must never wipe what the owner typed.
+  let edited = false;
   const set = (patch: Partial<HallPageState>) => {
     state = { ...state, ...patch };
     emit(state);
   };
 
-  /** Reads the page. `keepForm` keeps what's typed (a reread after Hide), else the boxes start from the server's copy. */
+  /**
+   * Reads the page. The boxes start from the server's copy unless something is typed in them
+   * (or `keepForm`, a reread after Hide): then what's typed stays.
+   */
   async function load(keepForm = false): Promise<void> {
     if (!deps.signInOn) return emit(state);
     if (reading) return;
@@ -57,14 +64,23 @@ export function createHallPage(deps: HallPageDeps, emit: (s: HallPageState) => v
     const reply = await deps.api.get<VenueDetailReply>(HALL_PATHS.hall(deps.hallId), { auth: "required" });
     if (g !== gen) return;
     reading = false;
-    if (!reply.ok) return set({ load: failedLoad(reply, state.load, NOT_HALL_OWNER_WORDS), ...(reply.code === "not-found" || reply.code === "forbidden" ? { form: null } : {}) });
+    if (!reply.ok) {
+      const gone = reply.code === "not-found" || reply.code === "forbidden" || reply.code === "not-signed-in";
+      if (gone) edited = false;
+      return set({ load: failedLoad(reply, state.load, NOT_HALL_OWNER_WORDS), ...(gone ? { form: null } : {}) });
+    }
     // A public page anyone can read: only its owner (or an admin) gets the editor.
-    if (!reply.data.canEdit) return set({ load: { kind: "not-allowed", message: NOT_HALL_OWNER_WORDS }, form: null });
-    set({ load: { kind: "ready", data: { venue: reply.data.venue }, stale: null }, form: keepForm && state.form ? state.form : formOf(reply.data.venue) });
+    if (!reply.data.canEdit) {
+      edited = false;
+      return set({ load: { kind: "not-allowed", message: NOT_HALL_OWNER_WORDS }, form: null });
+    }
+    const keep = (keepForm || edited) && state.form !== null;
+    set({ load: { kind: "ready", data: { venue: reply.data.venue }, stale: null }, form: keep ? state.form : formOf(reply.data.venue) });
   }
 
   function change(patch: Partial<VenueForm>) {
     if (!state.form) return;
+    edited = true;
     set({ form: { ...state.form, ...patch }, said: null });
   }
 
@@ -76,10 +92,15 @@ export function createHallPage(deps: HallPageDeps, emit: (s: HallPageState) => v
     if (g !== gen) return false;
     if (!reply.ok) {
       set({ busy: false, problem: problemOf(reply) });
-      if (reply.code === "not-signed-in") set({ load: { kind: "signed-out" }, form: null });
+      if (reply.code === "not-signed-in") {
+        edited = false;
+        set({ load: { kind: "signed-out" }, form: null });
+      }
       return false;
     }
     set({ busy: false, said: done });
+    // Saved: the boxes take the server's copy of what was just sent.
+    if (!keepForm) edited = false;
     await load(keepForm);
     return true;
   }
@@ -111,6 +132,7 @@ export function createHallPage(deps: HallPageDeps, emit: (s: HallPageState) => v
     if (!deps.signInOn) return;
     gen += 1;
     reading = false;
+    edited = false;
     set({ ...HALL_START });
     await load();
   }

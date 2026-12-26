@@ -39,6 +39,19 @@ export default function VenueStaffScreen() {
     if (left) router.replace(HALL_ROUTES.hub as never);
   }, [left]);
 
+  // The invite boxes are this screen's own: when the list goes (an account change, a refusal,
+  // a sign-out), what was typed goes with it, so the next owner on this phone starts empty.
+  // Adjusted while drawing, against the last draw's value (React's pattern for this, no effect).
+  const listed = load.kind === "ready";
+  const [wasListed, setWasListed] = useState(listed);
+  if (listed !== wasListed) {
+    setWasListed(listed);
+    if (!listed) {
+      setEmail("");
+      setRole("staff");
+    }
+  }
+
   if (load.kind !== "ready") {
     return (
       <View className="flex-1 bg-background">

@@ -22,7 +22,7 @@ import type { VenueProfile } from "@runout/api/venue-finder-contract";
 import { bodyOf, formOf } from "@runout/api/venue-form";
 import { createApi } from "../lib/api.ts";
 import type { KeyStore } from "../lib/session-store.ts";
-import { HALL_PATHS, NOT_HALL_OWNER_WORDS, NOT_STAFF_WORDS, STALE_WORDS, type Load } from "../lib/hall-tools/common.ts";
+import { HALL_PATHS, NOT_HALL_OWNER_WORDS, NOT_STAFF_WORDS, onAuthEvent, STALE_WORDS, type Load } from "../lib/hall-tools/common.ts";
 import { accountRows, createHub, hubFrom, showsHallTools, type Hub } from "../lib/hall-tools/hub.ts";
 import { createStaff, removeWords, staffCan, type StaffState } from "../lib/hall-tools/staff.ts";
 import { cancelWords, createPlans, draftProblem, managesPlans, PRICE_WORDS, type MemberRow, type PlansState } from "../lib/hall-tools/plans.ts";
@@ -170,6 +170,33 @@ test("H4: signed out, Your venues sends nothing and shows Sign in", async () => 
   await off.load();
   assert.equal(off.state().load.kind, "off");
   assert.equal(s.seen.length, 0);
+});
+
+test("H5: after an account change the hub drops the last person's venues at once, and a half-failed read for the next shows none of them", async () => {
+  // Ann's hub: a venue account and a hall page.
+  const ann = server([
+    [`GET /venues`, accounts({ venueId: V, name: "Shy Lounge", role: "owner" })],
+    [`GET /venue-profiles/mine`, ok({ venues: [{ id: H, name: "Shy Lounge", city: "Toronto", hidden: false }], canCreate: true, createNote: null })],
+  ]);
+  const annHub = createHub({ api: ann.api, now: () => NOW, signInOn: true }, () => {});
+  await annHub.load();
+  assert.equal(annHub.state().load.kind, "ready");
+  // Bo signs in on the same phone: Bo's venue accounts come back, the hall pages read fails.
+  const bo = server([
+    [`GET /venues`, accounts({ venueId: OTHER, name: "Zed Billiards", role: "staff" })],
+    [`GET /venue-profiles/mine`, fail(503, "unavailable", "Hall pages are resting.")],
+  ]);
+  const snaps: { kind: string; text: string }[] = [];
+  const hub = createHub({ api: bo.api, now: () => NOW, signInOn: true }, (st) => snaps.push({ kind: st.load.kind, text: JSON.stringify(st) }), annHub.state());
+  await hub.reset();
+  assert.equal(snaps[0].kind, "loading", "the first thing shown after the change is loading, not Ann's list");
+  assert.ok(snaps.every((x) => !x.text.includes("Shy Lounge")), "Ann's venue never shows to Bo, at any moment");
+  const st = hub.state().load;
+  assert.equal(st.kind, "ready");
+  const data = (st as Extract<Load<Hub>, { kind: "ready" }>).data;
+  assert.deepEqual(data.accounts.map((a) => a.name), ["Zed Billiards"]);
+  assert.deepEqual(data.halls, [], "the failed part is empty, not Ann's");
+  assert.equal(data.hallsProblem, "Hall pages are resting.");
 });
 
 // ---- S: a venue's staff ----------------------------------------------------------------------
@@ -515,6 +542,36 @@ test("E3: hide and list again send PUT .../hidden and keep what's typed", async 
   assert.equal(t.c.state().form?.about, "typing");
 });
 
+test("E4: what the owner typed stays when the screen comes back into view (each focus rereads); Save then takes the server's copy", async () => {
+  // The server's copy changes between reads, as when the owner looks at the public page and comes back.
+  let reads = 0;
+  const t = hallScreen(true, [
+    [`GET /venue-profiles/${H}`, () => ok({ venue: hall({ about: `Server copy ${++reads}`, hidden: reads > 1 }), events: [], openNow: false, canEdit: true }), { keep: true }],
+    [`PUT /venue-profiles/${H}`, ok({ id: H, hidden: true })],
+  ]);
+  await t.c.load();
+  assert.equal(t.c.state().form?.about, "Server copy 1");
+  // Nothing typed yet: a refocus takes the server's newer copy.
+  await t.c.load();
+  assert.equal(t.c.state().form?.about, "Server copy 2");
+  // Typed, then "See the public page" and back: the focus reread keeps every box as typed.
+  t.c.change({ about: "Pool and darts, every night.", phone: "416-555-0199" });
+  const typed = t.c.state().form;
+  await t.c.load();
+  assert.deepEqual(t.c.state().form, typed, "the typing survives the reread");
+  const st = t.c.state().load;
+  assert.equal(st.kind === "ready" && st.data.venue.about, "Server copy 3", "the page itself is still reread");
+  // Saved: the boxes take the server's copy again, and later rereads follow it.
+  assert.equal(await t.c.save(), true);
+  assert.equal(t.c.state().form?.about, "Server copy 4");
+  await t.c.load();
+  assert.equal(t.c.state().form?.about, "Server copy 5");
+  // Someone else signing in drops the typing too, whatever was typed.
+  t.c.change({ about: "Ann's draft" });
+  await t.c.reset();
+  assert.equal(t.c.state().form?.about, "Server copy 6");
+});
+
 // ---- I: a venue invite -------------------------------------------------------------------------
 
 test("I1: the token comes only from Runout's own invite links (or a bare token)", () => {
@@ -636,6 +693,31 @@ test("I7: a pasted link that isn't an invite says so and keeps nothing", async (
   assert.equal(t.c.state().view.kind, "waiting");
 });
 
+test("I8: a read started for the last person never holds up the next one's: after a reset, a new read sends its own peek and shows", async () => {
+  let n = 0;
+  let release!: () => void;
+  const t = inviteScreen([
+    [
+      `POST /invites/peek`,
+      // The first read (the last person's) answers only when released; the second answers at once.
+      () =>
+        ++n === 1
+          ? new Promise<Response>((r) => (release = () => r(ok({ state: "open", venueName: "Old Hall", role: "owner", message: null }))))
+          : ok({ state: "open", venueName: "Shy Lounge", role: "staff", message: null }),
+      { keep: true },
+    ],
+  ]);
+  await t.c.open(TOKEN);
+  const first = t.c.read();
+  await new Promise((r) => setTimeout(r, 0));
+  await t.c.reset();
+  const next = t.c.read();
+  release();
+  await Promise.all([first, next]);
+  assert.equal(t.seen.length, 2, "the next person's read sends its own peek");
+  assert.deepEqual(t.c.state().view, { kind: "open", venueName: "Shy Lounge", role: "staff" }, "not stuck on Checking the invite");
+});
+
 // ---- X: privacy -------------------------------------------------------------------------------
 
 test("X1: someone not on a venue's staff learns nothing: the same words for a venue that exists and one that doesn't", async () => {
@@ -749,5 +831,47 @@ test("X6: the invite token never goes into an address, and no hall screen pays, 
   for (const p of Object.values(HALL_PATHS)) {
     const path = typeof p === "function" ? (p as (...a: string[]) => string)(V, OTHER) : p;
     assert.ok(!path.includes("join") && !path.includes("checkout"), path);
+  }
+});
+
+test("X7: which sign-in changes reset a hall screen: a sign-out or someone else, never a token refresh or the same person again", () => {
+  const A = "user-a";
+  const B = "user-b";
+  // The first answer only says who is on screen.
+  assert.deepEqual(onAuthEvent("INITIAL_SESSION", A, undefined), { reset: false, shown: A });
+  assert.deepEqual(onAuthEvent("INITIAL_SESSION", null, undefined), { reset: false, shown: null });
+  // The same person again (the web's SIGNED_IN on tab focus), a refresh or a profile update: nothing.
+  assert.deepEqual(onAuthEvent("SIGNED_IN", A, A), { reset: false, shown: A });
+  assert.deepEqual(onAuthEvent("TOKEN_REFRESHED", A, A), { reset: false, shown: A });
+  assert.deepEqual(onAuthEvent("USER_UPDATED", A, A), { reset: false, shown: A });
+  // A direct A-to-B switch (setSession sends SIGNED_IN for B with no SIGNED_OUT first) resets.
+  assert.deepEqual(onAuthEvent("SIGNED_IN", B, A), { reset: true, shown: B });
+  // Signing in after being signed out, or before the first answer, resets too.
+  assert.deepEqual(onAuthEvent("SIGNED_IN", A, null), { reset: true, shown: A });
+  assert.deepEqual(onAuthEvent("SIGNED_IN", A, undefined), { reset: true, shown: A });
+  // A sign-out always resets.
+  assert.deepEqual(onAuthEvent("SIGNED_OUT", null, A), { reset: true, shown: null });
+});
+
+test("X8: a staff read that is refused or finds the sign-in gone drops the shown invite link and any open confirm", async () => {
+  for (const [status, code] of [
+    [403, "forbidden"],
+    [404, "not-found"],
+    [401, "not-signed-in"],
+  ] as const) {
+    let calls = 0;
+    const t = staffScreen([
+      [`GET /venues/${V}/staff`, () => (++calls === 1 ? ok(staffList("owner")) : calls === 2 ? fail(status, code, "No.") : ok(staffList("owner"))), { keep: true }],
+      [`GET /venues`, () => accounts({ venueId: V, name: "Shy Lounge", role: "owner" }), { keep: true }],
+      [`POST /venues/${V}/invites`, ok({ inviteId: "i-2", token: TOKEN, role: "staff", expiresAt: "2027-01-02T12:00:00.000Z", email: "eve@hall.example" }, 201)],
+    ]);
+    await t.c.load();
+    // Inviting rereads the list (call 2), which is the refusal.
+    await t.c.invite("eve@hall.example", "staff");
+    assert.equal(t.c.state().shown, null, `${code}: the link goes with the list`);
+    assert.equal(t.c.state().ask, null);
+    // A later good read never brings the link back.
+    await t.c.load(true);
+    assert.equal(t.c.state().shown, null, `${code}: still gone after a good read`);
   }
 });

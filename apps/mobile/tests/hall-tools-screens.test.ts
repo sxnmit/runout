@@ -403,3 +403,95 @@ test("SME: Me shows Your venues only when the hall tools entry says so", async (
   assert.ok(textOf(tree).includes("A venue invited you"));
   assert.ok(of(tree, "Link").some((l) => l.props.href === "/venues/manage"));
 });
+
+// ---- the shared hook: reads on focus, resets on an account change ------------------------------
+
+type HookWorld = { focus: (() => void) | null; auth: ((event: string, session: { user: { id: string } } | null) => void) | null; unsubscribed: number };
+const hookWorld: HookWorld = { focus: null, auth: null, unsubscribed: 0 };
+(globalThis as unknown as { __hallHook: HookWorld }).__hallHook = hookWorld;
+const HW = "globalThis.__hallHook";
+const stubFile = (code: string) => {
+  const p = join(dir, `stub-${n++}.mjs`);
+  writeFileSync(p, code);
+  return pathToFileURL(p).href;
+};
+
+test("UH1: the real useHall reads on focus, and resets on a sign-out or a direct switch to someone else, never on a refresh or the same person", async () => {
+  const reals = {
+    // Effects run at once (the hook's own wiring is what is under test); state is plain.
+    react: stubFile(`export function useState(i) { return [typeof i === "function" ? i() : i, () => {}]; }
+export function useEffect(f) { f(); }
+export function useCallback(f) { return f; }`),
+    "expo-router": stubFile(`export function useFocusEffect(f) { ${HW}.focus = f; }`),
+    "../api.ts": stubFile(`export const api = {};`),
+    "../auth.ts": stubFile(`export function authClient() { return { auth: { onAuthStateChange: (cb) => { ${HW}.auth = cb; return { data: { subscription: { unsubscribe: () => { ${HW}.unsubscribed++; } } } }; } } }; }`),
+    "./common.ts": real("lib/hall-tools/common.ts"),
+  };
+  const { useHall } = (await import(compile("lib/hall-tools/use-hall.ts", reals))) as {
+    useHall: (make: (emit: (s: unknown) => void) => { load: () => Promise<void>; reset: () => Promise<void>; state: () => unknown }) => unknown;
+  };
+  const did: string[] = [];
+  useHall(() => ({ load: async () => void did.push("load"), reset: async () => void did.push("reset"), state: () => null }));
+  assert.ok(hookWorld.focus && hookWorld.auth, "the hook listens for focus and for sign-in changes");
+  hookWorld.focus!();
+  assert.deepEqual(did, ["load"], "coming into view reads");
+  did.length = 0;
+  const as = (id: string) => ({ user: { id } });
+  hookWorld.auth!("INITIAL_SESSION", as("user-a"));
+  hookWorld.auth!("TOKEN_REFRESHED", as("user-a"));
+  hookWorld.auth!("SIGNED_IN", as("user-a"));
+  assert.deepEqual(did, [], "the first answer, a refresh and the same person again change nothing");
+  hookWorld.auth!("SIGNED_IN", as("user-b"));
+  assert.deepEqual(did, ["reset"], "a direct switch to someone else (no SIGNED_OUT first) resets");
+  hookWorld.auth!("SIGNED_IN", as("user-b"));
+  assert.deepEqual(did, ["reset"], "the new person again: nothing more");
+  hookWorld.auth!("SIGNED_OUT", null);
+  assert.deepEqual(did, ["reset", "reset"], "a sign-out resets");
+});
+
+// ---- the venue invite screen -------------------------------------------------------------------
+
+type InviteWorld = { url: string | null; cleared: number };
+const inviteWorld: InviteWorld = { url: null, cleared: 0 };
+(globalThis as unknown as { __hallInvite: InviteWorld }).__hallInvite = inviteWorld;
+const IW = "globalThis.__hallInvite";
+
+test("VI1: opening the invite screen from a link clears the cached opening link once its token is read, so an old link can't come back", async () => {
+  const reals = {
+    ...BASE_REALS(),
+    "expo-linking": stubFile(`export function useLinkingURL() { return ${IW}.url; } export function clearInitialURL() { ${IW}.cleared++; }`),
+    "@/lib/api": stubFile(`export const api = {};`),
+    "@/lib/auth": stubFile(`export function authClient() { return null; }`),
+    "@/lib/hall-tools/invite": real("lib/hall-tools/invite.ts"),
+    "@/lib/use-account": stubFile(`export function useAccount() { return { state: { kind: "signed-out" }, reload: async () => {} }; }`),
+  };
+  const Invite = (await import(compile("app/venue-invite.tsx", reals))).default as () => unknown;
+  const TOKEN = "tok_abcdefghijklmnopqrstuvwxyz012345";
+  inviteWorld.cleared = 0;
+  inviteWorld.url = null;
+  draw(Invite);
+  assert.equal(inviteWorld.cleared, 0, "no link, nothing to clear");
+  inviteWorld.url = "https://evil.example/venue-invite#" + TOKEN;
+  world.slots = [];
+  draw(Invite);
+  assert.equal(inviteWorld.cleared, 0, "a look-alike site's link isn't an invite");
+  inviteWorld.url = "https://runout-dev.vercel.app/venue-invite#" + TOKEN;
+  world.slots = [];
+  draw(Invite);
+  assert.equal(inviteWorld.cleared, 1, "an invite link's token is read, then the cached link is cleared");
+});
+
+test("SC6: what an owner typed in the invite boxes goes when the list leaves the screen (another owner signs in), so they start empty", async () => {
+  const Staff = await screen("app/venues/manage/[venueId]/index.tsx");
+  const box = () => of(draw(Staff), "Field", (e) => e.props.label === "Their email")[0];
+  world.state = staffState("owner");
+  (box().props.onChangeText as (t: string) => void)("eve@hall.example");
+  (of(draw(Staff), "Choices", (e) => e.props.label === "Role")[0].props.onChange as (r: string) => void)("manager");
+  assert.equal(box().props.value, "eve@hall.example");
+  // The first owner's list stays through a pull reread; only its leaving clears the boxes.
+  world.state = { ...STAFF_START, load: { kind: "loading" } };
+  draw(Staff);
+  world.state = staffState("owner");
+  assert.equal(box().props.value, "", "the next owner's email box is empty");
+  assert.equal(of(draw(Staff), "Choices", (e) => e.props.label === "Role")[0].props.value, "staff", "and the role is back to staff");
+});

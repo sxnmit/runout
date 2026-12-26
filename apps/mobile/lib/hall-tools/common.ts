@@ -100,3 +100,17 @@ export type HallDeps = {
 
 /** A date as the hall screens show it: "Jan 24, 2027" (the phone's own zone, as the web page). */
 export const dayText = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" });
+
+/**
+ * What an auth event means for a hall screen. `shown` is whose venue is on screen (undefined
+ * until the first answer says who is signed in). The first answer only says who; a token
+ * refresh, or the web's SIGNED_IN for the same person on tab focus, changes nothing. A
+ * sign-out, or a sign-in as someone else, resets the screen. Supabase's setSession for a
+ * direct A-to-B switch sends SIGNED_IN for B with no SIGNED_OUT first, so that has to reset too.
+ */
+export function onAuthEvent(event: string, who: string | null, shown: string | null | undefined): { reset: boolean; shown: string | null | undefined } {
+  if (event === "INITIAL_SESSION") return { reset: false, shown: who };
+  if (event === "SIGNED_OUT") return { reset: true, shown: null };
+  if (event === "SIGNED_IN" && who !== shown) return { reset: true, shown: who };
+  return { reset: false, shown };
+}

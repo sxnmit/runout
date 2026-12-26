@@ -8,7 +8,9 @@
 //   PATCH  /api/v1/venues/:id/staff/:userId    { role } (owner; never the last owner)
 //   DELETE /api/v1/venues/:id/staff/:userId    remove, or leave when it's you (owner)
 // Nothing is emailed or texted: the owner shares the invite link themselves. The link is
-// never stored on the phone; once the screen moves on, it is gone (cancel and make a new one).
+// never stored on the phone, only held in this screen's state: it stays while the screen is
+// open (also under a screen pushed on top of it) and is gone once Done is tapped, the screen
+// closes, or the account changes (cancel the invite and make a new one to see a link again).
 
 import type { InviteReply, MyVenuesReply, PendingInviteReply, StaffListReply, StaffMemberReply, StaffRoleReply } from "@runout/api/contract";
 import { checkInviteEmail, inviteLink, lastOwnerRefusal, may, ROLE_LABELS, type VenueRole } from "@runout/domain/venue-access";
@@ -100,7 +102,11 @@ export function createStaff(deps: StaffDeps, emit: (s: StaffState) => void, firs
     ]);
     if (g !== gen) return;
     reading = false;
-    if (!list.ok) return set({ load: failedLoad(list, state.load), refreshing: false, ...(list.code === "forbidden" || list.code === "not-found" ? { shown: null, ask: null } : {}) });
+    if (!list.ok) {
+      // Refused or signed out: the shown link and an open confirm go with the list, so a later good read can't bring them back.
+      const gone = list.code === "forbidden" || list.code === "not-found" || list.code === "not-signed-in";
+      return set({ load: failedLoad(list, state.load), refreshing: false, ...(gone ? { shown: null, ask: null } : {}) });
+    }
     const name = (mine.ok ? mine.data.venues.find((v) => v.venueId === deps.venueId)?.name : null) ?? view()?.name ?? "Venue";
     set({ load: { kind: "ready", data: { name, list: list.data }, stale: null }, refreshing: false });
   }

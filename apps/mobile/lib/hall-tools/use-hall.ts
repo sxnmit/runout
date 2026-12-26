@@ -6,7 +6,7 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.ts";
 import { authClient } from "../auth.ts";
-import type { HallDeps } from "./common.ts";
+import { onAuthEvent, type HallDeps } from "./common.ts";
 
 type Controller<S> = { load: () => Promise<void>; reset: () => Promise<void>; state: () => S };
 
@@ -44,17 +44,9 @@ export function useHall<S, C extends Controller<S>>(make: (emit: (s: S) => void)
     // Whose venue is on screen: unknown until the first answer says who is signed in.
     let shown: string | null | undefined;
     const { data } = client.auth.onAuthStateChange((event, session) => {
-      const who = session?.user?.id ?? null;
-      if (event === "INITIAL_SESSION") {
-        shown = who;
-        return;
-      }
-      // A token refresh changes nothing; the web's SIGNED_IN for the same person on tab focus
-      // neither. A sign-out, or someone else, drops what's shown before the reread.
-      if (event === "SIGNED_OUT" || (event === "SIGNED_IN" && who !== shown)) {
-        shown = event === "SIGNED_OUT" ? null : who;
-        void box.act.reset();
-      }
+      const next = onAuthEvent(event, session?.user?.id ?? null, shown);
+      shown = next.shown;
+      if (next.reset) void box.act.reset();
     });
     return () => data.subscription.unsubscribe();
   }, [box]);

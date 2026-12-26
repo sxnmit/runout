@@ -53,7 +53,7 @@ export default function YourVenues() {
       >
         <View className="gap-1">
           <Text variant="h1">Your venues</Text>
-          <Text variant="muted">The rooms you work at and the hall pages you run.</Text>
+          <Text variant="muted">The venues you work at and the hall pages you run.</Text>
         </View>
 
         {invited ? (
