@@ -135,7 +135,7 @@ test("nobody else gets anything or learns anything: plain staff, a member, anoth
   await members(s);
   const staff = await s.call("GET", `/venues/${SHY}/members/export`, { as: U_STAFF });
   assert.equal(staff.status, 403);
-  assert.equal(staff.body.error.message, "Only the hall's owner or a manager can download the member list.");
+  assert.equal(staff.body.error?.message, "Only the hall's owner or a manager can download the member list.");
   assert.equal(staff.body.data, undefined);
   // Not on the staff, or no such hall: the same answer, so it tells nobody whether the hall exists or who is on it.
   const generic = [];
@@ -149,7 +149,7 @@ test("nobody else gets anything or learns anything: plain staff, a member, anoth
     const r = await s.call("GET", `/venues/${venue}/members/export`, { as: who });
     assert.equal(r.status, 403, `${who} at ${venue}`);
     assert.equal(r.body.data, undefined);
-    generic.push(r.body.error.message);
+    generic.push(r.body.error?.message);
   }
   assert.deepEqual(new Set(generic), new Set(["Only this venue's staff can do that."]));
   assert.equal((await s.call("GET", `/venues/${SHY}/members/export`)).status, 401);
@@ -191,7 +191,7 @@ test("limits: 10 downloads an hour and 30 a day per account, refused ones counte
   for (let i = 0; i < 10; i++) assert.equal((await s.call("GET", `/venues/${SHY}/members/export`, { as: U_OWNER })).status, 200, `download ${i + 1}`);
   const over = await s.call("GET", `/venues/${SHY}/members/export`, { as: U_OWNER });
   assert.equal(over.status, 429);
-  assert.match(over.body.error.message, /Too many member list downloads from this account\. Nothing was downloaded\./);
+  assert.match(over.body.error?.message ?? "", /Too many member list downloads from this account\. Nothing was downloaded\./);
   assert.equal((await s.call("GET", `/venues/${SHY}/members`, { as: U_OWNER })).status, 200, "the list still opens");
   assert.equal((await s.call("GET", `/venues/${SHY}/members/export`, { as: U_MANAGER })).status, 200, "another account has its own count");
   assert.equal((await audits(s.pg)).length, 11, "the refused download wrote nothing");
