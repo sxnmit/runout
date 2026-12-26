@@ -1,12 +1,15 @@
 // The bottom sheet for one sign-up, found by registration.id in the newest view, so it always
 // acts on the person it was opened for even while the list moves under it. Add to event and
 // Remove from players change the event only through DMS1's apply (its save queue, offline
-// included); Move up, Remove and Restore are the server's status changes.
+// included); Move up, Remove and Restore are the server's status changes. Edit details opens the
+// correction form in the sheet (name, phone, email), sent by the tab's corrector.
+import { CORRECTION_WORDS, signupDraft, type Correction, type Corrector } from "@runout/domain/director/correction";
 import { removePlayer, type Tournament } from "@runout/domain/engine";
-import { addRegistrations, type RegistrationStatus } from "@runout/domain/signup";
+import { addRegistrations, type RegistrationStatus, type SignupDetails } from "@runout/domain/signup";
 import { useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SignupEditForm } from "@/components/director/signups/correction-forms";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import type { ApplyResult } from "@/lib/director/event-core";
@@ -22,6 +25,9 @@ const LABEL: Record<SignupAction, string> = {
 
 const STATUS: Partial<Record<SignupAction, RegistrationStatus>> = { confirm: "confirmed", restore: "waitlisted", remove: "withdrawn" };
 
+/** The sheet's button that opens the correction form. */
+export const EDIT_DETAILS = `${CORRECTION_WORDS.edit} details`;
+
 export function SignupActions({
   row,
   spotsLeft,
@@ -30,6 +36,9 @@ export function SignupActions({
   move,
   onDone,
   onClose,
+  correction,
+  corrector,
+  onSaveCorrection,
 }: {
   /** The row as the newest view shows it, or null when it is no longer listed. */
   row: SignupRow | null;
@@ -40,13 +49,20 @@ export function SignupActions({
   move: (registrationId: string, status: RegistrationStatus) => Promise<ChangeResult>;
   onDone: (message: string | null) => void;
   onClose: () => void;
+  /** The tab's open correction form (any row's), its corrector, and its Save. */
+  correction: Correction<SignupDetails> | null;
+  corrector: Corrector<SignupDetails>;
+  onSaveCorrection: () => void;
 }) {
   const insets = useSafeAreaInsets();
   // Move up with no spot left asks first, in the sheet (QA F10): the id of the sign-up asked about.
   const [asking, setAsking] = useState<string | null>(null);
   const question = row && asking === row.registration.id ? moveUpQuestion(row.registration.name, spotsLeft) : null;
+  const editing = row && correction?.id === row.registration.id ? correction : null;
   const close = () => {
     setAsking(null);
+    // A form still on its way stays open until its answer comes (the corrector ignores the cancel).
+    corrector.cancel();
     onClose();
   };
   const act = async (action: SignupAction, sure = false) => {
@@ -79,8 +95,10 @@ export function SignupActions({
             <Text variant="h2" numberOfLines={2}>
               {row.registration.name}
             </Text>
-            {row.actions.length === 0 ? <Text variant="muted">Nothing to change for this sign-up.</Text> : null}
-            {question ? (
+            {editing ? (
+              <SignupEditForm name={row.registration.name} state={editing} corrector={corrector} inPlayers={row.inPlayers} onSave={onSaveCorrection} />
+            ) : null}
+            {!editing && question ? (
               <View className="gap-3" role="alert">
                 <Text className="font-semibold">{question}</Text>
                 <Button accessibilityRole="button" disabled={moving} onPress={() => void act("confirm", true)}>
@@ -91,7 +109,7 @@ export function SignupActions({
                 </Button>
               </View>
             ) : null}
-            {question ? null : row.actions.map((action) => (
+            {editing || question ? null : row.actions.map((action) => (
               <Button
                 key={action}
                 accessibilityRole="button"
@@ -102,6 +120,11 @@ export function SignupActions({
                 <Text>{LABEL[action]}</Text>
               </Button>
             ))}
+            {editing || question ? null : (
+              <Button variant="outline" accessibilityRole="button" onPress={() => corrector.open(row.registration.id, signupDraft(row.registration))}>
+                <Text>{EDIT_DETAILS}</Text>
+              </Button>
+            )}
           </>
         ) : null}
         <Button variant="ghost" accessibilityRole="button" onPress={close}>

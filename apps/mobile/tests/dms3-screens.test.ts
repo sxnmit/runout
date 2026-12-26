@@ -34,7 +34,8 @@ test("Add to event and Remove from players change the event through apply (DMS1'
   assert.match(text, /addRegistrations\(/);
   assert.match(text, /removePlayer\(/);
   assert.match(text, /\bapply\(/);
-  assert.doesNotMatch(text, /saveEventOnServer|\.save\(/);
+  // The Edit details form's corrector.save() sends a correction to the sign-ups route, not the event.
+  assert.doesNotMatch(text, /saveEventOnServer|(?<!corrector)\.save\(/);
 });
 
 test("a row shows the contact line, its place in line and Moved up; its actions open in a bottom sheet by sign-up id", () => {

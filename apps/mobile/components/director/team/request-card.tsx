@@ -3,9 +3,13 @@
 // (only the director sees it, only on this tab), a Waiting list tag, the over-cap line, and Add
 // team / Decline. Decline asks first ("Yes, decline" / "Keep it"). `onAdd` is null while the event
 // is cancelled: a request can still be declined, never added. Buttons are off while its change is
-// on its way, so a second tap can't add a team twice.
+// on its way, so a second tap can't add a team twice. Edit opens the correction form on the card
+// (the tab's corrector, @runout/domain/director/correction), in place of its buttons.
+import { CORRECTION_WORDS, type Correction, type Corrector } from "@runout/domain/director/correction";
+import type { TeamSignupInput } from "@runout/domain/team-signup";
 import { useState } from "react";
 import { View } from "react-native";
+import { TeamRequestEditForm } from "@/components/director/signups/correction-forms";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
@@ -28,8 +32,39 @@ export function Roster({ roster, slTotal }: { roster: { name: string; sl: number
   );
 }
 
-export function RequestCard({ card, busy, onAdd, onDecline }: { card: Request; busy: boolean; onAdd: (() => void) | null; onDecline: () => void }) {
+/** The tab's correction form for team requests (one open at a time), and what opens and saves it. */
+export type TeamEditing = {
+  corrector: Corrector<TeamSignupInput>;
+  correction: Correction<TeamSignupInput> | null;
+  /** Opens the form for this request, from the list as last read. */
+  open: (requestId: string) => void;
+  onSave: () => void;
+};
+
+/** Edit, for a request card or a declined row. Off while any correction is on its way. */
+export function EditButton({ id, teamName, editing }: { id: string; teamName: string; editing: TeamEditing }) {
+  return (
+    <Button size="sm" variant="outline" disabled={editing.correction?.saving === true} onPress={() => editing.open(id)} aria-label={`${CORRECTION_WORDS.edit}, ${teamName}`}>
+      <Text>{CORRECTION_WORDS.edit}</Text>
+    </Button>
+  );
+}
+
+export function RequestCard({
+  card,
+  busy,
+  onAdd,
+  onDecline,
+  editing,
+}: {
+  card: Request;
+  busy: boolean;
+  onAdd: (() => void) | null;
+  onDecline: () => void;
+  editing: TeamEditing;
+}) {
   const [confirming, setConfirming] = useState(false);
+  const open = editing.correction?.id === card.id ? editing.correction : null;
   return (
     <Card aria-label={card.teamName}>
       <CardHeader className="flex-row items-start justify-between gap-3">
@@ -44,7 +79,9 @@ export function RequestCard({ card, busy, onAdd, onDecline }: { card: Request; b
         <Roster roster={card.roster} slTotal={card.slTotal} />
         <Text variant="muted">{card.contactLine}</Text>
         {card.overCap ? <Text className="text-small font-semibold text-status-caution">{card.overCap}</Text> : null}
-        {confirming ? (
+        {open ? (
+          <TeamRequestEditForm teamName={card.teamName} state={open} corrector={editing.corrector} onSave={editing.onSave} />
+        ) : confirming ? (
           <View className="gap-2" aria-live="polite">
             <Text className="text-small">{declineQuestion(card.teamName)}</Text>
             <View className="flex-row flex-wrap gap-2">
@@ -71,6 +108,7 @@ export function RequestCard({ card, busy, onAdd, onDecline }: { card: Request; b
                 <Text>{TEAM_SIGNUP_WORDS.add}</Text>
               </Button>
             ) : null}
+            <EditButton id={card.id} teamName={card.teamName} editing={editing} />
             <Button size="sm" variant="outline" disabled={busy} onPress={() => setConfirming(true)} aria-label={`${TEAM_SIGNUP_WORDS.decline}, ${card.teamName}`}>
               <Text className="text-destructive">{TEAM_SIGNUP_WORDS.decline}</Text>
             </Button>

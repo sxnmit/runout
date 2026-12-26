@@ -3,15 +3,20 @@
 // sign-ups, share the sign-up page, and add, decline or restore the teams that ask. Adding puts
 // the team on the event through the open event's apply (so it saves like any change, waiting on
 // its deposit), then marks the request added. The request list, with captains' phones and emails,
-// comes from the shell's useTeamSignups and is held in memory only.
+// comes from the shell's useTeamSignups and is held in memory only. Edit on a request (asking or
+// declined) corrects its team name, captain's contact and players' names through the tab's
+// corrector (@runout/domain/director/correction, the web's one copy), in memory only too.
 // QA minor 3: Add team, Yes decline and Restore take their card off the list, so the focus goes to
 // the "Asking to join" heading instead of being dropped on the page.
+import { savedLine, teamDraft, teamRequestCorrector } from "@runout/domain/director/correction";
+import { cleanName } from "@runout/domain/team-signup";
 import type { TeamEvent } from "@runout/domain/teams";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useOpenDirectorEvent } from "@/components/director/event-context";
 import { shareSheet } from "@/components/director/export/share-sheet";
-import { RequestCard } from "@/components/director/team/request-card";
+import { EditButton, RequestCard, type TeamEditing } from "@/components/director/team/request-card";
+import { TeamRequestEditForm } from "@/components/director/signups/correction-forms";
 import { useOpenTeamSignups } from "@/components/director/team/team-signups-context";
 import { shareTeamLink, shareTone, teamLinks } from "@/components/director/team/team-view";
 import { Screen } from "@/components/screen";
@@ -19,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { TEAM_SIGNUP_WORDS, teamSignupsView, teamSignupsWaitLine, type TeamChange } from "@/lib/director/team-signups";
+import { useCorrector } from "@/lib/director/use-correction";
 import { useFocusNext } from "@/lib/use-focus-next";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +36,19 @@ export default function TeamSignupsTab() {
   const [declinedOpen, setDeclinedOpen] = useState(false);
   const [toggling, setToggling] = useState(false);
   const { focusNext, target } = useFocusNext<"asking">();
+  // The newest controller's edit (a new key starts a new one), for the corrector made once.
+  const edit = useRef(signups.edit);
+  useEffect(() => {
+    edit.current = signups.edit;
+  });
+  const [corrector, correction] = useCorrector(() =>
+    teamRequestCorrector({
+      send: async (requestId, team) => {
+        const r = await edit.current(requestId, team);
+        return r.ok ? { ok: true } : { ok: false, message: r.message };
+      },
+    }),
+  );
 
   // The list is polled in the background; opening the tab reads it now, as the web.
   const refresh = signups.refresh;
@@ -66,6 +85,21 @@ export default function TeamSignupsTab() {
   const say = (change: TeamChange) => setSaid(change.ok ? null : change.message);
   const apply = (fn: (x: TeamEvent) => TeamEvent) => event.apply(fn);
   const share = async () => setSaid(await shareTeamLink(shareSheet, teamLinks(e.id, saved.key).signup));
+  /** Save on the open form: once the database took it, the tab says so (the controller read the list again). */
+  const saveCorrection = async () => {
+    const name = correction ? cleanName(correction.draft.teamName) : "";
+    if ((await corrector.save()) === "saved") setSaid(savedLine(name));
+  };
+  const editing: TeamEditing = {
+    corrector,
+    correction,
+    open: (requestId) => {
+      const r = state.admin?.requests.find((x) => x.id === requestId);
+      if (r) corrector.open(r.id, teamDraft(r));
+    },
+    onSave: () => void saveCorrection(),
+  };
+
   const toggle = async () => {
     if (toggling) return;
     setToggling(true);
@@ -135,6 +169,7 @@ export default function TeamSignupsTab() {
               focusNext("asking");
               void signups.decline(card.id).then(say);
             }}
+            editing={editing}
           />
         ))}
         {view.addedLine ? <Text variant="muted">{view.addedLine}</Text> : null}
@@ -159,6 +194,7 @@ export default function TeamSignupsTab() {
                 <View key={row.id} className={cn("gap-1 border-t border-border pt-3")} aria-label={`${row.teamName} (declined)`}>
                   <View className="flex-row items-center justify-between gap-3">
                     <Text className="flex-1 font-semibold">{row.teamName}</Text>
+                    {correction?.id === row.id ? null : <EditButton id={row.id} teamName={row.teamName} editing={editing} />}
                     {row.canRestore ? (
                       <Button size="sm" variant="outline" disabled={state.busy === row.id} onPress={() => {
                           focusNext("asking");
@@ -170,6 +206,7 @@ export default function TeamSignupsTab() {
                   </View>
                   <Text variant="muted">{row.rosterLine}</Text>
                   <Text variant="muted">{row.contactLine}</Text>
+                  {correction?.id === row.id ? <TeamRequestEditForm teamName={row.teamName} state={correction} corrector={corrector} onSave={editing.onSave} /> : null}
                 </View>
               ))}
             </CardContent>

@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isOnTeamList, requestToTeam, type TeamRequest, type TeamRequestStatus } from "@runout/domain/team-signup";
+import { CORRECTION_WORDS, savedLine, teamDraft, teamRequestCorrector, type Correction, type Corrector } from "@runout/domain/director/correction";
+import { cleanName, isOnTeamList, requestToTeam, type TeamRequest, type TeamRequestStatus, type TeamSignupInput } from "@runout/domain/team-signup";
 import { addTeam, teamSl, type TeamEvent } from "@runout/domain/teams";
-import { fetchTeamRequests, saveTeamSignup, setTeamRequestStatus, type TeamSignupAdmin } from "@/lib/signup-api";
+import { TeamRequestEditForm, useCorrector } from "@/components/correction-forms";
+import { editTeamRequest, fetchTeamRequests, saveTeamSignup, setTeamRequestStatus, type TeamSignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
 import { usePolling } from "@/lib/use-polling";
 import type { Apply } from "@/lib/use-event";
@@ -60,6 +62,15 @@ export function TeamSignupsTab({
   // answer is back, so a second tap can't add a team twice.
   const [busy, setBusy] = useState<string | null>(null);
   const pending = useRef<string | null>(null);
+  // Edit on a request: one form open at a time, held in memory only (it holds a captain's phone and email).
+  const [corrector, correction] = useCorrector(() =>
+    teamRequestCorrector({
+      send: async (requestId, team) => {
+        const result = await editTeamRequest(e.id, directorKey, requestId, team);
+        return result.ok ? { ok: true } : { ok: false, message: result.error };
+      },
+    }),
+  );
 
   // The list is kept up to date in the background; opening the tab fetches it now.
   useEffect(() => {
@@ -124,6 +135,15 @@ export function TeamSignupsTab({
     await refresh();
   };
 
+  /** Save on the open form: once the database took it, the tab says so and reads the list again. */
+  const saveCorrection = async () => {
+    const name = correction ? cleanName(correction.draft.teamName) : "";
+    if ((await corrector.save()) !== "saved") return;
+    say(savedLine(name));
+    await refresh();
+  };
+  const editing = { corrector, correction, onSave: () => void saveCorrection() };
+
   // A team already on the list (added earlier, then the request could not be
   // marked) is only marked, never added twice.
   const add = (r: TeamRequest) =>
@@ -159,7 +179,15 @@ export function TeamSignupsTab({
       <span className="label muted">Asking to join ({fresh.length})</span>
       {fresh.length === 0 && <p className="empty">No team has asked yet.</p>}
       {fresh.map((r) => (
-        <RequestCard key={r.id} e={e} r={r} busy={busy === r.id} onAdd={e.cancelled ? null : () => void add(r)} onDecline={() => void once(r, () => mark(r, "declined"))} />
+        <RequestCard
+          key={r.id}
+          e={e}
+          r={r}
+          busy={busy === r.id}
+          onAdd={e.cancelled ? null : () => void add(r)}
+          onDecline={() => void once(r, () => mark(r, "declined"))}
+          editing={editing}
+        />
       ))}
 
       {added.length > 0 && <p className="small muted">{added.length} added to your teams</p>}
@@ -174,16 +202,20 @@ export function TeamSignupsTab({
             <section key={r.id} className="stack" style={{ gap: 6 }} aria-label={`${r.teamName} (declined)`}>
               <div className="card-head">
                 <strong>{r.teamName}</strong>
-                {!e.cancelled && (
-                  <button className="btn small" disabled={busy === r.id} onClick={() => void once(r, () => mark(r, "new"))}>
-                    Restore
-                  </button>
-                )}
+                <div className="person-actions">
+                  {!e.cancelled && (
+                    <button className="btn small" disabled={busy === r.id} onClick={() => void once(r, () => mark(r, "new"))}>
+                      Restore
+                    </button>
+                  )}
+                  {correction?.id !== r.id && <EditButton r={r} editing={editing} />}
+                </div>
               </div>
               <span className="small muted">
                 {r.players.map((p) => `${p.name} (${p.sl})`).join(", ")} · SL {teamSl(r)}
               </span>
               <span className="small muted">{[`Captain: ${r.captainName}`, r.phone, r.email].filter(Boolean).join(" · ")}</span>
+              {correction?.id === r.id && <TeamRequestEditForm teamName={r.teamName} state={correction} corrector={corrector} onSave={editing.onSave} />}
             </section>
           ))}
         </details>
@@ -192,8 +224,39 @@ export function TeamSignupsTab({
   );
 }
 
+/** The tab's Edit form for team requests: one open at a time. */
+type Editing = { corrector: Corrector<TeamSignupInput>; correction: Correction<TeamSignupInput> | null; onSave: () => void };
+
+function EditButton({ r, editing }: { r: TeamRequest; editing: Editing }) {
+  return (
+    <button
+      className="btn small"
+      disabled={editing.correction?.saving}
+      aria-label={`${CORRECTION_WORDS.edit} ${r.teamName}`}
+      onClick={() => editing.corrector.open(r.id, teamDraft(r))}
+    >
+      {CORRECTION_WORDS.edit}
+    </button>
+  );
+}
+
 /** `onAdd` is null while the event is cancelled: a request can still be declined, never added. */
-function RequestCard({ e, r, busy, onAdd, onDecline }: { e: TeamEvent; r: TeamRequest; busy: boolean; onAdd: (() => void) | null; onDecline: () => void }) {
+function RequestCard({
+  e,
+  r,
+  busy,
+  onAdd,
+  onDecline,
+  editing,
+}: {
+  e: TeamEvent;
+  r: TeamRequest;
+  busy: boolean;
+  onAdd: (() => void) | null;
+  onDecline: () => void;
+  editing: Editing;
+}) {
+  const open = editing.correction?.id === r.id ? editing.correction : null;
   const [confirming, setConfirming] = useState(false);
   const sl = teamSl(r);
   return (
@@ -214,7 +277,9 @@ function RequestCard({ e, r, busy, onAdd, onDecline }: { e: TeamEvent; r: TeamRe
       </div>
       <p className="small muted">{[`Captain: ${r.captainName}`, r.phone, r.email].filter(Boolean).join(" · ")}</p>
       {sl > e.slCap && <p className="small" style={{ color: "var(--warn)", fontWeight: 600 }}>Over your SL cap of {e.slCap}</p>}
-      {confirming ? (
+      {open ? (
+        <TeamRequestEditForm teamName={r.teamName} state={open} corrector={editing.corrector} onSave={editing.onSave} />
+      ) : confirming ? (
         <div className="stack" style={{ gap: 8 }}>
           <p className="small">Decline {r.teamName}? The captain can ask again, and you can restore it from the declined list.</p>
           <div className="person-actions">
@@ -243,6 +308,8 @@ function RequestCard({ e, r, busy, onAdd, onDecline }: { e: TeamEvent; r: TeamRe
           <button className="btn small danger" disabled={busy} onClick={() => setConfirming(true)}>
             Decline
           </button>
+          {/* Last, so the main action leads. */}
+          <EditButton r={r} editing={editing} />
         </div>
       )}
     </section>

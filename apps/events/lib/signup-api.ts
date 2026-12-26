@@ -40,6 +40,8 @@ import {
 } from "@runout/api";
 import {
   registrationStatusOnServer,
+  signupDetailsOnServer,
+  teamRequestDetailsOnServer,
   signUpOnServer,
   signupSettingsOnServer,
   signupSummaryFromServer,
@@ -48,7 +50,8 @@ import {
 } from "@runout/api/client";
 import { cloud, pauseServer, serverOn } from "./store";
 import { NOT_DIRECTOR, refusal } from "./director-refusal";
-import type { RegistrationStatus, SignupInput } from "@runout/domain/signup";
+import type { RegistrationStatus, SignupDetails, SignupInput } from "@runout/domain/signup";
+import type { SignupDetailsReply, TeamRequestDetailsReply } from "@runout/api/contract";
 import type { TeamRequestStatus, TeamSignupInput } from "@runout/domain/team-signup";
 import type { Cancelled } from "@runout/domain/lifecycle";
 import type { PublicTournament } from "@runout/domain/engine";
@@ -236,6 +239,22 @@ export const setRegistrationStatus = (id: string, key: string, registrationId: s
     () => call<null>("set_registration_status", { p_id: id, p_key: key, p_registration_id: registrationId, p_status: status }),
   );
 
+/** A correction has no database function of its own: only the server's route takes it (0230). */
+export const NO_CORRECTIONS_HERE = "This server can't take corrections yet. Nothing was changed.";
+
+/**
+ * Corrects one sign-up's name, phone and email (PUT
+ * /api/v1/events/:id/signups/:registrationId/details). There is no old way:
+ * when the server says its routes are off here, nothing is sent and the
+ * director is told so. Never sent again on no answer.
+ */
+export const editSignupDetails = (id: string, key: string, registrationId: string, details: SignupDetails) =>
+  directorChange<SignupDetailsReply>(
+    id,
+    () => signupDetailsOnServer({ id, key, registrationId, ...details }, { timeoutMs: SERVER_TIMEOUT_MS }),
+    async () => ({ ok: false, error: NO_CORRECTIONS_HERE }),
+  );
+
 /** Null value means this team event does not take sign-ups. */
 export const fetchTeamSignupInfo = (id: string) => viaApi((db) => teamSignupInfo(db, { id }));
 
@@ -247,3 +266,17 @@ export const saveTeamSignup = (id: string, key: string, open: boolean) => viaApi
 
 export const setTeamRequestStatus = (id: string, key: string, requestId: string, status: TeamRequestStatus) =>
   viaApi((db) => setTeamRequestStatusAction(db, { id, key, requestId, status }));
+
+/**
+ * Corrects a team request's team name, captain's contact and players' names
+ * (PUT /api/v1/events/:id/team-requests/:requestId/details, 0230), where wrong
+ * keys are counted and limited as for a sign-up's correction. As for a
+ * sign-up's correction there is no old way: with the server's routes off
+ * here, nothing is sent. Never sent again on no answer.
+ */
+export const editTeamRequest = (id: string, key: string, requestId: string, team: TeamSignupInput) =>
+  directorChange<TeamRequestDetailsReply>(
+    id,
+    () => teamRequestDetailsOnServer({ id, key, requestId, team }, { timeoutMs: SERVER_TIMEOUT_MS }),
+    async () => ({ ok: false, error: NO_CORRECTIONS_HERE }),
+  );
