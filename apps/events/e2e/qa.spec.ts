@@ -228,7 +228,7 @@ for (const device of PHONE_AND_DESKTOP) {
 
   test(`player signs up through the shared link, on ${device}`, async ({ walk }) => {
     const w = walk("player-signup", "Player sign-up through the shared link", device);
-    w.notes.push("Players can't cancel their own sign-up in the app today; the director removing a sign-up is the cancel path covered here.");
+    w.notes.push("A player cancelling their own spot with the private link is pictured in the screens spec; the director removing a sign-up is the cancel path covered here.");
     const director = await w.open("director");
     const id = await createEvent(director);
     await openSignupsTab(director);
@@ -284,9 +284,20 @@ for (const device of PHONE_AND_DESKTOP) {
 
     await director.getByRole("button", { name: "Sign-ups are open" }).click();
     await expect(director.getByRole("button", { name: "Sign-ups are closed. Tap to open" })).toBeVisible();
+    // Ann's phone still holds her sign-up (its private code), so closing sign-ups shows her that
+    // sign-up, still on the waiting list and still hers to cancel, rather than the closed notice.
     await ann.reload();
-    await expect(ann.getByText("Sign-ups are closed for now.")).toBeVisible();
-    await w.shot(ann, "Player: sign-ups closed", "player 1");
+    await expect(ann.getByRole("status")).toContainText("You're on the waiting list");
+    await expect(ann.getByRole("status")).toContainText("Signed up as Ann Lee.");
+    await expect(ann.getByRole("button", { name: "Can't make it? Cancel my spot" })).toBeVisible();
+    await expect(ann.getByText("Sign-ups are closed for now.")).toHaveCount(0);
+    await w.shot(ann, "Player: sign-ups closed, her own sign-up still shown", "player 1");
+    // A phone that holds no sign-up gets the closed notice and no form.
+    const cal = await w.open("player 3");
+    await cal.goto(`/join/${id}`);
+    await expect(cal.getByText("Sign-ups are closed for now.")).toBeVisible();
+    await expect(cal.getByLabel("Name", { exact: true })).toHaveCount(0);
+    await w.shot(cal, "Player: sign-ups closed", "player 3");
 
     // Each player's own list of the events they signed up for on their phone (/me).
     await ben.getByRole("link", { name: "My sign-ups" }).click();
