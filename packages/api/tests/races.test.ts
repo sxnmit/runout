@@ -177,6 +177,59 @@ test("race: the same save sent ten times at once is written once, and every copy
   await close();
 });
 
+test("race: a save whose reply was lost, sent again while another device saves on top of it, never overwrites the other device's save (#267)", { skip }, async () => {
+  const { put, blocked, hold, row, close } = arena(2);
+  for (const first of ["phone", "other"] as const) {
+    const t = tournament();
+    await put(0, t.id, { event: t, baseRev: 0 });
+    const lost = { ...t, name: "Lost reply" };
+    const saveId = `lost-${first}`;
+    // It lands as revision 2, but the phone never reads the answer.
+    assert.equal((await put(0, t.id, { event: lost, baseRev: 1 }, { saveId })).status, 200);
+    // A second device loaded revision 2 and saves on top of it while the phone sends its save again.
+    // Whoever is first in the lock queue goes first.
+    const release = await hold(t.id);
+    const phone = () => put(0, t.id, { event: lost, baseRev: 1 }, { saveId });
+    const other = () => put(1, t.id, { event: { ...lost, name: "Other device" }, baseRev: 2 }, { saveId: `other-${first}` });
+    const a = first === "phone" ? phone() : other();
+    await blocked(1);
+    const b = first === "phone" ? other() : phone();
+    await blocked(2);
+    await release();
+    const [again, theirs] = first === "phone" ? await Promise.all([a, b]) : (await Promise.all([a, b])).reverse();
+    assert.deepEqual(theirs.body, { data: { rev: 3 } }, "the other device's save goes through either way");
+    if (first === "phone") {
+      assert.deepEqual(again.body, { data: { rev: 2 } }, "answered again, not written twice");
+      // The phone's newer change goes on top of revision 2 and finds the other device's save: a real conflict.
+      const newer = await put(0, t.id, { event: { ...lost, name: "Phone's newer change" }, baseRev: 2 }, { saveId: `newer-${first}` });
+      assert.equal(newer.status, 409);
+      assert.equal(newer.body.error?.rev, 3);
+    } else {
+      assert.equal(again.status, 409, "past revision 2 the retry is stale, so the phone shows the conflict");
+      assert.equal(again.body.error?.rev, 3);
+    }
+    assert.deepEqual(await row(t.id), { rev: 3, name: "Other device", last_save_id: `other-${first}` });
+  }
+  await close();
+});
+
+test("race: a save whose reply was lost, sent again from two tabs at once, then the change made after it: written once, never stale (#267)", { skip }, async () => {
+  const { put, blocked, hold, row, close } = arena(3);
+  const t = tournament();
+  await put(0, t.id, { event: t, baseRev: 0 });
+  const lost = { ...t, name: "Lost reply" };
+  assert.equal((await put(0, t.id, { event: lost, baseRev: 1 }, { saveId: "lost-reply-tabs" })).status, 200);
+  const release = await hold(t.id);
+  const again = [0, 1, 2].map((i) => put(i, t.id, { event: lost, baseRev: 1 }, { saveId: "lost-reply-tabs", from: 0 }));
+  await blocked(3);
+  await release();
+  assert.deepEqual((await Promise.all(again)).map((r) => r.body), Array(3).fill({ data: { rev: 2 } }));
+  const newer = await put(0, t.id, { event: { ...lost, name: "Newer change" }, baseRev: 2 }, { saveId: "newer-change" });
+  assert.deepEqual(newer.body, { data: { rev: 3 } });
+  assert.deepEqual(await row(t.id), { rev: 3, name: "Newer change", last_save_id: "newer-change" });
+  await close();
+});
+
 test("race: the old function and the route at once on one event, one saves and the other is stale", { skip }, async () => {
   const { admin, put, blocked, hold, row, close } = arena(1);
   const t = tournament();
