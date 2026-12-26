@@ -11,3 +11,13 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+
+/* The account link in the header: outlined, so Sign in reads as the way in, not one more area. */
+.top-actions .site-account {
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  height: 36px;
+  padding: 0 14px;
+  text-decoration: none;
+}
