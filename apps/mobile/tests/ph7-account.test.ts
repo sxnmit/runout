@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { AccountReply } from "@runout/api/account-contract";
-import { authErrorMessage, CURRENT_VERSIONS, DELETE_CONFIRMATION, LINK_SENT, SIGNUP_SENT } from "@runout/domain/accounts";
+import { authErrorMessage, CONSENT_CHANGED, CURRENT_VERSIONS, SIGNUP_VERSION_MISSING, DELETE_CONFIRMATION, LINK_SENT, SIGNUP_SENT } from "@runout/domain/accounts";
 import { EMAIL_NOTE_KEY } from "@runout/domain/email-change";
 import { createApi } from "../lib/api.ts";
 import { phoneEmailNote } from "../lib/sign-in-email.ts";
@@ -62,6 +62,7 @@ const account = (a: Partial<AccountReply> = {}): AccountReply => ({
     { kind: "marketing", version: CURRENT_VERSIONS.marketing, granted: false, at: "2026-12-18T15:00:00.000Z", current: true },
   ],
   needsConsent: false,
+  versions: { terms: "v1", privacy: "v1", marketing: "v1" },
   ...a,
 });
 
@@ -164,11 +165,20 @@ function deps(server: ReturnType<typeof fakeServer>, auth: AccountAuthApi | null
   return { auth, api, pending: createPendingProfiles(store), emailNote: phoneEmailNote(store), store, now: () => Date.parse("2026-12-22T20:00:00Z") };
 }
 
-const accountServer = (state: { account: AccountReply | null }) =>
+const SHOWN = { terms: CURRENT_VERSIONS.terms, privacy: CURRENT_VERSIONS.privacy };
+
+/** The server's account routes: GET names its current versions; POST refuses versions that aren't current (409 on versions.<kind>), making nothing. */
+const accountServer = (state: { account: AccountReply | null; versions?: Record<"terms" | "privacy" | "marketing", string> }) =>
   fakeServer((s) => {
-    if (s.path === "/api/v1/account" && s.method === "GET") return json(200, { data: { account: state.account } });
+    const versions = state.versions ?? { ...CURRENT_VERSIONS };
+    if (s.path === "/api/v1/account" && s.method === "GET") return json(200, { data: { account: state.account, versions } });
     if (s.path === "/api/v1/account" && s.method === "POST") {
-      const body = s.body as { displayName: string };
+      const body = s.body as { displayName: string; versions?: Record<string, string> };
+      for (const kind of ["terms", "privacy"] as const) {
+        if (body.versions?.[kind] !== versions[kind]) {
+          return json(409, { error: { code: "conflict", message: CONSENT_CHANGED[kind], requestId: "req-1", fields: [{ path: `versions.${kind}`, message: CONSENT_CHANGED[kind] }] } });
+        }
+      }
       state.account = account({ displayName: body.displayName, players: [] });
       return json(200, { data: { account: state.account } });
     }
@@ -233,7 +243,7 @@ test("1: with a session back, the account is made with the consents exactly as t
     assert.equal(made.ok && made.kind, "signed-in");
     const post = server.seen.find((s) => s.method === "POST" && s.path === "/api/v1/account");
     assert.ok(post, "POST /api/v1/account was sent");
-    assert.deepEqual(post.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing } });
+    assert.deepEqual(post.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing }, versions: SHOWN });
     assert.equal(post.authorization, `Bearer ${TOKEN}`);
     assert.equal(await d.pending.get(EMAIL), null, "nothing left pending once the account is made");
 
@@ -267,7 +277,7 @@ test("1: with the email still to confirm, the form says so and the account is ma
   const loaded = await loadAccount(d2);
   assert.equal(loaded.kind, "ready", JSON.stringify(loaded));
   const post = server.seen.find((s) => s.method === "POST");
-  assert.deepEqual(post?.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: true } });
+  assert.deepEqual(post?.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: true }, versions: SHOWN });
   assert.equal(await d.pending.get(EMAIL), null);
 });
 
@@ -315,22 +325,22 @@ test("1: a pending profile for another email is never used, and an existing acco
   const ann = fakeAuth();
   const d = deps(server, ann.auth, store);
   const loaded = await loadAccount(d);
-  assert.deepEqual(loaded, { kind: "new", email: EMAIL });
+  assert.deepEqual(loaded, { kind: "new", email: EMAIL, versions: SHOWN });
   assert.equal(server.seen.filter((s) => s.method === "POST").length, 0, "Bob's ticks never make Ann's account");
 
   // Ann finishes her profile by hand: the boxes are hers to tick.
-  const blocked = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: false, marketing: false });
+  const blocked = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: false, marketing: false, shown: SHOWN });
   assert.equal(blocked.ok, false);
   assert.equal(server.seen.filter((s) => s.method === "POST").length, 0);
-  const done = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: true, marketing: false });
+  const done = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: true, marketing: false, shown: SHOWN });
   assert.equal(done.ok, true, JSON.stringify(done));
-  assert.deepEqual(server.seen.find((s) => s.method === "POST")?.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false } });
+  assert.deepEqual(server.seen.find((s) => s.method === "POST")?.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, versions: SHOWN });
 
   // An account already on the server: a leftover pending profile is dropped, never posted.
   const kept = memoryStore();
   const already = accountServer({ account: account() });
   const d3 = deps(already, fakeAuth().auth, kept);
-  await d3.pending.put({ email: EMAIL, displayName: "Old Name", consents: { terms: true, privacy: true, marketing: true }, at: "2026-12-20T19:00:00.000Z" });
+  await d3.pending.put({ email: EMAIL, displayName: "Old Name", consents: { terms: true, privacy: true, marketing: true }, versions: SHOWN, at: "2026-12-20T19:00:00.000Z" });
   assert.equal((await loadAccount(d3)).kind, "ready");
   assert.equal(already.seen.filter((s) => s.method === "POST").length, 0);
   assert.equal(await d3.pending.get(EMAIL), null);
@@ -381,7 +391,7 @@ test("Me tab: signed out offers Sign in and Create account; signed in shows the 
   for (const href of [ME_ROUTES.signups, ME_ROUTES.account, ME_ROUTES.settings]) assert.ok(hrefs.includes(href), `${href} missing: ${hrefs}`);
   assert.ok(!hrefs.includes(ME_ROUTES.signIn));
 
-  const fresh = meView({ kind: "new", email: EMAIL });
+  const fresh = meView({ kind: "new", email: EMAIL, versions: SHOWN });
   assert.equal(fresh.signedIn, true);
   assert.ok(fresh.links.some((l) => l.href === ME_ROUTES.account), "a signed-in person with no profile yet can finish it from Me");
 
@@ -620,7 +630,7 @@ test("5: typed words delete the account, then sign out on this phone and forget 
   const server = deleteServer(() => json(200, { data: { deleted: true, signInRemoved: true } }));
   const a = fakeAuth();
   const d = deps(server, a.auth);
-  await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, at: "2026-12-22T19:00:00.000Z" });
+  await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, versions: SHOWN, at: "2026-12-22T19:00:00.000Z" });
   await d.store.setItemAsync(EMAIL_NOTE_KEY, JSON.stringify({ userId: "u1", email: "ann.new@example.com", at: "2026-12-22T19:30:00.000Z" }));
   const r = await deleteMyAccount(d, " Delete my account");
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -673,7 +683,7 @@ test("6: Stripe test unreachable (503 unavailable): the account stays, the phone
   const server = deleteServer(() => apiError(503, "unavailable", "Could not reach the database. Nothing was changed. Try again in a moment."));
   const a = fakeAuth();
   const d = deps(server, a.auth);
-  await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, at: "2026-12-22T19:00:00.000Z" });
+  await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, versions: SHOWN, at: "2026-12-22T19:00:00.000Z" });
   const r = await deleteMyAccount(d, DELETE_CONFIRMATION);
   assert.equal(r.ok, false);
   assert.match(r.message, /(not|n't) (been )?deleted/i, `says the account wasn't deleted: ${r.message}`);
@@ -866,4 +876,130 @@ test("signing out here or everywhere forgets this phone's sign-in email note; a 
   // The app's own deps keep the note in the device store, and the Account screen signs out through signOutHere.
   assert.match(readFileSync(join(root, "lib/use-account.ts"), "utf8"), /emailNote: phoneEmailNote\(deviceStore\(\)\)/);
   assert.match(readFileSync(join(root, "app/account/index.tsx"), "utf8"), /await signOutHere\(deps, everywhere\)/);
+});
+
+// ---------------------------------------------------------------------------
+// Sign-up records the versions the form showed (PR 405): the same rule as agreeing again later
+// ---------------------------------------------------------------------------
+
+const NEW_PRIVACY = { ...CURRENT_VERSIONS, privacy: "2027-01-05-lawyer" };
+const posts = (server: ReturnType<typeof fakeServer>) => server.seen.filter((s) => s.method === "POST" && s.path === "/api/v1/account");
+const withSession = () => fakeAuth({ signUp: async () => ({ data: { session: { access_token: TOKEN, user: { id: "u1", email: EMAIL } } }, error: null }) });
+
+test("sign-up versions: the form shows this app's versions and every way of making the account sends them", () => {
+  assert.deepEqual(emptySignUp().shown, SHOWN);
+});
+
+test("sign-up versions: a new version deploys while the sign-up form is open: nothing made, the account screen shows the new version, agreeing to it makes the account with it", async () => {
+  const state: { account: AccountReply | null; versions: typeof NEW_PRIVACY } = { account: null, versions: { ...CURRENT_VERSIONS } };
+  const server = accountServer(state);
+  const d = deps(server, withSession().auth);
+  const f = form({ marketing: true });
+  // The deploy lands after the form drew (it shows `f.shown`) and before Create account.
+  state.versions = NEW_PRIVACY;
+  const made = await createAccount(d, f);
+  assert.deepEqual(made, { ok: true, kind: "finish", message: CONSENT_CHANGED.privacy });
+  assert.equal(state.account, null, "no account with a version the person never saw");
+  assert.deepEqual(posts(server).map((p) => (p.body as { versions: unknown }).versions), [SHOWN], "it sent what the form showed");
+  const kept = await d.pending.get(EMAIL);
+  assert.deepEqual(kept?.versions, SHOWN, "the pending profile keeps what was shown, not what is current");
+
+  // The account screen: reads, sees the versions moved, and asks again without sending the old ticks.
+  const loaded = await loadAccount(d);
+  assert.deepEqual(loaded, {
+    kind: "new",
+    email: EMAIL,
+    versions: { terms: CURRENT_VERSIONS.terms, privacy: "2027-01-05-lawyer" },
+    displayName: "Ann Lee",
+    note: CONSENT_CHANGED.privacy,
+  });
+  assert.equal(posts(server).length, 1, "the old ticks are never sent again");
+
+  if (loaded.kind !== "new") throw new Error("not new");
+  const done = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: true, marketing: true, shown: loaded.versions });
+  assert.equal(done.ok, true, JSON.stringify(done));
+  assert.deepEqual((posts(server).at(-1)?.body as { versions: unknown }).versions, { terms: CURRENT_VERSIONS.terms, privacy: "2027-01-05-lawyer" });
+  assert.equal(await d.pending.get(EMAIL), null);
+});
+
+test("sign-up versions: a deploy while the confirm email waits: the first sign-in posts nothing and asks again with the new version", async () => {
+  const state: { account: AccountReply | null; versions: typeof NEW_PRIVACY } = { account: null, versions: { ...CURRENT_VERSIONS } };
+  const server = accountServer(state);
+  const d = deps(server, fakeAuth({ session: null }).auth);
+  assert.equal((await createAccount(d, form())).ok, true);
+  state.versions = NEW_PRIVACY;
+  const d2 = { ...d, auth: fakeAuth().auth, api: createApi({ baseUrl: BASE, fetch: server.fetch, getToken: async () => TOKEN }) };
+  const loaded = await loadAccount(d2);
+  assert.equal(loaded.kind, "new");
+  assert.equal(loaded.kind === "new" && loaded.versions.privacy, "2027-01-05-lawyer");
+  assert.equal(loaded.kind === "new" && loaded.note, CONSENT_CHANGED.privacy);
+  assert.equal(posts(server).length, 0);
+  assert.equal(state.account, null);
+});
+
+test("sign-up versions: a deploy between the account read and the make: refused, read again, the new version shown", async () => {
+  const state: { account: AccountReply | null; versions: typeof NEW_PRIVACY } = { account: null, versions: { ...CURRENT_VERSIONS } };
+  const inner = accountServer(state);
+  const server = fakeServer(async (s) => {
+    if (s.method === "POST") state.versions = NEW_PRIVACY; // the deploy lands as the make arrives
+    return inner.fetch(`${BASE}${s.path}`, { method: s.method, body: s.body === undefined ? undefined : JSON.stringify(s.body) });
+  });
+  const d = deps(server, fakeAuth().auth);
+  await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, versions: SHOWN, at: "2026-12-22T19:00:00.000Z" });
+  const loaded = await loadAccount(d);
+  assert.equal(loaded.kind, "new", JSON.stringify(loaded));
+  assert.equal(loaded.kind === "new" && loaded.versions.privacy, "2027-01-05-lawyer");
+  assert.equal(state.account, null);
+  assert.deepEqual(server.seen.map((s) => s.method), ["GET", "POST", "GET"]);
+});
+
+test("sign-up versions: a pending profile from an older app (no versions) is never posted; the form asks again", async () => {
+  const state = { account: null as AccountReply | null };
+  const server = accountServer(state);
+  const d = deps(server, fakeAuth().auth);
+  d.store.values.set("runout.pending-profile", JSON.stringify({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, at: "2026-12-20T19:00:00.000Z" }));
+  const loaded = await loadAccount(d);
+  assert.deepEqual(loaded, { kind: "new", email: EMAIL, versions: SHOWN, displayName: "Ann Lee", note: SIGNUP_VERSION_MISSING });
+  assert.equal(posts(server).length, 0);
+});
+
+test("sign-up versions: the finish form refused as changed: the new version comes back with only its box unticked, then it is sent", async () => {
+  const state: { account: AccountReply | null; versions: typeof NEW_PRIVACY } = { account: null, versions: NEW_PRIVACY };
+  const server = accountServer(state);
+  const d = deps(server, fakeAuth().auth);
+  const r = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: true, marketing: false, shown: SHOWN });
+  assert.deepEqual(r, {
+    ok: false,
+    message: CONSENT_CHANGED.privacy,
+    field: null,
+    changed: { shown: { terms: CURRENT_VERSIONS.terms, privacy: "2027-01-05-lawyer" }, terms: true, privacy: false },
+  });
+  assert.equal(state.account, null);
+  if (r.ok || !r.changed) throw new Error("expected changed");
+  const again = await finishProfile(d, { displayName: "Ann Lee", terms: r.changed.terms, privacy: true, marketing: false, shown: r.changed.shown });
+  assert.equal(again.ok, true);
+
+  // Another device finished the account meanwhile: the conflict answer shows that account.
+  const other = { account: account({ displayName: "Ann (other phone)" }), versions: NEW_PRIVACY };
+  const server2 = fakeServer((s) =>
+    s.method === "POST"
+      ? json(409, { error: { code: "conflict", message: CONSENT_CHANGED.privacy, requestId: "r", fields: [{ path: "versions.privacy", message: "x" }] } })
+      : json(200, { data: other }),
+  );
+  const r2 = await finishProfile(deps(server2, fakeAuth().auth), { displayName: "Ann", terms: true, privacy: true, marketing: false, shown: SHOWN });
+  assert.ok(r2.ok && r2.account.displayName === "Ann (other phone)");
+});
+
+test("sign-up versions: both screens show the versions and send them (source)", () => {
+  const signUp = readFileSync(join(root, "app/account/sign-up.tsx"), "utf8");
+  assert.match(signUp, /signupVersionLines\(form\.shown\)/);
+  assert.match(signUp, /\{termsLine\}/);
+  assert.match(signUp, /\{privacyLine\}/);
+  assert.match(signUp, /made\.kind === "finish"[\s\S]{0,200}router\.replace\(ME_ROUTES\.account\)/);
+  const screen = readFileSync(join(root, "app/account/index.tsx"), "utf8");
+  assert.match(screen, /versions=\{state\.versions\}/);
+  assert.match(screen, /finishProfile\(deps, \{ displayName, terms, privacy, marketing, shown \}\)/);
+  assert.match(screen, /setShown\(r\.changed\.shown\)/);
+  assert.match(screen, /setPrivacy\(r\.changed\.privacy\)/);
+  assert.match(screen, /signupVersionLines\(shown\)/);
 });

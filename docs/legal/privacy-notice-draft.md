@@ -102,7 +102,7 @@ You can also write to the person in charge of personal information. We answer wi
 - Sensitive actions are written to an audit log in the same step.
 - Least-privilege database login for the server; secrets never in the code.
 
-**[Law 25]** Confidentiality incidents: keep a register of every incident; notify the CAI and the people affected promptly when there is a risk of serious injury.
+**[Law 25]** Confidentiality incidents: keep a register of every incident; notify the CAI and the people affected promptly when there is a risk of serious injury. Register and response steps: [incident-register.md](incident-register.md).
 
 ---
 
@@ -111,7 +111,7 @@ You can also write to the person in charge of personal information. We answer wi
 1. Whether account deletion must also blank the name, phone and email on that person's past event sign-ups (today they stay with the event, unlinked), and how long a director may keep sign-up and team request details after an event (proposed, waiting on Sunny; review suggested 90 days after the event date).
 2. Sign-ups without an account: what consent wording the public sign-up form needs (it collects name and phone today, with no consent box).
 3. Minors: whether to set a minimum age for accounts (13, 14 or 16) or collect parental consent under 14 for Quebec.
-4. Provider regions and transfers: which regions Supabase, Vercel and Sentry use, whether a PIA is needed before go-live, and the wording for transfers outside Quebec and Canada.
+4. Provider regions and transfers: which regions Supabase, Vercel and Sentry use, whether a PIA is needed before go-live, and the wording for transfers outside Quebec and Canada. Draft assessment: [pia-draft.md](pia-draft.md) (staging database in us-east-2, Ohio; dev functions in iad1, Washington; live regions not checked).
 5. Public results: whether names on public live views need their own consent or notice at sign-up.
 6. Who Runout's legal entity and person in charge of personal information are, and the privacy contact address.
 7. Whether 2 years is right for the audit log, and 1 hour for request counters.

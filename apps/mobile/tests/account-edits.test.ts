@@ -53,6 +53,7 @@ const account = (a: Partial<AccountReply> = {}): AccountReply => ({
   ],
   consents: [consent("terms", true), consent("privacy", true), consent("marketing", false)],
   needsConsent: false,
+  versions: { terms: "v1", privacy: "v1", marketing: "v1" },
   ...a,
 });
 

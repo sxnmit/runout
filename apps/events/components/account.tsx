@@ -12,7 +12,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Logo } from "@runout/ui";
-import { DELETE_CONFIRMATION, MIN_PASSWORD_LENGTH, checkDisplayName } from "@runout/domain/accounts";
+import { DELETE_CONFIRMATION, MIN_PASSWORD_LENGTH } from "@runout/domain/accounts";
 import type { AccountReply } from "@runout/api/account-contract";
 import type { AccountClient } from "@runout/api/account-client";
 import { afterSignIn, authClient, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type Step } from "@/lib/auth";
@@ -22,7 +22,9 @@ import { SignInEmail } from "@/components/sign-in-email";
 import { waitingInvite } from "@/lib/venue-invite";
 import "@/app/account.css";
 import { ClaimPastResults } from "./claim-past-results";
+import { ConsentBanner } from "./consent-banner";
 import { DeviceAccess } from "./device-access";
+import { FinishProfile } from "./finish-profile";
 
 export function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -250,52 +252,6 @@ export function ResetForm() {
   );
 }
 
-/** The first step after confirming an email: the name people see, and consent. Marketing starts unticked. */
-function FinishProfile({ client, email, onDone }: { client: AccountClient; email: string; onDone: (a: AccountReply | null) => void }) {
-  const [name, setName] = useState("");
-  const [terms, setTerms] = useState(false);
-  const [privacy, setPrivacy] = useState(false);
-  const [marketing, setMarketing] = useState(false);
-  const [problem, setProblem] = useState<{ field: string | null; message: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <form
-      className="card stack"
-      noValidate
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const checked = checkDisplayName(name);
-        if (!checked.ok) return setProblem({ field: "displayName", message: checked.message });
-        setBusy(true);
-        const made = await client.create({ displayName: name, consents: { terms, privacy, marketing } });
-        setBusy(false);
-        if (!made.ok) return setProblem({ field: made.field, message: made.message });
-        onDone(made.data.account);
-      }}
-    >
-      <p className="small muted">Signed in as {email}.</p>
-      <label className="field">
-        <span>Your name, as people at the hall know you</span>
-        <input className="input" autoComplete="name" autoCapitalize="words" value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      {problem?.field === "displayName" && <p className="field-error" role="alert">{problem.message}</p>}
-      <label className="check">
-        <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} /> I agree to the <Link href="/terms">terms</Link>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={privacy} onChange={(e) => setPrivacy(e.target.checked)} /> I&apos;ve read the <Link href="/privacy">privacy notice</Link>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} /> Email me about new events and features (optional)
-      </label>
-      {problem && problem.field !== "displayName" && <p className="field-error" role="alert">{problem.message}</p>}
-      <button className="btn primary" type="submit" disabled={busy}>
-        {busy ? "Saving" : "Finish"}
-      </button>
-    </form>
-  );
-}
-
 function Profile({ client, email, account, token, onChange }: { client: AccountClient; email: string; account: AccountReply; token: string; onChange: (a: AccountReply | null) => void }) {
   const [name, setName] = useState(account.displayName);
   const [note, setNote] = useState<string | null>(null);
@@ -342,14 +298,7 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
   const auth = authClient();
   return (
     <>
-      {account.needsConsent && (
-        <div className="card stack" role="alert">
-          <p>The terms or privacy notice changed. Read them and agree to keep using your account.</p>
-          <button className="btn primary" disabled={busy} onClick={() => act(async () => { const a = await client.setConsent("terms", true); return a.ok ? client.setConsent("privacy", true) : a; }, (d) => onChange(d.account))}>
-            I agree to the new terms and privacy notice
-          </button>
-        </div>
-      )}
+      {account.needsConsent && <ConsentBanner client={client} account={account} onChange={onChange} say={setNote} />}
       {note && <p className="banner" role="status">{note}</p>}
       <form
         className="card stack"
@@ -491,7 +440,7 @@ export function AccountHome() {
     case "new":
       return (
         <Page eyebrow="Almost done" title="Finish your account">
-          <FinishProfile client={state.client} email={state.email} onDone={show} />
+          <FinishProfile client={state.client} email={state.email} versions={state.versions} onDone={show} />
         </Page>
       );
     case "ready":

@@ -5,15 +5,28 @@
 // the secure store are passed in (AccountDeps), so Node tests run every step.
 import type { AccountReply, GetAccountReply } from "@runout/api/account-contract";
 import {
+  afterSignupChange,
+  consentAsks,
+  consentHeading,
+  consentThanks,
+  isSignupVersionChanged,
+  signupShown,
+  type AskedDocument,
+  type SignupShown,
+} from "@runout/api/account-consent";
+import {
   authErrorMessage,
   checkDisplayName,
   checkEmail,
   checkPassword,
   consentAtSignup,
+  CONSENT_CHANGED,
+  CURRENT_VERSIONS,
   DELETE_CONFIRMATION,
   isDeleteConfirmation,
   REQUIRED_CONSENTS,
   SIGNUP_SENT,
+  SIGNUP_VERSION_MISSING,
 } from "@runout/domain/accounts";
 import { accountPageUrl, CONFIRM_LINK, LINK_ORIGIN, type AccountAuthApi } from "./account-auth.ts";
 import type { Api, ApiCall } from "./api.ts";
@@ -30,9 +43,11 @@ export const ME_ROUTES = {
   memberships: "/me/memberships",
 } as const;
 
-export type SignUpForm = { displayName: string; email: string; password: string; terms: boolean; privacy: boolean; marketing: boolean };
+/** shown: the versions of the terms and the privacy notice the form shows next to their boxes, and sends with the ticks. */
+export type SignUpForm = { displayName: string; email: string; password: string; terms: boolean; privacy: boolean; marketing: boolean; shown: SignupShown };
 export type FormProblem = { field: "displayName" | "email" | "password" | "terms" | "privacy" | "confirm" | null; message: string };
-export type PendingProfile = { email: string; displayName: string; consents: { terms: true; privacy: true; marketing: boolean }; at: string };
+/** versions: what the sign-up form showed when the boxes were ticked (null: kept by an older app, so agree again). */
+export type PendingProfile = { email: string; displayName: string; consents: { terms: true; privacy: true; marketing: boolean }; versions: SignupShown | null; at: string };
 export type PendingProfiles = { get(email: string): Promise<PendingProfile | null>; put(p: PendingProfile): Promise<void>; remove(): Promise<void> };
 export type AccountDeps = {
   auth: AccountAuthApi | null;
@@ -65,13 +80,19 @@ export async function signOutHere(deps: AccountDeps, everywhere = false): Promis
 export type CreateResult =
   | { ok: true; kind: "signed-in"; account: AccountReply }
   | { ok: true; kind: "check-email"; message: string }
+  /** Signed in, but a version changed since the form showed it: finish on the account screen, which shows the new one. */
+  | { ok: true; kind: "finish"; message: string }
   | { ok: false; message: string; field: FormProblem["field"] };
 
 export type AccountState =
   | { kind: "off" }
   | { kind: "loading" }
   | { kind: "signed-out" }
-  | { kind: "new"; email: string }
+  /**
+   * Signed in with no account yet. versions: the server's current ones, which the finish form shows and sends.
+   * displayName and note: from a sign-up whose ticks were for a version that changed since (the form asks again).
+   */
+  | { kind: "new"; email: string; versions: SignupShown; displayName?: string; note?: string }
   | { kind: "ready"; email: string; account: AccountReply }
   | { kind: "error"; message: string };
 
@@ -98,9 +119,13 @@ const fieldOf = (field: string | null): FormProblem["field"] => (FIELDS.has(fiel
 // Sign-up form
 // ---------------------------------------------------------------------------
 
-/** A blank form. Every box starts unticked: consent is the person's own tick (Law 25: privacy by default). */
+/**
+ * A blank form. Every box starts unticked: consent is the person's own tick (Law 25: privacy by default).
+ * It shows this app's versions (no account to read yet); the server refuses them if a newer one is
+ * current, and the account screen then shows that one to agree to.
+ */
 export function emptySignUp(): SignUpForm {
-  return { displayName: "", email: "", password: "", terms: false, privacy: false, marketing: false };
+  return { displayName: "", email: "", password: "", terms: false, privacy: false, marketing: false, shown: signupShown(CURRENT_VERSIONS) };
 }
 
 type Consents = { terms: boolean; privacy: boolean; marketing: boolean };
@@ -110,7 +135,7 @@ function consentProblems(c: Consents): FormProblem[] {
   const problems: FormProblem[] = [];
   for (const kind of REQUIRED_CONSENTS) {
     if (c[kind as "terms" | "privacy"] === true) continue;
-    const check = consentAtSignup({ terms: true, privacy: true, [kind]: false });
+    const check = consentAtSignup({ terms: true, privacy: true, [kind]: false }, {});
     if (!check.ok) problems.push({ field: check.field as FormProblem["field"], message: check.message });
   }
   return problems;
@@ -146,7 +171,9 @@ function readPending(raw: string | null): PendingProfile | null {
     const c = p.consents as Partial<PendingProfile["consents"]> | undefined;
     if (typeof p.email !== "string" || typeof p.displayName !== "string" || typeof p.at !== "string" || !c) return null;
     if (c.terms !== true || c.privacy !== true) return null;
-    return { email: p.email, displayName: p.displayName, consents: { terms: true, privacy: true, marketing: c.marketing === true }, at: p.at };
+    const v = p.versions as Partial<SignupShown> | null | undefined;
+    const versions = v && typeof v.terms === "string" && typeof v.privacy === "string" ? { terms: v.terms, privacy: v.privacy } : null;
+    return { email: p.email, displayName: p.displayName, consents: { terms: true, privacy: true, marketing: c.marketing === true }, versions, at: p.at };
   } catch {
     return null;
   }
@@ -178,8 +205,17 @@ export function createPendingProfiles(store: KeyStore): PendingProfiles {
 
 const ALREADY = new Set(["user_already_exists", "email_exists"]);
 
-async function postAccount(api: Api, displayName: string, consents: Consents) {
-  return api.post<GetAccountReply>("/account", { displayName, consents }, { auth: "required" });
+/** Makes the account with the ticks and the versions the form showed; the server records them only while current. */
+async function postAccount(api: Api, displayName: string, consents: Consents, shown: SignupShown) {
+  return api.post<GetAccountReply>("/account", { displayName, consents, versions: { terms: shown.terms, privacy: shown.privacy } }, { auth: "required" });
+}
+
+const sameShown = (a: SignupShown | null, b: SignupShown) => !!a && a.terms === b.terms && a.privacy === b.privacy;
+
+/** Why the finish form asks again: the first document whose version moved since the sign-up form showed it. */
+function changedNote(was: SignupShown | null, now: SignupShown): string {
+  if (!was) return SIGNUP_VERSION_MISSING;
+  return CONSENT_CHANGED[was.terms !== now.terms ? "terms" : "privacy"];
 }
 
 /**
@@ -199,6 +235,7 @@ export async function createAccount(deps: AccountDeps, form: SignUpForm): Promis
     email: email.email,
     displayName: name.name,
     consents: { terms: true, privacy: true, marketing: form.marketing },
+    versions: { terms: form.shown.terms, privacy: form.shown.privacy },
     at: new Date((deps.now ?? Date.now)()).toISOString(),
   };
 
@@ -217,7 +254,9 @@ export async function createAccount(deps: AccountDeps, form: SignUpForm): Promis
   await deps.pending.put(pending);
   if (!session) return { ok: true, kind: "check-email", message: SIGNUP_SENT };
 
-  const made = await postAccount(deps.api, name.name, consents);
+  const made = await postAccount(deps.api, name.name, consents, form.shown);
+  // A newer version is current than the one the form showed: nothing was made; the account screen shows it.
+  if (isSignupVersionChanged(made)) return { ok: true, kind: "finish", message: made.ok ? "" : made.message };
   if (!made.ok || !made.data.account) {
     return { ok: false, message: made.ok ? authErrorMessage(null) : made.message, field: made.ok ? null : fieldOf(made.field) };
   }
@@ -259,24 +298,54 @@ export async function loadAccount(deps: AccountDeps): Promise<AccountState> {
     return { kind: "ready", email, account: got.data.account };
   }
 
+  const current = signupShown(got.data.versions);
   const pending = email ? await deps.pending.get(email) : null;
-  if (!pending) return { kind: "new", email };
-  const made = await postAccount(deps.api, pending.displayName, pending.consents);
+  if (!pending) return { kind: "new", email, versions: current };
+  // The ticks were for versions the server no longer has as current (or weren't kept): ask again, sending nothing.
+  const again = (versions: SignupShown): AccountState => ({ kind: "new", email, versions, displayName: pending.displayName, note: changedNote(pending.versions, versions) });
+  if (!pending.versions || !sameShown(pending.versions, current)) return again(current);
+  const made = await postAccount(deps.api, pending.displayName, pending.consents, pending.versions);
+  if (isSignupVersionChanged(made)) {
+    // A deploy between the read and the make: read the versions again to show the new ones.
+    const fresh = await deps.api.get<GetAccountReply>("/account", { auth: "required" });
+    if (fresh.ok && fresh.data.account) {
+      await deps.pending.remove();
+      return { kind: "ready", email, account: fresh.data.account };
+    }
+    return fresh.ok ? again(signupShown(fresh.data.versions)) : { kind: "error", message: fresh.message };
+  }
   if (!made.ok || !made.data.account) return { kind: "error", message: made.ok ? authErrorMessage(null) : made.message };
   await deps.pending.remove();
   return { kind: "ready", email, account: made.data.account };
 }
 
-/** For a signed-in person with no account yet: their name and their own ticks. */
+/** The finish form after its answer: the new versions to show and which boxes stay ticked (a version changed), or nothing to change. */
+export type FinishChanged = { shown: SignupShown; terms: boolean; privacy: boolean };
+
+/**
+ * For a signed-in person with no account yet: their name and their own ticks, with the versions the
+ * form showed (`shown`). A version that changed meanwhile is refused with nothing made; this reads the
+ * versions again and answers `changed` (the new versions, the changed box unticked) for the form.
+ */
 export async function finishProfile(
   deps: AccountDeps,
-  input: { displayName: string; terms: boolean; privacy: boolean; marketing: boolean },
-): Promise<{ ok: true; account: AccountReply } | { ok: false; message: string; field: FormProblem["field"] }> {
+  input: { displayName: string; terms: boolean; privacy: boolean; marketing: boolean; shown: SignupShown },
+): Promise<{ ok: true; account: AccountReply } | { ok: false; message: string; field: FormProblem["field"]; changed?: FinishChanged }> {
   const name = checkDisplayName(input.displayName);
   if (!name.ok) return { ok: false, message: name.message, field: "displayName" };
   const consent = consentProblems(input);
   if (consent.length > 0) return { ok: false, message: consent[0].message, field: consent[0].field };
-  const made = await postAccount(deps.api, name.name, { terms: input.terms, privacy: input.privacy, marketing: input.marketing });
+  const made = await postAccount(deps.api, name.name, { terms: input.terms, privacy: input.privacy, marketing: input.marketing }, input.shown);
+  if (isSignupVersionChanged(made)) {
+    const message = made.ok ? "" : made.message;
+    const fresh = await deps.api.get<GetAccountReply>("/account", { auth: "required" });
+    if (!fresh.ok) return { ok: false, message: fresh.message, field: null };
+    if (fresh.data.account) {
+      await deps.pending.remove();
+      return { ok: true, account: fresh.data.account };
+    }
+    return { ok: false, message, field: null, changed: afterSignupChange(input, input.shown, signupShown(fresh.data.versions)) };
+  }
   if (!made.ok || !made.data.account) {
     return { ok: false, message: made.ok ? authErrorMessage(null) : made.message, field: made.ok ? null : fieldOf(made.field) };
   }
@@ -482,6 +551,59 @@ export async function setMarketing(api: EditApi, granted: boolean): Promise<Edit
   return edited(await api.put<GetAccountReply>("/account/consents/marketing", { granted }, { auth: "required" }), granted ? MARKETING_ON : MARKETING_OFF);
 }
 
+/**
+ * The terms or the privacy notice changed (a new CURRENT_VERSIONS entry): which of the two the
+ * person still has to agree to, by the server's own `needsConsent` and `current` flags, in the web's
+ * order (@runout/api/account-consent, shared with the web). Empty when the server doesn't ask.
+ */
+export function changedDocuments(account: AccountReply): AskedDocument[] {
+  return consentAsks(account).map((a) => a.kind);
+}
+
+/** The card's heading: what changed, in plain words. */
+export function changedHeading(account: AccountReply): string {
+  return consentHeading(consentAsks(account));
+}
+
+export const CONSENT_INTRO = "Read them and agree to keep using your account. Nothing else changes until you do.";
+/** The thanks after agreeing to both documents. */
+export const AGREED = consentThanks([
+  { kind: "terms", version: "" },
+  { kind: "privacy", version: "" },
+]);
+const STILL_ASKED = "Runout still needs your agreement to the newest version. Read the terms and privacy notice again, then agree.";
+const PART_SAVED = "Your agreement to the terms saved, but not to the privacy notice. Check your connection and tap agree again.";
+
+/**
+ * Agree to the changed documents the card shows, on the same route and records as the web account
+ * page: one PUT /api/v1/account/consents/<kind> { granted: true, version } for each, terms first,
+ * the next only when the one before worked. `version` is the one the card showed (the reply's
+ * `versions`), so the server records exactly that, or refuses with nothing written when a newer one
+ * deployed meanwhile (code "conflict", field "version"); the screen then reads the account again and
+ * the card shows the new version. The server's reply says whether it still asks.
+ */
+export async function agreeToChanges(api: EditApi, account: AccountReply): Promise<EditResult> {
+  const asks = consentAsks(account);
+  const thanks = consentThanks(asks);
+  let last: EditResult = { ok: true, account, message: thanks };
+  for (const [i, ask] of asks.entries()) {
+    const r = edited(await api.put<GetAccountReply>(`/account/consents/${ask.kind}`, { granted: true, version: ask.version }, { auth: "required" }), thanks);
+    if (!r.ok) {
+      // Terms saved, privacy didn't: say so plainly; the card stays. A newer version or a lost
+      // sign-in keeps its own words, and the screen reads the account again.
+      if (i > 0 && r.code !== "not-signed-in" && r.code !== "conflict") return { ...r, message: PART_SAVED };
+      return r;
+    }
+    last = r;
+  }
+  return last.ok && last.account.needsConsent ? { ...last, message: STILL_ASKED } : last;
+}
+
+/** What an agree answer puts in the screen's status line: the thanks, only once the server stopped asking. */
+export function consentNote(r: EditResult): { ok: true; message: string } | null {
+  return r.ok && !r.account.needsConsent ? { ok: true, message: r.message } : null;
+}
+
 /** The confirm step's words before a player record is unlinked. */
 export function unlinkQuestion(player: { name: string }): { title: string; detail: string; confirm: string } {
   return {
@@ -535,9 +657,10 @@ export function afterEdit(state: AccountState, r: EditResult): AccountState {
   return { ...state, account: r.account };
 }
 
-/** A failed edit reads the account again when the server says the sign-in or the record is gone. */
+/** A failed edit reads the account again when the server says the sign-in or the record is gone, or that it holds a newer version. */
 export function reloadsAfter(r: EditResult): boolean {
-  return !r.ok && (r.code === "not-signed-in" || r.code === "not-found");
+  // "conflict": the server holds something newer than this screen (a new terms version): show it.
+  return !r.ok && (r.code === "not-signed-in" || r.code === "not-found" || r.code === "conflict");
 }
 
 /** Runs one edit at a time: a second tap while one is on its way sends nothing and gives null. */

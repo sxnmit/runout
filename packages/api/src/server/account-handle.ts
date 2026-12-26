@@ -310,8 +310,8 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
         data = settle(await exportAccount(accounts, { userId }, deps.ratings ? ratingHistoryOf(deps.ratings) : undefined, venueLinksOf(store.venueStaff, store.venues)));
         break;
       case "PUT /api/v1/account/consents/:kind": {
-        const { granted } = await body(request, ConsentBody, "A consent change is { granted: true } or { granted: false }.");
-        data = settle(await changeConsent(accounts, { userId, kind: found.a ?? null, granted }));
+        const { granted, version } = await body(request, ConsentBody, 'A consent change is { "granted": true, "version": "<the version you read>" } or { "granted": false }.');
+        data = settle(await changeConsent(accounts, { userId, kind: found.a ?? null, granted, version: version ?? null }));
         break;
       }
       case "POST /api/v1/account/players": {
