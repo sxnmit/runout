@@ -34,6 +34,15 @@ export const OFF = "Rankings aren't switched on here yet.";
 
 export const NOT_LISTED = "This player has no rated matches, or has chosen to stay off public rankings.";
 
+/** The owner's own page while they're off public leaderboards: said first, so it never reads like a stranger's view. */
+export const ONLY_YOU = "Only you can see this page.";
+
+/** The owner's own page with nothing rated yet. */
+export const NOTHING_RATED_YET = "No rated matches yet. They show up here once a hall sends in an event's results.";
+
+/** Under a stranger's "No rankings here", for someone signed in who may be looking for their own page. */
+export const FIND_MINE = "Looking for your own page? My rankings opens it, even while you're off public leaderboards.";
+
 export const APPEAL_SENT = "Appeal sent. The venue's manager will look at it.";
 
 /** The leaderboard's filters, as the screen's address holds them. */

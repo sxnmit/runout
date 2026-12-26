@@ -49,6 +49,16 @@
               "scheme": "https",
               "host": "runout-dev.vercel.app",
               "pathPrefix": "/account/reset"
+            },
+            {
+              "scheme": "https",
+              "host": "runout-dev.vercel.app",
+              "pathPrefix": "/practice/shared/"
+            },
+            {
+              "scheme": "https",
+              "host": "runout-dev.vercel.app",
+              "pathPattern": "/leagues/........-....-....-....-............"
             }
           ],
           "category": [

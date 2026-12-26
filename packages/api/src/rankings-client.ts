@@ -3,7 +3,7 @@
 // player's or staff member's Supabase access token; Accounts (Team A) supplies
 // it, so until a sign-in exists those calls are offered as "sign in first".
 
-import type { AppealReply, LeaderboardReply, ProfileReply, RatedMatchReply } from "./rankings-contract.ts";
+import type { AppealReply, LeaderboardReply, MyAppealReply, ProfileReply, RatedMatchReply } from "./rankings-contract.ts";
 import type { GameType } from "@runout/domain/rating";
 
 export type RankingsResult<T> = { ok: true; data: T } | { ok: false; status: number; code: string; message: string; fields: string[] };
@@ -66,6 +66,9 @@ export const correctOnServer = (matchId: string, c: CorrectionRequest, opts: Opt
 
 export const appealOnServer = (matchId: string, reason: string, opts: Options) =>
   call<{ appeal: AppealReply }>("POST", `/matches/${encodeURIComponent(matchId)}/appeals`, { reason }, opts);
+
+/** The signed-in player's own appeals, open or decided, newest first, with the hall's note on a decided one. */
+export const myAppealsFromServer = (opts: Options) => call<{ appeals: MyAppealReply[] }>("GET", "/me/appeals", undefined, opts);
 
 export const appealsFromServer = (venueId: string, opts: Options) => call<{ appeals: AppealReply[] }>("GET", `/appeals?venueId=${encodeURIComponent(venueId)}`, undefined, opts);
 

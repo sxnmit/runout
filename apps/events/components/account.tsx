@@ -20,6 +20,7 @@ import { linkableSignups, type Linkable } from "@/lib/account-links";
 import { useAccount } from "@/lib/use-account";
 import { SignInEmail } from "@/components/sign-in-email";
 import { waitingInvite } from "@/lib/venue-invite";
+import { adminLinks } from "@/lib/admin/links";
 import "@/app/account.css";
 import { ClaimPastResults } from "./claim-past-results";
 import { ConsentBanner } from "./consent-banner";
@@ -342,6 +343,9 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
           </div>
         ))}
         <ClaimPastResults claim={client.claimPlayer} onLinked={() => void client.get().then((g) => g.ok && onChange(g.data.account))} />
+        {account.players.length > 0 && (
+          <Link href="/rankings/me">My rankings: your rating, matches and appeals</Link>
+        )}
       </section>
 
       <DeviceAccess token={token} />
@@ -356,6 +360,17 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
         <Link href="/account/venues">Your venues and their staff</Link>
         <Link href="/memberships">Your venue memberships</Link>
       </section>
+
+      {adminLinks(account.roles).length > 0 && (
+        <section className="card stack" aria-labelledby="admin-h">
+          <h2 id="admin-h" className="account-h2">Runout admin</h2>
+          {adminLinks(account.roles).map((l) => (
+            <Link key={l.href} href={l.href}>
+              {l.label}
+            </Link>
+          ))}
+        </section>
+      )}
 
       <section className="card stack" aria-labelledby="privacy-h">
         <h2 id="privacy-h" className="account-h2">Privacy</h2>

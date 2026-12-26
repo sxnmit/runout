@@ -10,7 +10,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { SITE_LINKS, isHere } from "../lib/site-links.ts";
+import { SITE_LINKS, accountLink, isHere } from "../lib/site-links.ts";
+import { dataUrl, fileUrl, loadModule, Mini, nodes, reactStub, text, type El } from "./mini-react.ts";
 import { venueErrorView } from "../lib/venue-form.ts";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -83,5 +84,42 @@ test("only a 404 says the venue isn't there; other failures offer a retry", () =
     const v = venueErrorView(status);
     assert.equal(v.retry, true, String(status));
     assert.notEqual(v.title, "Venue not found");
+  }
+});
+
+// The header's account link (audit gap: the site header had no Account or Sign in link).
+test("the header's account link: Account signed in or loading, Sign in back to this page signed out, none without accounts", () => {
+  assert.deepEqual(accountLink("in", "/rankings"), { href: "/account", label: "Account" });
+  assert.deepEqual(accountLink("loading", "/rankings"), { href: "/account", label: "Account" });
+  assert.equal(accountLink("off", "/rankings"), null);
+  assert.deepEqual(accountLink("signed-out", "/rankings/players/abc"), { href: `/account/sign-in?next=${encodeURIComponent("/rankings/players/abc")}`, label: "Sign in" });
+  // Home, an account page or anything that isn't a plain site path goes to sign-in alone, so it never loops or leaves the site.
+  for (const p of ["/", "/account", "/account/sign-in", "//evil.example/x", "https://evil.example", ""]) {
+    assert.deepEqual(accountLink("signed-out", p), { href: "/account/sign-in", label: "Sign in" }, p);
+  }
+});
+
+test("the site header draws the account link for who is signed in", async () => {
+  for (const [kind, label] of [["in", "Account"], ["signed-out", "Sign in"], ["off", null]] as const) {
+    const holder: { current: Mini | null } = { current: null };
+    const react = reactStub(holder);
+    const mod = await loadModule<{ SiteHeader: () => El }>("components/site-nav.tsx", {
+      ...react,
+      "next/navigation": dataUrl(`export const usePathname = () => "/leagues";`),
+      "@runout/ui": dataUrl(`export function Logo() { return { type: "logo", props: {} }; } export function ThemeToggle() { return { type: "theme", props: {} }; }`),
+      "@/lib/site-links": fileUrl("lib/site-links.ts"),
+      "@/lib/account-token": dataUrl(`export const useSignIn = () => ({ kind: ${JSON.stringify(kind)} });`),
+      "@/app/site-nav.css": dataUrl(""),
+    });
+    const m = new Mini(() => ({ type: mod.SiteHeader, props: {} }));
+    holder.current = m;
+    m.render();
+    const links = nodes(m.tree).filter((x) => x.type === "a" && String(x.props.className ?? "").includes("site-account"));
+    if (label === null) assert.equal(links.length, 0, "no account link without accounts");
+    else {
+      assert.equal(links.length, 1, kind);
+      assert.equal(text(links[0]), label);
+      assert.equal(links[0].props.href, kind === "in" ? "/account" : `/account/sign-in?next=${encodeURIComponent("/leagues")}`);
+    }
   }
 });

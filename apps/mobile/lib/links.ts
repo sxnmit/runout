@@ -5,7 +5,10 @@
 // tests/links.test.ts checks app.json, this list and both apps' routes agree.
 //
 // Every event link goes through /open/<id> first, which checks the event still exists and
-// then opens /event/<id> (or Not found). Nothing here ever opens an address outside Runout.
+// then opens /event/<id> (or Not found). A shared drill (/practice/shared/<token>) opens the
+// phone's /drills/shared/<token>, and a league page (/leagues/<id>) the league screen.
+// Nothing here ever opens an address outside Runout.
+import { parseShareToken } from "@runout/domain/drills";
 import { apiBase } from "./api.ts";
 import type { Fetched } from "./public-event.ts";
 import { eventIdFrom } from "./standings.ts";
@@ -56,7 +59,19 @@ export function linkHosts(origin: string = WEB_ORIGIN): ReadonlySet<string> {
 
 const LINK_HOSTS = linkHosts();
 
-export const LINK_PATHS = [
+/** Where an event link whose id can't be an event goes. */
+export const NOT_FOUND_PATH = "/+not-found";
+
+export type LinkPath = {
+  prefix: string;
+  /** The web page and the phone screen it opens, checked by tests/links.test.ts. */
+  web: string;
+  app: string;
+  /** "uuid": only the prefix and one id, exactly (so /leagues/new and /leagues/<id>/manage stay on the web). */
+  tail?: "uuid";
+};
+
+export const LINK_PATHS: readonly LinkPath[] = [
   /** An event's live standings: /live/<event id>. */
   { prefix: "/live/", web: "app/live/[id]/page.tsx", app: "app/live/[id].tsx" },
   /** A sign-up page, which the sign-up QR code points to: /join/<event id>. */
@@ -65,7 +80,21 @@ export const LINK_PATHS = [
   { prefix: "/leagues/team/join", web: "app/leagues/team/join/page.tsx", app: "app/leagues/team/join.tsx" },
   /** The reset password email's link: /account/reset#<session>. /account itself is not claimed. */
   { prefix: "/account/reset", web: "app/account/reset/page.tsx", app: "app/account/reset.tsx" },
-] as const;
+  /** A drill someone shared: /practice/shared/<token>, the phone's /drills/shared/<token>. */
+  { prefix: "/practice/shared/", web: "app/practice/shared/[token]/page.tsx", app: "app/drills/shared/[token].tsx" },
+  /** A league's public page: /leagues/<league id>, with ?season=<id> when the link names one. */
+  { prefix: "/leagues/", tail: "uuid", web: "app/leagues/(public)/[leagueId]/page.tsx", app: "app/leagues/[leagueId]/index.tsx" },
+];
+
+/** The 36 characters of an id, as an iOS universal link component matches them (? is any one character). */
+const UUID_GLOB = "????????-????-????-????-????????????";
+
+/** The path the web app's apple-app-site-association lists for a link (apps/events/lib/app-links.ts). */
+export const iosLinkPath = (l: LinkPath) => (l.tail === "uuid" ? `${l.prefix}${UUID_GLOB}` : l.prefix.endsWith("/") ? `${l.prefix}*` : l.prefix);
+
+/** The Android intent filter's path for a link (app.json): a whole-path pattern for an id, else a prefix. */
+export const androidLinkPath = (l: LinkPath): { pathPrefix: string } | { pathPattern: string } =>
+  l.tail === "uuid" ? { pathPattern: `${l.prefix}${UUID_GLOB.replace(/\?/g, ".")}` } : { pathPrefix: l.prefix };
 
 /** Which link an event was opened from: the live view, the sign-up page, or the app's own. */
 export type From = "live" | "join" | "event";
@@ -76,17 +105,43 @@ export type EventLink = { eventId: string; from: From };
 const EVENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const EVENT_SHAPED = /^\/(live|join|event)(\/|$)/;
 
-/** The protocol and path of a Runout link, or null for anything else (another site, http, text). */
-function parse(input: string): { scheme: boolean; path: string } | null {
+/** The protocol, path and query of a Runout link, or null for anything else (another site, http, text). */
+function parse(input: string): { scheme: boolean; path: string; search: URLSearchParams } | null {
   let url: URL;
   try {
     url = new URL(input.trim());
   } catch {
     return null;
   }
-  if (url.protocol === "https:" && LINK_HOSTS.has(url.host)) return { scheme: false, path: url.pathname };
+  if (url.protocol === "https:" && LINK_HOSTS.has(url.host)) return { scheme: false, path: url.pathname, search: url.searchParams };
   // runout://live/abc: the URL parser reads "live" as the host.
-  if (url.protocol === "runout:") return { scheme: true, path: `/${url.host}${url.pathname}` };
+  if (url.protocol === "runout:") return { scheme: true, path: `/${url.host}${url.pathname}`, search: url.searchParams };
+  return null;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The phone screen for a shared drill or a league page link, or null when the path is
+ * neither: /practice/shared/<token> opens /drills/shared/<token>; /leagues/<id> opens
+ * /leagues/<id>, keeping only a ?season=<id> that is an id (and ?team=new, which opens the
+ * team form as on the web). A broken token or id opens Not found, never a screen.
+ */
+function pageOfPath(path: string, search: URLSearchParams): string | null {
+  const drill = /^\/practice\/shared\/([^/]+)\/*$/.exec(path);
+  if (drill) {
+    const token = parseShareToken(drill[1]);
+    return token ? `/drills/shared/${token}` : NOT_FOUND_PATH;
+  }
+  const league = /^\/leagues\/([^/]+)\/*$/.exec(path);
+  if (league && UUID.test(league[1])) {
+    const q = new URLSearchParams();
+    const season = search.get("season");
+    if (season && UUID.test(season)) q.set("season", season.toLowerCase());
+    if (q.has("season") && search.get("team") === "new") q.set("team", "new");
+    const qs = q.toString();
+    return `/leagues/${league[1].toLowerCase()}${qs ? `?${qs}` : ""}`;
+  }
   return null;
 }
 
@@ -122,8 +177,11 @@ export function openPath({ eventId, from }: EventLink): string {
 export function appPath(input: string): string | null {
   const event = eventLink(input);
   if (event) return openPath(event);
-  const path = parse(input)?.path.replace(/\/+$/, "");
-  if (!path) return null;
+  const link = parse(input);
+  const path = link?.path.replace(/\/+$/, "");
+  if (!link || !path) return null;
+  const page = pageOfPath(path, link.search);
+  if (page) return page === NOT_FOUND_PATH ? null : page;
   return LINK_PATHS.some((l) => !l.prefix.endsWith("/") && path === l.prefix) ? path : null;
 }
 
@@ -146,8 +204,6 @@ export function typedPath(input: string): string | null {
   return !text.includes(":") && !text.includes("/") && EVENT_ID.test(id) ? openPath({ eventId: id, from: "event" }) : null;
 }
 
-/** Where an event link whose id can't be an event goes. */
-export const NOT_FOUND_PATH = "/+not-found";
 
 /**
  * For app/+native-intent.tsx: the path a link from outside the app (a tap on a shared link,
@@ -156,10 +212,13 @@ export const NOT_FOUND_PATH = "/+not-found";
  * league invite (whose code is after #) and Expo's own dev links keep working.
  */
 export function systemPath(path: string): string {
-  const link = path.startsWith("/") ? { scheme: true, path: path.replace(/[?#].*$/, "") } : parse(path);
+  const link = path.startsWith("/") ? { scheme: true, path: path.replace(/[?#].*$/, ""), search: new URLSearchParams(/\?([^#]*)/.exec(path)?.[1] ?? "") } : parse(path);
   if (!link) return path;
   const event = eventOfPath(link.path, link.scheme);
   if (event) return openPath(event);
+  // A shared drill opens the phone's drill screen; a league page its league screen.
+  const page = pageOfPath(link.path, link.search);
+  if (page) return page;
   return EVENT_SHAPED.test(link.path) ? NOT_FOUND_PATH : path;
 }
 

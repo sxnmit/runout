@@ -2,26 +2,30 @@
 
 // The admin pages: /admin/people (find an account, grant or take away
 // director, venue_staff or admin, each after a question that says what
-// changes) and /admin/audit (the audit log, newest first, a page at a time,
-// filtered by action and by account). Signed-in admins only: everyone else
-// gets the app's not-found page (lib/admin/gate.ts). The steps are
-// lib/admin/people.ts and lib/admin/audit.ts; the server checks every rule again.
+// changes), /admin/audit (the audit log, newest first, a page at a time,
+// filtered by action and by account) and /admin/halls (find a hall page and
+// clear its link to a venue account, after a question). Signed-in admins only:
+// everyone else gets the app's not-found page (lib/admin/gate.ts). The steps
+// are lib/admin/people.ts, lib/admin/audit.ts and lib/admin/halls.ts; the
+// server checks every rule again.
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AccountClient } from "@runout/api/account-client";
+import { venueClient } from "@runout/api/venue-finder-client";
 import NotFound from "@/app/not-found";
 import { Page } from "@/components/account";
 import { useAccount } from "@/lib/use-account";
 import { adminGate } from "@/lib/admin/gate";
 import { ROLE_NAMES, START as PEOPLE_START, changesFor, describe, peopleController, shortId, yesLabel, type PeopleView, type RoleChange } from "@/lib/admin/people";
 import { START as AUDIT_START, accountFromSearch, actionName, auditController, entryView, linkInEntry, type AuditView } from "@/lib/admin/audit";
+import { START as HALLS_START, describeUnlink, hallsController, type HallCalls, type HallsView } from "@/lib/admin/halls";
 import { RemoveLink } from "@/components/remove-link";
 import "@/app/admin.css";
 
 const EYEBROW = "Runout admin";
 
-function AdminNav({ here }: { here: "people" | "audit" }) {
+function AdminNav({ here }: { here: "people" | "audit" | "halls" }) {
   return (
     <nav className="admin-nav" aria-label="Admin pages">
       <Link href="/admin/people" aria-current={here === "people" ? "page" : undefined}>
@@ -29,6 +33,9 @@ function AdminNav({ here }: { here: "people" | "audit" }) {
       </Link>
       <Link href="/admin/audit" aria-current={here === "audit" ? "page" : undefined}>
         Audit log
+      </Link>
+      <Link href="/admin/halls" aria-current={here === "halls" ? "page" : undefined}>
+        Hall pages
       </Link>
     </nav>
   );
@@ -274,6 +281,108 @@ function AuditScreen({ client }: { client: AccountClient }) {
       )}
     </Page>
   );
+}
+
+function HallsScreen({ calls }: { calls: HallCalls }) {
+  const [view, setView] = useState<HallsView>(HALLS_START);
+  const [words, setWords] = useState("");
+  const ctl = useMemo(() => hallsController(calls, setView), [calls]);
+  const yes = useRef<HTMLButtonElement | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const note = useRef<HTMLParagraphElement | null>(null);
+  const noteText = view.note?.text ?? null;
+  const hall = view.found;
+
+  // The question takes focus as it opens; a cancel puts focus back on Clear the link.
+  useEffect(() => {
+    if (view.asking) yes.current?.focus();
+    else opener.current?.focus();
+  }, [view.asking]);
+  useEffect(() => {
+    if (noteText) note.current?.focus();
+  }, [noteText]);
+
+  return (
+    <Page eyebrow={EYEBROW} title="Hall pages">
+      <AdminNav here="halls" />
+      <form
+        className="card stack"
+        role="search"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void ctl.find(words);
+        }}
+      >
+        <label className="field">
+          <span>Hall page link or id</span>
+          <input className="input" type="search" value={words} onChange={(e) => setWords(e.target.value)} autoComplete="off" spellCheck={false} />
+        </label>
+        <button className="btn primary" type="submit" disabled={view.busy || words.trim().length === 0}>
+          {view.busy && !view.asking ? "Looking" : "Find"}
+        </button>
+        <p className="small muted">Use this when a hall page is linked to the wrong venue account and its owners can&apos;t clear it themselves.</p>
+      </form>
+
+      {view.note && (
+        <p className={view.note.kind === "error" ? "banner admin-note admin-warn" : "banner admin-note"} role={view.note.kind === "error" ? "alert" : "status"} ref={note} tabIndex={-1}>
+          {view.note.text}
+        </p>
+      )}
+
+      {hall && (
+        <section className="card stack admin-person" aria-label="Hall page found">
+          <div className="account-row">
+            <h2 className="account-h2">
+              {hall.name}
+              {hall.hidden && <span className="tag"> (hidden)</span>}
+            </h2>
+            <Link className="small" href={`/venues/${hall.id}`}>
+              Open the page
+            </Link>
+          </div>
+          <p className="small muted">
+            {hall.city ? `${hall.city} · ` : ""}
+            {hall.venueAccountId ? `Linked to venue account ${hall.venueAccountId}` : "Not linked to a venue account"}
+          </p>
+          {hall.venueAccountId && !view.asking && (
+            <div className="btn-row">
+              <button className="btn small danger" type="button" ref={opener} disabled={view.busy} onClick={() => ctl.ask()}>
+                Clear the link
+              </button>
+            </div>
+          )}
+          {view.asking && hall.venueAccountId && (
+            <div className="admin-confirm stack" role="alertdialog" aria-labelledby="unlink-ask">
+              <p id="unlink-ask">{describeUnlink(hall)}</p>
+              <div className="btn-row">
+                <button ref={yes} className="btn danger small" type="button" disabled={view.busy} onClick={() => void ctl.confirm()}>
+                  {view.busy ? "Clearing" : "Yes, clear the link"}
+                </button>
+                <button className="btn small" type="button" disabled={view.busy} onClick={() => ctl.cancel()}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+    </Page>
+  );
+}
+
+export function AdminHalls() {
+  const { state } = useAccount();
+  const gate = adminGate(state);
+  // Both calls send the admin's own token; the server checks the admin role again on each.
+  const calls = useMemo<HallCalls | null>(() => {
+    if (state.kind !== "ready") return null;
+    const venues = venueClient(state.token);
+    return { get: venues.get, unlinkHallAccount: state.client.unlinkHallAccount };
+  }, [state]);
+  if (gate === "wait") return <main className="app" aria-busy="true" />;
+  if (gate === "not-found" || !calls) return <NotFound />;
+  return <HallsScreen calls={calls} />;
 }
 
 export function AdminPeople() {

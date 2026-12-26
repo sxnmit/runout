@@ -10,7 +10,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
@@ -159,6 +159,9 @@ async function loadScreens(h: { current: Harness | null }, state: () => AccountS
     "@/lib/admin/gate": file("lib/admin/gate.ts"),
     "@/lib/admin/people": file("lib/admin/people.ts"),
     "@/lib/admin/audit": file("lib/admin/audit.ts"),
+    "@/lib/admin/halls": file("lib/admin/halls.ts"),
+    // The hall page read: whichever fake the test set, given the token it was built with.
+    "@runout/api/venue-finder-client": mod(`export const venueClient = (token) => globalThis.__adminVenues(token);`),
     "@/app/admin.css": mod(""),
     // Pressed on its own in claims-screens.test.ts.
     "@/components/remove-link": mod(`export function RemoveLink(p) { return { type: "remove-link", props: p }; }`),
@@ -167,7 +170,7 @@ async function loadScreens(h: { current: Harness | null }, state: () => AccountS
     assert.ok(spec in stubs, `admin.tsx imports ${spec}, which the harness doesn't know`);
     return `${lead}"${stubs[spec]}"`;
   });
-  return (await import(mod(wired))) as { AdminPeople: () => unknown; AdminAudit: () => unknown };
+  return (await import(mod(wired))) as { AdminPeople: () => unknown; AdminAudit: () => unknown; AdminHalls: () => unknown };
 }
 
 const settle = async () => {
@@ -212,7 +215,7 @@ function fakeClient(answers: { find?: Answer<FindAccountsReply>[]; role?: Answer
 }
 
 /** `afterReload`: the account useAccount reads again when the screen asks it to (none: it stays as it was). */
-async function draw(which: "AdminPeople" | "AdminAudit", state: AccountState, afterReload?: () => AccountState) {
+async function draw(which: "AdminPeople" | "AdminAudit" | "AdminHalls", state: AccountState, afterReload?: () => AccountState) {
   const ref: { current: Harness | null } = { current: null };
   let now = state;
   const reloads = { count: 0 };
@@ -264,13 +267,27 @@ async function draw(which: "AdminPeople" | "AdminAudit", state: AccountState, af
   return { h, all, button, press, type, submit, choose, reloads, shown: () => text(h.tree) };
 }
 
+type VenueAnswer = Answer<{ venue: { id: string; name: string; city: string; hidden: boolean; venueAccountId: string | null } }>;
+/** A fake hall page reader: records each read with the token the client was built with. */
+function fakeVenues(answers: VenueAnswer[]) {
+  const sent: string[] = [];
+  (globalThis as Record<string, unknown>).__adminVenues = (token: string) => ({
+    async get(id: string) {
+      sent.push(`get ${id} as ${token}`);
+      return answers.length > 1 ? answers.shift()! : (answers[0] ?? { ok: false, code: "internal", message: "no answer set", field: null, status: 500 });
+    },
+  });
+  return { sent };
+}
+
 const ready = (roles: AccountReply["roles"], client: unknown): AccountState => ({ kind: "ready", email: "ann@example.com", account: me(roles), client: client as never, token: "t" });
 
 (globalThis as unknown as { window: unknown }).window = { location: { search: "" } };
 
 test("a non-admin, a signed-out visitor and a build without accounts all get the app's not-found page, and nothing is asked of the server", async () => {
-  for (const which of ["AdminPeople", "AdminAudit"] as const) {
+  for (const which of ["AdminPeople", "AdminAudit", "AdminHalls"] as const) {
     const { client, sent } = fakeClient({});
+    const venues = fakeVenues([]);
     for (const state of [
       ready(["player", "director", "venue_staff"], client),
       { kind: "signed-out" } as AccountState,
@@ -284,6 +301,7 @@ test("a non-admin, a signed-out visitor and a build without accounts all get the
     const waiting = await draw(which, { kind: "loading" });
     assert.equal(waiting.shown(), "", "while loading: an empty page, not the admin screen");
     assert.deepEqual(sent, [], `${which}: no admin call for a non-admin`);
+    assert.deepEqual(venues.sent, [], `${which}: no hall page read for a non-admin`);
   }
 });
 
@@ -426,4 +444,93 @@ test("audit: an account in the address (?account=, from People and roles) filter
   (globalThis as unknown as { window: { location: { search: string } } }).window.location.search = "";
   assert.deepEqual(sent, [`audit before=- action=- account=${BOB}`]);
   assert.match(t.shown(), /Only entries for Bob Ray/, "named from the entries");
+});
+
+// ---------------------------------------------------------------------------
+// Hall pages: clear a hall page's link to a venue account (audit gap: the
+// admin route existed with no screen)
+// ---------------------------------------------------------------------------
+
+const HALL = "c0000000-0000-4000-8000-0000000000c1";
+const ACCOUNT = "e0000000-0000-4000-8000-0000000000e1";
+const hallAnswer = (venueAccountId: string | null, hidden = false): VenueAnswer => ({ ok: true, data: { venue: { id: HALL, name: "Shy Lounge", city: "Toronto", hidden, venueAccountId } } });
+
+function hallClient(unlink: Answer<{ id: string; venueAccountId: string | null }>[]) {
+  const made = fakeClient({});
+  const sent = made.sent;
+  Object.assign(made.client, {
+    async unlinkHallAccount(id: string) {
+      sent.push(`DELETE hall ${id}`);
+      return unlink.length > 1 ? unlink.shift()! : unlink[0];
+    },
+  });
+  return made;
+}
+
+test("hall pages: a pasted link finds the hall (hidden ones too); one tap on Clear only asks; Cancel sends nothing; the yes sends once and reads it again", async () => {
+  const { client, sent } = hallClient([{ ok: true, data: { id: HALL, venueAccountId: null } }]);
+  const venues = fakeVenues([hallAnswer(ACCOUNT, true), hallAnswer(null, true)]);
+  const t = await draw("AdminHalls", ready(["player", "admin"], client));
+  assert.match(t.shown(), /Hall pages/);
+  await t.type(`https://runout-dev.vercel.app/venues/${HALL.toUpperCase()}`);
+  await t.submit();
+  assert.deepEqual(venues.sent, [`get ${HALL} as t`], "read with the admin's own token, by id only");
+  assert.match(t.shown(), /Shy Lounge \(hidden\)/);
+  assert.match(t.shown(), new RegExp(`Linked to venue account ${ACCOUNT}`));
+
+  await t.press("Clear the link");
+  assert.deepEqual(sent, [], "one tap only asks");
+  assert.match(t.shown(), /stops showing that venue's membership plans/);
+  assert.match(t.shown(), /written to the audit log/);
+  await t.press("Cancel");
+  assert.deepEqual(sent, []);
+  assert.equal(t.all().filter((n) => n.props.role === "alertdialog").length, 0);
+
+  await t.press("Clear the link");
+  const yes = t.button("Yes, clear the link");
+  (yes.props.onClick as () => void)();
+  (yes.props.onClick as () => void)();
+  await settle();
+  assert.deepEqual(sent, [`DELETE hall ${HALL}`], "the yes sends once");
+  assert.deepEqual(venues.sent.slice(1), [`get ${HALL} as t`], "then reads the hall page again");
+  assert.match(t.shown(), /Shy Lounge is no longer linked to a venue account/);
+  assert.match(t.shown(), /Not linked to a venue account/);
+  assert.equal(t.all().filter((n) => n.type === "button" && text(n) === "Clear the link").length, 0);
+});
+
+test("hall pages: another site's word or a broken id reads nothing; an unlinked hall has nothing to clear; a refusal shows its words", async () => {
+  const { client, sent } = hallClient([{ ok: false, code: "forbidden", message: "Only a Runout admin can do this.", field: null, status: 403 }]);
+  const venues = fakeVenues([hallAnswer(null), hallAnswer(ACCOUNT)]);
+  const t = await draw("AdminHalls", ready(["player", "admin"], client));
+  for (const bad of ["shy lounge", "https://runout-dev.vercel.app/venues/not-an-id", `https://runout-dev.vercel.app/venues/${HALL}/edit`]) {
+    await t.type(bad);
+    await t.submit();
+    assert.match(t.shown(), /isn't a hall page's link/, bad);
+  }
+  assert.deepEqual(venues.sent, [], "nothing read for a link that isn't one");
+
+  await t.type(HALL);
+  await t.submit();
+  assert.match(t.shown(), /isn't linked to a venue account\. Nothing to clear\./);
+  assert.equal(t.all().filter((n) => n.type === "button" && text(n) === "Clear the link").length, 0);
+
+  // Linked now, but the server refuses (the role went away meanwhile): its words, and nothing claims success.
+  await t.submit();
+  await t.press("Clear the link");
+  await t.press("Yes, clear the link");
+  assert.deepEqual(sent, [`DELETE hall ${HALL}`]);
+  assert.match(t.shown(), /Only a Runout admin can do this\./);
+  assert.doesNotMatch(t.shown(), /no longer linked/);
+});
+
+// The account page lists the admin pages for an admin only (audit gap: /admin was linked from nowhere).
+test("an admin's account page lists every admin page, each a real page; nobody else's lists any", async () => {
+  const { ADMIN_LINKS, adminLinks } = await import("../lib/admin/links.ts");
+  assert.deepEqual(adminLinks(["player", "admin"]).map((l) => l.href), ["/admin/people", "/admin/audit", "/admin/halls"]);
+  for (const roles of [[], ["player"], ["player", "director", "venue_staff"]]) assert.deepEqual(adminLinks(roles), [], roles.join());
+  for (const l of ADMIN_LINKS) assert.ok(existsSync(join(root, "app", l.href, "page.tsx")), `${l.href} has a page`);
+  const account = readFileSync(join(root, "components/account.tsx"), "utf8");
+  assert.match(account, /adminLinks\(account\.roles\)\.map/, "the account page draws the list it is given");
+  assert.match(account, /href="\/rankings\/me"/, "and links My rankings for a player");
+  assert.ok(existsSync(join(root, "app/rankings/me/page.tsx")));
 });
