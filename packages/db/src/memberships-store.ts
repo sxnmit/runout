@@ -42,6 +42,8 @@ export interface MembershipsTx {
   bySubscription(subscriptionId: string, lock?: boolean): Promise<MembershipRow | null>;
   /** The venue's memberships with each member's name, newest first, optionally of one status. */
   members(venueId: string, status: MembershipStatus | null): Promise<MemberListRow[]>;
+  /** Writes the audit entry for one member list download by an owner or manager (0244): ids and the row count only. Refused (42501) for anyone else. */
+  membersExported(venueId: string, actor: string, rows: number): Promise<void>;
   addMembership(m: Omit<MembershipRow, "id" | "createdAt">, at: number): Promise<MembershipRow>;
   /** Writes status, times and Stripe ids; never the plan, venue, user or price. */
   putMembership(m: MembershipRow, at: number): Promise<void>;
@@ -233,6 +235,9 @@ function membershipsTx(sql: Sql): MembershipsTx {
       );
       const byUser = await names([...new Set(rows.map((r) => r.user_id))]);
       return rows.map((r) => ({ ...membershipOf(r), planName: r.plan_name, name: byUser.get(r.user_id) ?? null }));
+    },
+    async membersExported(venueId, actor, rows) {
+      await sql.query(`select public.server_venue_members_exported($1::uuid, $2::uuid, $3::int)`, [actor, venueId, rows]);
     },
     async addMembership(m, at) {
       const r = await one(

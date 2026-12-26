@@ -23,6 +23,8 @@ export type MemberRow = {
   periodEnd: number | null;
   cancelAt: number | null;
 };
+/** A hall's member list download: what goes in it is in @runout/domain/membership-export. */
+export type MembersExport = { fileName: string; csv: string; rows: number };
 /** An event's entry for the caller: the member price when the event is at a venue where their membership runs. */
 export type EventPrice = Price & { venueId: string | null; venueName: string | null };
 /** An event at a venue, as the venue's staff see it. */
@@ -77,6 +79,9 @@ export const membershipClient = (token: string | null, opts: MembershipClientOpt
     call<{ membership: Membership; checkoutUrl: string }>(token, "POST", `${v(venueId)}/plans/${encodeURIComponent(planId)}/join`, undefined, opts),
   members: (venueId: string, status?: MembershipStatus) =>
     call<{ members: MemberRow[] }>(token, "GET", `${v(venueId)}/members${status ? `?status=${status}` : ""}`, undefined, opts),
+  /** The member list as a CSV file (owner or manager only): the file's name, its text and how many members are in it. */
+  exportMembers: (venueId: string, status?: MembershipStatus) =>
+    call<MembersExport>(token, "GET", `${v(venueId)}/members/export${status ? `?status=${status}` : ""}`, undefined, opts),
   cancelMember: (venueId: string, membershipId: string) =>
     call<{ membership: Membership }>(token, "POST", `${v(venueId)}/members/${encodeURIComponent(membershipId)}/cancel`, undefined, opts),
   /** The caller's entry for an event (no token: the full price). entryCents is the event's entry fee in cents. */

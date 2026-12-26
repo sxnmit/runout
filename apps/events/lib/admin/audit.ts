@@ -47,6 +47,7 @@ const ACTION_NAMES: Record<string, string> = {
   "role.granted": "Gave a role",
   "role.revoked": "Took a role away",
   "audit.purged": "Cleared old log entries",
+  "venue.members_exported": "Downloaded a hall's member list",
 };
 
 /** An action in plain words: known ones by name, others from their parts (venue.staff_added: "Venue: staff added"). */

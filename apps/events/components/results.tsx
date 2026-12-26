@@ -5,20 +5,11 @@ import type { Tournament } from "@runout/domain/engine";
 import { csvFile, exportFileName, fargoIdsFrom, gameRows, standingRows, summaryText } from "@/components/results-export";
 import { fetchRegistrations } from "@/lib/signup-api";
 import { cloudEnabled } from "@/lib/store";
+import { saveTextFile } from "@/lib/download";
 
 type Ids = { status: "none" | "loading" | "ready" | "failed"; ids: Map<string, string> };
 
-/** Saves text as a file on this device, through a temporary link. */
-function download(fileName: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+const download = (fileName: string, text: string) => saveTextFile(fileName, text);
 
 /**
  * The director's results: a games list and the standings as spreadsheet files,

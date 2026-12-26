@@ -49,11 +49,12 @@ import {
   type PlanInput,
 } from "@runout/domain/membership";
 import { MIN_KEY_LENGTH, MAX_KEY_LENGTH, sameKey } from "@runout/domain/access";
-import { StoreUnavailable, type MembershipRow, type MembershipsStore, type MembershipsTx } from "@runout/db/server";
+import { StoreUnavailable, type MemberListRow, type MembershipRow, type MembershipsStore, type MembershipsTx } from "@runout/db/server";
 import { ERROR_STATUS, EventId, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { BillingFailed, verifyStripeSignature, type Billing } from "./billing.ts";
 import { codeOf, isJson, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
-import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
+import { callerOf, check, memberExportLimits, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
+import { membersCsv, membersFileName } from "@runout/domain/membership-export";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
 import { presentedHashWith } from "./device-keys.ts";
 
@@ -87,6 +88,7 @@ type RouteName =
   | "POST /venues/:venueId/plans/:planId/join"
   | "GET /venues/:venueId/price"
   | "GET /venues/:venueId/members"
+  | "GET /venues/:venueId/members/export"
   | "POST /venues/:venueId/members/:membershipId/cancel"
   | "GET /venues/:venueId/events"
   | "GET /events/:eventId/price"
@@ -132,6 +134,7 @@ function route(method: string, full: string): Matched | null {
   if (kind === "price") return item === undefined && method === "GET" ? { name: "GET /venues/:venueId/price", venue } : null;
   if (kind === "members") {
     if (item === undefined) return method === "GET" ? { name: "GET /venues/:venueId/members", venue } : null;
+    if (item === "export" && action === undefined) return method === "GET" ? { name: "GET /venues/:venueId/members/export", venue } : null;
     return action === "cancel" && method === "POST" ? { name: "POST /venues/:venueId/members/:membershipId/cancel", venue, item } : null;
   }
   if (item === undefined) {
@@ -161,6 +164,7 @@ const MAX_BODY_BYTES = 2_048;
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 
 const PLAN_MANAGERS = ["owner", "manager"];
+const EXPORT_MANAGERS_ONLY = "Only the hall's owner or a manager can download the member list.";
 const VENUE_STAFF = ["owner", "manager", "staff"];
 
 const idOf = (raw: string | undefined): string | null => {
@@ -601,14 +605,52 @@ export async function endMembershipsOf(deps: Pick<MembershipsDeps, "store" | "bi
 // The venue's staff
 // ---------------------------------------------------------------------------
 
+/**
+ * A member as the member list sends it to the venue's staff: no email, phone,
+ * price, start day or Stripe id. The download is written from these same rows,
+ * so the file can't hold a field the list doesn't send.
+ */
+const listRow = (m: MemberListRow) => ({
+  membershipId: m.id,
+  userId: m.userId,
+  name: m.name,
+  planId: m.planId,
+  planName: m.planName,
+  status: m.status,
+  periodEnd: m.periodEnd,
+  cancelAt: m.cancelAt,
+});
+
 async function members({ store, userId }: Ctx, venueId: string | null, statusRaw: string | null) {
   if (statusRaw !== null && !isMembershipStatus(statusRaw)) invalid("status", "status is pending, active, cancelling, past_due or cancelled.");
   return store.run(async (tx) => {
     const venue = await requireRole(tx, venueId, userId as string, VENUE_STAFF);
     const rows = await tx.members(venue, (statusRaw as MembershipStatus | null) ?? null);
-    return {
-      members: rows.map((m) => ({ membershipId: m.id, userId: m.userId, name: m.name, planId: m.planId, planName: m.planName, status: m.status, periodEnd: m.periodEnd, cancelAt: m.cancelAt })),
-    };
+    return { members: rows.map(listRow) };
+  });
+}
+
+/**
+ * The member list as a CSV file, for the hall's owner or a manager only (plain
+ * staff see the list but can't take a copy away). The list's own rows
+ * (listRow) and filter, written by @runout/domain/membership-export: name,
+ * plan, status, paid-through and end dates, never an email, phone, id or the
+ * day a member started. The audit entry (0244: ids and the row
+ * count) is written in the same transaction, so a file goes out only when its
+ * entry is kept. The reply is JSON like every route here, never cached.
+ */
+async function exportMembers({ store, now, userId }: Ctx, venueId: string | null, statusRaw: string | null) {
+  if (statusRaw !== null && !isMembershipStatus(statusRaw)) invalid("status", "status is pending, active, cancelling, past_due or cancelled.");
+  return store.run(async (tx) => {
+    // Plain staff are told why; anyone not on the staff gets the same answer as for no such hall.
+    const role = venueId ? await tx.venueRole(venueId, userId as string) : null;
+    if (role === "staff") refuse({ code: "forbidden", message: EXPORT_MANAGERS_ONLY });
+    const venue = await requireRole(tx, venueId, userId as string, PLAN_MANAGERS);
+    const hall = await tx.venue(venue);
+    if (!hall) notFound();
+    const rows = await tx.members(venue, (statusRaw as MembershipStatus | null) ?? null);
+    await tx.membersExported(venue, userId as string, rows.length);
+    return { fileName: membersFileName((hall as { name: string }).name, now), csv: membersCsv(rows.map(listRow)), rows: rows.length };
   });
 }
 
@@ -797,6 +839,14 @@ export async function handleMemberships(request: Request, deps: MembershipsDeps)
         case "GET /venues/:venueId/members":
           data = await members(ctx, venueId, url.searchParams.get("status"));
           break;
+        case "GET /venues/:venueId/members/export": {
+          // On top of the per-minute count every route adds to: a copy of the whole list is rarer than a look at it.
+          const counted = memberExportLimits(userOf(ctx.userId as string, limits.secret), now);
+          const tooMany = overLimit(counted, (await store.limit(check(now, counted, []))).counts, now);
+          if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
+          data = await exportMembers(ctx, venueId, url.searchParams.get("status"));
+          break;
+        }
         case "POST /venues/:venueId/members/:membershipId/cancel":
           data = await change(ctx, itemId, "cancel", found.venue ?? "");
           break;
