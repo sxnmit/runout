@@ -3,11 +3,13 @@
 // Practice (/practice, issue #293): the drill library, logging a practice
 // session, and progress per drill. A player who isn't signed in can read the
 // built-in drills; making drills, logging and progress need a sign-in, since
-// they are kept on the player's account (D-A2-01).
+// they are kept on the player's account (D-A2-01). "Your data" downloads or
+// deletes all of it (components/practice-data.tsx).
 
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { SiteHeader } from "@/components/site-nav";
+import DataTab from "@/components/practice-data";
 import { LEVELS, SCORE_KINDS, SKILLS, library, type DrillProgress, type LibraryDrill } from "@runout/domain/drills";
 import type { DrillReply, LibraryReply, ProgressReply, SessionReply, SessionsReply, ShareReply } from "@runout/api/contract";
 import { drillPath, practiceCall, type PracticeResult } from "@/lib/practice-api";
@@ -35,8 +37,10 @@ import {
 } from "@/lib/practice-view";
 import "@/app/practice.css";
 
-type Tab = "library" | "log" | "progress";
+type Tab = "library" | "log" | "progress" | "data";
 type Errors = Record<string, string>;
+
+const TAB_NAMES: Record<Tab, string> = { library: "Drills", log: "Log practice", progress: "Progress", data: "Your data" };
 
 /** Field errors from a refused call, by field path, plus one message for the form. */
 function errorsOf(result: PracticeResult<unknown>): Errors {
@@ -87,7 +91,7 @@ export default function Practice() {
         </div>
         {token === null && (
           <p className="banner" role="status">
-            <Link href="/account/sign-in">Sign in</Link> to Runout to make your own drills, log practice and see your progress. The built-in drills are open to everyone.
+            <Link href="/account/sign-in">Sign in</Link> to Runout to make your own drills, log practice, see your progress and download or delete your practice data. The built-in drills are open to everyone.
           </p>
         )}
         {problem && (
@@ -96,15 +100,16 @@ export default function Practice() {
           </p>
         )}
         <nav className="practice-tabs" aria-label="Practice">
-          {(["library", "log", "progress"] as const).map((t) => (
+          {(["library", "log", "progress", "data"] as const).map((t) => (
             <button key={t} type="button" aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)} disabled={t !== "library" && !token}>
-              {t === "library" ? "Drills" : t === "log" ? "Log practice" : "Progress"}
+              {TAB_NAMES[t]}
             </button>
           ))}
         </nav>
         {tab === "library" && <LibraryTab drills={drills} token={token ?? null} onChange={reload} />}
         {tab === "log" && token && <LogTab drills={drills} token={token} />}
         {tab === "progress" && token && <ProgressTab token={token} />}
+        {tab === "data" && token && <DataTab token={token} onDeleted={reload} />}
       </div>
     </main>
   );
