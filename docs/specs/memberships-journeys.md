@@ -16,8 +16,9 @@ Venue owner or manager
 4. See members (staff can too): name, plan, status, when the period ends, when it will cancel. Filter by status.
    No email or phone in the list.
 5. Cancel a member's membership (owner or manager): it ends at the end of the paid period.
-6. Download the members shown (owner or manager; plain staff are told only owners and managers can): a CSV file
-   with name, plan, status, started, paid through and ends, never an email, phone or id. Every cell that a
+6. Download the members shown (owner or manager; plain staff see no download button, and the server refuses them
+   in its own words): a CSV file with the list's fields only (name, plan, status, paid-through and end dates),
+   never an email, phone, id or the day a member started. Every cell that a
    spreadsheet would run as a formula gets a leading apostrophe. Each download is audited (ids and the row count).
 
 Player

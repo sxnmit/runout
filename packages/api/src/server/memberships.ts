@@ -49,7 +49,7 @@ import {
   type PlanInput,
 } from "@runout/domain/membership";
 import { MIN_KEY_LENGTH, MAX_KEY_LENGTH, sameKey } from "@runout/domain/access";
-import { StoreUnavailable, type MembershipRow, type MembershipsStore, type MembershipsTx } from "@runout/db/server";
+import { StoreUnavailable, type MemberListRow, type MembershipRow, type MembershipsStore, type MembershipsTx } from "@runout/db/server";
 import { ERROR_STATUS, EventId, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { BillingFailed, verifyStripeSignature, type Billing } from "./billing.ts";
 import { codeOf, isJson, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
@@ -605,22 +605,37 @@ export async function endMembershipsOf(deps: Pick<MembershipsDeps, "store" | "bi
 // The venue's staff
 // ---------------------------------------------------------------------------
 
+/**
+ * A member as the member list sends it to the venue's staff: no email, phone,
+ * price, start day or Stripe id. The download is written from these same rows,
+ * so the file can't hold a field the list doesn't send.
+ */
+const listRow = (m: MemberListRow) => ({
+  membershipId: m.id,
+  userId: m.userId,
+  name: m.name,
+  planId: m.planId,
+  planName: m.planName,
+  status: m.status,
+  periodEnd: m.periodEnd,
+  cancelAt: m.cancelAt,
+});
+
 async function members({ store, userId }: Ctx, venueId: string | null, statusRaw: string | null) {
   if (statusRaw !== null && !isMembershipStatus(statusRaw)) invalid("status", "status is pending, active, cancelling, past_due or cancelled.");
   return store.run(async (tx) => {
     const venue = await requireRole(tx, venueId, userId as string, VENUE_STAFF);
     const rows = await tx.members(venue, (statusRaw as MembershipStatus | null) ?? null);
-    return {
-      members: rows.map((m) => ({ membershipId: m.id, userId: m.userId, name: m.name, planId: m.planId, planName: m.planName, status: m.status, periodEnd: m.periodEnd, cancelAt: m.cancelAt })),
-    };
+    return { members: rows.map(listRow) };
   });
 }
 
 /**
  * The member list as a CSV file, for the hall's owner or a manager only (plain
- * staff see the list but can't take a copy away). The same rows and filter as
- * the list, written by @runout/domain/membership-export: name, plan, status and
- * dates, never an email, phone or id. The audit entry (0244: ids and the row
+ * staff see the list but can't take a copy away). The list's own rows
+ * (listRow) and filter, written by @runout/domain/membership-export: name,
+ * plan, status, paid-through and end dates, never an email, phone, id or the
+ * day a member started. The audit entry (0244: ids and the row
  * count) is written in the same transaction, so a file goes out only when its
  * entry is kept. The reply is JSON like every route here, never cached.
  */
@@ -635,7 +650,7 @@ async function exportMembers({ store, now, userId }: Ctx, venueId: string | null
     if (!hall) notFound();
     const rows = await tx.members(venue, (statusRaw as MembershipStatus | null) ?? null);
     await tx.membersExported(venue, userId as string, rows.length);
-    return { fileName: membersFileName((hall as { name: string }).name, now), csv: membersCsv(rows), rows: rows.length };
+    return { fileName: membersFileName((hall as { name: string }).name, now), csv: membersCsv(rows.map(listRow)), rows: rows.length };
   });
 }
 

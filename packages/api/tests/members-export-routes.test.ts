@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
 import { freshDatabase, membershipsSeedSql, pgliteMembershipsStore } from "@runout/db/local";
 import { handleMemberships } from "../src/server/index.ts";
+import { MEMBER_EXPORT_COLUMNS, exportDay } from "@runout/domain/membership-export";
 import {
   baseSeed,
   fakeBilling,
@@ -105,15 +106,77 @@ test("an owner or a manager downloads the hall's members as CSV: the list's fiel
     assert.equal(r.body.data.rows, 2);
     assert.equal(r.body.data.fileName, "shy-lounge-members-2026-12-17.csv");
     const lines = (r.body.data.csv as string).replace(/^\uFEFF/, "").trimEnd().split("\r\n");
-    assert.equal(lines[0], "Name,Plan,Status,Started,Paid through,Ends");
+    assert.equal(lines[0], "Name,Plan,Status,Paid through,Ends");
     assert.equal(lines.length, 3);
     // Bob joined last, so he is first, as on the list; his name and plan are written as text, not formulas.
-    assert.match(lines[1], /^"'=HYPERLINK\(""https:\/\/evil\.test"",""Bob""\)",'\+Gold @ night,Active,2026-12-17,\d{4}-\d{2}-\d{2},$/);
-    assert.match(lines[2], /^Ann Lee,Monthly regular,Active,2026-12-17,\d{4}-\d{2}-\d{2},$/);
+    assert.match(lines[1], /^"'=HYPERLINK\(""https:\/\/evil\.test"",""Bob""\)",'\+Gold @ night,Active,\d{4}-\d{2}-\d{2},$/);
+    assert.match(lines[2], /^Ann Lee,Monthly regular,Active,\d{4}-\d{2}-\d{2},$/);
     for (const hidden of await secrets(s.pg, [U_ANN, U_BOB, U_OWNER, m.ann, m.bob, m.annOther, m.monthly, m.plus, m.other, SHY, OTHER])) {
       assert.ok(!JSON.stringify(r.body).includes(hidden), `the reply never holds ${hidden}`);
     }
     assert.doesNotMatch(r.body.data.csv, /Other monthly|Other Hall/, "nothing from the other hall");
+  }
+});
+
+/** One CSV line's cells (RFC 4180: quoted cells may hold commas and doubled quotes). */
+function cellsOf(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else cur += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+test("the file holds exactly what the member list gives that role: every column is a list field, every date is one the list sent", async () => {
+  const s = await setup();
+  const m = await members(s);
+  // Ann cancels, so the list has an end date too. Both members started on START's day, which the list never sends.
+  assert.equal((await s.call("POST", `/venues/${SHY}/members/${m.ann}/cancel`, { as: U_OWNER })).status, 200);
+  for (const who of [U_OWNER, U_MANAGER]) {
+    const list = await s.call("GET", `/venues/${SHY}/members`, { as: who });
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    const listed = list.body.data.members as Record<string, unknown>[];
+    assert.equal(listed.length, 2);
+    const sent = new Set(listed.flatMap((r) => Object.keys(r)));
+    for (const c of MEMBER_EXPORT_COLUMNS) assert.ok(sent.has(c.from), `column ${c.header} reads ${c.from}, which the member list never sends`);
+
+    const file = await s.call("GET", `/venues/${SHY}/members/export`, { as: who });
+    assert.equal(file.status, 200, JSON.stringify(file.body));
+    const csv = file.body.data.csv as string;
+    const lines = csv.replace(/^\uFEFF/, "").trimEnd().split("\r\n");
+    assert.deepEqual(cellsOf(lines[0]), MEMBER_EXPORT_COLUMNS.map((c) => c.header), "the header is the columns', nothing else");
+    assert.equal(lines.length, listed.length + 1);
+    // Rebuilt from the list's reply alone: the same members in the same order, one cell a column, and no date the list didn't send.
+    const listDays = new Set(
+      listed
+        .flatMap((r) => [r.periodEnd, r.cancelAt])
+        .filter((v) => v !== null)
+        .map((v) => exportDay(v as number)),
+    );
+    lines.slice(1).forEach((line, i) => {
+      const cells = cellsOf(line);
+      assert.equal(cells.length, MEMBER_EXPORT_COLUMNS.length, `row ${i + 1} has a cell no column names: ${line}`);
+      const r = listed[i];
+      assert.equal(cells[1].replace(/^'/, ""), r.planName);
+      assert.equal(cells[3], exportDay(r.periodEnd as number | null));
+      assert.equal(cells[4], exportDay(r.cancelAt as number | null));
+      for (const d of line.match(/\d{4}-\d{2}-\d{2}/g) ?? []) assert.ok(listDays.has(d), `${d} in the file is not a date the list sent`);
+    });
+    assert.ok(!csv.includes(exportDay(START)), "the day the members started is not in the list, so it is not in the file");
   }
 });
 
@@ -125,7 +188,7 @@ test("the status filter is the list's: only those members; a bad one is 400 and 
   const r = await s.call("GET", `/venues/${SHY}/members/export?status=cancelling`, { as: U_OWNER });
   assert.equal(r.status, 200);
   assert.equal(r.body.data.rows, 1);
-  assert.match(r.body.data.csv, /\r\nAnn Lee,Monthly regular,Ends at the end of the paid period,2026-12-17,(\d{4}-\d{2}-\d{2}),\1\r\n$/);
+  assert.match(r.body.data.csv, /\r\nAnn Lee,Monthly regular,Ends at the end of the paid period,(\d{4}-\d{2}-\d{2}),\1\r\n$/);
   assert.equal((await s.call("GET", `/venues/${SHY}/members/export?status=bogus`, { as: U_OWNER })).status, 400);
   assert.deepEqual((await audits(s.pg)).map((a) => a.detail.rows), [1]);
 });
@@ -181,7 +244,7 @@ test("a hall with no members downloads just the header row, and the download is 
   const r = await s.call("GET", `/venues/${SHY}/members/export`, { as: U_OWNER });
   assert.equal(r.status, 200);
   assert.equal(r.body.data.rows, 0);
-  assert.equal(r.body.data.csv, "\uFEFFName,Plan,Status,Started,Paid through,Ends\r\n");
+  assert.equal(r.body.data.csv, "\uFEFFName,Plan,Status,Paid through,Ends\r\n");
   assert.deepEqual((await audits(s.pg)).map((a) => a.detail), [{ venueId: SHY, rows: 0 }]);
 });
 

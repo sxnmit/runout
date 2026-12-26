@@ -9,7 +9,7 @@
 //   ManageMemberships  /memberships/manage/[venueId] the venue's staff: plans
 //                      (make, edit, close, reopen) for owners and managers, and
 //                      the member list (with cancel) for all staff, and its
-//                      download as a CSV file for owners and managers.
+//                      download as a CSV file, shown to owners and managers only.
 // The rules are the server's; these screens only show its answers.
 
 import Link from "next/link";
@@ -586,7 +586,7 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
             </select>
           </label>
         </div>
-        <MembersDownload venueId={venueId} client={c} status={filter} empty={!members?.length} onSay={say} onFail={setFailed} />
+        <MembersDownload venueId={venueId} token={session.token} client={c} status={filter} empty={!members?.length} onSay={say} onFail={setFailed} />
         {members === null && <p className="empty">Loading</p>}
         {members !== null && members.length === 0 && <p className="empty">No members to show.</p>}
         {members !== null && members.length > 0 && (

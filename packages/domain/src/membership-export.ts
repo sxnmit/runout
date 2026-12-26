@@ -3,9 +3,12 @@
 // reads the same rows the member list shows, hands them here, and sends the
 // text back. The file is never stored.
 //
-// What goes in, by design: what the web member list already shows that role,
-// and nothing more: the member's display name, the plan, the status in the
-// list's own words, and the dates (started, paid through, ends). What never
+// What goes in, by design: exactly what the member list gives that role
+// (GET /venues/:venueId/members) and nothing more: the member's display name,
+// the plan, the status in the list's own words, and the paid-through and end
+// dates. Each column names the list field it comes from (MEMBER_EXPORT_COLUMNS),
+// and the server builds the file from the list's own rows, so a field the list
+// doesn't send (like the day a member started) can't reach the file. What never
 // goes in: email, phone, account ids, membership ids, Stripe ids, prices paid
 // or anything about payments. Every cell goes through csvCell, so text a
 // spreadsheet would run as a formula (=, +, -, @, tab or carriage return
@@ -29,14 +32,26 @@ export const UNNAMED_MEMBER = "A player";
 /** The time zone the file's dates are written in (the halls are in Ontario; the venue's own zone isn't read by the memberships routes). */
 export const EXPORT_TIMEZONE = "America/Toronto";
 
-export const MEMBER_EXPORT_HEADER = ["Name", "Plan", "Status", "Started", "Paid through", "Ends"] as const;
+/**
+ * The file's columns, in order, each with the member list field it is written
+ * from. Every `from` must be a field of the list's reply (a test checks this
+ * against the real route), so the file never holds more than the list shows.
+ */
+export const MEMBER_EXPORT_COLUMNS = [
+  { header: "Name", from: "name" },
+  { header: "Plan", from: "planName" },
+  { header: "Status", from: "status" },
+  { header: "Paid through", from: "periodEnd" },
+  { header: "Ends", from: "cancelAt" },
+] as const;
 
-/** One member, as the export reads it: exactly the fields that go in the file. */
+export const MEMBER_EXPORT_HEADER = MEMBER_EXPORT_COLUMNS.map((c) => c.header);
+
+/** One member, as the export reads it: exactly the list fields that go in the file. */
 export type MemberExportRow = {
   name: string | null;
   planName: string;
   status: MembershipStatus;
-  startedAt: number | null;
   periodEnd: number | null;
   cancelAt: number | null;
 };
@@ -57,7 +72,6 @@ export function memberExportRows(members: MemberExportRow[]): Cell[][] {
       m.name ?? UNNAMED_MEMBER,
       m.planName,
       MEMBER_STATUS_WORDS[m.status],
-      exportDay(m.startedAt),
       exportDay(m.periodEnd),
       exportDay(m.cancelAt),
     ]),

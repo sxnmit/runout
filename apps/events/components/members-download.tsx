@@ -3,21 +3,52 @@
 // The hall member list download on the staff memberships page
 // (components/memberships.tsx, Members): one button that asks the server for
 // the members shown (the same status filter) as a CSV file and saves it on this
-// device. Owners and managers only: the server refuses plain staff in its own
-// words, which show here. Nothing is kept on the page.
+// device. Owners and managers only: the button reads the caller's role at this
+// hall (GET /api/v1/venues, the same read the venues page uses) and shows only
+// for an owner or a manager, so plain staff never see a button that can only
+// refuse them. The server still refuses plain staff in its own words (shown
+// here if it ever answers that). Nothing is kept on the page.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MembershipStatus } from "@runout/domain/membership";
+import type { VenueRole } from "@runout/domain/venue-access";
 import type { MembershipClient } from "@runout/api/membership-client";
+import { venueStaffClient } from "@runout/api/venue-staff-client";
 import { saveTextFile } from "@/lib/download";
 
+/** Who may download the member list: the hall's owner or a manager (the server's rule, 0051 D-MX01). Unknown is no. */
+export const canDownloadMembers = (role: VenueRole | null): boolean => role === "owner" || role === "manager";
+
 /**
- * Download the members shown (the same filter) as a CSV file. Owners and
- * managers only: the server refuses plain staff with its own words. Nothing is
- * kept on the page; the file goes straight to this device.
+ * The caller's role at this hall, read again when the account or hall changes,
+ * or null while it is being read, when the read fails or when they aren't on
+ * its staff. A role read for another account or hall is never used.
+ */
+function useVenueRole(token: string, venueId: string): VenueRole | null {
+  const key = `${venueId}\n${token}`;
+  const [seen, setSeen] = useState<{ key: string; role: VenueRole | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void venueStaffClient(token)
+      .myVenues()
+      .then((r) => {
+        if (live) setSeen({ key, role: r.ok ? (r.data.venues.find((v) => v.venueId === venueId)?.role ?? null) : null });
+      });
+    return () => {
+      live = false;
+    };
+  }, [key, token, venueId]);
+  return seen?.key === key ? seen.role : null;
+}
+
+/**
+ * Download the members shown (the same filter) as a CSV file. Shown to owners
+ * and managers only; the server refuses plain staff too. Nothing is kept on the
+ * page; the file goes straight to this device.
  */
 export function MembersDownload({
   venueId,
+  token,
   client,
   status,
   empty,
@@ -25,6 +56,8 @@ export function MembersDownload({
   onFail,
 }: {
   venueId: string;
+  /** The signed-in account's token, for reading its role at this hall. */
+  token: string;
   client: Pick<MembershipClient, "exportMembers">;
   status: MembershipStatus | "";
   empty: boolean;
@@ -34,10 +67,12 @@ export function MembersDownload({
   const [busy, setBusy] = useState(false);
   // Set at once on a press, before the next draw, so a double click sends one request.
   const sending = useRef(false);
+  const role = useVenueRole(token, venueId);
+  if (!canDownloadMembers(role)) return null;
   return (
     <div className="memberships-download">
       <p className="muted">
-        Owners and managers can download these members as a spreadsheet (CSV): name, plan, status and dates, no emails or phone numbers.
+        Download these members as a spreadsheet (CSV): name, plan, status, paid-through and end dates, no emails or phone numbers.
         Keep the file private and delete it when you no longer need it.
       </p>
       <button
