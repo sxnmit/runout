@@ -220,7 +220,9 @@ export async function fullJourney(handler: Handler, deps: MembershipsDeps, clock
   const file = await call("GET", `/venues/${SHY}/members/export?status=active`, { as: U_MANAGER });
   assert.equal(file.status, 200, JSON.stringify(file.body));
   assert.equal(file.body.data.rows, 1);
-  assert.match(file.body.data.csv, /\r\nAnn Lee,Monthly regular,Active,/);
+  // The same name the list shows (the real-Postgres seed has no account names, so "A player" there).
+  const shownName = (members.body.data.members[0].name as string | null) ?? "A player";
+  assert.ok((file.body.data.csv as string).includes(`\r\n${shownName},Monthly regular,Active,`), file.body.data.csv);
   assert.doesNotMatch(file.body.data.csv, new RegExp(U_ANN));
 
   const cancelled = await call("POST", `/me/${m.id}/cancel`, { as: U_ANN });
