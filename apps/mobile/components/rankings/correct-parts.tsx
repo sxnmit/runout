@@ -2,7 +2,7 @@
 // rated matches from their rankings link, then correct or void one, with a reason and a
 // confirm step, as the web desk does. Kit parts and kit colours only; the words and every
 // check come from ./corrections.ts, the calls from ./calls.ts.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import type { ProfileHistoryPoint } from "@runout/api/rankings";
 import { Button } from "@/components/ui/button";
@@ -110,7 +110,7 @@ export function CorrectRow({ h, player, last, onDone }: { h: ProfileHistoryPoint
   const [busy, setBusy] = useState(false);
   // Set before the first await, so a second tap in the same moment (before the button shows
   // as busy) sends nothing more. The server also refuses the same correction twice.
-  const [flight] = useState(() => ({ on: false }));
+  const flight = useRef(false);
   const reasonId = `correct-reason-${h.matchId}`;
 
   const ask = () => {
@@ -120,11 +120,11 @@ export function CorrectRow({ h, player, last, onDone }: { h: ProfileHistoryPoint
     setStep({ kind: "confirm" });
   };
   const send = async () => {
-    if (flight.on) return;
-    flight.on = true;
+    if (flight.current) return;
+    flight.current = true;
     setBusy(true);
     const r = await sendCorrection(api, h, player, pick, reason);
-    flight.on = false;
+    flight.current = false;
     setBusy(false);
     if (r.ok) {
       setStep({ kind: "closed" });

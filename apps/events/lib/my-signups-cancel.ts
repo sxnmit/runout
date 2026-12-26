@@ -16,7 +16,10 @@ export function canCancelHere(state: MyState | undefined): boolean {
     case "waiting":
     case "listed":
       return state.phase !== "started";
-    default:
+    // Deleted, over, or no longer on a list: nothing to cancel.
+    case "gone":
+    case "finished":
+    case "off":
       return false;
   }
 }

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { ANDROID_PACKAGE, APP_LINK_PATHS, appleAppSiteAssociation, IOS_BUNDLE_ID } from "../../events/lib/app-links.ts";
-import { appPath, destination, eventLink, LINK_HOST, LINK_PATHS, linkHosts, NOT_FOUND_PATH, scanned, systemPath, typedPath, WEB_ORIGIN, webOrigin, webUrl } from "../lib/links.ts";
+import { androidLinkPath, appPath, destination, eventLink, iosLinkPath, LINK_HOST, LINK_PATHS, linkHosts, NOT_FOUND_PATH, scanned, systemPath, typedPath, WEB_ORIGIN, webOrigin, webUrl } from "../lib/links.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const app = JSON.parse(readFileSync(join(root, "app.json"), "utf8")).expo;
@@ -28,8 +28,8 @@ test("app.json claims exactly these paths on the link host, for iOS and Android"
   const filter = app.android.intentFilters[0];
   assert.equal(filter.autoVerify, true);
   assert.deepEqual(
-    filter.data.map((d: { scheme: string; host: string; pathPrefix: string }) => `${d.scheme}://${d.host}${d.pathPrefix}`),
-    LINK_PATHS.map((l) => `https://${LINK_HOST}${l.prefix}`),
+    filter.data,
+    LINK_PATHS.map((l) => ({ scheme: "https", host: LINK_HOST, ...androidLinkPath(l) })),
   );
   assert.equal(app.scheme, "runout");
 });
@@ -37,10 +37,7 @@ test("app.json claims exactly these paths on the link host, for iOS and Android"
 test("the web app's .well-known files name the same app and paths as app.json", () => {
   assert.equal(app.ios.bundleIdentifier, IOS_BUNDLE_ID);
   assert.equal(app.android.package, ANDROID_PACKAGE);
-  assert.deepEqual(
-    APP_LINK_PATHS,
-    LINK_PATHS.map((l) => (l.prefix.endsWith("/") ? `${l.prefix}*` : l.prefix)),
-  );
+  assert.deepEqual(APP_LINK_PATHS, LINK_PATHS.map(iosLinkPath));
   const ios = appleAppSiteAssociation("TEAM123456");
   assert.deepEqual(ios.applinks.details[0].appIDs, [`TEAM123456.${app.ios.bundleIdentifier}`]);
 });
@@ -173,4 +170,46 @@ test("links on the build's own https site open in the app; an http dev site adds
   assert.deepEqual([...linkHosts(preview)].sort(), [new URL(preview).host, LINK_HOST].sort());
   assert.deepEqual([...linkHosts("http://localhost:8081")], [LINK_HOST]);
   assert.deepEqual([...linkHosts()], [LINK_HOST]);
+});
+
+// Shared drills and league pages (audit gaps: both opened the browser even with the app installed).
+const LEAGUE = "0b7c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e51";
+const SEASON = "1b7c2b9e-1d2a-4c3b-9e8f-0a1b2c3d4e51";
+const TOKEN = "a".repeat(32);
+
+test("a shared drill link opens the phone's drill screen; a broken token opens nothing", () => {
+  assert.equal(appPath(`${web}/practice/shared/${TOKEN}`), `/drills/shared/${TOKEN}`);
+  assert.equal(appPath(`runout://practice/shared/${TOKEN}`), `/drills/shared/${TOKEN}`);
+  assert.equal(systemPath(`${web}/practice/shared/${TOKEN}?utm=x`), `/drills/shared/${TOKEN}`);
+  assert.equal(systemPath(`/practice/shared/${TOKEN}`), `/drills/shared/${TOKEN}`);
+  assert.equal(appPath(`${web}/practice/shared/bad%2e%2e`), null);
+  assert.equal(systemPath(`${web}/practice/shared/bad%2e%2e`), NOT_FOUND_PATH);
+  assert.equal(appPath(`https://evil.example/practice/shared/${TOKEN}`), null);
+  assert.deepEqual(scanned(`${web}/practice/shared/${TOKEN}`), { kind: "open", path: `/drills/shared/${TOKEN}` });
+});
+
+test("a league page link opens the league screen, keeping only a season id from its query", () => {
+  assert.equal(appPath(`${web}/leagues/${LEAGUE}`), `/leagues/${LEAGUE}`);
+  assert.equal(appPath(`${web}/leagues/${LEAGUE.toUpperCase()}/`), `/leagues/${LEAGUE}`);
+  assert.equal(appPath(`${web}/leagues/${LEAGUE}?season=${SEASON}&team=new&x=1`), `/leagues/${LEAGUE}?season=${SEASON}&team=new`);
+  assert.equal(appPath(`${web}/leagues/${LEAGUE}?season=../x`), `/leagues/${LEAGUE}`);
+  assert.equal(appPath(`${web}/leagues/${LEAGUE}?team=new`), `/leagues/${LEAGUE}`, "the team form needs a season");
+  assert.equal(systemPath(`${web}/leagues/${LEAGUE}?season=${SEASON}`), `/leagues/${LEAGUE}?season=${SEASON}`);
+  assert.equal(systemPath(`/leagues/${LEAGUE}?season=${SEASON}`), `/leagues/${LEAGUE}?season=${SEASON}`);
+  // Not a league page: the operator's pages and the new-league form, which the phone doesn't claim.
+  for (const other of ["/leagues/new", `/leagues/${LEAGUE}/manage`, "/leagues/abc", "/leagues"]) {
+    assert.equal(appPath(`${web}${other}`), null, other);
+  }
+  assert.equal(systemPath(`${web}/leagues/team/join#CODE1`), `${web}/leagues/team/join#CODE1`, "the invite keeps its code");
+  assert.equal(appPath(`https://evil.example/leagues/${LEAGUE}`), null);
+});
+
+test("the claimed league path matches exactly one id, as both phones read it", () => {
+  const ios = iosLinkPath(LINK_PATHS.find((l) => l.tail === "uuid")!);
+  const android = (androidLinkPath(LINK_PATHS.find((l) => l.tail === "uuid")!) as { pathPattern: string }).pathPattern;
+  const asRegex = (glob: string, any: string) => new RegExp(`^${glob.replace(/[-/]/g, "\\$&").split(any).join(".")}$`);
+  for (const [re, label] of [[asRegex(ios, "?"), "ios"], [asRegex(android.replace(/\./g, "?"), "?"), "android"]] as const) {
+    assert.ok(re.test(`/leagues/${LEAGUE}`), label);
+    for (const no of ["/leagues/new", `/leagues/${LEAGUE}/manage`, "/leagues/team/join", `/leagues/${LEAGUE}x`]) assert.ok(!re.test(no), `${label} ${no}`);
+  }
 });

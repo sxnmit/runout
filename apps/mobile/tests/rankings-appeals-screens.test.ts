@@ -97,6 +97,11 @@ const STUBS: Record<string, string> = {
   if (!(k in s.slots)) s.slots[k] = typeof init === "function" ? init() : init;
   return [s.slots[k], (v) => { s.slots[k] = typeof v === "function" ? v(s.slots[k]) : v; }];
 }
+export function useRef(init) {
+  const s = ${W}.hooks; const k = s.i++;
+  if (!(k in s.slots)) s.slots[k] = { current: init };
+  return s.slots[k];
+}
 export function useEffect() {}`,
   "react/jsx-runtime": `export const Fragment = "Fragment";
 export function jsx(type, props) { return { type, props }; }

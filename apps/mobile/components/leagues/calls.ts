@@ -10,6 +10,8 @@ import { CARRY_WORDS } from "@runout/domain/league-carry";
 import type { TeamCode, TeamCodes } from "./codes.ts";
 import { bracketLayout, myTeamIds, type BracketLayout } from "./bracket-layout.ts";
 import { inviteCodeFrom, inviteLink } from "./invite.ts";
+import { nearPath, type LeaguesNearReply } from "./near.ts";
+import type { Search } from "../finder/data.ts";
 import type { LaterTeam } from "./next-season.ts";
 import type { Fixture, JoinReply, MyLeaguesReply, NewTeamReply, PlayoffsView, PublicLeague, ResultReply, ScheduleView, StandingsView, TeamView } from "./types.ts";
 import { joinProblems, personProblems, teamPath } from "./view.ts";
@@ -73,6 +75,9 @@ export function leagueCalls(api: Api): LeagueCalls {
     removePlayer: (ref, rosterId, captainCode) => api.delete(`${teamAt(ref)}${route`/players/${rosterId}`}`, undefined, withCode(captainCode)),
   };
 }
+
+/** "Leagues near me": one page of a search (GET /api/v1/leagues/near). Public, so it says nothing about who asked. */
+export const loadNear = (api: Api, search: Search, offset = 0) => api.get<LeaguesNearReply>(nearPath(search, offset), PUBLIC);
 
 export type LeagueDeps = { api: Api; codes: TeamCodes; now?: () => Date };
 export type JoinForm = { code: string; name: string; phone: string; email: string };
