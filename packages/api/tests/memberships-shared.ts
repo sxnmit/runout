@@ -216,6 +216,12 @@ export async function fullJourney(handler: Handler, deps: MembershipsDeps, clock
   assert.equal(active.body.data.members.length, 1);
   const none = await call("GET", `/venues/${SHY}/members?status=cancelled`, { as: U_OWNER });
   assert.equal(none.body.data.members.length, 0);
+  // The member list download (0244's audited call): same rows, a CSV file, never an id.
+  const file = await call("GET", `/venues/${SHY}/members/export?status=active`, { as: U_MANAGER });
+  assert.equal(file.status, 200, JSON.stringify(file.body));
+  assert.equal(file.body.data.rows, 1);
+  assert.match(file.body.data.csv, /\r\nAnn Lee,Monthly regular,Active,/);
+  assert.doesNotMatch(file.body.data.csv, new RegExp(U_ANN));
 
   const cancelled = await call("POST", `/me/${m.id}/cancel`, { as: U_ANN });
   assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));

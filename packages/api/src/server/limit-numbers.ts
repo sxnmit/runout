@@ -68,6 +68,14 @@ export const EMAIL_CHANGES_PER_DAY = 10;
  */
 export const CLAIMS_PER_HOUR = 10;
 export const CLAIMS_PER_DAY = 20;
+/**
+ * A hall's member list download (CSV, owner or manager only): copies one account may take in an
+ * hour and in a day, across every hall, counted before the role is checked, refused ones
+ * included. A hall checking its counter list a few times a night never gets near it; a script
+ * pulling lists over and over stops quickly.
+ */
+export const MEMBER_EXPORTS_PER_HOUR = 10;
+export const MEMBER_EXPORTS_PER_DAY = 30;
 /** Claim codes made or links removed on one event in a minute, with the right key. A director never gets near it. */
 export const CLAIM_CODES_PER_MINUTE = 20;
 /**

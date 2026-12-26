@@ -18,6 +18,8 @@ import {
   EMAIL_CHANGES_PER_DAY,
   EMAIL_CHANGES_PER_HOUR,
   HOUR_MS,
+  MEMBER_EXPORTS_PER_DAY,
+  MEMBER_EXPORTS_PER_HOUR,
   MIN_SECRET_LENGTH,
   MINUTE_MS,
   SAVES_PER_MINUTE,
@@ -218,6 +220,16 @@ export function claimLimits(user: string, now: number): Limit[] {
   return [
     { bucket: `claim-hour:${user}`, ...windowAt(now, HOUR_MS), max: CLAIMS_PER_HOUR, message: CLAIM_MESSAGE },
     { bucket: `claim-day:${user}`, ...windowAt(now, DAY_MS), max: CLAIMS_PER_DAY, message: CLAIM_MESSAGE },
+  ];
+}
+
+const MEMBER_EXPORT_MESSAGE = (wait: string) => `Too many member list downloads from this account. Nothing was downloaded. Try again ${wait}.`;
+
+/** The counters a hall member list download adds to: this account's downloads this hour and this day. */
+export function memberExportLimits(user: string, now: number): Limit[] {
+  return [
+    { bucket: `member-export-hour:${user}`, ...windowAt(now, HOUR_MS), max: MEMBER_EXPORTS_PER_HOUR, message: MEMBER_EXPORT_MESSAGE },
+    { bucket: `member-export-day:${user}`, ...windowAt(now, DAY_MS), max: MEMBER_EXPORTS_PER_DAY, message: MEMBER_EXPORT_MESSAGE },
   ];
 }
 

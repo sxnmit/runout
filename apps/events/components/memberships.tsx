@@ -8,7 +8,8 @@
 //                      paid-through date, cancel, resume and remove.
 //   ManageMemberships  /memberships/manage/[venueId] the venue's staff: plans
 //                      (make, edit, close, reopen) for owners and managers, and
-//                      the member list (with cancel) for all staff.
+//                      the member list (with cancel) for all staff, and its
+//                      download as a CSV file for owners and managers.
 // The rules are the server's; these screens only show its answers.
 
 import Link from "next/link";
@@ -20,6 +21,8 @@ import { parseDirectorLink } from "@/lib/event-venue";
 import { authClient, authEnabled } from "@/lib/auth";
 import { useNow } from "@/components/ui";
 import { rowView } from "@/lib/membership-row";
+import { MembersDownload } from "@/components/members-download";
+import { MEMBER_STATUS_WORDS } from "@runout/domain/membership-export";
 import "@/app/memberships.css";
 
 type Session = { kind: "off" } | { kind: "loading" } | { kind: "signed-out" } | { kind: "ready"; token: string };
@@ -53,13 +56,8 @@ const day = (ms: number | null) => (ms === null ? "" : new Date(ms).toLocaleDate
 
 const every = (interval: string) => (interval === "year" ? "a year" : "a month");
 
-export const STATUS_WORDS: Record<MembershipStatus, string> = {
-  pending: "Waiting for payment",
-  active: "Active",
-  cancelling: "Ends at the end of the paid period",
-  past_due: "Payment failed, Stripe is retrying",
-  cancelled: "Ended",
-};
+/** The status words, shared with the member list download so the file reads like the list. */
+export const STATUS_WORDS: Record<MembershipStatus, string> = MEMBER_STATUS_WORDS;
 
 function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -588,6 +586,7 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
             </select>
           </label>
         </div>
+        <MembersDownload venueId={venueId} client={c} status={filter} empty={!members?.length} onSay={say} onFail={setFailed} />
         {members === null && <p className="empty">Loading</p>}
         {members !== null && members.length === 0 && <p className="empty">No members to show.</p>}
         {members !== null && members.length > 0 && (

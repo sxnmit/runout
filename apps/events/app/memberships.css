@@ -55,6 +55,21 @@
   min-width: 160px;
 }
 
+/* The member list download: the privacy note, then the button on its own line. */
+.memberships-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.memberships-download .muted {
+  flex: 1 1 280px;
+  margin: 0;
+  font-size: 13px;
+}
+
 /* Kept in the page for screen readers (live regions), not shown. */
 .memberships .visually-hidden {
   position: absolute;

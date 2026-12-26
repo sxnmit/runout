@@ -16,6 +16,9 @@ Venue owner or manager
 4. See members (staff can too): name, plan, status, when the period ends, when it will cancel. Filter by status.
    No email or phone in the list.
 5. Cancel a member's membership (owner or manager): it ends at the end of the paid period.
+6. Download the members shown (owner or manager; plain staff are told only owners and managers can): a CSV file
+   with name, plan, status, started, paid through and ends, never an email, phone or id. Every cell that a
+   spreadsheet would run as a formula gets a leading apostrophe. Each download is audited (ids and the row count).
 
 Player
 1. See a venue's plans (no sign-in needed), cheapest first.
@@ -135,6 +138,7 @@ Staff (Bearer token, venue role)
 - DELETE /venues/:venueId/plans/:planId -> 200 { plan } with active false (archived; live members keep their membership to period end).
   A plan from another venue -> 404.
 - GET    /venues/:venueId/members[?status=<MembershipStatus>] -> 200 { members: { membershipId; userId; name; planId; planName; status; periodEnd; cancelAt }[] }
+- GET    /venues/:venueId/members/export[?status=<MembershipStatus>] -> 200 { fileName; csv; rows } (owner or manager; staff 403 with its own words). Counted 10 an hour and 30 a day per account on top of the per-minute count; audit venue.members_exported {venueId, rows} in the same transaction (0244).
   This venue's only, newest first. No user's email or phone in it.
 - POST   /venues/:venueId/members/:membershipId/cancel -> 200 { membership } status cancelling (billing.cancelAtPeriodEnd called).
 Player (Bearer token)
