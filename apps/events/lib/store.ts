@@ -8,6 +8,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { loadEventFromServer, revFromServer, saveEventOnServer } from "@runout/api/client";
 import type { Tournament } from "@runout/domain/engine";
 import { isNewer } from "@runout/domain/sync";
+import { rateMarkName } from "@runout/api/rate-event";
 export { newKey } from "@runout/domain/random";
 
 /** Anything Runout stores: a lives tournament or a team event. */
@@ -122,6 +123,8 @@ export function removeLocal(id: string): void {
   try {
     localStorage.removeItem(slot(id));
     localStorage.removeItem(stillPlayingKey(id));
+    // The "Already rated" note (components/rate-matches.tsx); the ratings stay on the server.
+    localStorage.removeItem(rateMarkName(id));
   } catch {
     // Storage is blocked: there was nothing stored to remove.
   }
