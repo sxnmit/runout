@@ -40,7 +40,7 @@ test("the director downloads the games list and standings and copies a summary",
 
   // Before the start there is nothing to export.
   await nav(director, "Payouts").click();
-  await expect(director.getByText("Your cut")).toBeVisible();
+  await expect(director.getByText("Your cut", { exact: true })).toBeVisible();
   await expect(results(director)).toHaveCount(0);
 
   await nav(director, /^Players/).click();
