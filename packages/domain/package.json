@@ -39,7 +39,8 @@
     "./director/correction": "./src/director/correction.ts",
     "./director/pot": "./src/director/pot.ts",
     "./director/results-export": "./src/director/results-export.ts",
-    "./director/run-again": "./src/director/run-again.ts"
+    "./director/run-again": "./src/director/run-again.ts",
+    "./director/event-hall": "./src/director/event-hall.ts"
   },
   "scripts": {
     "lint": "eslint",

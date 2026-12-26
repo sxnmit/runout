@@ -335,12 +335,23 @@ test("making it: a refused hall or sign-up step is said, and the event is still 
   assert.ok(r.ok && r.published);
   assert.deepEqual(r.lines, [
     { ok: false, text: "Sign-ups weren't set up. Couldn't reach Runout. Set them on the Sign-ups tab." },
-    { ok: false, text: "It isn't at Shy Lounge yet. Couldn't reach Runout. The hall's owner or a manager can add it with its director link." },
+    { ok: false, text: "It isn't at Shy Lounge yet. Couldn't reach Runout. Ask the hall from the Hall card on the Sign-ups tab." },
   ]);
-  const notStaff = device({}, { setHall: async () => ({ ok: false, message: "Only the venue's owner or a manager can do that." }) });
-  const r2 = await runAgain(notStaff.io, finishedLives(), { name: "F", date: TODAY, openSignups: false }, { signups: null, hall: CARRIED.hall }, TODAY);
+  const busy = device({}, { setHall: async () => ({ ok: false, message: "That hall has too many requests waiting." }) });
+  const r2 = await runAgain(busy.io, finishedLives(), { name: "F", date: TODAY, openSignups: false }, { signups: null, hall: CARRIED.hall }, TODAY);
   assert.ok(r2.ok);
-  assert.deepEqual(r2.lines, [{ ok: false, text: "It isn't at Shy Lounge yet. Only the venue's owner or a manager can do that. The hall's owner or a manager can add it with its director link." }]);
+  assert.deepEqual(r2.lines, [{ ok: false, text: "It isn't at Shy Lounge yet. That hall has too many requests waiting. Ask the hall from the Hall card on the Sign-ups tab." }]);
+  // Nothing tells the director to hand the director link to the hall's people (decision 0050).
+  assert.doesNotMatch(JSON.stringify([r.ok && r.lines, r2.lines]), /director link/);
+});
+
+test("making it: a director who doesn't run the hall leaves a request, and is told the hall answers in the app", async () => {
+  const d = device({}, { setHall: async () => ({ ok: true, waiting: true }) });
+  const r = await runAgain(d.io, finishedLives(), { name: "F", date: TODAY, openSignups: false }, { signups: null, hall: CARRIED.hall }, TODAY);
+  assert.ok(r.ok);
+  assert.deepEqual(r.lines, [
+    { ok: true, text: "Asked Shy Lounge to take it, like last time. Its owner or a manager says yes or no in the app; the Hall card on the Sign-ups tab shows the answer." },
+  ]);
 });
 
 test("making it offline: kept here, nothing else sent, and it says what's still to set up", async () => {

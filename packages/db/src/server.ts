@@ -77,6 +77,13 @@ export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMat
 
 export {
   membershipsStoreOver,
+  type HallAnswerStatus,
+  type HallAskStatus,
+  type HallLinkStatus,
+  type HallRequestRow,
+  type HallRequestStatus,
+  type HallState,
+  type HallUnlinkStatus,
   type HistoryAction,
   type MemberListRow,
   type MembershipRow,

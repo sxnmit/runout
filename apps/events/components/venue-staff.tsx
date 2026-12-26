@@ -18,6 +18,7 @@ import { venueStaffClient, type VenueStaffClient } from "@runout/api/venue-staff
 import { useAccount, type AccountState } from "@/lib/use-account";
 import { dropInvite, inviteFrom, keepInvite } from "@/lib/venue-invite";
 import { mayUseRankingsDesk, rankingsDeskPath, staffRankingsLinks } from "@/lib/venue-rankings";
+import { HallRequests } from "@/components/hall-requests";
 import { OFF, Page } from "./account";
 import "@/app/account.css";
 
@@ -374,6 +375,7 @@ function Staff({ token, venueId }: { token: string; venueId: string }) {
           </ul>
         </section>
       )}
+      {(view.role === "owner" || view.role === "manager") && <HallRequests venueId={venueId} token={token} hallName="this hall" quietWhenEmpty />}
       <Link className="small" href={`/memberships/manage/${venueId}`}>Memberships at this venue</Link>
       {staffRankingsLinks(venueId, view.role).map((l) => (
         <Link key={l.href} className="small" href={l.href}>

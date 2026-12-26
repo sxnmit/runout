@@ -71,6 +71,14 @@ export const CLAIMS_PER_DAY = 20;
 /** Claim codes made or links removed on one event in a minute, with the right key. A director never gets near it. */
 export const CLAIM_CODES_PER_MINUTE = 20;
 /**
+ * Requests to put an event at a hall (decision 0050) one account may send in an hour and in a
+ * day, counted before the director key is checked, wrong keys included. A director asks a
+ * hall or two for each event; this stops one account filling halls' lists (0243 also keeps at
+ * most 50 waiting at one hall).
+ */
+export const HALL_ASKS_PER_HOUR = 10;
+export const HALL_ASKS_PER_DAY = 30;
+/**
  * Seconds between two of one account's email change requests (0233's begin). Must stay at or
  * above Supabase Auth's per-user email interval (Auth, Rate limits; 60 s by default), or a
  * second request could be refused by Supabase for a free address but not for a taken one.

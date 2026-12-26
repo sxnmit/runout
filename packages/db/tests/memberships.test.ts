@@ -115,18 +115,43 @@ async function everyCall(store: MembershipsStore) {
   assert.deepEqual(await store.run((tx) => tx.event("evtmemb01")), { keyHash: "a".repeat(64), name: "Friday 9-ball" });
   assert.equal(await store.run((tx) => tx.event("nosuchevt")), null);
   assert.equal(await store.run((tx) => tx.eventVenue("evtmemb01")), null);
-  await store.run((tx) => tx.linkEvent("evtmemb01", V2, OWNER, T0));
-  await store.run((tx) => tx.linkEvent("evtmemb01", V1, OWNER, T0 + 1));
-  await store.run((tx) => tx.linkEvent("evtmemb02", V1, OWNER, T0 + 2));
+  assert.equal(await store.run((tx) => tx.linkEvent("evtmemb01", V2, OWNER, T0)), "linked");
+  assert.equal(await store.run((tx) => tx.linkEvent("evtmemb01", V1, OWNER, T0 + 1)), "linked");
+  assert.equal(await store.run((tx) => tx.linkEvent("evtmemb02", V1, OWNER, T0 + 2)), "linked");
+  // Plain staff can't (0243 checks the role itself), and nothing changes.
+  assert.equal(await store.run((tx) => tx.linkEvent("evtmemb02", V1, STAFF, T0 + 3)), "forbidden");
+  assert.equal(await store.run((tx) => tx.linkEvent("nosuchevt", V1, OWNER, T0 + 3)), "no-event");
   assert.equal(await store.run((tx) => tx.eventVenue("evtmemb01")), V1);
   assert.deepEqual(await store.run((tx) => tx.venueEvents(V1)), [
     { eventId: "evtmemb02", name: "Sunday 8-ball", date: "2027-02-06", setAt: T0 + 2 },
     { eventId: "evtmemb01", name: "Friday 9-ball", date: "2027-02-06", setAt: T0 + 1 },
   ]);
   assert.deepEqual(await store.run((tx) => tx.venueEvents(V2)), []);
-  assert.equal(await store.run((tx) => tx.unlinkEvent("evtmemb02")), true);
-  assert.equal(await store.run((tx) => tx.unlinkEvent("evtmemb02")), false);
+  assert.equal(await store.run((tx) => tx.unlinkEvent("evtmemb02", STAFF, "hall")), "forbidden");
+  assert.equal(await store.run((tx) => tx.unlinkEvent("evtmemb02", null, "director")), "unlinked");
+  assert.equal(await store.run((tx) => tx.unlinkEvent("evtmemb02", null, "director")), "none");
   assert.equal(await store.run((tx) => tx.eventVenue("evtmemb02")), null);
+
+  // A director's request (0243): Ann asks, the owner accepts; Ann asks V2 for evtmemb02 and withdraws.
+  assert.equal(await store.run((tx) => tx.hallAsk("evtmemb02", V1, ANN, T0 + 10)), "waiting");
+  assert.deepEqual(await store.run((tx) => tx.hallRequests(V1, OWNER, T0 + 20)), [{ eventId: "evtmemb02", name: "Sunday 8-ball", date: "2027-02-06", askedAt: T0 + 10 }]);
+  assert.equal(await store.run((tx) => tx.hallRequests(V1, STAFF, T0 + 20)), null);
+  assert.deepEqual(await store.run((tx) => tx.hallState("evtmemb02", T0 + 20)), {
+    venue: null,
+    request: { venueId: V1, venueName: "Shy Lounge", status: "waiting", askedAt: T0 + 10, answeredAt: null },
+  });
+  assert.equal(await store.run((tx) => tx.hallAnswer("evtmemb02", V1, STAFF, true, T0 + 11)), "forbidden");
+  assert.equal(await store.run((tx) => tx.hallAnswer("evtmemb02", V1, OWNER, true, T0 + 12)), "accepted");
+  assert.equal(await store.run((tx) => tx.hallAnswer("evtmemb02", V1, OWNER, false, T0 + 13)), "gone");
+  assert.deepEqual(await store.run((tx) => tx.hallState("evtmemb02", T0 + 20)), { venue: { venueId: V1, venueName: "Shy Lounge" }, request: null });
+  assert.equal(await store.run((tx) => tx.hallAsk("evtmemb02", V1, ANN, T0 + 14)), "already");
+  assert.equal(await store.run((tx) => tx.hallAsk("evtmemb02", V2, ANN, T0 + 15)), "waiting");
+  assert.equal(await store.run((tx) => tx.hallWithdraw("evtmemb02", ANN)), "withdrawn");
+  assert.equal(await store.run((tx) => tx.hallWithdraw("evtmemb02", ANN)), "none");
+  assert.equal(await store.run((tx) => tx.hallAsk("evtmemb02", V2, OWNER, T0 + 16)), "linked");
+  assert.equal(await store.run((tx) => tx.hallAsk("nosuchevt", V2, ANN, T0 + 16)), "no-event");
+  assert.equal(await store.run((tx) => tx.hallAsk("evtmemb02", NOPE, ANN, T0 + 16)), "no-venue");
+  assert.equal(await store.run((tx) => tx.unlinkEvent("evtmemb02", OWNER, "hall")), "unlinked");
   return { gold, ann: pending.id };
 }
 
@@ -140,7 +165,7 @@ test("anon and signed-in users read and write none of the memberships tables", a
   const db = await freshDatabase();
   await db.exec(membershipsSeedSql(SEED));
   for (const role of ["anon", "authenticated"] as const) {
-    for (const table of ["membership_plans", "memberships", "membership_history", "stripe_events", "event_venues"]) {
+    for (const table of ["membership_plans", "memberships", "membership_history", "stripe_events", "event_venues", "event_hall_requests"]) {
       await assert.rejects(
         db.transaction(async (tx) => {
           await tx.query(`set local role ${role}`);

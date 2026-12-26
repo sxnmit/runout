@@ -25,10 +25,15 @@ Player
    the same event twice applies once).
 4. Member price on events: an event's entry at that venue shows the member price (best live membership's discount).
    An event is "at a venue" once an owner or manager there who also holds the event's director key puts it there
-   (Manage memberships, Events at this venue, paste the director link). The sign-up page (/join/:id) then shows a
+   (Manage memberships, Events at this venue, paste the director link), or once the event's director asks from the
+   event (Sign-ups tab, Hall card, web and phone) and the hall's owner or a manager accepts; a director who is the
+   hall's owner or a manager is put there at once (decision 0050, migration 0243). The sign-up page (/join/:id) then shows a
    signed-in member "Member price at <venue>: $X (you save $Y)". Routes: GET /events/:eventId/price?entry=<cents>
    (public), PUT /events/:eventId/venue { venueId | null, directorKey? }, GET /venues/:venueId/events (staff).
-   Table public.event_venues (0181).
+   Table public.event_venues (0181), changed only through 0243's audited functions. Requests (0050):
+   POST /events/:eventId/hall { directorKey } (the director's view), POST and DELETE /events/:eventId/hall-request
+   { venueId, directorKey } / { directorKey } (signed in), GET /venues/:venueId/hall-requests and POST
+   /venues/:venueId/hall-requests/:eventId/accept|refuse (owner or manager). Table public.event_hall_requests.
 9. Delete my account: every membership Stripe still bills is cancelled now at Stripe (no refund of the paid period)
    and marked ended before the account is deleted. If Stripe can't be reached, nothing is deleted (503, try again).
 5. Cancel: stays a member to the end of the paid period, then ends. Can resume before the period ends.

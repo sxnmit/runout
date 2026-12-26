@@ -20,6 +20,7 @@ import { parseDirectorLink } from "@/lib/event-venue";
 import { authClient, authEnabled } from "@/lib/auth";
 import { useNow } from "@/components/ui";
 import { rowView } from "@/lib/membership-row";
+import { HallRequests } from "@/components/hall-requests";
 import "@/app/memberships.css";
 
 type Session = { kind: "off" } | { kind: "loading" } | { kind: "signed-out" } | { kind: "ready"; token: string };
@@ -522,9 +523,11 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
       <section className="stack" aria-labelledby="events-h">
         <h2 id="events-h" className="memberships-h2">Events at this venue</h2>
         <p className="muted">
-          Members see their member price on these events&apos; sign-up pages. Owners and managers who run an event can add it here with its
-          director link (Copy director link, on the event). The link is only checked, never kept.
+          Members see their member price on these events&apos; sign-up pages. A director asks from their event (the Sign-ups tab), and the requests
+          wait below for an owner or manager. Owners and managers who run an event can also add it here with its director link (Copy director
+          link, on the event). The link is only checked, never kept.
         </p>
+        {token && <HallRequests venueId={venueId} token={token} hallName="this venue" onChanged={() => void load()} />}
         {events === null && <p className="empty">Loading</p>}
         {events !== null && events.length === 0 && <p className="empty">No events here yet.</p>}
         {events !== null && events.length > 0 && (

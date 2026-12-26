@@ -10,6 +10,7 @@ import { membershipsSeedSql } from "@runout/db/local";
 import { membershipsStore, postgresStore } from "@runout/db/server";
 import { START } from "./memberships-shared.ts";
 import { deleteAccountJourney, depsFor, eventPriceJourney, followupSeed } from "./memberships-followups-shared.ts";
+import { hallJourney } from "./memberships-hall-shared.ts";
 
 const BIN = process.env.RUNOUT_PG_BIN;
 const skip = BIN ? false : "set RUNOUT_PG_BIN to a Postgres 16 bin folder to run the real Postgres checks";
@@ -22,6 +23,7 @@ before(() => {
   cluster.psqlFile("price", supabaseLike(`alter role runout_server login;\n${membershipsSeedSql(followupSeed())}`));
   // Roles are cluster-wide and supabaseLike makes them, so the second database is a copy of the first.
   cluster.createDatabase("del", "price");
+  cluster.createDatabase("hall", "price");
 });
 after(() => {
   cluster?.stop();
@@ -34,6 +36,11 @@ const target = (database: string) => ({ host: (cluster as Cluster).dir, port: (c
 test("member prices on an event run on real Postgres: every new store call cast", { skip, timeout: 120_000 }, async () => {
   const clock = { now: START };
   await eventPriceJourney(depsFor(membershipsStore(target("price")), clock), clock);
+});
+
+test("a director's event at a hall runs on real Postgres: every 0243 call cast", { skip, timeout: 120_000 }, async () => {
+  const clock = { now: START };
+  await hallJourney(depsFor(membershipsStore(target("hall")), clock), clock);
 });
 
 test("deleting an account cancels its subscription first, on real Postgres", { skip, timeout: 120_000 }, async () => {

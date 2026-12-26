@@ -15,7 +15,7 @@ export function appRunAgainDeps(): PhoneDeps {
   const team = createTeamSignupServer({ config: configFromEnv(), origin: apiBaseFromEnv() });
   return {
     get: (path, opts) => api.get(path, opts),
-    put: (path, body, opts) => api.put(path, body, opts),
+    post: (path, body, opts) => api.post(path, body, opts),
     store,
     send: (id) => sync.send(id),
     settings: (request) => signups.settings(request),
