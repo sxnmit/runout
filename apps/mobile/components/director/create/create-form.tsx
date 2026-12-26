@@ -2,7 +2,6 @@
 // share, tables and the deposit-to-hold note. Each field's reason shows once it has been left
 // or Create was tapped, in the web's words (create-event.ts readCreateForm). Creating keeps the
 // event on this phone and opens its Players tab; the first save goes on its own (DMS1's sync).
-import { secureRandom, newKey } from "@runout/domain/random";
 import { router } from "expo-router";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -11,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
-import { director, newSaveId } from "@/lib/director/device";
+import { director } from "@/lib/director/device";
+import { newKey, newSaveId, secureRandom } from "@/lib/random";
 import { cn } from "@/lib/utils";
 
 // The kit's Input ref joins two TextInput types; only focus() is used here.

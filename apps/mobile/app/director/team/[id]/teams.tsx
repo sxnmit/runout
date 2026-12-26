@@ -5,7 +5,6 @@
 // like any other change (offline too) and Undo takes it back. Money is only recorded here: a
 // deposit or balance is a note that it was taken at the hall.
 // Contract: apps/mobile/tests/dms7-contract.md.
-import { secureRandom } from "@runout/domain/random";
 import type { Team, TeamEvent } from "@runout/domain/teams";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -16,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
+import { secureRandom } from "@/lib/random";
 import { cn } from "@/lib/utils";
 
 type Apply = (step: TeamStep) => Promise<string | null>;
