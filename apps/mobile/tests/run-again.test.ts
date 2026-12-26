@@ -15,7 +15,8 @@ import { createTeamEvent } from "@runout/domain/teams";
 import { secureRandomFrom } from "@runout/domain/random";
 import { runAgain, type AgainEvent } from "@runout/domain/director/run-again";
 import type { Saved, SaveState } from "@runout/domain/director/save-state";
-import { againPath, phoneReads, phoneRunAgain, pricePath, SIGN_IN_FOR_HALL, venuePath, type PhoneDeps } from "../lib/director/run-again.ts";
+import { againPath, hallAskPath, phoneReads, phoneRunAgain, pricePath, SIGN_IN_FOR_HALL, type PhoneDeps } from "../lib/director/run-again.ts";
+import { HALL_CARD_HINT } from "@runout/domain/director/run-again";
 import { todayDate } from "../components/director/create/create-event.ts";
 
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,7 +45,7 @@ function finished(): Tournament {
 
 type Call = { name: string; args: unknown[] };
 
-function phone(opts: { send?: SaveState; signedIn?: boolean } = {}) {
+function phone(opts: { send?: SaveState; signedIn?: boolean; hall?: "linked" | "waiting" } = {}) {
   const calls: Call[] = [];
   const held = new Map<string, Saved<AgainEvent>>();
   let n = 0;
@@ -59,9 +60,11 @@ function phone(opts: { send?: SaveState; signedIn?: boolean } = {}) {
       if (path.includes("/price")) return { ok: true as const, status: 200, data: { venueId: "venue-1", venueName: "Shy Lounge" } };
       return { ok: true as const, status: 200, data: { open: false, cap: 24, name: "x", date: "", entryFee: 0, started: true, confirmed: [], waitlisted: 0 } };
     }) as PhoneDeps["get"],
-    put: rec("put", async () =>
-      opts.signedIn === false ? { ok: false as const, code: "not-signed-in" as const, message: "Sign in", field: null, status: 0 } : { ok: true as const, status: 200, data: null },
-    ) as PhoneDeps["put"],
+    post: rec("post", async () =>
+      opts.signedIn === false
+        ? { ok: false as const, code: "not-signed-in" as const, message: "Sign in", field: null, status: 0 }
+        : { ok: true as const, status: 200, data: { status: opts.hall ?? "linked" } },
+    ) as PhoneDeps["post"],
     store: {
       load: rec("load", async (id: string) => structuredClone(held.get(id) ?? null)) as PhoneDeps["store"]["load"],
       save: rec("save", async (copy: Saved) => (held.set(copy.t.id, structuredClone(copy) as Saved<AgainEvent>), true)) as PhoneDeps["store"]["save"],
@@ -79,7 +82,7 @@ function phone(opts: { send?: SaveState; signedIn?: boolean } = {}) {
   return { d, calls, held };
 }
 
-const WRITES = new Set(["save", "send", "settings", "teamOpen", "put", "madeHere", "linkSoon"]);
+const WRITES = new Set(["save", "send", "settings", "teamOpen", "post", "madeHere", "linkSoon"]);
 
 // ---------------------------------------------------------------------------
 // lib/director/run-again.ts
@@ -97,7 +100,7 @@ test("reads: the old event's public summary and hall with no sign-in, by id alon
     ["teamInfo", "abc123"],
   ]);
   assert.equal(pricePath("a b", 12.4), "/memberships/events/a%20b/price?entry=12");
-  assert.equal(venuePath("abc123"), "/memberships/events/abc123/venue");
+  assert.equal(hallAskPath("abc123"), "/memberships/events/abc123/hall-request");
   assert.equal(againPath("abc123"), "/director/again/abc123");
 });
 
@@ -116,20 +119,30 @@ test("making it: kept through the store unsent, sent by sync, linked, set up wit
     ["linkSoon", r.id],
   ]);
   assert.deepEqual(p.calls.find((c) => c.name === "settings")!.args, [{ id: r.id, key: r.key, open: true, cap: 24 }]);
-  assert.deepEqual(p.calls.find((c) => c.name === "put")!.args, [`/memberships/events/${r.id}/venue`, { venueId: "venue-1", directorKey: r.key }, { auth: "required" }]);
+  // The hall is asked (decision 0050), never handed a director link: the key goes only in the body to Runout.
+  assert.deepEqual(p.calls.find((c) => c.name === "post")!.args, [`/memberships/events/${r.id}/hall-request`, { venueId: "venue-1", directorKey: r.key }, { auth: "required" }]);
+  assert.deepEqual(r.lines.at(-1), { ok: true, text: "It's at Shy Lounge, like last time." });
   assert.deepEqual(p.held.get(old.id), { t: old, key: OLD_KEY, undo: [], rev: 3, unsent: false }, "the old event is untouched");
 
   const out = phone({ signedIn: false });
   const r2 = await runAgain(phoneRunAgain(out.d), old, { name: "F", date: TODAY, openSignups: false }, { signups: null, hall: { venueId: "venue-1", venueName: "Shy Lounge" } }, TODAY);
   assert.ok(r2.ok);
-  assert.deepEqual(r2.lines, [{ ok: false, text: `It isn't at Shy Lounge yet. ${SIGN_IN_FOR_HALL} The hall's owner or a manager can add it with its director link.` }]);
+  assert.deepEqual(r2.lines, [{ ok: false, text: `It isn't at Shy Lounge yet. ${SIGN_IN_FOR_HALL} ${HALL_CARD_HINT}` }]);
+  assert.doesNotMatch(JSON.stringify(r2.lines), /director link/);
+
+  // A director who doesn't run the hall leaves a request, and is told so.
+  const asker = phone({ hall: "waiting" });
+  const r3 = await runAgain(phoneRunAgain(asker.d), old, { name: "F", date: TODAY, openSignups: false }, { signups: null, hall: { venueId: "venue-1", venueName: "Shy Lounge" } }, TODAY);
+  assert.ok(r3.ok);
+  assert.equal(asker.calls.filter((c) => c.name === "post").length, 1);
+  assert.deepEqual(r3.lines, [{ ok: true, text: "Asked Shy Lounge to take it, like last time. Its owner or a manager says yes or no in the app; the Hall card on the Sign-ups tab shows the answer." }]);
 });
 
 test("making it offline: kept unsent for sync to send later; no sign-up, hall or link call", async () => {
   const p = phone({ send: { status: "offline", message: null } });
   const r = await runAgain(phoneRunAgain(p.d), finished(), { name: "F", date: TODAY, openSignups: true }, { signups: { cap: 8 }, hall: { venueId: "v", venueName: "H" } }, TODAY);
   assert.ok(r.ok && !r.published);
-  assert.deepEqual(p.calls.filter((c) => ["settings", "put", "linkSoon"].includes(c.name)), []);
+  assert.deepEqual(p.calls.filter((c) => ["settings", "post", "linkSoon"].includes(c.name)), []);
   const refused = phone({ send: { status: "refused", message: "Too many events today." } });
   const r2 = await runAgain(phoneRunAgain(refused.d), finished(), { name: "F", date: TODAY, openSignups: true }, { signups: null, hall: null }, TODAY);
   assert.ok(r2.ok && !r2.published);

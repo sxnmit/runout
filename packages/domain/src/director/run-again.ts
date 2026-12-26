@@ -211,13 +211,22 @@ export async function readCarried(io: ReadIo, e: AgainEvent): Promise<Found> {
 }
 
 export type Step = { ok: true } | { ok: false; message: string };
+/** waiting: a request now waits for the hall's owner or a manager to say yes. */
+export type HallStep = { ok: true; waiting?: boolean } | { ok: false; message: string };
+
+/** Where a director puts an event at a hall themselves (decision 0050). */
+export const HALL_CARD_HINT = "Ask the hall from the Hall card on the Sign-ups tab.";
 
 /** The writes for the new event, each with the new event's own key. */
 export type FollowIo = {
   setSignups(id: string, key: string, settings: { open: boolean; cap: number | null }): Promise<Step>;
   setTeamSignups(id: string, key: string, open: boolean): Promise<Step>;
-  /** Puts it at the hall. Needs a sign-in as the hall's owner or a manager; the server checks. */
-  setHall(id: string, key: string, venueId: string): Promise<Step>;
+  /**
+   * Asks the hall to take it (POST .../hall-request, decision 0050), signed in: the hall's owner
+   * or a manager puts it there at once; anyone else leaves a request the hall answers in the
+   * app (waiting). The director key never goes to the hall's people.
+   */
+  setHall(id: string, key: string, venueId: string): Promise<HallStep>;
 };
 
 /** One line of the done screen: what happened to a carried setting. */
@@ -236,7 +245,7 @@ function signupLine(open: boolean, cap: number | null): string {
 /** Sets up sign-ups and the hall on the new event, once the server has it. Never throws. */
 export async function carryOver(io: FollowIo, made: AgainEvent, key: string, carried: Carried, openSignups: boolean): Promise<DoneLine[]> {
   const lines: DoneLine[] = [];
-  const run = (step: () => Promise<Step>) => step().catch((): Step => ({ ok: false, message: "Couldn't reach Runout." }));
+  const run = <S extends Step | HallStep>(step: () => Promise<S>) => step().catch((): Step => ({ ok: false, message: "Couldn't reach Runout." }));
   if (carried.signups) {
     const cap = isTeamEvent(made) ? null : carried.signups.cap;
     // Closed with no limit is how a new event starts, so there is nothing to send.
@@ -248,11 +257,13 @@ export async function carryOver(io: FollowIo, made: AgainEvent, key: string, car
   }
   if (carried.hall) {
     const { venueId, venueName } = carried.hall;
-    const r = await run(() => io.setHall(made.id, key, venueId));
+    const r: HallStep = await run(() => io.setHall(made.id, key, venueId));
     lines.push(
-      r.ok
-        ? { ok: true, text: `It's at ${venueName}, like last time.` }
-        : { ok: false, text: `It isn't at ${venueName} yet. ${sentence(r.message)}The hall's owner or a manager can add it with its director link.` },
+      !r.ok
+        ? { ok: false, text: `It isn't at ${venueName} yet. ${sentence(r.message)}${HALL_CARD_HINT}` }
+        : r.waiting
+          ? { ok: true, text: `Asked ${venueName} to take it, like last time. Its owner or a manager says yes or no in the app; the Hall card on the Sign-ups tab shows the answer.` }
+          : { ok: true, text: `It's at ${venueName}, like last time.` },
     );
   }
   return lines;

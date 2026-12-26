@@ -21,6 +21,7 @@ import { SignupActions } from "@/components/director/signups/actions";
 import { CheckIn } from "@/components/director/signups/check-in";
 import { SignupRow } from "@/components/director/signups/row";
 import { SignupSettingsCard } from "@/components/director/signups/settings";
+import { EventHallCard } from "@/components/director/signups/hall-card";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -153,6 +154,9 @@ export default function SignupsTab() {
       ) : null}
 
       <SignupSettingsCard view={view} toggle={signups.toggle} setSpots={signups.setSpots} onResult={say} />
+
+      {/* Decision 0050: put the event at a hall from here (members see their member price). */}
+      {saved?.key ? <EventHallCard id={t.id} directorKey={saved.key} /> : null}
 
       {view.locked ? <Text variant="muted">{view.locked}. Move up, Remove and Restore still work.</Text> : null}
 

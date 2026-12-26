@@ -7,7 +7,7 @@
 // team-signup-server.ts, and its hall through the memberships route with the signed-in token.
 
 import type { SignupSummary } from "@runout/api/contract";
-import type { FollowIo, Hall, ReadIo, RunAgainIo, Step } from "@runout/domain/director/run-again";
+import type { FollowIo, Hall, HallStep, ReadIo, RunAgainIo, Step } from "@runout/domain/director/run-again";
 import type { Rng } from "@runout/domain/engine";
 import type { Saved, SaveState } from "@runout/domain/director/save-state";
 import { route, type ApiCall } from "../api.ts";
@@ -19,7 +19,7 @@ type PriceReply = { venueId: string | null; venueName: string | null };
 
 export type PhoneDeps = {
   get<T>(path: string, opts: { auth: "none" }): Promise<ApiCall<T>>;
-  put<T>(path: string, body: unknown, opts: { auth: "required" }): Promise<ApiCall<T>>;
+  post<T>(path: string, body: unknown, opts: { auth: "required" }): Promise<ApiCall<T>>;
   store: Pick<DirectorStore, "load" | "save">;
   send(id: string): Promise<SaveState>;
   settings: SignupServer["settings"];
@@ -33,13 +33,13 @@ export type PhoneDeps = {
   newSaveId(): string;
 };
 
-export const SIGN_IN_FOR_HALL = "Sign in as its owner or a manager to put an event there.";
+export const SIGN_IN_FOR_HALL = "Sign in to ask the hall to take it.";
 const UNREACHABLE = "Couldn't reach Runout.";
 
 /** GET /api/v1/memberships/events/:id/price, as the web's membership client asks it. */
 export const pricePath = (id: string, cents: number) => `${route`/memberships/events/${id}/price`}?entry=${Math.max(0, Math.round(cents))}`;
-/** PUT /api/v1/memberships/events/:id/venue. */
-export const venuePath = (id: string) => route`/memberships/events/${id}/venue`;
+/** POST /api/v1/memberships/events/:id/hall-request (decision 0050): the hall's people never get the director key. */
+export const hallAskPath = (id: string) => route`/memberships/events/${id}/hall-request`;
 
 /** The old event's public reads: no key, no sign-in. */
 export function phoneReads(d: PhoneDeps): ReadIo {
@@ -71,9 +71,9 @@ function follow(d: PhoneDeps): FollowIo {
       const r = await d.teamOpen(id, key, open);
       return r.ok ? { ok: true } : { ok: false, message: r.message };
     },
-    setHall: async (id, key, venueId): Promise<Step> => {
-      const r = await d.put<unknown>(venuePath(id), { venueId, directorKey: key }, { auth: "required" });
-      if (r.ok) return { ok: true };
+    setHall: async (id, key, venueId): Promise<HallStep> => {
+      const r = await d.post<{ status: "linked" | "waiting" | "already" }>(hallAskPath(id), { venueId, directorKey: key }, { auth: "required" });
+      if (r.ok) return { ok: true, waiting: r.data.status === "waiting" };
       return { ok: false, message: r.code === "not-signed-in" ? SIGN_IN_FOR_HALL : r.message };
     },
   };

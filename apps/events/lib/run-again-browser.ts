@@ -20,7 +20,7 @@ export function browserRunAgainDeps(): WebDeps {
     saveSignup,
     saveTeamSignup,
     eventPrice: (id, cents) => membershipClient(null).eventPrice(id, cents),
-    setEventVenue: (token, id, venueId, key) => membershipClient(token).setEventVenue(id, venueId, key),
+    askHall: (token, id, venueId, key) => membershipClient(token).askHall(id, venueId, key),
     token: async () => {
       const auth = authClient();
       return auth ? accessToken(auth.auth) : null;

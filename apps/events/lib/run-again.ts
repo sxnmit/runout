@@ -3,7 +3,7 @@
 // browser's calls, passed in so Node tests can run it (lib/run-again-browser.ts passes the real
 // ones). Reads of the old event take its id alone. Writes go to the new event with its new key.
 
-import type { AgainEvent, FollowIo, Hall, ReadIo, RunAgainIo, Step } from "@runout/domain/director/run-again";
+import type { AgainEvent, FollowIo, Hall, HallStep, ReadIo, RunAgainIo, Step } from "@runout/domain/director/run-again";
 import type { Rng } from "@runout/domain/engine";
 
 /** What a web call answers (lib/signup-api.ts Result). */
@@ -23,8 +23,11 @@ export type WebDeps = {
   saveTeamSignup(id: string, key: string, open: boolean): Promise<Answer<unknown>>;
   /** GET /api/v1/memberships/events/:id/price with no sign-in. */
   eventPrice(id: string, entryCents: number): Promise<MemberAnswer<{ venueId: string | null; venueName: string | null }>>;
-  /** PUT /api/v1/memberships/events/:id/venue with the signed-in token. */
-  setEventVenue(token: string, id: string, venueId: string, directorKey: string): Promise<MemberAnswer<unknown>>;
+  /**
+   * POST /api/v1/memberships/events/:id/hall-request with the signed-in token (decision 0050):
+   * linked when the account runs the hall, waiting when the hall must say yes.
+   */
+  askHall(token: string, id: string, venueId: string, directorKey: string): Promise<MemberAnswer<{ status: "linked" | "waiting" | "already" }>>;
   /** The signed-in account's token, or null. */
   token(): Promise<string | null>;
   loadLocal(id: string): WebCopy | null;
@@ -40,7 +43,7 @@ export type WebDeps = {
   newSaveId(): string;
 };
 
-export const SIGN_IN_FOR_HALL = "Sign in as its owner or a manager to put an event there.";
+export const SIGN_IN_FOR_HALL = "Sign in to ask the hall to take it.";
 
 /** The old event's public reads. */
 export function webReads(d: WebDeps): ReadIo {
@@ -68,10 +71,11 @@ function follow(d: WebDeps): FollowIo {
   return {
     setSignups: async (id, key, s) => step(await d.saveSignup(id, key, s.open, s.cap)),
     setTeamSignups: async (id, key, open) => step(await d.saveTeamSignup(id, key, open)),
-    setHall: async (id, key, venueId) => {
+    setHall: async (id, key, venueId): Promise<HallStep> => {
       const token = await d.token();
       if (!token) return { ok: false, message: SIGN_IN_FOR_HALL };
-      return step(await d.setEventVenue(token, id, venueId, key));
+      const r = await d.askHall(token, id, venueId, key);
+      return r.ok ? { ok: true, waiting: r.data.status === "waiting" } : { ok: false, message: r.message };
     },
   };
 }

@@ -49,11 +49,11 @@ import {
   type PlanInput,
 } from "@runout/domain/membership";
 import { MIN_KEY_LENGTH, MAX_KEY_LENGTH, sameKey } from "@runout/domain/access";
-import { StoreUnavailable, type MembershipRow, type MembershipsStore, type MembershipsTx } from "@runout/db/server";
+import { StoreUnavailable, type HallAskStatus, type MembershipRow, type MembershipsStore, type MembershipsTx } from "@runout/db/server";
 import { ERROR_STATUS, EventId, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { BillingFailed, verifyStripeSignature, type Billing } from "./billing.ts";
 import { codeOf, isJson, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
-import { callerOf, check, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
+import { callerOf, check, hallAskLimits, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
 import { presentedHashWith } from "./device-keys.ts";
 
@@ -91,6 +91,12 @@ type RouteName =
   | "GET /venues/:venueId/events"
   | "GET /events/:eventId/price"
   | "PUT /events/:eventId/venue"
+  | "POST /events/:eventId/hall"
+  | "POST /events/:eventId/hall-request"
+  | "DELETE /events/:eventId/hall-request"
+  | "GET /venues/:venueId/hall-requests"
+  | "POST /venues/:venueId/hall-requests/:eventId/accept"
+  | "POST /venues/:venueId/hall-requests/:eventId/refuse"
   | "GET /me"
   | "POST /me/:membershipId/cancel"
   | "POST /me/:membershipId/resume"
@@ -101,7 +107,8 @@ type Matched = { name: RouteName; venue?: string; item?: string; event?: string 
 
 const PREFIX = "/api/v1/memberships";
 const VENUE_PATH = /^\/venues\/([^/]+)\/(plans|price|members|events)(?:\/([^/]+)(?:\/(join|cancel))?)?$/;
-const EVENT_PATH = /^\/events\/([^/]+)\/(price|venue)$/;
+const EVENT_PATH = /^\/events\/([^/]+)\/(price|venue|hall|hall-request)$/;
+const HALL_REQUESTS_PATH = /^\/venues\/([^/]+)\/hall-requests(?:\/([^/]+)\/(accept|refuse))?$/;
 const ME_PATH = /^\/me(?:\/([^/]+)(?:\/(cancel|resume))?)?$/;
 
 /** Whether a path belongs to these routes (the app's catch-all sends those here). */
@@ -123,7 +130,20 @@ function route(method: string, full: string): Matched | null {
   if (ev) {
     const [, event, kind] = ev;
     if (kind === "price") return method === "GET" ? { name: "GET /events/:eventId/price", event } : null;
+    if (kind === "hall") return method === "POST" ? { name: "POST /events/:eventId/hall", event } : null;
+    if (kind === "hall-request") {
+      if (method === "POST") return { name: "POST /events/:eventId/hall-request", event };
+      if (method === "DELETE") return { name: "DELETE /events/:eventId/hall-request", event };
+      return null;
+    }
     return method === "PUT" ? { name: "PUT /events/:eventId/venue", event } : null;
+  }
+  const hr = HALL_REQUESTS_PATH.exec(path);
+  if (hr) {
+    const [, venue, event, action] = hr;
+    if (event === undefined) return method === "GET" ? { name: "GET /venues/:venueId/hall-requests", venue } : null;
+    if (method !== "POST") return null;
+    return { name: action === "accept" ? "POST /venues/:venueId/hall-requests/:eventId/accept" : "POST /venues/:venueId/hall-requests/:eventId/refuse", venue, event };
   }
   const v = VENUE_PATH.exec(path);
   if (!v) return null;
@@ -427,7 +447,8 @@ async function linkEventVenue({ store, now, userId }: Ctx, eventId: string | nul
     if (venueId) {
       await requireRole(tx, venueId, userId as string, PLAN_MANAGERS);
       if (!keyOk) refuse({ code: "forbidden", message: WRONG_EVENT_PROOF, fields: [{ path: "directorKey", message: WRONG_EVENT_PROOF }] });
-      await tx.linkEvent(eventId, venueId, userId as string, now);
+      // 0243 checks the role again and writes the audit entry (by: hall).
+      if ((await tx.linkEvent(eventId, venueId, userId as string, now)) !== "linked") refuse({ code: "forbidden" });
       const venue = await tx.venue(venueId);
       return { eventId, venueId, venueName: venue?.name ?? "" };
     }
@@ -436,8 +457,99 @@ async function linkEventVenue({ store, now, userId }: Ctx, eventId: string | nul
       if (typeof key === "string") refuse({ code: "forbidden", message: WRONG_EVENT_PROOF, fields: [{ path: "directorKey", message: WRONG_EVENT_PROOF }] });
       await requireRole(tx, current, userId as string, PLAN_MANAGERS);
     }
-    await tx.unlinkEvent(eventId);
+    // With the key it is the director's step; without it, the hall's (0243 checks the role again).
+    if ((await tx.unlinkEvent(eventId, userId, keyOk ? "director" : "hall")) === "forbidden") refuse({ code: "forbidden" });
     return { eventId, venueId: null, venueName: null };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// A director's event at a hall (decision 0050, migration 0243)
+// ---------------------------------------------------------------------------
+
+const KEY_MESSAGE = "directorKey is the event's director key, from the director's link.";
+
+/** The body's director key (and venueId when `withVenue`), nothing else. */
+function hallBody(input: Record<string, unknown>, withVenue: boolean): { key: string; venueId: string | null } {
+  const allowed = withVenue ? ["venueId", "directorKey"] : ["directorKey"];
+  const extra = Object.keys(input).filter((k) => !allowed.includes(k));
+  if (extra.length) invalid(extra[0], withVenue ? "Send the hall's venue id and the event's director key, nothing else." : "Send the event's director key, nothing else.");
+  const key = input.directorKey;
+  if (typeof key !== "string" || Array.from(key).length < MIN_KEY_LENGTH || Array.from(key).length > MAX_KEY_LENGTH) invalid("directorKey", KEY_MESSAGE);
+  let venueId: string | null = null;
+  if (withVenue) {
+    venueId = typeof input.venueId === "string" ? idOf(input.venueId) : null;
+    if (!venueId) invalid("venueId", "venueId is the id of the hall's venue account, from the hall finder.");
+  }
+  return { key: key as string, venueId };
+}
+
+/** Refuses unless `key` is the event's director key (or a device key for it, 0232). Inside the transaction. */
+async function directorOf(tx: MembershipsTx, eventId: string | null, key: string): Promise<string> {
+  const event = eventId ? await tx.event(eventId) : null;
+  if (!event || !eventId) return notFound();
+  if (!sameKey(event.keyHash, await presentedHashWith(tx.deviceKeyHash?.bind(tx), key, eventId))) {
+    refuse({ code: "forbidden", message: WRONG_EVENT_PROOF, fields: [{ path: "directorKey", message: WRONG_EVENT_PROOF }] });
+  }
+  return eventId;
+}
+
+/** Where the event is and its last request to a hall, for its director (the key, no sign-in needed). */
+async function hallState({ store, now }: Ctx, eventId: string | null, input: Record<string, unknown>) {
+  const { key } = hallBody(input, false);
+  return store.run(async (tx) => tx.hallState(await directorOf(tx, eventId, key), now));
+}
+
+const ASK_REFUSED: Partial<Record<HallAskStatus, string>> = {
+  "refused-recently": "That hall turned this event down in the last day. Ask another hall, or ask them again tomorrow.",
+  busy: "That hall has too many requests waiting. Ask them in person, or try again later.",
+};
+
+/**
+ * The signed-in director asks to put their event at a hall. The hall's owner or
+ * manager is put there at once (linked); anyone else's request waits for the
+ * hall (waiting). Counted per account before the key is checked.
+ */
+async function hallAsk({ store, now, userId }: Ctx, eventId: string | null, input: Record<string, unknown>, counted: () => Promise<void>) {
+  const { key, venueId } = hallBody(input, true);
+  await counted();
+  return store.run(async (tx) => {
+    const id = await directorOf(tx, eventId, key);
+    const status = await tx.hallAsk(id, venueId as string, userId as string, now);
+    if (status === "no-event") return notFound();
+    if (status === "no-venue") refuse({ code: "not-found", message: "There is no such hall. Pick it again from the hall finder.", fields: [{ path: "venueId", message: "No such hall." }] });
+    const refused = ASK_REFUSED[status];
+    if (refused) conflict(status, refused);
+    const venue = await tx.venue(venueId as string);
+    return { status, eventId: id, venueId, venueName: venue?.name ?? "" };
+  });
+}
+
+/** The director takes a waiting request back. */
+async function hallWithdraw({ store, userId }: Ctx, eventId: string | null, input: Record<string, unknown>) {
+  const { key } = hallBody(input, false);
+  return store.run(async (tx) => ({ status: await tx.hallWithdraw(await directorOf(tx, eventId, key), userId) }));
+}
+
+/** The requests waiting at a hall: its owner and managers only. */
+async function hallRequests({ store, now, userId }: Ctx, venueId: string | null) {
+  return store.run(async (tx) => {
+    const venue = await requireRole(tx, venueId, userId as string, PLAN_MANAGERS);
+    const requests = await tx.hallRequests(venue, userId as string, now);
+    if (requests === null) return refuse({ code: "forbidden" });
+    return { requests };
+  });
+}
+
+/** The hall's owner or manager accepts (the event is put there) or turns down a waiting request. */
+async function hallAnswer({ store, now, userId }: Ctx, venueId: string | null, eventId: string | null, accept: boolean) {
+  return store.run(async (tx) => {
+    const venue = await requireRole(tx, venueId, userId as string, PLAN_MANAGERS);
+    if (!eventId) return notFound();
+    const status = await tx.hallAnswer(eventId, venue, userId as string, accept, now);
+    if (status === "forbidden") refuse({ code: "forbidden" });
+    if (status === "gone") refuse({ code: "not-found", message: "That request isn't waiting any more. Nothing was changed." });
+    return { status, eventId, venueId: venue };
   });
 }
 
@@ -732,7 +844,7 @@ async function webhook(request: Request, deps: MembershipsDeps, store: Membershi
 // The entry point
 // ---------------------------------------------------------------------------
 
-const PUBLIC: ReadonlySet<RouteName> = new Set(["GET /venues/:venueId/plans", "GET /venues/:venueId/price", "GET /events/:eventId/price"]);
+const PUBLIC: ReadonlySet<RouteName> = new Set(["GET /venues/:venueId/plans", "GET /venues/:venueId/price", "GET /events/:eventId/price", "POST /events/:eventId/hall"]);
 
 export async function handleMemberships(request: Request, deps: MembershipsDeps): Promise<Response> {
   const started = Date.now();
@@ -808,6 +920,28 @@ export async function handleMemberships(request: Request, deps: MembershipsDeps)
           break;
         case "PUT /events/:eventId/venue":
           data = await linkEventVenue(ctx, eventIdOf(found.event), await jsonBody(request));
+          break;
+        case "POST /events/:eventId/hall":
+          data = await hallState(ctx, eventIdOf(found.event), await jsonBody(request));
+          break;
+        case "POST /events/:eventId/hall-request": {
+          const user = userOf(caller?.userId as string, limits.secret);
+          data = await hallAsk(ctx, eventIdOf(found.event), await jsonBody(request), async () => {
+            const asks = hallAskLimits(user, now);
+            const over = overLimit(asks, (await store.limit(check(now, asks, []))).counts, now);
+            if (over) refuse({ code: "rate-limited", message: over.message, retryAfter: over.retryAfter });
+          });
+          break;
+        }
+        case "DELETE /events/:eventId/hall-request":
+          data = await hallWithdraw(ctx, eventIdOf(found.event), await jsonBody(request));
+          break;
+        case "GET /venues/:venueId/hall-requests":
+          data = await hallRequests(ctx, venueId);
+          break;
+        case "POST /venues/:venueId/hall-requests/:eventId/accept":
+        case "POST /venues/:venueId/hall-requests/:eventId/refuse":
+          data = await hallAnswer(ctx, venueId, eventIdOf(found.event), found.name.endsWith("/accept"));
           break;
         case "GET /me":
           data = await mine(ctx);
