@@ -5,14 +5,19 @@
 // its own result right under the button that was pressed, so an error is never off screen.
 // After a change the server's answer goes to the page (onChanged) and on the screen at once,
 // so an old name, role, removed player or dead join link never shows while the page reads
-// again. A confirm step brings itself into view when it opens (Reveal).
+// again. A confirm step brings itself into view when it opens (Reveal). Each player's role is a
+// badge, and Remove is a destructive button, so neither reads as plain text. The row this phone
+// joined as says "(on this phone)", not "(you)": a shared phone (a captain who also joined a
+// teammate) holds the last player who joined there, who may not be the person holding it.
 
 import { router, type Href } from "expo-router";
 import { useState } from "react";
-import { Share, View } from "react-native";
+import { Platform, Share, View } from "react-native";
+import { Badge } from "@/components/finder/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
+import { copyText } from "@/lib/copy-text";
 import { LIMITS } from "@runout/domain/league";
 import { appLeagueDeps } from "./app-deps.ts";
 import { newJoinLink, removePlayer, renameTeam, setPlayerRole, withdrawTeam, type TeamRef } from "./calls.ts";
@@ -113,13 +118,17 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
           return (
             <View key={p.id} className="gap-2 border-b border-border pb-3">
               <View className="min-h-11 flex-row items-center justify-between gap-2">
-                <Text className="flex-1 font-semibold">{me ? `${p.name} (you)` : p.name}</Text>
-                <Text variant="caption">{p.role === "captain" ? "Captain" : "Player"}</Text>
+                <Text className="flex-1 font-semibold">{me ? `${p.name} (on this phone)` : p.name}</Text>
+                <Badge variant={p.role === "captain" ? "default" : "outline"}>
+                  <Text>{p.role === "captain" ? "Captain" : "Player"}</Text>
+                </Badge>
               </View>
               {b.note ? <Text variant="caption">{b.note}</Text> : null}
               {asking === p.id ? (
                 <Reveal className="gap-2">
-                  <Text variant="small">{me ? `Take yourself off ${team.name}? You keep the captain code on this phone.` : `Take ${p.name} off ${team.name}? To come back they need the join link again.`}</Text>
+                  <Text variant="small">{me
+                      ? `Take ${p.name} off ${team.name}? ${p.name} joined on this phone. To come back they need the join link again. The captain code stays on this phone.`
+                      : `Take ${p.name} off ${team.name}? To come back they need the join link again.`}</Text>
                   <View className="flex-row flex-wrap gap-2">
                     <Button variant="destructive" size="sm" onPress={() => remove(p)} disabled={busy === p.id} aria-busy={busy === p.id}>
                       <Text>{busy === p.id ? "Removing" : `Remove ${p.name}`}</Text>
@@ -137,7 +146,7 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
                     </Button>
                   ) : null}
                   {b.remove ? (
-                    <Button variant="ghost" size="sm" onPress={() => setAsking(p.id)} disabled={busy !== null}>
+                    <Button variant="destructive" size="sm" onPress={() => setAsking(p.id)} disabled={busy !== null}>
                       <Text>Remove</Text>
                     </Button>
                   ) : null}
@@ -153,14 +162,24 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
   );
 }
 
+/** What the Join link card says after Copy link (or a Share with no share sheet) copied it. */
+const JOIN_LINK_COPIED = "Link copied. Paste it to your team.";
+/** What it says when the browser wouldn't copy either. */
+const JOIN_LINK_COPY_BY_HAND = "Couldn't copy it here. Select the link above and copy it.";
+
 async function shareInvite(teamName: string, link: string): Promise<boolean> {
   try {
     await Share.share({ message: `Join ${teamName} on Runout: ${link}`, url: link, title: `Join ${teamName}` });
     return true;
   } catch {
-    // No share sheet here: the caller says to copy the link shown instead.
+    // No share sheet here (a browser without one): the caller copies the link instead.
     return false;
   }
+}
+
+/** Copies the link (web build), and says so, or says to copy it by hand. */
+async function copyInvite(link: string): Promise<NonNullable<Note>> {
+  return (await copyText(link)) === "copied" ? { tone: "info", text: JOIN_LINK_COPIED } : { tone: "info", text: JOIN_LINK_COPY_BY_HAND };
 }
 
 /** The team's join link: share it, or make a new one (the old one stops working, so it asks first). */
@@ -218,10 +237,16 @@ function JoinLink({ teamRef, teamName, joinCode, onChanged }: Part & { teamName:
               <Button
                 disabled={busy}
                 onPress={async () => {
-                  if (!(await shareInvite(teamName, link))) onNote({ tone: "info", text: "Copy the link above to share it." });
+                  if (!(await shareInvite(teamName, link))) onNote(await copyInvite(link));
                 }}
               >
                 <Text>Share link</Text>
+              </Button>
+            ) : null}
+            {link && Platform.OS === "web" ? (
+              // The web build: a browser's clipboard. A phone has none without expo-clipboard; there the link is selectable.
+              <Button variant="outline" disabled={busy} onPress={async () => onNote(await copyInvite(link))}>
+                <Text>Copy link</Text>
               </Button>
             ) : null}
             <Button

@@ -75,6 +75,7 @@ const COMMON: Record<string, string> = {
 export function jsx(type, props) { return { type, props }; }
 export const jsxs = jsx;`,
   "react-native": `export const View = "View";
+export const Platform = { OS: "ios" };
 export const Share = { share: async (m) => { ${W}.shared.push(m); } };`,
   "expo-router": `export const router = { push: (p) => { ${W}.pushed.push(p); }, replace: (p) => { ${W}.replaced.push(p); } };
 export function useLocalSearchParams() { return {}; }`,
@@ -189,6 +190,8 @@ const tools = loadFile<Tools>(
     "./app-deps.ts": `export const appLeagueDeps = () => "app-deps";`,
     "./calls.ts": recorded(["newJoinLink", "removePlayer", "renameTeam", "setPlayerRole", "withdrawTeam"]),
     "./reveal-view.tsx": `export function Reveal() { return null; }`,
+    "@/components/finder/badge": nothing(["Badge"]),
+    "@/lib/copy-text": `export async function copyText() { return "copied"; }`,
   },
   { "./captain.ts": real("components/leagues/captain.ts"), "./invite.ts": real("components/leagues/invite.ts"), "@runout/domain/league": import.meta.resolve("@runout/domain/league") },
   ["Roster", "JoinLink", "Rename", "Withdraw"],
