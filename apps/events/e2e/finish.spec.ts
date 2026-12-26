@@ -25,7 +25,9 @@ async function clearOfTabBar(page: Page, button: Locator) {
 }
 
 async function device(browser: Browser, db: Db, opts: { down?: () => boolean; time?: number } = {}) {
-  const context = await browser.newContext();
+  // The times below are Toronto's, and "Last updated" says the date only when it isn't today
+  // on the device's own clock, so the device keeps Toronto time (CI's runner is on UTC).
+  const context = await browser.newContext({ timezoneId: "America/Toronto" });
   await connect(context, db, { down: opts.down });
   const page = await context.newPage();
   if (opts.time != null) await page.clock.install({ time: opts.time });

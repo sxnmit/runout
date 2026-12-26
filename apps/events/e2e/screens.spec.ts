@@ -603,7 +603,7 @@ const SCREENS: Screen[] = [
     },
   },
   {
-    name: "join-cancelled",
+    name: "join-spot-cancelled",
     title: "Player sign-up page: after cancelling",
     open: async (d) => {
       const page = await joinedAsAnn(d);
@@ -720,7 +720,7 @@ const SCREENS: Screen[] = [
     },
   },
   {
-    name: "join-signed-up",
+    name: "join-signed-up-my-signups",
     title: "Player sign-up page: signed up, with the way to My sign-ups",
     open: async (d) => {
       const t = setupEvent();

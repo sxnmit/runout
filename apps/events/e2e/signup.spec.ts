@@ -518,9 +518,10 @@ test("a double tap on open leaves sign-ups open", async ({ browser }) => {
 
 // Slice 3B: the sign-up page reads the summary and signs up through
 // /api/v1/events/:id/signup(s) when the server takes them, and falls back to
-// signup_info and register_player when it answers use-legacy (as the built
-// app does here: it has no database behind it). The rules are tested on the
-// real handlers in packages/api/tests/signup.test.ts.
+// signup_info and sign_up when it answers use-legacy (as the built app does
+// here: it has no database behind it; register_player is only for a database
+// without sign_up). The rules are tested on the real handlers in
+// packages/api/tests/signup.test.ts.
 
 test("with the server on, the sign-up page reads and signs up through /api/v1 and never calls the old functions", async ({ browser }) => {
   const db: Db = new Map();
@@ -535,9 +536,10 @@ test("with the server on, the sign-up page reads and signs up through /api/v1 an
   await expect(ann.getByRole("status")).toContainText("You're in");
   await expect(ann.locator(".list-row", { hasText: "Ann Lee" })).toBeVisible();
 
-  await signUp(ann, id, "Ben", "416-555-0102");
+  // The phone now shows Ann's sign-up; the next person at it taps "Sign up someone else".
+  await signUp(ann, id, "Ben", "416-555-0102", { someoneElse: true });
   await expect(ann.getByRole("status")).toContainText("You're on the waiting list");
-  await signUp(ann, id, "Ben", "+1 416 555 0102");
+  await signUp(ann, id, "Ben", "+1 416 555 0102", { someoneElse: true });
   await expect(ann.getByRole("status")).toContainText("You're on the list");
   await expect(ann.getByRole("status")).toContainText("Open the private link from that sign-up");
 
@@ -557,14 +559,14 @@ test("with the server on, a sign-up past the request limit shows the server's me
   const page = await context.newPage();
   await signUp(page, id, "Ann", "416-555-0101");
   await expect(page.getByRole("status")).toContainText("You're in");
-  await signUp(page, id, "Ben", "416-555-0102");
+  await signUp(page, id, "Ben", "416-555-0102", { someoneElse: true });
   // The form's own alert: Next's route announcer is also role="alert".
   await expect(page.locator("form [role=alert]")).toHaveText("Lots of sign-ups just came from this network, so it's paused for a few minutes. Nobody was signed up. Try again in 7 minutes.");
   expect(db.get(id)?.signup?.registrations.map((r) => r.name)).toEqual(["Ann"]);
   await context.close();
 });
 
-test("without the server, the sign-up page falls back to signup_info and register_player", async ({ browser }) => {
+test("without the server, the sign-up page falls back to signup_info and sign_up", async ({ browser }) => {
   const db: Db = new Map();
   const { page: director, id } = await directorWithEvent(browser, db);
   await openSignups(director);
@@ -575,8 +577,11 @@ test("without the server, the sign-up page falls back to signup_info and registe
   const page = await context.newPage();
   await signUp(page, id, "Ann", "416-555-0101");
   await expect(page.getByRole("status")).toContainText("You're in");
-  expect(calls).toContain("POST /rest/v1/rpc/register_player");
+  // sign_up (0011) hands back the private code; register_player is only for a database without it.
+  expect(calls).toContain("POST /rest/v1/rpc/sign_up");
   expect(calls).toContain("POST /rest/v1/rpc/signup_info");
+  expect(calls).not.toContain("POST /rest/v1/rpc/register_player");
+  await expect(page.getByRole("status")).toContainText("Signed up as Ann.");
   await context.close();
 });
 
@@ -607,7 +612,11 @@ test("with the server on, the director's Sign-ups tab works through /api/v1 and 
 
   const player = await playerDevice(browser, db);
   await signUp(player, id, "Ann Lee", "(416) 555-0199", { email: "ann@example.com" });
-  await signUp(player, id, "Ben", "416-555-0102");
+  await expect(player.getByRole("status")).toContainText("You're in");
+  // Ben signs up on his own phone: Ann's phone now shows her sign-up, not the form.
+  const benPhone = await playerDevice(browser, db);
+  await signUp(benPhone, id, "Ben", "416-555-0102");
+  await expect(benPhone.getByRole("status")).toContainText("You're on the waiting list");
   const ann = director.locator(".person", { hasText: "Ann Lee" });
   await expect(ann).toContainText("(416) 555-0199", { timeout: 12_000 });
   await expect(ann).toContainText("ann@example.com");
