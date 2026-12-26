@@ -30,7 +30,8 @@ import {
 } from "@/lib/leagues/view";
 import { MadeTeam, NewTeamForm } from "../new-team";
 import { HallPicker } from "./hall-picker";
-import { NextSeason } from "./next-season";
+import { NewCaptainCodes, NextSeason } from "./next-season";
+import type { NewCaptainCode } from "@/lib/leagues/next-season";
 import { CARRY_WORDS, carryFromRefusal } from "@runout/domain/league-carry";
 import { Bracket, CopyButton, LeagueFrame, Problem, ScheduleList, StandingsTables, useLeagueRead, useSeasonViews } from "../shared";
 
@@ -260,6 +261,7 @@ function Seasons({ league, act, refresh, operatorKey }: { league: PublicLeague; 
   const live = league.seasons.filter((s) => s.status !== "cancelled");
   const [picked, setPicked] = useState<string | null>(null);
   const [said, setSaid] = useState("");
+  const [codes, setCodes] = useState<NewCaptainCode[]>([]);
   const [adding, setAdding] = useState(false);
   const season = league.seasons.find((s) => s.id === picked) ?? live.at(-1) ?? league.seasons.at(-1) ?? null;
   return (
@@ -302,6 +304,7 @@ function Seasons({ league, act, refresh, operatorKey }: { league: PublicLeague; 
           {said}
         </p>
       )}
+      {codes.length > 0 && <NewCaptainCodes codes={codes} onClose={() => setCodes([])} />}
       {season && (
         <SeasonPanel
           key={season.id}
@@ -313,10 +316,12 @@ function Seasons({ league, act, refresh, operatorKey }: { league: PublicLeague; 
             !league.archived && carryFromRefusal(season.status) === null
               ? {
                   operatorKey,
-                  onMade: async (id, text) => {
+                  onMade: async (id, text, made) => {
+                    // The codes first: they are shown once, so a failed reload must not lose them.
+                    setCodes(made);
+                    setSaid(text);
                     await refresh();
                     setPicked(id);
-                    setSaid(text);
                   },
                 }
               : null
@@ -420,7 +425,7 @@ function SeasonEditor({ title, start, onSave, onCancel }: { title: string; start
   );
 }
 
-type NextProps = { operatorKey: string; onMade: (seasonId: string, said: string) => Promise<void> } | null;
+type NextProps = { operatorKey: string; onMade: (seasonId: string, said: string, codes: NewCaptainCode[]) => Promise<void> } | null;
 
 function SeasonPanel({ leagueId, season, act, refresh, next }: { leagueId: string; season: LeagueSeason; act: Act; refresh: () => Promise<void>; next: NextProps }) {
   const base = seasonPath(leagueId, season.id);
@@ -516,7 +521,7 @@ function SeasonPanel({ leagueId, season, act, refresh, next }: { leagueId: strin
           </div>
         )}
       </section>
-      {next && nexting && <NextSeason leagueId={leagueId} seasonId={season.id} operatorKey={next.operatorKey} onCancel={() => setNexting(false)} onMade={(id, text) => void next.onMade(id, text)} />}
+      {next && nexting && <NextSeason leagueId={leagueId} seasonId={season.id} operatorKey={next.operatorKey} onCancel={() => setNexting(false)} onMade={(id, text, made) => void next.onMade(id, text, made)} />}
       <Divisions leagueId={leagueId} season={season} act={act} />
       <Teams leagueId={leagueId} season={season} act={act} refresh={refresh} />
       {played && (

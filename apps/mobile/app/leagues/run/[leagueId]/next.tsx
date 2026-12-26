@@ -8,11 +8,11 @@ import { useCallback, useState } from "react";
 import { View } from "react-native";
 import { Screen } from "@/components/screen";
 import { Text } from "@/components/ui/text";
-import { emptyPick, skipBody, suggestedName, type CarryPick } from "@runout/domain/league-carry";
+import { emptyPick, skipBody, suggestedName, suggestedStart, type CarryPick } from "@runout/domain/league-carry";
 import { appLeagueDeps } from "@/components/leagues/app-deps";
-import { readNextSeason, runSeasonPath, runStep, type CarryReply, type CarryView } from "@/components/leagues/operator";
+import { newCaptainCodes, readNextSeason, runSeasonPath, runStep, type CarryReply, type CarryView, type NewCaptainCode } from "@/components/leagues/operator";
 import { gateScreen } from "@/components/leagues/operator-gate";
-import { NextSeasonPicker, type NextForm } from "@/components/leagues/next-season-operator";
+import { NewCaptainCodesCard, NextSeasonPicker, type NextForm } from "@/components/leagues/next-season-operator";
 import { Notice } from "@/components/leagues/parts";
 import { useLoad } from "@/components/leagues/use-load";
 import { useOperatorKey } from "@/components/leagues/use-operator";
@@ -27,6 +27,8 @@ export default function StartNextSeason() {
   const [form, setForm] = useState<NextForm | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // New captain codes from the step, shown once here before moving on (never in the address or kept).
+  const [made, setMade] = useState<{ path: string; codes: NewCaptainCode[] } | null>(null);
   const { load, again } = useLoad<CarryView | null>(async () => {
     if (!key || !from) return { ok: true, data: null };
     const out = await readNextSeason(appLeagueDeps().api, leagueId, key, from);
@@ -53,11 +55,22 @@ export default function StartNextSeason() {
         return setErrors(out.field === "name" ? { name: out.message } : { "": out.message });
       }
       setErrors({});
-      router.replace(`${runSeasonPath(leagueId, out.data.season.id)}?made=${out.data.teams.length}` as Href);
+      const path = `${runSeasonPath(leagueId, out.data.season.id)}?made=${out.data.teams.length}`;
+      const codes = newCaptainCodes(out.data);
+      if (codes.length > 0) return setMade({ path, codes });
+      router.replace(path as Href);
     },
     [key, leagueId, from, pick],
   );
 
+  if (made) {
+    return (
+      <Screen>
+        <Text variant="h1">Next season made</Text>
+        <NewCaptainCodesCard codes={made.codes} onDone={() => router.replace(made.path as Href)} />
+      </Screen>
+    );
+  }
   const gate = gateScreen(access, stopped, forget);
   if (gate) return gate;
   if (!from) return <Screen><Notice title="Pick a season first" text="Open the season to start the next one from." /></Screen>;
@@ -74,7 +87,7 @@ export default function StartNextSeason() {
     );
   }
   const view = load.data as CarryView;
-  const shown = form ?? { name: suggestedName(view.from.name), startsOn: localToday(), weekday: String(view.settings.weekday) };
+  const shown = form ?? { name: suggestedName(view.from.name), startsOn: suggestedStart(localToday()), weekday: String(view.settings.weekday) };
   return (
     <Screen>
       <View className="gap-1">

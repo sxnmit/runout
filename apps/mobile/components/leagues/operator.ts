@@ -537,8 +537,12 @@ export async function discardLeague(api: Api, made: { leagueId: string; operator
 export type CarryView = { from: { id: string; name: string; status: SeasonStatus }; settings: SeasonSettings; divisions: { id: string; name: string; sort: number }[]; teams: CarryTeam[] };
 /** What the phone sends: the new season's name, first night and league night, and who is left out. */
 export type NextBody = { name: string; startsOn: string; weekday: number; skipTeams: CarrySkip["teams"]; skipPlayers: CarrySkip["players"] };
-/** The answer: the new season and the teams that came. No code of any kind. */
-export type CarryReply = { season: LeagueSeason; teams: { id: string; name: string; from: string; players: number }[] };
+/** The answer: the new season and the teams that came. A team that got a new captain code carries it this once, for the operator to hand on. */
+export type CarryReply = { season: LeagueSeason; teams: { id: string; name: string; from: string; players: number; captainCode?: string }[] };
+/** A new captain code to show the operator once; never kept on this phone. */
+export type NewCaptainCode = { teamId: string; name: string; code: string };
+export const newCaptainCodes = (reply: CarryReply): NewCaptainCode[] =>
+  reply.teams.flatMap((t) => (typeof t.captainCode === "string" && t.captainCode ? [{ teamId: t.id, name: t.name, code: t.captainCode }] : []));
 
 /** The picker's read, with this phone's device key for the league. */
 export async function readNextSeason(api: Api, leagueId: string, key: string, seasonId: string): Promise<StepOutcome<CarryView>> {

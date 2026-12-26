@@ -4,7 +4,8 @@
 // roster limits, playoffs), its divisions by name, and the teams the operator keeps, with their
 // names, captains and the players the operator keeps. Never a result, a fixture or a standing.
 // A team keeps its captain code, so its captain runs it in the new season with the code or the
-// device key they already hold (decision 0041); no new code is made or shown for it.
+// device key they already hold (decision 0041), unless someone who could hold that code doesn't
+// come back (newCodeNeeded). Then the new team gets a new captain code, shown to the operator once.
 
 import { cleanName, type SeasonSettings, type SeasonStatus } from "./league.ts";
 
@@ -16,7 +17,11 @@ export const CARRY_WORDS = {
   intro: "Bring back last season's teams and players. Results and standings stay with last season. Nobody gets a message.",
   notStarted: "A next season starts from one that has started. Start or finish this one first.",
   settingsKept: "Same settings as last season: game, format, points, team sizes and playoffs. Change them in the new season before it starts.",
-  captainsKeep: "Each captain runs their team in the new season with the code or phone they already use.",
+  captainsKeep: "Each captain runs their team in the new season with the code or phone they already use, unless the team gets a new captain code.",
+  newCode: (team: string) =>
+    `${team} gets a new captain code, because someone who could run the team with the old one isn't coming back. You'll see the new code once, after you start. Pass it to the captain.`,
+  newCodes: (n: number) => (n === 1 ? "1 team gets a new captain code. You'll see it once, after you start." : `${n} teams get a new captain code. You'll see them once, after you start.`),
+  codesShown: "New captain codes, shown this once. Pass each one to that team's captain: the old code doesn't open the new team.",
   offRecord: "No longer on record, so can't come back",
   withdrawn: "Withdrew last season, so doesn't come back",
   needsCaptain: (team: string) => `${team} needs one of its captains to come back, or leave the whole team out.`,
@@ -25,13 +30,20 @@ export const CARRY_WORDS = {
   noTeams: "No teams to bring back.",
 } as const;
 
-export type CarryPlayer = { id: string; name: string; role: "captain" | "player"; onRecord: boolean };
-export type CarryTeam = { id: string; name: string; divisionId: string; withdrawn: boolean; players: CarryPlayer[] };
+/**
+ * `madeTeam`: this row was added when the team was made, so its person was given the captain
+ * code (a captain made later by a role change never gets it). A row keeps that even after the
+ * person steps down to player, since they still hold the code.
+ */
+export type CarryPlayer = { id: string; name: string; role: "captain" | "player"; onRecord: boolean; madeTeam: boolean };
+/** `makerLeft`: the person who made the team (and holds its captain code) left during the season, or their row is gone. */
+export type CarryTeam = { id: string; name: string; divisionId: string; withdrawn: boolean; makerLeft: boolean; players: CarryPlayer[] };
 
 /** What the operator leaves out. Everything else on record comes back (all by default). */
 export type CarrySkip = { teams: readonly string[]; players: readonly string[] };
 
-export type CarryPlan = { teams: { team: CarryTeam; players: CarryPlayer[] }[] };
+/** `newCode`: the team gets a new captain code (newCodeNeeded). */
+export type CarryPlan = { teams: { team: CarryTeam; players: CarryPlayer[]; newCode: boolean }[] };
 
 export function carryFromRefusal(status: SeasonStatus): string | null {
   return CARRY_FROM.includes(status) ? null : CARRY_WORDS.notStarted;
@@ -41,6 +53,17 @@ export function carryFromRefusal(status: SeasonStatus): string | null {
 export const teamCanCome = (t: Pick<CarryTeam, "withdrawn">) => !t.withdrawn;
 /** Whether a player can come back: only while their player record is still there. */
 export const playerCanCome = (p: Pick<CarryPlayer, "onRecord">) => p.onRecord;
+
+/**
+ * Whether a brought-back team needs a new captain code: last season's code stays with the
+ * person who made the team, and with any captain. If one of them doesn't come back (left out,
+ * no longer on record, or left during the season), the old code must not open the new team.
+ */
+export function newCodeNeeded(team: CarryTeam, coming: readonly Pick<CarryPlayer, "id">[]): boolean {
+  if (team.makerLeft) return true;
+  const back = new Set(coming.map((p) => p.id));
+  return team.players.some((p) => (p.role === "captain" || p.madeTeam) && !back.has(p.id));
+}
 
 /**
  * The teams and players that come back, or the problems that stop it. An id in `skip` that
@@ -59,7 +82,7 @@ export function carryPlan(teams: readonly CarryTeam[], skip: CarrySkip): { ok: t
     if (!teamCanCome(team) || skipTeams.has(team.id)) continue;
     const players = team.players.filter((p) => playerCanCome(p) && !skipPlayers.has(p.id));
     if (!players.some((p) => p.role === "captain")) problems.push({ path: `team:${team.id}`, message: CARRY_WORDS.needsCaptain(team.name) });
-    out.push({ team, players });
+    out.push({ team, players, newCode: newCodeNeeded(team, players) });
   }
   return problems.length ? { ok: false, problems } : { ok: true, plan: { teams: out } };
 }
@@ -74,6 +97,14 @@ export function suggestedName(last: string): string {
   const base = cleanName(last) ?? "Season";
   const out = `${base} (next)`;
   return out.length <= 80 ? out : `${base.slice(0, 80 - 7).trimEnd()} (next)`;
+}
+
+/** The first night the screens offer: a week after today (YYYY-MM-DD), which the operator changes. */
+export function suggestedStart(today: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
+  if (!m) return today;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 7));
+  return d.toISOString().slice(0, 10);
 }
 
 // ---- the picker, as both operator screens hold it ---------------------------------------------
@@ -118,4 +149,10 @@ export function pickSummary(pick: CarryPick, teams: readonly CarryTeam[]): strin
 export function pickProblems(pick: CarryPick, teams: readonly CarryTeam[]): { teamId: string; message: string }[] {
   const r = carryPlan(teams, skipBody(pick, teams));
   return r.ok ? [] : r.problems.filter((p) => p.path.startsWith("team:")).map((p) => ({ teamId: p.path.slice(5), message: p.message }));
+}
+
+/** Teams the picker would send that get a new captain code, for the screen to say before sending. */
+export function pickNewCodes(pick: CarryPick, teams: readonly CarryTeam[]): { teamId: string; message: string }[] {
+  const r = carryPlan(teams, skipBody(pick, teams));
+  return r.ok ? r.plan.teams.filter((t) => t.newCode).map((t) => ({ teamId: t.team.id, message: CARRY_WORDS.newCode(t.team.name) })) : [];
 }

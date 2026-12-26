@@ -75,3 +75,16 @@
   font-weight: 600;
   color: var(--ink);
 }
+
+/* A team that gets a new captain code: said before sending, in plain words. */
+.ns-code {
+  margin: 6px 0 0;
+  padding-left: 32px;
+  color: var(--warn);
+}
+
+.ns-code-row {
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}

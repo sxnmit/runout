@@ -73,7 +73,7 @@ export const appLeagueDeps = () => ({ api: { get: rec("GET"), post: rec("POST"),
   "@/components/leagues/standings-table": component(["StandingsTable"]),
   "@/components/leagues/use-load": `export function useLoad() { return { load: ${W}.load, again() {} }; }`,
   "@/components/leagues/use-operator": `export function useOperatorKey() { return { access: ${W}.access, forget: async () => {} }; }`,
-  "@/components/leagues/next-season-operator": component(["StartNextCard", "NextSeasonPicker"]),
+  "@/components/leagues/next-season-operator": component(["StartNextCard", "NextSeasonPicker", "NewCaptainCodesCard"]),
 };
 const real = (p: string) => pathToFileURL(join(here, p)).href;
 const REAL: Record<string, string> = {

@@ -7,15 +7,18 @@
 // What carries: the settings (format, game, points, team sizes, playoffs: never changed here),
 // divisions by name, team names, captains and players still on record. Never a result, fixture,
 // standing, join code or leave code. Nobody is sent anything. A brought-back team keeps its
-// captain code, so its captain's code or device key (decision 0041) opens it too.
+// captain code, so its captain's code or device key (decision 0041) opens it too, unless the
+// person who made the team or any captain doesn't come back (newCodeNeeded): then it gets a new
+// captain code, answered once in this step's reply for the operator to hand on. Only its hash
+// is stored; the code itself is never logged, audited or kept.
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { carryFromRefusal, carryPlan, nextSettings } from "@runout/domain/league-carry";
 import { cleanName, LIMITS, validateSeasonSettings, type SeasonSettings } from "@runout/domain/league";
 import type { DirectorKey } from "@runout/domain/access";
 import type { SeasonRow } from "@runout/db/league";
-import { carryTeams, copyTeam } from "@runout/db/league/carry";
+import { carryTeams, copyTeam, seasonNamed } from "@runout/db/league/carry";
 import { refuse } from "../http.ts";
 import { hashKey } from "../save-event.ts";
 import { seasonOf } from "./setup.ts";
@@ -74,6 +77,8 @@ export const CARRY_ROUTES: LeagueRoute[] = [
       const settings = nextSettings(settingsOf(last), { name, startsOn: body.startsOn, weekday: body.weekday });
       const problems = validateSeasonSettings(settings);
       if (problems.length) refuse({ code: "invalid", message: problems.join(" "), fields: problems.map((m) => ({ path: "season", message: m })) });
+      // One next season per tap: a second with the same name (double tap, two devices) is refused.
+      if (await seasonNamed(ctx.tx, ctx.params.leagueId, name)) refuse({ code: "refused", message: `This league already has a season called ${name}. Pick another name.`, fields: [{ path: "name", message: "name" }] });
 
       const teams = await carryTeams(ctx.tx, last.id);
       const planned = carryPlan(teams, { teams: body.skipTeams, players: body.skipPlayers });
@@ -83,12 +88,21 @@ export const CARRY_ROUTES: LeagueRoute[] = [
       const divisionFor = new Map<string, string>();
       for (const d of await ctx.tx.divisions(last.id)) divisionFor.set(d.id, (await ctx.tx.insertDivision(seasonId, d.name, d.sort)) as string);
 
-      const made: { id: string; name: string; from: string; players: number }[] = [];
-      for (const { team, players } of planned.ok ? planned.plan.teams : []) {
+      const made: { id: string; name: string; from: string; players: number; captainCode?: string }[] = [];
+      for (const { team, players, newCode } of planned.ok ? planned.plan.teams : []) {
         // A new join code nobody is shown: last season's link stays last season's.
         const joinCodeHash = hashKey(randomBytes(9).toString("base64url") as DirectorKey);
-        const copy = await copyTeam(ctx.tx, { fromTeamId: team.id, toSeasonId: seasonId, toDivisionId: divisionFor.get(team.divisionId) as string, joinCodeHash, rosterIds: players.map((p) => p.id) });
-        made.push({ id: copy.id, name: team.name, from: team.id, players: copy.players });
+        // A new captain code (same shape as a team's first one) when the old one may stay with someone who isn't back.
+        const captainCode = newCode ? (randomUUID() as DirectorKey) : null;
+        const copy = await copyTeam(ctx.tx, {
+          fromTeamId: team.id,
+          toSeasonId: seasonId,
+          toDivisionId: divisionFor.get(team.divisionId) as string,
+          joinCodeHash,
+          captainCodeHash: captainCode ? hashKey(captainCode) : null,
+          rosterIds: players.map((p) => p.id),
+        });
+        made.push({ id: copy.id, name: team.name, from: team.id, players: copy.players, ...(captainCode ? { captainCode } : {}) });
       }
       return { status: 201, data: { season: await ctx.tx.lockSeason(ctx.params.leagueId, seasonId), teams: made } };
     },

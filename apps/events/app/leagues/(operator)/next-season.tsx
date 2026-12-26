@@ -10,11 +10,13 @@ import { useEffect, useId, useState } from "react";
 import {
   CARRY_WORDS,
   emptyPick,
+  pickNewCodes,
   pickProblems,
   pickSummary,
   playerIn,
   skipBody,
   suggestedName,
+  suggestedStart,
   teamIn,
   togglePlayer,
   toggleTeam,
@@ -22,15 +24,27 @@ import {
   type CarryTeam,
 } from "@runout/domain/league-carry";
 import { errorsOf, leagueCall, seasonPath, type LeagueResult } from "@/lib/leagues/api";
-import type { CarryReply, CarryView } from "@/lib/leagues/next-season";
+import { newCaptainCodes, type CarryReply, type CarryView, type NewCaptainCode } from "@/lib/leagues/next-season";
 import { WEEKDAYS, dayLabel, localToday } from "@/lib/leagues/view";
-import { Problem } from "../shared";
+import { CopyButton, Problem } from "../shared";
 import "./next-season.css";
 
 export type NextForm = { name: string; startsOn: string; weekday: string };
 
-/** Reads the picker, then sends the step; `onMade` gets the new season's id. */
-export function NextSeason({ leagueId, seasonId, operatorKey, onMade, onCancel }: { leagueId: string; seasonId: string; operatorKey: string; onMade: (seasonId: string, said: string) => void; onCancel: () => void }) {
+/** Reads the picker, then sends the step; `onMade` gets the new season's id and any new captain codes (shown once). */
+export function NextSeason({
+  leagueId,
+  seasonId,
+  operatorKey,
+  onMade,
+  onCancel,
+}: {
+  leagueId: string;
+  seasonId: string;
+  operatorKey: string;
+  onMade: (seasonId: string, said: string, codes: NewCaptainCode[]) => void;
+  onCancel: () => void;
+}) {
   const [view, setView] = useState<LeagueResult<CarryView> | undefined>(undefined);
   const [pick, setPick] = useState<CarryPick>(emptyPick);
   const [form, setForm] = useState<NextForm | null>(null);
@@ -42,7 +56,7 @@ export function NextSeason({ leagueId, seasonId, operatorKey, onMade, onCancel }
     void leagueCall<CarryView>("GET", `${seasonPath(leagueId, seasonId)}/next`, { key: operatorKey }).then((r) => {
       if (stop) return;
       setView(r);
-      if (r.ok) setForm({ name: suggestedName(r.data.from.name), startsOn: localToday(), weekday: String(r.data.settings.weekday) });
+      if (r.ok) setForm({ name: suggestedName(r.data.from.name), startsOn: suggestedStart(localToday()), weekday: String(r.data.settings.weekday) });
     });
     return () => {
       stop = true;
@@ -82,7 +96,7 @@ export function NextSeason({ leagueId, seasonId, operatorKey, onMade, onCancel }
         });
         setBusy(false);
         setErrors(errorsOf(r));
-        if (r.ok) onMade(r.data.season.id, CARRY_WORDS.done(r.data.teams.length));
+        if (r.ok) onMade(r.data.season.id, CARRY_WORDS.done(r.data.teams.length), newCaptainCodes(r.data));
       }}
     />
   );
@@ -103,6 +117,7 @@ export function NextSeasonForm(p: {
   const id = useId();
   const { view, pick, form, errors } = p;
   const problems = pickProblems(pick, view.teams);
+  const newCodes = pickNewCodes(pick, view.teams);
   const division = (t: CarryTeam) => view.divisions.find((d) => d.id === t.divisionId)?.name ?? "";
   const set = (k: keyof NextForm) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => p.onForm({ ...form, [k]: e.target.value });
   return (
@@ -149,6 +164,7 @@ export function NextSeasonForm(p: {
         {view.teams.map((t) => {
           const coming = teamIn(pick, t);
           const problem = problems.find((x) => x.teamId === t.id)?.message;
+          const newCode = newCodes.find((x) => x.teamId === t.id)?.message;
           return (
             <div key={t.id} className={`ns-team${coming ? "" : " ns-out"}`} role="group" aria-label={t.name}>
               <label className="check ns-team-head">
@@ -177,6 +193,7 @@ export function NextSeasonForm(p: {
                   {problem}
                 </p>
               )}
+              {newCode && <p className="small ns-code">{newCode}</p>}
             </div>
           );
         })}
@@ -186,6 +203,7 @@ export function NextSeasonForm(p: {
       <div className="ns-foot">
         <p className="ns-summary" role="status" aria-live="polite">
           {pickSummary(pick, view.teams)}
+          {newCodes.length > 0 && ` ${CARRY_WORDS.newCodes(newCodes.length)}`}
         </p>
         <Problem text={errors[""]} />
         <div className="btn-row">
@@ -198,5 +216,33 @@ export function NextSeasonForm(p: {
         </div>
       </div>
     </form>
+  );
+}
+
+/** The new captain codes from Start next season, shown this once; nothing keeps them on this device. */
+export function NewCaptainCodes({ codes, onClose }: { codes: NewCaptainCode[]; onClose: () => void }) {
+  return (
+    <section className="card stack" role="status" aria-label="New captain codes">
+      <h3 className="lg-sub">New captain codes</h3>
+      <p className="small">{CARRY_WORDS.codesShown}</p>
+      <ul className="lg-plain stack">
+        {codes.map((c) => (
+          <li key={c.teamId} className="stack ns-code-row">
+            <span className="ns-team-name">{c.name}</span>
+            <p className="lg-key" aria-label={`Captain code for ${c.name}`}>
+              {c.code}
+            </p>
+            <div className="btn-row">
+              <CopyButton text={c.code} label={`Copy ${c.name}'s captain code`} />
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="btn-row">
+        <button type="button" className="btn small primary" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </section>
   );
 }

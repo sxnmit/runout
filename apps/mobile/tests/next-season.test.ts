@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { emptyPick, type CarryPick } from "@runout/domain/league-carry";
 import { createApi } from "../lib/api.ts";
-import { KEY_STOPPED, readNextSeason, runNextPath, type CarryView } from "../components/leagues/operator.ts";
+import { KEY_STOPPED, newCaptainCodes, readNextSeason, runNextPath, type CarryView } from "../components/leagues/operator.ts";
 import { KEEP_FAILED, keepForNextSeason, latestOf, type LaterTeam } from "../components/leagues/next-season.ts";
 import type { TeamCode } from "../components/leagues/codes.ts";
 
@@ -39,8 +39,8 @@ const VIEW: CarryView = {
   settings: { name: "Winter 2027", gameType: "8-ball", format: "team-round-robin", startsOn: "2027-01-12", weekday: 2, rounds: 1, gamesPerMatch: 9, pointsWin: 2, pointsTie: 1, pointsLoss: 0, rosterMin: 3, rosterMax: 8, playoffTeams: 4, skipDates: [] },
   divisions: [{ id: "d1", name: "North", sort: 0 }],
   teams: [
-    { id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, players: [{ id: "r1", name: "Ann", role: "captain", onRecord: true }, { id: "r2", name: "Bo", role: "player", onRecord: true }, { id: "r3", name: "Former player", role: "player", onRecord: false }] },
-    { id: "t2", name: "Cues", divisionId: "d1", withdrawn: true, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: true }] },
+    { id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false, players: [{ id: "r1", name: "Ann", role: "captain", onRecord: true, madeTeam: true }, { id: "r2", name: "Bo", role: "player", onRecord: true, madeTeam: false }, { id: "r3", name: "Former player", role: "player", onRecord: false, madeTeam: false }] },
+    { id: "t2", name: "Cues", divisionId: "d1", withdrawn: true, makerLeft: false, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: true, madeTeam: true }] },
   ],
 };
 
@@ -87,6 +87,8 @@ const STUBS: Record<string, string> = {
   "react/jsx-runtime": url(`export const jsx = (type, props) => (typeof type === "function" ? type(props ?? {}) : { type, props: props ?? {} }); export const jsxs = jsx; export const Fragment = "Fragment";`),
   "expo-router": url(`export const router = { push: (h) => (globalThis.__pushed = h) };`),
   "react-native": url(el("View")),
+  react: url(`export const useState = (v) => [globalThis.__said ?? v, (x) => (globalThis.__said = x)];`),
+  "@/lib/copy-text": url(`export const copyText = async (t) => ((globalThis.__copied = t), globalThis.__copyFails ? "failed" : "copied");`),
   "@/components/account/parts": url(el("CheckRow")),
   "@/components/finder/badge": url(el("Badge")),
   "@/components/ui/button": url(el("Button")),
@@ -171,7 +173,63 @@ test("wiring: only a started season of a live league offers it; nothing is read 
   assert.match(next, /if \(!key \|\| !from\) return \{ ok: true, data: null \}/);
   assert.match(next, /const gate = gateScreen\(access, stopped, forget\);\n\s+if \(gate\) return gate;/);
   assert.match(next, /kind: "next-season"/);
-  assert.doesNotMatch(next, /codes\.|captainCode|joinCode|leaveCode/, "the operator's phone keeps no team code");
+  assert.doesNotMatch(next, /codes\.put|TeamCodes|teamCodes|captainCode|joinCode|leaveCode/, "the operator's phone keeps no team code");
+  // New captain codes are held on this screen until Done, never put in the address.
+  assert.match(next, /if \(codes\.length > 0\) return setMade\(\{ path, codes \}\);/);
+  assert.match(next, /const path = `\$\{runSeasonPath\(leagueId, out\.data\.season\.id\)\}\?made=\$\{out\.data\.teams\.length\}`;/);
+  assert.match(next, /<NewCaptainCodesCard codes=\{made\.codes\} onDone=\{\(\) => router\.replace\(made\.path as Href\)\} \/>/);
   const team = read("app/leagues/team/[leagueId]/[seasonId]/[teamId].tsx");
   assert.match(team, /team\?\.ok && team\.data\.as === "captain" \? latestOf\(team\.data\.later\) : null/);
+});
+
+// Reviewer, PR 402: a team whose maker or a captain doesn't come back gets a new captain code.
+const CO: CarryView = {
+  ...VIEW,
+  teams: [
+    {
+      id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false,
+      players: [
+        { id: "r1", name: "Ann", role: "captain", onRecord: true, madeTeam: true },
+        { id: "r2", name: "Bo", role: "captain", onRecord: true, madeTeam: false },
+      ],
+    },
+  ],
+};
+
+test("the picker says on the team's card, before sending, that leaving out its maker gives it a new captain code", async () => {
+  const { NextSeasonPicker } = await picker();
+  const draw = (pick: CarryPick) => NextSeasonPicker({ view: CO, pick, form: { name: "Spring", startsOn: "2027-04-06", weekday: "2" }, errors: {}, busy: false, onPick() {}, onForm() {}, onSend() {} });
+  assert.doesNotMatch(words(draw(emptyPick())), /Sharks gets a new captain code|You'll see/);
+  const tree = draw({ teams: [], players: ["r1"] });
+  const notice = all(tree, (n) => n.type === "Text" && /gets a new captain code/.test(words(n)));
+  assert.equal(notice.length, 1);
+  assert.match(words(notice[0]), /^Sharks gets a new captain code, because someone who could run the team with the old one isn't coming back\. You'll see the new code once, after you start\. Pass it to the captain\.$/);
+  assert.match(words(tree), /1 team gets a new captain code\. You'll see it once, after you start\./);
+  assert.equal(all(tree, (n) => n.type === "Button" && /Start next season/.test(words(n)))[0].props.disabled, false);
+});
+
+test("the new codes card shows each code once, copies it, and goes to the season on Done", async () => {
+  const { NewCaptainCodesCard } = await picker();
+  const reply = { season: { id: "s2" } as never, teams: [{ id: "n1", name: "Sharks", from: "t1", players: 1, captainCode: "c".repeat(36) }, { id: "n2", name: "Rails", from: "t2", players: 2 }] };
+  const codes = newCaptainCodes(reply);
+  assert.deepEqual(codes, [{ teamId: "n1", name: "Sharks", code: "c".repeat(36) }]);
+  let done = 0;
+  const g = globalThis as { __said?: unknown; __copied?: string; __copyFails?: boolean };
+  g.__said = undefined;
+  const card = NewCaptainCodesCard({ codes, onDone: () => void done++ });
+  const shown = all(card, (n) => n.type === "Text" && n.props.selectable === true);
+  assert.deepEqual(shown.map((n) => [words(n), n.props["aria-label"]]), [["c".repeat(36), "Captain code for Sharks"]]);
+  assert.match(words(card), /New captain codes, shown this once\. Pass each one to that team's captain: the old code doesn't open the new team\./);
+  assert.doesNotMatch(words(card), /Rails/);
+  const copy = all(card, (n) => n.type === "Button" && /Copy Sharks's code/.test(words(n)))[0];
+  await (copy.props.onPress as () => Promise<void>)();
+  assert.equal(g.__copied, "c".repeat(36));
+  assert.equal(g.__said, "Sharks's captain code copied.");
+  g.__copyFails = true;
+  await (copy.props.onPress as () => Promise<void>)();
+  assert.match(String(g.__said), /Couldn't copy/);
+  g.__copyFails = false;
+  g.__said = undefined;
+  (all(card, (n) => n.type === "Button" && words(n) === "Done")[0].props.onPress as () => void)();
+  assert.equal(done, 1);
 });

@@ -8,8 +8,17 @@ import type { SavedTeam } from "./saved.ts";
 
 /** GET .../seasons/:seasonId/next (operator key): last season, its settings for the next one, divisions and teams. */
 export type CarryView = { from: { id: string; name: string; status: SeasonStatus }; settings: SeasonSettings; divisions: { id: string; name: string; sort: number }[]; teams: CarryTeam[] };
-/** POST .../seasons/:seasonId/next: the new season and the teams that came. No code of any kind. */
-export type CarryReply = { season: { id: string; name: string }; teams: { id: string; name: string; from: string; players: number }[] };
+/**
+ * POST .../seasons/:seasonId/next: the new season and the teams that came. A team that got a new
+ * captain code carries it this once, for the operator to hand on; no other code of any kind.
+ */
+export type CarryReply = { season: { id: string; name: string }; teams: { id: string; name: string; from: string; players: number; captainCode?: string }[] };
+/** A new captain code to show the operator once. */
+export type NewCaptainCode = { teamId: string; name: string; code: string };
+
+/** The new captain codes in a reply, to show once and never keep on this device. */
+export const newCaptainCodes = (reply: CarryReply): NewCaptainCode[] =>
+  reply.teams.flatMap((t) => (typeof t.captainCode === "string" && t.captainCode ? [{ teamId: t.id, name: t.name, code: t.captainCode }] : []));
 /** A team read with its captain code lists the same team in later seasons. */
 export type LaterTeam = { seasonId: string; seasonName: string; seasonStatus: SeasonStatus; teamId: string; teamName: string };
 

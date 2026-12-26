@@ -4,14 +4,16 @@
 // gets last season's settings as they are; only its name, first night and league night are asked.
 // The picker has no state of its own (the screen holds it), so Node tests press it.
 import { router, type Href } from "expo-router";
+import { useState } from "react";
 import { View } from "react-native";
 import { CheckRow } from "@/components/account/parts";
 import { Badge } from "@/components/finder/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
-import { CARRY_WORDS, pickProblems, pickSummary, playerIn, teamIn, togglePlayer, toggleTeam, type CarryPick, type CarryTeam } from "@runout/domain/league-carry";
-import { runNextPath, WEEKDAYS, type CarryView } from "./operator";
+import { copyText } from "@/lib/copy-text";
+import { CARRY_WORDS, pickNewCodes, pickProblems, pickSummary, playerIn, teamIn, togglePlayer, toggleTeam, type CarryPick, type CarryTeam } from "@runout/domain/league-carry";
+import { runNextPath, WEEKDAYS, type CarryView, type NewCaptainCode } from "./operator";
 import { Choice, Field, Said } from "./parts";
 import { dayLabel } from "./view";
 
@@ -48,6 +50,7 @@ export function NextSeasonPicker(p: {
 }) {
   const { view, pick, form, errors } = p;
   const problems = pickProblems(pick, view.teams);
+  const newCodes = pickNewCodes(pick, view.teams);
   const division = (t: CarryTeam) => view.divisions.find((d) => d.id === t.divisionId)?.name ?? "";
   const day = Number(form.weekday);
   return (
@@ -73,6 +76,7 @@ export function NextSeasonPicker(p: {
         {view.teams.map((t) => {
           const coming = teamIn(pick, t);
           const problem = problems.find((x) => x.teamId === t.id)?.message ?? null;
+          const newCode = newCodes.find((x) => x.teamId === t.id)?.message ?? null;
           return (
             <Card key={t.id} className={coming ? "border-primary" : "opacity-70"} aria-label={t.name}>
               <CardContent className="gap-1 pt-3">
@@ -107,6 +111,11 @@ export function NextSeasonPicker(p: {
                     ))}
                   </View>
                 )}
+                {newCode ? (
+                  <Text variant="small" className="pl-9 text-accent">
+                    {newCode}
+                  </Text>
+                ) : null}
               </CardContent>
             </Card>
           );
@@ -116,7 +125,7 @@ export function NextSeasonPicker(p: {
       <Card>
         <CardHeader>
           <CardTitle>{pickSummary(pick, view.teams)}</CardTitle>
-          <CardDescription>{CARRY_WORDS.captainsKeep}</CardDescription>
+          <CardDescription>{newCodes.length > 0 ? `${CARRY_WORDS.newCodes(newCodes.length)} ${CARRY_WORDS.captainsKeep}` : CARRY_WORDS.captainsKeep}</CardDescription>
         </CardHeader>
         {errors[""] ? (
           <CardContent>
@@ -130,5 +139,37 @@ export function NextSeasonPicker(p: {
         </CardFooter>
       </Card>
     </View>
+  );
+}
+
+/** The new captain codes from Start next season, shown this once; nothing keeps them on this phone. */
+export function NewCaptainCodesCard({ codes, onDone }: { codes: NewCaptainCode[]; onDone(): void }) {
+  const [said, setSaid] = useState<string | null>(null);
+  return (
+    <Card aria-label="New captain codes">
+      <CardHeader>
+        <CardTitle>New captain codes</CardTitle>
+        <CardDescription>{CARRY_WORDS.codesShown}</CardDescription>
+      </CardHeader>
+      <CardContent className="gap-3">
+        {codes.map((c) => (
+          <View key={c.teamId} className="gap-1 rounded-control border border-border p-3">
+            <Text className="font-semibold">{c.name}</Text>
+            <Text selectable aria-label={`Captain code for ${c.name}`} className="font-semibold">
+              {c.code}
+            </Text>
+            <Button size="sm" variant="outline" onPress={async () => setSaid((await copyText(c.code)) === "copied" ? `${c.name}'s captain code copied.` : "Couldn't copy. Press and hold the code to copy it.")}>
+              <Text>{`Copy ${c.name}'s code`}</Text>
+            </Button>
+          </View>
+        ))}
+        <Said text={said} />
+      </CardContent>
+      <CardFooter>
+        <Button onPress={onDone}>
+          <Text>Done</Text>
+        </Button>
+      </CardFooter>
+    </Card>
   );
 }

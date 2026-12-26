@@ -261,3 +261,110 @@ test("only the operator, only from a season that has started, only while the lea
   assert.equal((await startNext(s, { weekday: 9 })).status, 400);
   await s.pg.close();
 });
+
+// Reviewer, PR 402: a captain the operator leaves out, or who left during the season, must not run
+// the new team with last season's captain code. The team gets a new one, answered once.
+async function rawCodeStored(s: Setup, code: string): Promise<string[]> {
+  const tables = (await s.pg.query<{ t: string }>("select format('%I.%I', table_schema, table_name) as t from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema')")).rows;
+  const hits: string[] = [];
+  for (const { t } of tables) {
+    const n = (await s.pg.query<{ n: number }>(`select count(*)::int as n from ${t} x where x::text like $1`, [`%${code}%`])).rows[0].n;
+    if (n > 0) hits.push(t);
+  }
+  return hits;
+}
+
+test("the maker left out: the new team gets a new captain code, the old code is refused there, last season is untouched", async () => {
+  const s = await setup();
+  const picker = await pickerOf(s);
+  const sharks = picker.teams.find((t: { name: string }) => t.name === "Sharks");
+  const [ann, bob] = sharks.players as { id: string; name: string; madeTeam: boolean }[];
+  assert.deepEqual([ann.name, ann.madeTeam, bob.name, bob.madeTeam], ["Sharks Captain", true, "Sharks Player", false]);
+  // Bob becomes co-captain by a role change (he gets no code), then the operator leaves Ann out.
+  assert.equal((await s.call("PATCH", `${s.S}/teams/${s.teams.Sharks.id}/players/${bob.id}`, { role: "captain" }, s.key)).status, 200);
+  const oldBefore = (await s.pg.query("select * from league.teams where id = $1", [s.teams.Sharks.id])).rows;
+  const rosterBefore = (await s.pg.query("select * from league.roster where team_id = $1 order by id", [s.teams.Sharks.id])).rows;
+
+  const r = await startNext(s, { skipPlayers: [ann.id] });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const next = r.body.data.season.id as string;
+  const made = r.body.data.teams as { id: string; name: string; captainCode?: string }[];
+  const fresh = made.find((t) => t.name === "Sharks") as { id: string; captainCode: string };
+  assert.equal(typeof fresh.captainCode, "string");
+  assert.notEqual(fresh.captainCode, s.teams.Sharks.captainCode);
+  assert.deepEqual(made.filter((t) => t.captainCode).map((t) => t.name), ["Sharks"], "teams whose captains all came back get no code");
+  const T = `${s.L}/seasons/${next}/teams/${fresh.id}`;
+
+  // Ann's old code: refused on every captain step of the new team.
+  const old = s.teams.Sharks.captainCode;
+  assert.equal((await s.call("GET", T, undefined, old)).status, 403);
+  assert.equal((await s.call("PATCH", T, { name: "Taken over" }, old)).status, 403);
+  assert.equal((await s.call("POST", `${T}/join-code`, undefined, old)).status, 403);
+  assert.equal((await s.call("DELETE", T, undefined, old)).status, 403);
+  assert.equal(await count(s, `league.teams where id = '${fresh.id}' and name = 'Sharks'`), 1, "the new team is still there, still named Sharks");
+
+  // The new code runs the new team.
+  const byNew = await s.call("GET", T, undefined, fresh.captainCode);
+  assert.equal(byNew.body.data?.as, "captain", JSON.stringify(byNew.body));
+  assert.deepEqual(byNew.body.data.team.roster.map((x: { name: string; role: string }) => [x.name, x.role]), [["Sharks Player", "captain"]]);
+  assert.equal((await s.call("POST", `${T}/join-code`, undefined, fresh.captainCode)).status, 200);
+
+  // Last season's team is untouched, still opens with the old code, and doesn't point at the new team.
+  assert.deepEqual((await s.pg.query("select * from league.teams where id = $1", [s.teams.Sharks.id])).rows, oldBefore);
+  assert.deepEqual((await s.pg.query("select * from league.roster where team_id = $1 order by id", [s.teams.Sharks.id])).rows, rosterBefore);
+  const oldRead = await s.call("GET", `${s.S}/teams/${s.teams.Sharks.id}`, undefined, old);
+  assert.equal(oldRead.body.data?.as, "captain");
+  assert.deepEqual(oldRead.body.data.later, [], "the old code learns nothing about the new team");
+  assert.equal((await s.call("GET", `${s.S}/teams/${s.teams.Sharks.id}`, undefined, fresh.captainCode)).status, 403, "the new code doesn't open last season's team");
+
+  // Only the hash is kept: the raw code is in no table, and the stored hash is its hash.
+  assert.equal(await count(s, `league.teams where id = '${fresh.id}' and captain_code_hash = '${hashKey(fresh.captainCode as never)}'`), 1);
+  assert.deepEqual(await rawCodeStored(s, fresh.captainCode), []);
+  // Other teams keep their codes.
+  const rails = made.find((t) => t.name === "Rails") as { id: string };
+  assert.equal((await s.call("GET", `${s.L}/seasons/${next}/teams/${rails.id}`, undefined, s.teams.Rails.captainCode)).body.data?.as, "captain");
+  await s.pg.close();
+});
+
+test("a maker who left during the season, or stepped down to player and is left out, doesn't keep the new team", async () => {
+  const s = await setup();
+  const picker = await pickerOf(s);
+  const players = (name: string) => picker.teams.find((t: { name: string }) => t.name === name).players as { id: string }[];
+  // Sharks: Ann hands the captain role to Bob and leaves mid-season with her leave code.
+  const [ann, bob] = players("Sharks");
+  assert.equal((await s.call("PATCH", `${s.S}/teams/${s.teams.Sharks.id}/players/${bob.id}`, { role: "captain" }, s.key)).status, 200);
+  assert.equal((await s.call("DELETE", `${s.S}/teams/${s.teams.Sharks.id}/players/${ann.id}`, undefined, s.teams.Sharks.leaveCode)).status, 200);
+  // Rails: the maker steps down to player (still holding the code) and is left out.
+  const [railsMaker, railsPlayer] = players("Rails");
+  assert.equal((await s.call("PATCH", `${s.S}/teams/${s.teams.Rails.id}/players/${railsPlayer.id}`, { role: "captain" }, s.key)).status, 200);
+  assert.equal((await s.call("PATCH", `${s.S}/teams/${s.teams.Rails.id}/players/${railsMaker.id}`, { role: "player" }, s.key)).status, 200);
+  const again = await pickerOf(s);
+  const sharks = again.teams.find((t: { name: string }) => t.name === "Sharks");
+  assert.equal(sharks.makerLeft, true);
+  assert.deepEqual(sharks.players.map((p: { name: string }) => p.name), ["Sharks Player"]);
+  assert.equal(again.teams.find((t: { name: string }) => t.name === "Bankers").makerLeft, false);
+
+  const r = await startNext(s, { skipPlayers: [railsMaker.id] });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const next = r.body.data.season.id as string;
+  const made = r.body.data.teams as { id: string; name: string; captainCode?: string }[];
+  assert.deepEqual(made.filter((t) => t.captainCode).map((t) => t.name).sort(), ["Rails", "Sharks"]);
+  for (const name of ["Sharks", "Rails"] as const) {
+    const t = made.find((x) => x.name === name) as { id: string; captainCode: string };
+    const T = `${s.L}/seasons/${next}/teams/${t.id}`;
+    assert.equal((await s.call("GET", T, undefined, s.teams[name].captainCode)).status, 403, `${name}: old code refused`);
+    assert.equal((await s.call("GET", T, undefined, t.captainCode)).body.data?.as, "captain", `${name}: new code works`);
+  }
+  await s.pg.close();
+});
+
+test("two taps make one next season: a second with the same name is refused and writes nothing", async () => {
+  const s = await setup();
+  const [a, b] = await Promise.all([startNext(s), startNext(s, { name: " spring " })]);
+  assert.deepEqual([a.status, b.status].sort(), [201, 422]);
+  const refused = a.status === 422 ? a : b;
+  assert.match(refused.body.error?.message ?? "", /already has a season called/);
+  assert.equal(await count(s, "league.seasons"), 2);
+  assert.equal(await count(s, "league.teams"), 8);
+  await s.pg.close();
+});

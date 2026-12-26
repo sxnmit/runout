@@ -9,12 +9,15 @@ import {
   carryFromRefusal,
   carryPlan,
   emptyPick,
+  newCodeNeeded,
   nextSettings,
+  pickNewCodes,
   pickProblems,
   pickSummary,
   playerIn,
   skipBody,
   suggestedName,
+  suggestedStart,
   teamIn,
   togglePlayer,
   toggleTeam,
@@ -24,15 +27,15 @@ import { DEFAULT_SETTINGS, SEASON_STATUSES, type SeasonSettings } from "../src/l
 
 const TEAMS: CarryTeam[] = [
   {
-    id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false,
+    id: "t1", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false,
     players: [
-      { id: "r1", name: "Ann", role: "captain", onRecord: true },
-      { id: "r2", name: "Bo", role: "player", onRecord: true },
-      { id: "r3", name: "Former player", role: "player", onRecord: false },
+      { id: "r1", name: "Ann", role: "captain", onRecord: true, madeTeam: true },
+      { id: "r2", name: "Bo", role: "player", onRecord: true, madeTeam: false },
+      { id: "r3", name: "Former player", role: "player", onRecord: false, madeTeam: false },
     ],
   },
-  { id: "t2", name: "Rails", divisionId: "d1", withdrawn: false, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: false }, { id: "r5", name: "Di", role: "player", onRecord: true }] },
-  { id: "t3", name: "Cues", divisionId: "d2", withdrawn: true, players: [{ id: "r6", name: "Ed", role: "captain", onRecord: true }] },
+  { id: "t2", name: "Rails", divisionId: "d1", withdrawn: false, makerLeft: false, players: [{ id: "r4", name: "Cy", role: "captain", onRecord: false, madeTeam: true }, { id: "r5", name: "Di", role: "player", onRecord: true, madeTeam: false }] },
+  { id: "t3", name: "Cues", divisionId: "d2", withdrawn: true, makerLeft: false, players: [{ id: "r6", name: "Ed", role: "captain", onRecord: true, madeTeam: true }] },
 ];
 
 test("a next season starts only from one that has started", () => {
@@ -113,4 +116,54 @@ test("the done words count teams", () => {
   assert.match(CARRY_WORDS.done(0), /no teams/);
   assert.match(CARRY_WORDS.done(1), /1 team\./);
   assert.match(CARRY_WORDS.done(3), /3 teams\./);
+});
+
+// Reviewer, PR 402: a captain the operator leaves out (or who left) must not run the new team with the old code.
+const CREW: CarryTeam = {
+  id: "t9", name: "Sharks", divisionId: "d1", withdrawn: false, makerLeft: false,
+  players: [
+    { id: "m1", name: "Ann", role: "captain", onRecord: true, madeTeam: true },
+    { id: "m2", name: "Bob", role: "captain", onRecord: true, madeTeam: false },
+    { id: "m3", name: "Cy", role: "player", onRecord: true, madeTeam: false },
+    { id: "m4", name: "Former player", role: "player", onRecord: false, madeTeam: false },
+  ],
+};
+
+test("a brought-back team keeps its captain code only while its maker and every captain come back", () => {
+  const plan = (players: string[], team = CREW) => {
+    const r = carryPlan([team], { teams: [], players });
+    assert.ok(r.ok, JSON.stringify(r));
+    return r.plan.teams[0].newCode;
+  };
+  assert.equal(plan([]), false, "everyone back: same code");
+  assert.equal(plan(["m3"]), false, "a player who never held the code left out: same code");
+  assert.equal(plan(["m1"]), true, "the maker (who holds the code) left out: new code");
+  assert.equal(plan(["m2"]), true, "a captain left out: new code");
+  assert.equal(plan([], { ...CREW, makerLeft: true }), true, "the maker left during the season: new code");
+  // The maker who stepped down to player still holds the code.
+  const steppedDown: CarryTeam = { ...CREW, players: CREW.players.map((p) => (p.id === "m1" ? { ...p, role: "player" } : p)) };
+  assert.equal(plan(["m1"], steppedDown), true, "a maker who stepped down to player, left out: new code");
+  // A captain with no record can't come back, so the code can't stay with them either.
+  const gone: CarryTeam = { ...CREW, players: [...CREW.players, { id: "m5", name: "Former captain", role: "captain", onRecord: false, madeTeam: false }] };
+  assert.equal(plan([], gone), true, "a captain no longer on record: new code");
+  assert.equal(newCodeNeeded(CREW, CREW.players.slice(0, 3)), false);
+});
+
+test("the picker says which teams get a new captain code before sending", () => {
+  const teams = [CREW, TEAMS[2]];
+  assert.deepEqual(pickNewCodes(emptyPick(), teams), []);
+  const pick = togglePlayer(emptyPick(), CREW, CREW.players[0]);
+  assert.deepEqual(pickNewCodes(pick, teams), [{ teamId: "t9", message: CARRY_WORDS.newCode("Sharks") }]);
+  assert.match(CARRY_WORDS.newCode("Sharks"), /Sharks gets a new captain code/);
+  assert.match(CARRY_WORDS.newCode("Sharks"), /once/);
+  assert.deepEqual(pickNewCodes(toggleTeam(pick, CREW), teams), [], "a team left out whole gets nothing");
+  assert.match(CARRY_WORDS.newCodes(1), /^1 team gets/);
+  assert.match(CARRY_WORDS.newCodes(2), /^2 teams get/);
+});
+
+test("the suggested first night is a week after today, across a month and a year end", () => {
+  assert.equal(suggestedStart("2027-04-06"), "2027-04-13");
+  assert.equal(suggestedStart("2027-01-28"), "2027-02-04");
+  assert.equal(suggestedStart("2026-12-29"), "2027-01-05");
+  assert.equal(suggestedStart("nope"), "nope");
 });
