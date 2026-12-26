@@ -53,8 +53,15 @@ type World = {
   replaced: unknown[];
   shared: unknown[];
   load: unknown;
+  /** Platform.OS for the next render. */
+  os: string;
+  /** How Share.share answers: opens the sheet, rejects as a closed sheet (AbortError), or as a browser with none. */
+  shareSheet: "opens" | "closed" | "none";
+  /** What each copyText call got, and what it answers. */
+  copied: string[];
+  copyAnswer: "copied" | "failed";
 };
-const world: World = { hooks: null, calls: [], answers: {}, pushed: [], replaced: [], shared: [], load: null };
+const world: World = { hooks: null, calls: [], answers: {}, pushed: [], replaced: [], shared: [], load: null, os: "ios", shareSheet: "opens", copied: [], copyAnswer: "copied" };
 (globalThis as unknown as { __fix368b: World }).__fix368b = world;
 const W = "globalThis.__fix368b";
 
@@ -75,8 +82,13 @@ const COMMON: Record<string, string> = {
 export function jsx(type, props) { return { type, props }; }
 export const jsxs = jsx;`,
   "react-native": `export const View = "View";
-export const Platform = { OS: "ios" };
-export const Share = { share: async (m) => { ${W}.shared.push(m); } };`,
+export const Platform = { get OS() { return ${W}.os; } };
+export const Share = { share: async (m) => {
+  if (${W}.shareSheet === "closed") throw Object.assign(new Error("Share canceled"), { name: "AbortError" });
+  if (${W}.shareSheet === "none") throw new Error("Share is not supported in this browser");
+  ${W}.shared.push(m);
+} };`,
+  "@/lib/copy-text": `export async function copyText(t) { ${W}.copied.push(t); return ${W}.copyAnswer; }`,
   "expo-router": `export const router = { push: (p) => { ${W}.pushed.push(p); }, replace: (p) => { ${W}.replaced.push(p); } };
 export function useLocalSearchParams() { return {}; }`,
   "@/components/ui/button": nothing(["Button"]),
@@ -129,6 +141,13 @@ function words(node: unknown): string {
   if (isEl(node)) return Object.values(node.props).map(words).join(" ");
   return "";
 }
+/** A button's label: the text of its children only (a Text's className is not part of it). */
+function label(node: unknown): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(label).join("");
+  if (isEl(node)) return label(node.props.children);
+  return "";
+}
 const settle = async () => {
   for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
 };
@@ -143,7 +162,7 @@ function mount(part: Part, props: Record<string, unknown>) {
     return part(props);
   };
   const buttons = () => all(render()).filter((e) => kind(e) === "Button");
-  const labels = () => buttons().map((b) => words(b.props.children).trim());
+  const labels = () => buttons().map((b) => label(b.props.children).trim());
   const field = (label: string) => all(render()).find((e) => kind(e) === "Field" && e.props.label === label);
   return {
     render,
@@ -154,10 +173,10 @@ function mount(part: Part, props: Record<string, unknown>) {
       assert.ok(f, `no "${label}" field`);
       (f.props.onChangeText as (v: string) => void)(v);
     },
-    async press(label: string) {
-      const b = buttons().find((x) => words(x.props.children).trim() === label);
-      assert.ok(b, `no "${label}" button; there are: ${labels().join(", ")}`);
-      assert.notEqual(b.props.disabled, true, `"${label}" is disabled`);
+    async press(name: string) {
+      const b = buttons().find((x) => label(x.props.children).trim() === name);
+      assert.ok(b, `no "${name}" button; there are: ${labels().join(", ")}`);
+      assert.notEqual(b.props.disabled, true, `"${name}" is disabled`);
       (b.props.onPress as () => unknown)();
       await settle();
     },
@@ -178,6 +197,10 @@ function fresh(answers: World["answers"] = {}) {
   world.pushed = [];
   world.replaced = [];
   world.shared = [];
+  world.os = "ios";
+  world.shareSheet = "opens";
+  world.copied = [];
+  world.copyAnswer = "copied";
 }
 
 // ---- the captain's tools --------------------------------------------------------------------
@@ -191,9 +214,12 @@ const tools = loadFile<Tools>(
     "./calls.ts": recorded(["newJoinLink", "removePlayer", "renameTeam", "setPlayerRole", "withdrawTeam"]),
     "./reveal-view.tsx": `export function Reveal() { return null; }`,
     "@/components/finder/badge": nothing(["Badge"]),
-    "@/lib/copy-text": `export async function copyText() { return "copied"; }`,
   },
-  { "./captain.ts": real("components/leagues/captain.ts"), "./invite.ts": real("components/leagues/invite.ts"), "@runout/domain/league": import.meta.resolve("@runout/domain/league") },
+  {
+    "./captain.ts": real("components/leagues/captain.ts"),
+    "./invite.ts": real("components/leagues/invite.ts"),
+    "./join-link-share.ts": real("components/leagues/join-link-share.ts"),
+    "@runout/domain/league": import.meta.resolve("@runout/domain/league") },
   ["Roster", "JoinLink", "Rename", "Withdraw"],
 );
 
@@ -311,8 +337,8 @@ test("M2: a failed New link keeps the old (still working) link", async () => {
 
 // M3 and m7 -----------------------------------------------------------------------------------
 
-const revealOf = (tree: unknown, label: string) =>
-  all(tree).find((e) => kind(e) === "Reveal" && all(e.props.children).some((b) => kind(b) === "Button" && words(b.props.children).trim() === label));
+const revealOf = (tree: unknown, name: string) =>
+  all(tree).find((e) => kind(e) === "Reveal" && all(e.props.children).some((b) => kind(b) === "Button" && label(b.props.children).trim() === name));
 
 test("M3: the New link question wraps at the card's width (its block fills the footer row)", async () => {
   const { JoinLink } = await tools;
@@ -435,7 +461,7 @@ test("m2: join form: an empty send marks every field once; typing clears that fi
   assert.deepEqual(f.errors(), []);
 });
 
-type NewMod = { FindLeague: Part; LeagueForm: Part; TeamForm: Part };
+type NewMod = { FindLeague: Part; LeagueForm: Part; TeamForm: Part; Made: Part };
 const newTeam = loadFile<NewMod>(
   "app/leagues/team/new.tsx",
   {
@@ -450,9 +476,10 @@ export { newTeamProblems } from ${JSON.stringify(real("components/leagues/calls.
     "@runout/domain/league": import.meta.resolve("@runout/domain/league"),
     "@/components/leagues/captain": real("components/leagues/captain.ts"),
     "@/components/leagues/invite": real("components/leagues/invite.ts"),
+    "@/components/leagues/join-link-share": real("components/leagues/join-link-share.ts"),
     "@/components/leagues/view": real("components/leagues/view.ts"),
   },
-  ["FindLeague", "LeagueForm", "TeamForm"],
+  ["FindLeague", "LeagueForm", "TeamForm", "Made"],
 );
 
 const season = (status: string) => ({ id: S, name: "Winter 2027", status, divisions: [{ id: "d1", name: "North" }] });
@@ -516,4 +543,57 @@ test("m3: a season that has started offers the season page, not Try again", asyn
   world.load = { state: "ready", data: league("running") };
   const g = mount(LeagueForm, { leagueId: L, seasonId: null, onMade: () => {}, onOther: () => {} });
   assert.equal(typeof all(g.render()).find((e) => kind(e) === "Notice")?.props.onRetry, "function");
+});
+
+// PR 382 follow-up: the "team is in" screen copies its join link like the captain's Join link card.
+
+const MADE = { teamName: "Corner Pocket Crew", link: "https://runout-dev.vercel.app/leagues/team/join#Abc_def-1234", captainCode: "Cap_code-5678", kept: true, path: `/leagues/team/${L}/${S}/${T}` };
+const saidOf = (tree: unknown) =>
+  all(tree)
+    .filter((e) => kind(e) === "Said" && e.props.text)
+    .map((e) => String(e.props.text));
+
+test("team is in: the web build has Copy link, which copies the join link and says so (or says to copy it by hand)", async () => {
+  const { Made } = await newTeam;
+  fresh();
+  world.os = "web";
+  const m = mount(Made, { made: MADE });
+  assert.deepEqual(m.labels(), ["Share the join link", "Copy link", "Go to the team page"]);
+  await m.press("Copy link");
+  assert.deepEqual(world.copied, [MADE.link], "the join link, once");
+  assert.deepEqual(world.shared, [], "Copy never opens the share sheet");
+  assert.deepEqual(saidOf(m.render()), ["Link copied. Paste it to your team."]);
+  world.copyAnswer = "failed";
+  await m.press("Copy link");
+  assert.deepEqual(saidOf(m.render()), ["Couldn't copy it here. Select the link above and copy it."]);
+});
+
+test("team is in: a phone has no Copy link (the link stays selectable); Share opens the sheet with the link", async () => {
+  const { Made } = await newTeam;
+  fresh();
+  const m = mount(Made, { made: MADE });
+  assert.deepEqual(m.labels(), ["Share the join link", "Go to the team page"]);
+  await m.press("Share the join link");
+  assert.equal(world.shared.length, 1);
+  assert.match(JSON.stringify(world.shared[0]), /#Abc_def-1234/);
+  assert.deepEqual([world.copied, saidOf(m.render())], [[], []]);
+});
+
+test("team is in: on the web, Share with no share sheet copies the link; closing the sheet copies nothing", async () => {
+  const { Made } = await newTeam;
+  fresh();
+  world.os = "web";
+  world.shareSheet = "none";
+  const m = mount(Made, { made: MADE });
+  await m.press("Share the join link");
+  assert.deepEqual(world.copied, [MADE.link]);
+  assert.deepEqual(saidOf(m.render()), ["Link copied. Paste it to your team."]);
+
+  fresh();
+  world.os = "web";
+  world.shareSheet = "closed";
+  const c = mount(Made, { made: MADE });
+  await c.press("Share the join link");
+  assert.deepEqual(world.copied, [], "a closed share sheet is not a reason to copy");
+  assert.deepEqual(saidOf(c.render()), []);
 });

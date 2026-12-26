@@ -6,9 +6,11 @@
 // After a change the server's answer goes to the page (onChanged) and on the screen at once,
 // so an old name, role, removed player or dead join link never shows while the page reads
 // again. A confirm step brings itself into view when it opens (Reveal). Each player's role is a
-// badge, and Remove is a destructive button, so neither reads as plain text. The row this phone
-// joined as says "(on this phone)", not "(you)": a shared phone (a captain who also joined a
-// teammate) holds the last player who joined there, who may not be the person holding it.
+// badge, and Remove is an outlined danger button (solid red only in its confirm), so neither
+// reads as plain text. The row this phone joined as says "(on this phone)", not "(you)": a
+// shared phone (a captain who also joined a teammate) holds the last player who joined there,
+// who may not be the person holding it. Share and Copy link work as on the "team is in" screen
+// (join-link-share.ts).
 
 import { router, type Href } from "expo-router";
 import { useState } from "react";
@@ -23,6 +25,7 @@ import { appLeagueDeps } from "./app-deps.ts";
 import { newJoinLink, removePlayer, renameTeam, setPlayerRole, withdrawTeam, type TeamRef } from "./calls.ts";
 import { rosterButtons, withdrawWords, WITHDRAWN_HREF, type CaptainChange } from "./captain.ts";
 import { inviteLink } from "./invite.ts";
+import { copyJoinLink, joinLinkMessage, shareJoinLink } from "./join-link-share.ts";
 import { Field, Said } from "./parts.tsx";
 import { Reveal } from "./reveal-view.tsx";
 import type { RosterEntry, SeasonStatus, TeamView } from "./types.ts";
@@ -146,8 +149,11 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
                     </Button>
                   ) : null}
                   {b.remove ? (
-                    <Button variant="destructive" size="sm" onPress={() => setAsking(p.id)} disabled={busy !== null}>
-                      <Text>Remove</Text>
+                    // Outlined, red-edged and red-worded (the kit's danger button, like the web's
+                    // .btn.danger): plainly a button on every row without a solid red block on each.
+                    // The solid red is kept for the confirm step's Remove.
+                    <Button variant="outline" size="sm" className="border-destructive" onPress={() => setAsking(p.id)} disabled={busy !== null}>
+                      <Text className="text-destructive">Remove</Text>
                     </Button>
                   ) : null}
                 </View>
@@ -162,24 +168,15 @@ function Roster({ teamRef, team, seasonStatus, myRosterId, onChanged }: Part & {
   );
 }
 
-/** What the Join link card says after Copy link (or a Share with no share sheet) copied it. */
-const JOIN_LINK_COPIED = "Link copied. Paste it to your team.";
-/** What it says when the browser wouldn't copy either. */
-const JOIN_LINK_COPY_BY_HAND = "Couldn't copy it here. Select the link above and copy it.";
-
-async function shareInvite(teamName: string, link: string): Promise<boolean> {
-  try {
-    await Share.share({ message: `Join ${teamName} on Runout: ${link}`, url: link, title: `Join ${teamName}` });
-    return true;
-  } catch {
-    // No share sheet here (a browser without one): the caller copies the link instead.
-    return false;
-  }
+/** Share opens the share sheet (closing it copies nothing); with none, it copies the link (join-link-share.ts). */
+async function shareInvite(teamName: string, link: string): Promise<Note> {
+  const said = await shareJoinLink(() => Share.share(joinLinkMessage(teamName, link)), link, copyText);
+  return said ? { tone: "info", text: said } : null;
 }
 
 /** Copies the link (web build), and says so, or says to copy it by hand. */
 async function copyInvite(link: string): Promise<NonNullable<Note>> {
-  return (await copyText(link)) === "copied" ? { tone: "info", text: JOIN_LINK_COPIED } : { tone: "info", text: JOIN_LINK_COPY_BY_HAND };
+  return { tone: "info", text: await copyJoinLink(link, copyText) };
 }
 
 /** The team's join link: share it, or make a new one (the old one stops working, so it asks first). */
@@ -237,7 +234,7 @@ function JoinLink({ teamRef, teamName, joinCode, onChanged }: Part & { teamName:
               <Button
                 disabled={busy}
                 onPress={async () => {
-                  if (!(await shareInvite(teamName, link))) onNote(await copyInvite(link));
+                  onNote(await shareInvite(teamName, link));
                 }}
               >
                 <Text>Share link</Text>

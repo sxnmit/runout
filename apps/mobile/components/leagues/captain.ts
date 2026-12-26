@@ -63,6 +63,20 @@ export function withdrawWords(status: SeasonStatus, teamName: string): { ask: st
   };
 }
 
+/**
+ * The team page's Leave card. The leave code on this phone belongs to the last player who joined
+ * on it, who may not be the person holding it (a captain who also joined a teammate), so it
+ * names that player (when the roster is on screen) or says "the player who joined on this
+ * phone", never "yourself" or "you", the same as the captain's Remove confirm.
+ */
+export function leaveWords(teamName: string, playerName: string | null): { about: string; ask: string } {
+  const who = playerName ?? "the player who joined on this phone";
+  return {
+    about: playerName ? `Take ${playerName} off this team's roster. ${playerName} joined on this phone.` : "Take the player who joined on this phone off this team's roster.",
+    ask: `Take ${who} off ${teamName}?${playerName ? ` ${playerName} joined on this phone.` : ""} To come back they need a new invite from the captain.`,
+  };
+}
+
 /** Whether a season takes new teams (the server refuses a new team in any other state). */
 export const takesTeams = (status: SeasonStatus): boolean => status === "open" && addTeamRefusal(status) === null;
 
