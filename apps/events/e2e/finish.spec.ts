@@ -54,6 +54,27 @@ async function runningTournament(page: Page) {
   return id;
 }
 
+test("Undo after a reload reopens the match and keeps the later payment correction", async ({ page, context }) => {
+  const db: Db = new Map();
+  await connect(context, db);
+  const id = await runningTournament(page);
+  const table = page.getByRole("region", { name: "Table 1", exact: true });
+  await table.locator("button.player").first().click();
+  await page.getByRole("button", { name: /^Confirm .* wins$/ }).click();
+  await tabs(page).getByRole("button", { name: "Players" }).click();
+  const person = page.locator(".person", { hasText: PLAYERS[0] });
+  await person.getByRole("button", { name: "Paid", exact: true }).click();
+  await expect(syncStatus(page)).toHaveText("Live");
+  await page.reload();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(syncStatus(page)).toHaveText("Live");
+  await tabs(page).getByRole("button", { name: "Players" }).click();
+  await expect(person.getByRole("button", { name: "Not paid" })).toBeVisible();
+  const saved = db.get(id)!.priv as { players: { paid: boolean }[]; matches: { winner: string | null }[] };
+  expect(saved.players[0].paid).toBe(false);
+  expect(saved.matches.every((m) => m.winner === null)).toBe(true);
+});
+
 async function openFinish(page: Page) {
   await tabs(page).getByRole("button", { name: "Payouts" }).click();
   await section(page).getByRole("button", { name: "Finish the tournament" }).click();

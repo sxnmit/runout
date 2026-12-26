@@ -59,6 +59,22 @@ test("A3: paid toggles work on a running, a finished and a cancelled event, as t
   assert.equal(paidStep(idOf(off, "Ann"), true)(off).players.find((x) => x.name === "Ann")?.paid, true);
 });
 
+test("score Undo keeps later payments and corrections on the phone and server", async () => {
+  const t = started(event(4, { entryFee: 30 }, { paid: 1 }));
+  const p = await phone(t);
+  await p.event.apply((x) => play(x, 1));
+  await p.event.apply(paidStep(idOf(t, "Bo"), true), PAID_OPTS);
+  await p.event.apply(paidStep(idOf(t, "Ann"), false), PAID_OPTS);
+  assert.ok(await p.event.undo());
+  for (const copy of [held(p), serverCopy(p.fake, p.id)]) {
+    assert.deepEqual(copy.matches, t.matches);
+    assert.equal(copy.players[0].paid, false);
+    assert.equal("paidAmount" in copy.players[0], false);
+    assert.equal(copy.players[1].paidAmount, 30);
+  }
+  assert.equal(p.event.canUndo(), false);
+});
+
 test("A3: who paid and what they paid never reach the public copy or the live view", async () => {
   const p = await phone(started(event(4, { entryFee: 20, houseFee: 5 })));
   for (const name of ["Ann", "Cy"]) await p.event.apply(paidStep(idOf(held(p), name), true), PAID_OPTS);

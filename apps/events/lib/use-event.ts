@@ -11,7 +11,7 @@
 // made elsewhere.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { adopt } from "./adopt";
+import { adopt, withCurrentReceipts } from "./adopt";
 import { sendNext } from "./lost-reply";
 import {
   cloudEnabled,
@@ -297,7 +297,7 @@ export function useSavedEvent<T extends Stored>(id: string, { kind, route, publi
   const undo = useCallback(() => {
     const base = latest.current;
     if (!base || base.undo.length === 0) return;
-    const prev = base.undo[base.undo.length - 1];
+    const prev = withCurrentReceipts(base.undo[base.undo.length - 1], base.t);
     commit({ ...base, t: { ...prev, updatedAt: Date.now() }, undo: base.undo.slice(0, -1) });
     say("Undone");
   }, [commit, say]);
