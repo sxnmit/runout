@@ -62,6 +62,15 @@ export const UNSIGNED_STAFF_PER_MINUTE = 30;
 export const EMAIL_CHANGES_PER_HOUR = 5;
 export const EMAIL_CHANGES_PER_DAY = 10;
 /**
+ * Claims with a director's code (decision 0046): tries one account may make in an hour and in
+ * a day, counted before the code is read, wrong ones included. A code is 40 random bits and
+ * works for 15 minutes, so 20 tries a day finds one with odds of about 1 in 50 billion.
+ */
+export const CLAIMS_PER_HOUR = 10;
+export const CLAIMS_PER_DAY = 20;
+/** Claim codes made or links removed on one event in a minute, with the right key. A director never gets near it. */
+export const CLAIM_CODES_PER_MINUTE = 20;
+/**
  * Seconds between two of one account's email change requests (0233's begin). Must stay at or
  * above Supabase Auth's per-user email interval (Auth, Rate limits; 60 s by default), or a
  * second request could be refused by Supabase for a free address but not for a taken one.

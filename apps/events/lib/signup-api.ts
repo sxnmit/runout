@@ -39,6 +39,8 @@ import {
   type TeamSignupReply,
 } from "@runout/api";
 import {
+  claimCodeOnServer,
+  claimUndoOnServer,
   registrationStatusOnServer,
   signupDetailsOnServer,
   teamRequestDetailsOnServer,
@@ -51,7 +53,7 @@ import {
 import { cloud, pauseServer, serverOn } from "./store";
 import { NOT_DIRECTOR, refusal } from "./director-refusal";
 import type { RegistrationStatus, SignupDetails, SignupInput } from "@runout/domain/signup";
-import type { SignupDetailsReply, TeamRequestDetailsReply } from "@runout/api/contract";
+import type { ClaimCodeReply, ClaimUndoReply, SignupDetailsReply, TeamRequestDetailsReply } from "@runout/api/contract";
 import type { TeamRequestStatus, TeamSignupInput } from "@runout/domain/team-signup";
 import type { Cancelled } from "@runout/domain/lifecycle";
 import type { PublicTournament } from "@runout/domain/engine";
@@ -253,6 +255,29 @@ export const editSignupDetails = (id: string, key: string, registrationId: strin
     id,
     () => signupDetailsOnServer({ id, key, registrationId, ...details }, { timeoutMs: SERVER_TIMEOUT_MS }),
     async () => ({ ok: false, error: NO_CORRECTIONS_HERE }),
+  );
+
+/** A claim code has no database function of its own: only the server's route makes one (0239). */
+export const NO_CLAIMS_HERE = "This server can't make claim codes yet. Nothing was changed.";
+
+/**
+ * A one-time claim code for one typed-in walk-in (POST
+ * /api/v1/events/:id/players/:entryId/claim-code, decision 0046). Only the
+ * server makes one; never sent again on no answer.
+ */
+export const makeClaimCode = (id: string, key: string, entryId: string) =>
+  directorChange<ClaimCodeReply>(
+    id,
+    () => claimCodeOnServer({ id, key, entryId }, { timeoutMs: SERVER_TIMEOUT_MS }),
+    async () => ({ ok: false, error: NO_CLAIMS_HERE }),
+  );
+
+/** Removes any account link from one typed-in walk-in (DELETE /api/v1/events/:id/players/:entryId/account). */
+export const removeClaim = (id: string, key: string, entryId: string) =>
+  directorChange<ClaimUndoReply>(
+    id,
+    () => claimUndoOnServer({ id, key, entryId }, { timeoutMs: SERVER_TIMEOUT_MS }),
+    async () => ({ ok: false, error: NO_CLAIMS_HERE }),
   );
 
 /** Null value means this team event does not take sign-ups. */

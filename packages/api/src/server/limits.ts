@@ -8,6 +8,9 @@ import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import type { Counter, LimitCheck } from "@runout/db/server";
 import {
+  CLAIM_CODES_PER_MINUTE,
+  CLAIMS_PER_DAY,
+  CLAIMS_PER_HOUR,
   CORRECTIONS_PER_MINUTE,
   CREATES_PER_DAY,
   CREATES_PER_HOUR,
@@ -206,6 +209,23 @@ export function emailChangeLimits(user: string, now: number): Limit[] {
     { bucket: `email-change-hour:${user}`, ...windowAt(now, HOUR_MS), max: EMAIL_CHANGES_PER_HOUR, message: EMAIL_MESSAGE },
     { bucket: `email-change-day:${user}`, ...windowAt(now, DAY_MS), max: EMAIL_CHANGES_PER_DAY, message: EMAIL_MESSAGE },
   ];
+}
+
+const CLAIM_MESSAGE = (wait: string) => `Too many claim codes were tried from this account. Nothing was linked. Try again ${wait}.`;
+
+/** The counters a claim with a director's code adds to (decision 0046): this account's tries this hour and this day. */
+export function claimLimits(user: string, now: number): Limit[] {
+  return [
+    { bucket: `claim-hour:${user}`, ...windowAt(now, HOUR_MS), max: CLAIMS_PER_HOUR, message: CLAIM_MESSAGE },
+    { bucket: `claim-day:${user}`, ...windowAt(now, DAY_MS), max: CLAIMS_PER_DAY, message: CLAIM_MESSAGE },
+  ];
+}
+
+const CLAIM_CODE_MESSAGE = (wait: string) => `Too many claim codes were made for this event just now. Nothing was changed. Try again ${wait}.`;
+
+/** The counter making a claim code or removing a link with the right key adds to: the event's, this minute (decision 0046). */
+export function claimCodeLimits(id: string, now: number): Limit[] {
+  return [{ bucket: `claim-code:${id}`, ...windowAt(now, MINUTE_MS), max: CLAIM_CODES_PER_MINUTE, message: CLAIM_CODE_MESSAGE }];
 }
 
 const UNSIGNED_MESSAGE = (wait: string) => `Too many requests without a valid sign-in came from this connection. Nothing was changed. Sign in again, then try ${wait}.`;

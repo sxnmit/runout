@@ -22,12 +22,14 @@ import {
 } from "@runout/domain/signup";
 import { checkTeamSignup, cleanName, TEAM_REQUEST_FIELDS, type TeamRequestField, type TeamSignupInput } from "@runout/domain/team-signup";
 import type { Store } from "@runout/db/server";
-import type { SignupAdminReply, SignupDetailsReply, SignupSettingsBody, SignupSettingsReply, TeamRequestDetailsReply } from "../contract.ts";
+import { CLAIM_CODE_MINUTES, CLAIM_NOT_SAVED, CLAIM_SIGNED_UP } from "@runout/domain/claims";
+import type { ClaimCodeReply, ClaimUndoReply, SignupAdminReply, SignupDetailsReply, SignupSettingsBody, SignupSettingsReply, TeamRequestDetailsReply } from "../contract.ts";
 import { sentence } from "../db.ts";
 import { OverLimit, type Limit, type RateLimited } from "./limits.ts";
 import { hashKey, WRONG_KEY } from "./save-event.ts";
 import { raisedByDatabase } from "./save-event.ts";
 import { CANCELLED_SIGNUP, summaryOf } from "./signup.ts";
+import { claimCodeHash, newClaimCode } from "./claim-codes.ts";
 
 type WrongKey = { ok: false; code: "wrong-key"; message: string };
 const wrongKey: WrongKey = { ok: false, code: "wrong-key", message: WRONG_KEY };
@@ -228,6 +230,71 @@ export async function editTeamRequestDetails(
     // The function's own refusals are raise exception (P0001) in plain words for the director.
     const err = e as { code?: unknown; message?: unknown } | null;
     if (err?.code === "P0001" && typeof err.message === "string") return { ok: false, code: "refused", message: sentence(err.message) };
+    throw e;
+  }
+  return outcome === null || outcome === "refused" ? wrongKey : outcome;
+}
+
+export type ClaimOutcome<T> =
+  | { ok: true; reply: T }
+  | WrongKey
+  | Limited
+  | { ok: false; code: "not-found" | "refused"; message: string };
+
+/**
+ * Makes a one-time claim code for one typed-in walk-in of this event
+ * (decision 0046, 0239's server_claim_code_issue). The key is checked first,
+ * then the event's claim code count (a wrong key never counts there), then
+ * the entry. Only the code's hash goes to the database; the code comes back
+ * once, here, for the director's screen. `entryId` null: a malformed id,
+ * answered as not saved yet, after the key. `code` lets tests pick the code.
+ */
+export async function issueClaimCode(
+  store: Store,
+  input: { id: string; key: DirectorKey; keyHash?: string; entryId: string | null; limits?: CorrectionLimits; code?: () => string },
+): Promise<ClaimOutcome<ClaimCodeReply>> {
+  const { entryId } = input;
+  let outcome: ClaimOutcome<ClaimCodeReply> | "refused" | null;
+  try {
+    outcome = await store.withSignupAdmin<ClaimOutcome<ClaimCodeReply>>(input.id, keyCheck(input), async (_event, write) => {
+      await countCorrection(write, input.limits);
+      if (entryId === null) return { ok: false, code: "not-found", message: CLAIM_NOT_SAVED };
+      const code = (input.code ?? newClaimCode)();
+      const issued = await write.issueClaimCode(entryId, claimCodeHash(code), CLAIM_CODE_MINUTES * 60);
+      if (issued.status !== "issued") {
+        return issued.status === "signed-up" ? { ok: false, code: "refused", message: CLAIM_SIGNED_UP } : { ok: false, code: "not-found", message: CLAIM_NOT_SAVED };
+      }
+      return { ok: true, reply: { code, name: issued.name, expiresAt: issued.expiresAt } };
+    });
+  } catch (e) {
+    if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
+    throw e;
+  }
+  return outcome === null || outcome === "refused" ? wrongKey : outcome;
+}
+
+/**
+ * Removes any account link, and any live code, from one typed-in walk-in of
+ * this event (0239's server_claim_undo): the director's undo of a wrong
+ * claim. The same answer whether or not an account was linked.
+ */
+export async function undoClaim(
+  store: Store,
+  input: { id: string; key: DirectorKey; keyHash?: string; entryId: string | null; limits?: CorrectionLimits },
+): Promise<ClaimOutcome<ClaimUndoReply>> {
+  const { entryId } = input;
+  let outcome: ClaimOutcome<ClaimUndoReply> | "refused" | null;
+  try {
+    outcome = await store.withSignupAdmin<ClaimOutcome<ClaimUndoReply>>(input.id, keyCheck(input), async (_event, write) => {
+      await countCorrection(write, input.limits);
+      if (entryId === null) return { ok: false, code: "not-found", message: CLAIM_NOT_SAVED };
+      const undone = await write.undoClaim(entryId);
+      if (undone === "signed-up") return { ok: false, code: "refused", message: CLAIM_SIGNED_UP };
+      if (undone === "not-found") return { ok: false, code: "not-found", message: CLAIM_NOT_SAVED };
+      return { ok: true, reply: { removed: true } };
+    });
+  } catch (e) {
+    if (e instanceof OverLimit) return { ok: false, code: "rate-limited", ...e.refused };
     throw e;
   }
   return outcome === null || outcome === "refused" ? wrongKey : outcome;

@@ -26,11 +26,15 @@ import {
   type Role,
 } from "@runout/domain/accounts";
 import { isSignupCode } from "@runout/domain/signup";
+import { ADMIN_LINK_GONE, CLAIM_TAKEN, CLAIM_WRONG, normalizeClaimCode } from "@runout/domain/claims";
+import { claimCodeHash } from "./claim-codes.ts";
 import type { AccountRow, AccountStore } from "@runout/db/server";
 import type { RatingHistorySource, VenueLinksSource } from "./account-export.ts";
 import type {
   AccountReply,
+  AdminUnlinkReply,
   AuditReply,
+  ClaimPlayerReply,
   ConsentState,
   FindAccountsReply,
   CreateAccountBody,
@@ -148,6 +152,46 @@ export function linkPlayer(store: AccountStore, input: { userId: string; eventId
       case "not-found":
         return no("not-found", NO_SUCH_SIGNUP, "code");
     }
+  });
+}
+
+/**
+ * Links a walk-in's player record with the one-time code its event's director
+ * showed the caller (decision 0046). The code is the only proof: nothing is
+ * matched by name, phone or email. A code that can't be one is answered as a
+ * wrong one, without a lookup. The route counts every try first.
+ */
+export function claimPlayer(store: AccountStore, input: { userId: string; code: string }): Promise<AccountOutcome<ClaimPlayerReply>> {
+  return withAccount(store, input.userId, "link-own-player", async () => {
+    const code = normalizeClaimCode(input.code);
+    if (!code) return no("not-found", CLAIM_WRONG, "code");
+    const claimed = await store.claimPlayer(input.userId, claimCodeHash(code));
+    switch (claimed.status) {
+      case "linked":
+      case "already":
+        return ok({ playerId: claimed.playerId, name: claimed.name, already: claimed.status === "already" });
+      case "taken":
+        return no("refused", CLAIM_TAKEN, "code");
+      case "no-account":
+        return no("not-found", NO_ACCOUNT, "account");
+      case "not-found":
+        return no("not-found", CLAIM_WRONG, "code");
+    }
+  });
+}
+
+/** An admin removes one account's link to one player record (a wrong claim, or any link). Audited by the database. */
+export function adminUnlinkPlayer(
+  store: AccountStore,
+  input: { userId: string; targetId: string | null; playerId: string | null },
+): Promise<AccountOutcome<AdminUnlinkReply>> {
+  // Admins only (grant-roles is the admin-only action); the database checks account_is_admin again.
+  return withAccount(store, input.userId, "grant-roles", async () => {
+    if (!input.targetId || !input.playerId) return no("not-found", ADMIN_LINK_GONE, "playerId");
+    const removed = await store.adminUnlinkPlayer(input.userId, input.targetId, input.playerId);
+    if (removed === "not-admin") return no("forbidden", NOT_ADMIN);
+    if (removed === "not-linked") return no("not-found", ADMIN_LINK_GONE, "playerId");
+    return ok({ removed: true });
   });
 }
 

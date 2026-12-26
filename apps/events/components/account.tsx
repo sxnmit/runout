@@ -21,6 +21,7 @@ import { useAccount } from "@/lib/use-account";
 import { SignInEmail } from "@/components/sign-in-email";
 import { waitingInvite } from "@/lib/venue-invite";
 import "@/app/account.css";
+import { ClaimPastResults } from "./claim-past-results";
 import { DeviceAccess } from "./device-access";
 
 export function Page({ eyebrow, title, children }: { eyebrow: string; title: string; children: React.ReactNode }) {
@@ -370,7 +371,7 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
       <section className="card stack" aria-labelledby="players-h">
         <h2 id="players-h" className="account-h2">Your player records</h2>
         {account.players.length === 0 ? (
-          <p className="small muted">None linked yet. Link a sign-up you made on this device to keep your history with your account.</p>
+          <p className="small muted">None linked yet. Link a sign-up you made on this device, or claim a night you played as a walk-in, to keep your history with your account.</p>
         ) : (
           <ul className="list">
             {account.players.map((p) => (
@@ -391,6 +392,7 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
             </button>
           </div>
         ))}
+        <ClaimPastResults claim={client.claimPlayer} onLinked={() => void client.get().then((g) => g.ok && onChange(g.data.account))} />
       </section>
 
       <DeviceAccess token={token} />
