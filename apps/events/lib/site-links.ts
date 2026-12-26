@@ -2,6 +2,7 @@
 // shows them. Add an area here and every page with the site header gets it.
 
 export const SITE_LINKS: readonly { href: string; label: string }[] = [
+  { href: "/events", label: "Events" },
   { href: "/venues", label: "Venues" },
   { href: "/me", label: "My sign-ups" },
   { href: "/practice", label: "Practice" },
