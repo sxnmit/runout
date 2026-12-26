@@ -107,6 +107,12 @@ test("a cancelled event says so on every public page, closes sign-ups, and reope
   await expect(player.getByText("This event was cancelled")).toBeVisible();
   await expect(player.getByText("Sign-ups are closed. If you paid an entry fee, check with the host.")).toBeVisible();
   await expect(player.getByLabel("Name", { exact: true })).toHaveCount(0);
+  // Ann's phone hides the form anyway (it holds her sign-up), so a fresh phone
+  // is what shows the form is gone while the event is called off.
+  const ben = await device(browser, db);
+  await ben.goto(`/join/${id}`);
+  await expect(ben.getByText("This event was cancelled")).toBeVisible();
+  await expect(ben.getByLabel("Name", { exact: true })).toHaveCount(0);
   await player.goto(`/live/${id}/board`);
   await expect(player.getByText("This event was cancelled")).toBeVisible();
 
@@ -120,8 +126,7 @@ test("a cancelled event says so on every public page, closes sign-ups, and reope
   await player.goto(`/join/${id}`);
   await expect(player.getByRole("status")).toContainText("You're in");
   await expect(player.getByRole("status")).toContainText("Signed up as Ann Lee.");
-  // Someone new signs up on their own phone.
-  const ben = await device(browser, db);
+  // Someone new signs up on their own phone, which now shows the form again.
   await signUp(ben, id, "Ben Ortiz", "416-555-0102");
   await tabs(director).getByRole("button", { name: /^Players/ }).click();
   await expect(director.locator(".person", { hasText: "Marcus T." })).toBeVisible();

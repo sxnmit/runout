@@ -147,3 +147,32 @@ test("an untick before the tick has landed leaves the box unticked", () => {
   assert.equal(page.box().props.checked, false);
   assert.equal(page.replaced.at(-1), "/rankings");
 });
+
+test("a game picked, then a tick before the game has landed, keeps the game", () => {
+  const page = loadLeaderboard();
+  page.pick(GAME);
+  page.tick(true);
+  assert.equal(page.picker().props.value, GAME, "the tick undid the game");
+  assert.equal(page.box().props.checked, true);
+  const last = new URLSearchParams(page.replaced.at(-1)!.split("?")[1]);
+  assert.equal(last.get("game"), GAME, "the second change built on the old address and lost the game");
+  assert.equal(last.get("provisional"), "1");
+});
+
+test("going somewhere else before the tick lands (back, All venues) follows the new address", () => {
+  // "All venues" drops the venue and the tick from the address.
+  const venues = loadLeaderboard();
+  venues.land("/rankings?venue=v1");
+  venues.tick(true);
+  assert.equal(venues.box().props.checked, true);
+  venues.land("/rankings");
+  assert.equal(venues.box().props.checked, false, "the box stayed ticked on a board with no provisional players");
+
+  // Back, from a game's board to the board before it, while the tick is on its way.
+  const back = loadLeaderboard();
+  back.land(`/rankings?game=${GAME}`);
+  back.tick(true);
+  back.land("/rankings");
+  assert.equal(back.box().props.checked, false, "the box stayed ticked after back");
+  assert.equal(back.picker().props.value, "", "the game stayed picked after back");
+});

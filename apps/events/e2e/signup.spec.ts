@@ -518,9 +518,10 @@ test("a double tap on open leaves sign-ups open", async ({ browser }) => {
 
 // Slice 3B: the sign-up page reads the summary and signs up through
 // /api/v1/events/:id/signup(s) when the server takes them, and falls back to
-// signup_info and register_player when it answers use-legacy (as the built
-// app does here: it has no database behind it). The rules are tested on the
-// real handlers in packages/api/tests/signup.test.ts.
+// signup_info and sign_up when it answers use-legacy (as the built app does
+// here: it has no database behind it; register_player is only for a database
+// without sign_up). The rules are tested on the real handlers in
+// packages/api/tests/signup.test.ts.
 
 test("with the server on, the sign-up page reads and signs up through /api/v1 and never calls the old functions", async ({ browser }) => {
   const db: Db = new Map();

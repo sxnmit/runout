@@ -26,13 +26,16 @@ export default function Leaderboard() {
   const [answer, setAnswer] = useState<{ key: string; result: RankingsResult<LeaderboardReply> } | null>(null);
   const result = answer?.key === key ? answer.result : null;
 
-  // What the person just picked, until the address catches up. The router
+  // What the person just picked, until the address changes. The router
   // changes the address only once the next page has loaded, so a box tied to
   // the address alone springs back unticked until then, and a second change
-  // made meanwhile would build on the old address and undo the first.
-  const [asked, setAsked] = useState<{ game: GameType | null; provisional: boolean } | null>(null);
-  if (asked && asked.game === gameType && asked.provisional === provisional) setAsked(null);
-  const shown = asked ?? { game: gameType, provisional };
+  // made meanwhile would build on the old address and undo the first. Any
+  // change of address ends the pick: it is either the pick landing or
+  // somewhere else (back, "All venues", a link), and both follow the address.
+  const here = params.toString();
+  const [asked, setAsked] = useState<{ game: GameType | null; provisional: boolean; from: string } | null>(null);
+  if (asked && asked.from !== here) setAsked(null);
+  const shown = asked && asked.from === here ? asked : { game: gameType, provisional };
 
   useEffect(() => {
     const ask = new AbortController();
@@ -47,8 +50,8 @@ export default function Leaderboard() {
       game: next.game === undefined ? shown.game : isGameType(next.game) ? next.game : null,
       provisional: next.provisional ?? shown.provisional,
     };
-    setAsked(want);
-    const q = new URLSearchParams(params.toString());
+    setAsked({ ...want, from: here });
+    const q = new URLSearchParams(here);
     if (want.game) q.set("game", want.game);
     else q.delete("game");
     if (want.provisional) q.set("provisional", "1");
