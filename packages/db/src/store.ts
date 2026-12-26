@@ -5,6 +5,7 @@
 
 import { practiceStoreOver, type PracticeStore } from "./practice.ts";
 import { accountStore, type AccountStore } from "./accounts-store.ts";
+import { accessStore, type AccessStore } from "./access-store.ts";
 import { setActor, venueStaffStore, type VenueStaffStore } from "./venue-staff-store.ts";
 import { venueFinderStore, type VenueFinderStore } from "./venue-finder-store.ts";
 
@@ -330,6 +331,8 @@ export interface Store {
   venueStaff?: VenueStaffStore;
   /** Venue finder (migration 0190, venue-finder-store.ts). Optional like accounts. */
   venues?: VenueFinderStore;
+  /** Device access: owners, recovered devices and device keys (migration 0232, access-store.ts). Optional like accounts. */
+  access?: AccessStore;
   /**
    * A director's load. Reads the key hash first (null when the event row has
    * no key row) and asks `mayRead`; only when it says yes are both copies and
@@ -1201,6 +1204,7 @@ export function storeOver(connection: Connection): Store {
     accounts: accountStore((fn) => guarded(connection, fn)),
     venueStaff: venueStaffStore((fn) => guarded(connection, fn)),
     venues: venueFinderStore((fn) => guarded(connection, fn)),
+    access: accessStore((fn) => guarded(connection, fn)),
     loadEvent(id, mayRead) {
       return guarded(connection, async (sql) => {
         const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);

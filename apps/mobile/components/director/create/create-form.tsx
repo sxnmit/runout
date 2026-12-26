@@ -13,6 +13,7 @@ import { Text } from "@/components/ui/text";
 import { director } from "@/lib/director/device";
 import { newKey, newSaveId, secureRandom } from "@/lib/random";
 import { cn } from "@/lib/utils";
+import { madeHere } from "@/lib/device-access-app";
 
 // The kit's Input ref joins two TextInput types; only focus() is used here.
 type Focusable = { focus?: () => void };
@@ -52,6 +53,8 @@ export function CreateEventForm() {
     const result = await createEvent({ store, sync, rng: secureRandom, newKey, newSaveId }, fields);
     setBusy(false);
     if (!result.ok) return setProblem(result.message);
+    // Linked to the signed-in account once the server has it (lib/device-access.ts autoLink).
+    void madeHere(result.id);
     router.replace(result.path);
   };
 

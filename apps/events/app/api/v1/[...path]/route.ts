@@ -27,6 +27,7 @@ import {
   createNotifier,
   endMembershipsOf,
   handle,
+  handleAccess,
   handleAccount,
   handleLeague,
   handleMemberships,
@@ -35,6 +36,7 @@ import {
   handleVenue,
   handleUpcoming,
   handleVenueFinder,
+  isAccessPath,
   isAccountPath,
   isLeaguePath,
   isMembershipsPath,
@@ -49,6 +51,7 @@ import {
   senderFromEnv,
   staffAuthFromEnv,
   STRIPE_WEBHOOK_SECRET_VARIABLE,
+  type AccessDeps,
   type AccountDeps,
   type Deps,
   type LeagueDeps,
@@ -129,6 +132,10 @@ const membershipDeps: MembershipsDeps = {
 // can't be reached, the account is kept and the player is asked to try again.
 accountDeps.beforeDelete = (userId) => endMembershipsOf(membershipDeps, userId);
 
+// Device access (/api/v1/access, migration 0232): linking what an account makes, and getting a
+// director's, operator's or captain's powers back on a new device. Same keys as the accounts routes.
+const accessDeps: AccessDeps = accountDeps;
+
 // The venue staff routes (/api/v1/venues, /api/v1/invites): the account pages
 // manage a venue's staff with the same sign-in. Same keys as the accounts routes.
 const venueDeps: VenueDeps = accountDeps;
@@ -168,6 +175,7 @@ const route = (request: Request) => {
   if (isUpcomingPath(path)) return handleUpcoming(request, upcomingDeps);
   if (isMembershipsPath(path)) return handleMemberships(request, membershipDeps);
   if (isLeaguePath(path)) return handleLeague(request, leagueDeps);
+  if (isAccessPath(path)) return handleAccess(request, accessDeps);
   if (isAccountPath(path)) return handleAccount(request, accountDeps);
   if (isVenuePath(path)) return handleVenue(request, venueDeps);
   if (isVenueFinderPath(path)) return handleVenueFinder(request, accountDeps);

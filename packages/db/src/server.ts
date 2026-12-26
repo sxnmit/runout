@@ -67,6 +67,7 @@ export type {
   LinkResult,
   LinkedPlayerRow,
 } from "./accounts-store.ts";
+export type { AccessKind, AccessList, AccessScope, AccessStore, ClaimResult, DeviceKind, DeviceRow, OwnedRow, RecoverResult, RecoveredThing } from "./access-store.ts";
 export type { InvitePeekRow, InviteRow, MyVenueRow, StaffRow, VenueStaffStore } from "./venue-staff-store.ts";
 export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
 

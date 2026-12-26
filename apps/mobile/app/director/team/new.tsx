@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { director } from "@/lib/director/device";
+import { madeHere } from "@/lib/device-access-app";
 import { newKey, secureRandom } from "@/lib/random";
 
 /** Today as YYYY-MM-DD on this phone's clock, as the web's create starts the date field. */
@@ -34,6 +35,8 @@ export default function NewTeamEvent() {
     const made = await createTeam({ store: director().store, rng: secureRandom, newKey }, { name, date });
     setBusy(false);
     if (!made.ok) return setProblem(made.message);
+    // Linked to the signed-in account once the server has it (lib/device-access.ts autoLink).
+    void madeHere(made.id);
     router.replace(made.path);
   };
 
