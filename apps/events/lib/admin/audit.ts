@@ -41,6 +41,9 @@ const ACTION_NAMES: Record<string, string> = {
   "consent.changed": "Changed a consent",
   "player.linked": "Linked a player record",
   "player.unlinked": "Unlinked a player record",
+  "player.claim_code_issued": "A director made a claim code",
+  "player.claimed": "Claimed a walk-in's results",
+  "player.link_removed": "Removed a player record's link",
   "role.granted": "Gave a role",
   "role.revoked": "Took a role away",
   "audit.purged": "Cleared old log entries",
@@ -100,6 +103,21 @@ export function entryView(e: AuditEntry, timeZone?: string) {
     at: e.at,
   };
 }
+
+/**
+ * The account link an entry made (a sign-up's link or a walk-in's claim), for
+ * an admin's "Remove link" (decision 0046), or null for any other entry. Read
+ * from the entry's own ids only: the account it was done to and the player record.
+ */
+export function linkInEntry(e: AuditEntry): { userId: string; playerId: string } | null {
+  if (e.action !== "player.linked" && e.action !== "player.claimed") return null;
+  const playerId = (e.detail as { playerId?: unknown } | null)?.playerId;
+  if (!e.subject || !UUID.test(e.subject) || typeof playerId !== "string" || !UUID.test(playerId)) return null;
+  return { userId: e.subject.toLowerCase(), playerId: playerId.toLowerCase() };
+}
+
+/** The question before an admin removes a link. */
+export const REMOVE_LINK_QUESTION = "Remove this account's link to this player record? The results stay with the event; the account loses them.";
 
 /** The account filter from the address (?account=<id>), or null. */
 export function accountFromSearch(search: string): string | null {

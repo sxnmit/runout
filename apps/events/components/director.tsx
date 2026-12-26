@@ -34,10 +34,12 @@ import {
 import { leftRunning, reopenEvent } from "@runout/domain/lifecycle";
 import { MAX_ENTRY, cutProblem } from "@runout/domain/money";
 import { cancelledInList, registrationsToAdd, startWithoutMessage, type Registration } from "@runout/domain/signup";
+import { isClaimableEntry } from "@runout/domain/claims";
 import type { SignupAdmin } from "@/lib/signup-api";
 import { cloudEnabled, stillPlayingKey, type Stored } from "@/lib/store";
 import { useSavedEvent, type Apply as ApplyOf, type ShareLink } from "@/lib/use-event";
 import { useRegistrations } from "@/lib/use-registrations";
+import { ClaimCode } from "./claim-code";
 
 type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
@@ -165,6 +167,7 @@ export default function Director() {
       )}
       {tab === "players" && (
         <PlayersTab
+          directorKey={saved.key}
           t={t}
           apply={applyAndShowDraw}
           goRound={() => setPicked("round")}
@@ -334,6 +337,7 @@ function RoundTab({
 
 function PlayersTab({
   t,
+  directorKey,
   apply,
   goRound,
   cancelled,
@@ -344,6 +348,8 @@ function PlayersTab({
   onFocused,
 }: {
   t: Tournament;
+  /** The director's key, for a walk-in's claim code (decision 0046). */
+  directorKey: string;
   apply: Apply;
   goRound: () => void;
   /** Players whose sign-up was cancelled after they were added, by player id. */
@@ -616,6 +622,7 @@ function PlayersTab({
                     Remove
                   </button>
                 )}
+                {loadSignups && directorKey && isClaimableEntry(p) && <ClaimCode eventId={t.id} entryId={p.id} name={p.name} directorKey={directorKey} />}
               </div>
             </div>
           ))}

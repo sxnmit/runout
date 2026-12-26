@@ -11,6 +11,7 @@ import { StoreUnavailable, type Store } from "@runout/db/server";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
 import {
   ERROR_STATUS,
+  EntryId,
   EventId,
   RegistrationId,
   RegistrationStatusBody,
@@ -23,6 +24,8 @@ import {
   SignupBody,
   SignupSettingsBody,
   type ApiError,
+  type ClaimCodeReply,
+  type ClaimUndoReply,
   type ErrorCode,
   type EventRevReply,
   type LoadEventReply,
@@ -38,6 +41,7 @@ import {
   blockedRefusal,
   callerOf,
   check,
+  claimCodeLimits,
   keyBlock,
   correctionLimits,
   keyBlockBucket,
@@ -55,7 +59,7 @@ import { revMemo, type RevMemo } from "./rev-memo.ts";
 import { hashBody, saveEvent } from "./save-event.ts";
 import { presentedHash } from "./device-keys.ts";
 import { signUp, signupSummary, type SignupOutcome } from "./signup.ts";
-import { editSignupDetails, editTeamRequestDetails, loadSignups, setRegistrationStatus, setSignupSettings } from "./signup-admin.ts";
+import { editSignupDetails, editTeamRequestDetails, issueClaimCode, loadSignups, setRegistrationStatus, setSignupSettings, undoClaim } from "./signup-admin.ts";
 import type { Notifier } from "./push-triggers.ts";
 
 /** One line per request. Never a key, a name, a phone or a body. */
@@ -99,7 +103,9 @@ type RouteName =
   | "PUT /api/v1/events/:id/signup-settings"
   | "PATCH /api/v1/events/:id/signups/:registrationId"
   | "PUT /api/v1/events/:id/signups/:registrationId/details"
-  | "PUT /api/v1/events/:id/team-requests/:requestId/details";
+  | "PUT /api/v1/events/:id/team-requests/:requestId/details"
+  | "POST /api/v1/events/:id/players/:entryId/claim-code"
+  | "DELETE /api/v1/events/:id/players/:entryId/account";
 
 /** The routes, by method and the path after the event id. */
 const ROUTES: { method: string; rest: string; name: RouteName }[] = [
@@ -113,11 +119,16 @@ const ROUTES: { method: string; rest: string; name: RouteName }[] = [
   { method: "PATCH", rest: "/signups/:registrationId", name: "PATCH /api/v1/events/:id/signups/:registrationId" },
   { method: "PUT", rest: "/signups/:registrationId/details", name: "PUT /api/v1/events/:id/signups/:registrationId/details" },
   { method: "PUT", rest: "/team-requests/:requestId/details", name: "PUT /api/v1/events/:id/team-requests/:requestId/details" },
+  { method: "POST", rest: "/players/:entryId/claim-code", name: "POST /api/v1/events/:id/players/:entryId/claim-code" },
+  { method: "DELETE", rest: "/players/:entryId/account", name: "DELETE /api/v1/events/:id/players/:entryId/account" },
 ];
-const EVENT_PATH = /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signup-settings|\/signups(?:\/([^/]+)(\/details)?)?|\/team-requests\/([^/]+)\/details)?$/;
-/** The path after the event id as ROUTES names it: a registration or request id becomes its placeholder. */
+const EVENT_PATH =
+  /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signup-settings|\/signups(?:\/([^/]+)(\/details)?)?|\/team-requests\/([^/]+)\/details|\/players\/([^/]+)\/(claim-code|account))?$/;
+/** The path after the event id as ROUTES names it: a registration, request or entry id becomes its placeholder. */
 const restOf = (match: RegExpExecArray) =>
-  match[5] !== undefined
+  match[6] !== undefined
+    ? `/players/:entryId/${match[7]}`
+    : match[5] !== undefined
     ? "/team-requests/:requestId/details"
     : match[3] === undefined
       ? (match[2] ?? "")
@@ -176,6 +187,8 @@ const ROUTE_MESSAGES: Partial<Record<RouteName, Partial<Record<ErrorCode, string
   "PATCH /api/v1/events/:id/signups/:registrationId": SIGNUP_ADMIN_MESSAGES,
   "PUT /api/v1/events/:id/signups/:registrationId/details": SIGNUP_ADMIN_MESSAGES,
   "PUT /api/v1/events/:id/team-requests/:requestId/details": SIGNUP_ADMIN_MESSAGES,
+  "POST /api/v1/events/:id/players/:entryId/claim-code": SIGNUP_ADMIN_MESSAGES,
+  "DELETE /api/v1/events/:id/players/:entryId/account": SIGNUP_ADMIN_MESSAGES,
 };
 
 /** The most a settings or status change reads, in bytes of request body. Either is well under 100. */
@@ -556,6 +569,59 @@ async function teamRequestDetails(request: Request, rawId: string, rawRequestId:
   return refuse(noSuchRequest(outcome.message));
 }
 
+/** The right key's limit on claim codes made and links removed for this event (decision 0046), judged at the request's time. */
+function claimCodesOf(ctx: Context, id: string) {
+  const now = ctx.now();
+  const limits = claimCodeLimits(id, now);
+  return { limits, judge: (counts: number[]) => overLimit(limits, counts, now) };
+}
+
+/** The answer to a claim code route's outcome that isn't ok: the same steps as a correction's. */
+async function claimRefusal(
+  ctx: Context,
+  id: string,
+  blockedUntil: Date | null,
+  outcome: { code: "wrong-key" | "rate-limited" | "not-found" | "refused"; message: string; retryAfter?: number },
+): Promise<never> {
+  if (outcome.code === "rate-limited") return rateLimited({ message: outcome.message, retryAfter: outcome.retryAfter ?? 60 });
+  if (outcome.code === "wrong-key") return wrongKeyAnswer(ctx, id, blockedUntil, true, { code: outcome.code, message: outcome.message });
+  if (outcome.code === "refused") return refuse({ code: "refused", message: outcome.message });
+  return refuse({ code: "not-found", message: outcome.message, fields: [{ path: "entryId", message: outcome.message }] });
+}
+
+/** A player's id in the event's list, or null when it can't be one (answered after the key, as not saved). */
+const entryIdOf = (raw: string) => {
+  const parsed = EntryId.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+};
+
+/**
+ * A one-time claim code for one typed-in walk-in (decision 0046). No body.
+ * The key is checked before the entry; wrong keys count toward the director
+ * routes' limit, the right key's codes toward the event's claim code limit.
+ * The code is in the answer only: never in the request log or an error report.
+ */
+async function claimCode(request: Request, rawId: string, rawEntryId: string, ctx: Context): Promise<ClaimCodeReply> {
+  const id = eventId(rawId);
+  const key = directorKey(request);
+  const entryId = entryIdOf(rawEntryId);
+  const blockedUntil = await blockOn(ctx, id);
+  const outcome = await issueClaimCode(ctx.store, { id, key, keyHash: await presentedHash(ctx.store, key, { event: id }), entryId, limits: claimCodesOf(ctx, id) });
+  if (outcome.ok) return outcome.reply;
+  return claimRefusal(ctx, id, blockedUntil, outcome);
+}
+
+/** Removes any account link from one typed-in walk-in (decision 0046), as claimCode checks. */
+async function claimUndo(request: Request, rawId: string, rawEntryId: string, ctx: Context): Promise<ClaimUndoReply> {
+  const id = eventId(rawId);
+  const key = directorKey(request);
+  const entryId = entryIdOf(rawEntryId);
+  const blockedUntil = await blockOn(ctx, id);
+  const outcome = await undoClaim(ctx.store, { id, key, keyHash: await presentedHash(ctx.store, key, { event: id }), entryId, limits: claimCodesOf(ctx, id) });
+  if (outcome.ok) return outcome.reply;
+  return claimRefusal(ctx, id, blockedUntil, outcome);
+}
+
 /**
  * The revision alone, for anyone: it is the number the public key can read
  * from tournaments today, and this answer may be cached at the edge, where no
@@ -653,6 +719,8 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     else if (found.name === "PATCH /api/v1/events/:id/signups/:registrationId") body = { data: await registrationStatus(request, match[1], match[3], ctx) };
     else if (found.name === "PUT /api/v1/events/:id/signups/:registrationId/details") body = { data: await signupDetails(request, match[1], match[3], ctx) };
     else if (found.name === "PUT /api/v1/events/:id/team-requests/:requestId/details") body = { data: await teamRequestDetails(request, match[1], match[5], ctx) };
+    else if (found.name === "POST /api/v1/events/:id/players/:entryId/claim-code") body = { data: await claimCode(request, match[1], match[6], ctx) };
+    else if (found.name === "DELETE /api/v1/events/:id/players/:entryId/account") body = { data: await claimUndo(request, match[1], match[6], ctx) };
     else {
       body = { data: await rev(request, match[1], ctx) };
       cacheControl = REV_CACHE_CONTROL;

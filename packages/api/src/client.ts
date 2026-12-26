@@ -10,6 +10,8 @@ import {
   type SaveEventReply,
   type SignupAdminReply,
   type SignupDetailsReply,
+  type ClaimCodeReply,
+  type ClaimUndoReply,
   type TeamRequestDetailsBody,
   type TeamRequestDetailsReply,
   type SignupBody,
@@ -310,14 +312,21 @@ export async function signupsFromServer(request: { id: string; key: string }, op
 }
 
 /** Sends a director's change as JSON and sorts the answer. `valid` checks the data of a 200. */
-async function change<T>(method: "PUT" | "PATCH", path: string, key: string, body: unknown, valid: (x: unknown) => x is T, opts: Options): Promise<ServerSignupChange<T>> {
+async function change<T>(
+  method: "PUT" | "PATCH" | "POST" | "DELETE",
+  path: string,
+  key: string,
+  body: unknown,
+  valid: (x: unknown) => x is T,
+  opts: Options,
+): Promise<ServerSignupChange<T>> {
   const send = opts.fetch ?? fetch;
   let response: Response;
   try {
     response = await send(`${opts.origin ?? ""}${path}`, {
       method,
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      body: JSON.stringify(body),
+      headers: body === undefined ? { authorization: `Bearer ${key}` } : { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 8000),
       cache: "no-store",
     });
@@ -336,7 +345,7 @@ async function change<T>(method: "PUT" | "PATCH", path: string, key: string, bod
     response.status === 404 &&
     error?.code === "not-found" &&
     Array.isArray(error.fields) &&
-    error.fields.some((f) => f?.path === "registrationId" || f?.path === "requestId")
+    error.fields.some((f) => f?.path === "registrationId" || f?.path === "requestId" || f?.path === "entryId")
   ) {
     return { status: "refused", code: error.code, message: error.message };
   }
@@ -379,6 +388,28 @@ export async function signupDetailsOnServer(
   const answer = await change("PUT", path, request.key, { name: request.name, phone: request.phone, email: request.email }, isDetailsReply, opts);
   // Only the fields are kept: anything else a server sends is dropped.
   return answer.status === "changed" ? { status: "changed", value: { fields: answer.value.fields } } : answer;
+}
+
+const isClaimCodeReply = (x: unknown): x is ClaimCodeReply =>
+  isObject(x) && typeof x.code === "string" && typeof x.name === "string" && typeof x.expiresAt === "string" && !Number.isNaN(Date.parse(x.expiresAt));
+const isClaimUndoReply = (x: unknown): x is ClaimUndoReply => isObject(x) && x.removed === true;
+
+/**
+ * POST /api/v1/events/:id/players/:entryId/claim-code with the director key:
+ * a one-time code that hands one typed-in walk-in's results to the player who
+ * types it on their account (decision 0046). Never throws. Only the code, the
+ * name and when it stops are kept from the answer.
+ */
+export async function claimCodeOnServer(request: { id: string; key: string; entryId: string }, opts: Options = {}): Promise<ServerSignupChange<ClaimCodeReply>> {
+  const path = `/api/v1/events/${encodeURIComponent(request.id)}/players/${encodeURIComponent(request.entryId)}/claim-code`;
+  const answer = await change("POST", path, request.key, undefined, isClaimCodeReply, opts);
+  return answer.status === "changed" ? { status: "changed", value: { code: answer.value.code, name: answer.value.name, expiresAt: answer.value.expiresAt } } : answer;
+}
+
+/** DELETE /api/v1/events/:id/players/:entryId/account with the director key: removes any account link from one walk-in. Never throws. */
+export function claimUndoOnServer(request: { id: string; key: string; entryId: string }, opts: Options = {}): Promise<ServerSignupChange<ClaimUndoReply>> {
+  const path = `/api/v1/events/${encodeURIComponent(request.id)}/players/${encodeURIComponent(request.entryId)}/account`;
+  return change("DELETE", path, request.key, undefined, isClaimUndoReply, opts);
 }
 
 const TEAM_DETAIL_FIELDS = new Set(["teamName", "captainName", "phone", "email", "players"]);

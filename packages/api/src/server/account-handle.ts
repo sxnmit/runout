@@ -16,15 +16,17 @@
 
 import { randomUUID } from "node:crypto";
 import { StoreUnavailable, type RankingsStore, type Store } from "@runout/db/server";
-import { ChangeEmailBody, ConsentBody, CreateAccountBody, DeleteAccountBody, FindAccountsBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
+import { ChangeEmailBody, ClaimPlayerBody, ConsentBody, CreateAccountBody, DeleteAccountBody, FindAccountsBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
 import { EMAIL_CHANGE_OFF } from "@runout/domain/email-change";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
-import { callerOf, check, emailChangeLimits, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
+import { callerOf, check, claimLimits, emailChangeLimits, overLimit, staffLimits, unsignedStaffLimits, userOf, type LimitsConfig } from "./limits.ts";
 import { cancelEmailChange, readSignInEmail, requestEmailChange, type SignInEmailAuth } from "./sign-in-email.ts";
 import { AuthUnavailable, bearerToken, verifyStaffToken, type StaffAuthConfig } from "./staff-token.ts";
 import {
+  adminUnlinkPlayer,
   changeConsent,
+  claimPlayer,
   createAccount,
   deleteAccount,
   exportAccount,
@@ -85,6 +87,8 @@ export type AccountRouteName =
   | "PUT /api/v1/account/consents/:kind"
   | "POST /api/v1/account/players"
   | "DELETE /api/v1/account/players/:playerId"
+  | "POST /api/v1/account/claims"
+  | "DELETE /api/v1/admin/accounts/:userId/players/:playerId"
   | "POST /api/v1/admin/accounts/search"
   | "GET /api/v1/account/email"
   | "POST /api/v1/account/email"
@@ -97,7 +101,8 @@ export type AccountRouteName =
 
 type Matched = { name: AccountRouteName; a?: string; b?: string };
 
-const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players|email)(?:\/([^/]+))?)?$/;
+const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players|email|claims)(?:\/([^/]+))?)?$/;
+const ADMIN_PLAYER_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/players\/([^/]+)$/;
 const ROLE_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/roles\/([^/]+)$/;
 const FIND_PATH = /^\/api\/v1\/admin\/accounts\/search$/;
 const AUDIT_PATH = /^\/api\/v1\/admin\/audit(\/purge)?$/;
@@ -108,6 +113,8 @@ export const isAccountPath = (path: string): boolean => /^\/api\/v1\/(account|ad
 
 function route(method: string, path: string): Matched | null {
   if (FIND_PATH.test(path)) return method === "POST" ? { name: "POST /api/v1/admin/accounts/search" } : null;
+  const adminPlayer = ADMIN_PLAYER_PATH.exec(path);
+  if (adminPlayer) return method === "DELETE" ? { name: "DELETE /api/v1/admin/accounts/:userId/players/:playerId", a: adminPlayer[1], b: adminPlayer[2] } : null;
   const role = ROLE_PATH.exec(path);
   if (role) {
     if (method === "PUT") return { name: "PUT /api/v1/admin/accounts/:userId/roles/:role", a: role[1], b: role[2] };
@@ -139,6 +146,7 @@ function route(method: string, path: string): Matched | null {
     if (method === "DELETE") return { name: "DELETE /api/v1/account/email" };
     return null;
   }
+  if (kind === "claims") return item === undefined && method === "POST" ? { name: "POST /api/v1/account/claims" } : null;
   if (kind === "consents") return item !== undefined && method === "PUT" ? { name: "PUT /api/v1/account/consents/:kind", a: item } : null;
   if (item === undefined) return method === "POST" ? { name: "POST /api/v1/account/players" } : null;
   return method === "DELETE" ? { name: "DELETE /api/v1/account/players/:playerId", a: item } : null;
@@ -313,6 +321,18 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
       }
       case "DELETE /api/v1/account/players/:playerId":
         data = settle(await unlinkPlayer(accounts, { userId, playerId: idOf(found.a) }));
+        break;
+      case "POST /api/v1/account/claims": {
+        // Counted before the body or the code is read, wrong codes included (decision 0046).
+        const counted = claimLimits(userOf(userId, limits.secret), now);
+        const tooMany = overLimit(counted, (await store.limit(check(now, counted, []))).counts, now);
+        if (tooMany) refuse({ code: "rate-limited", message: tooMany.message, retryAfter: tooMany.retryAfter });
+        const { code } = await body(request, ClaimPlayerBody, 'A claim sends the code the director showed you as { "code": "..." }, nothing else.');
+        data = settle(await claimPlayer(accounts, { userId, code }));
+        break;
+      }
+      case "DELETE /api/v1/admin/accounts/:userId/players/:playerId":
+        data = settle(await adminUnlinkPlayer(accounts, { userId, targetId: idOf(found.a), playerId: idOf(found.b) }));
         break;
       case "POST /api/v1/admin/accounts/search": {
         const { query } = await body(request, FindAccountsBody, FIND_SHAPE);

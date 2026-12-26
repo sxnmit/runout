@@ -33,6 +33,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
+import { ClaimCode } from "@/components/director/players/claim-code";
+import { claimableIds } from "@/lib/claim";
 import { opensForWalkIn } from "@/lib/director/check-in";
 import { cn } from "@/lib/utils";
 
@@ -56,6 +58,10 @@ export default function PlayersTab() {
   const t = event.saved?.t;
   if (!t) return null;
   const rows = playerRows(t);
+  // Typed-in walk-ins can be handed to their player's account with a one-time code (decision 0046),
+  // once the event is on the server; sign-ups link from their own phone.
+  const directorKey = event.saved?.key ?? null;
+  const claimable = claimableIds(t.players, (event.saved?.rev ?? 0) > 0 && !!directorKey);
   const editable = canAddPlayers(t);
   const removable = canRemove(t);
   const note = lateNote(t);
@@ -285,6 +291,7 @@ export default function PlayersTab() {
                   ) : null}
                 </View>
               ) : null}
+              {claimable.has(p.id) && directorKey && removing !== p.id ? <ClaimCode eventId={t.id} entryId={p.id} name={p.name} directorKey={directorKey} /> : null}
             </View>
           ))}
         </View>

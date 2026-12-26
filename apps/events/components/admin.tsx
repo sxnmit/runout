@@ -15,7 +15,8 @@ import { Page } from "@/components/account";
 import { useAccount } from "@/lib/use-account";
 import { adminGate } from "@/lib/admin/gate";
 import { ROLE_NAMES, START as PEOPLE_START, changesFor, describe, peopleController, shortId, yesLabel, type PeopleView, type RoleChange } from "@/lib/admin/people";
-import { START as AUDIT_START, accountFromSearch, actionName, auditController, entryView, type AuditView } from "@/lib/admin/audit";
+import { START as AUDIT_START, accountFromSearch, actionName, auditController, entryView, linkInEntry, type AuditView } from "@/lib/admin/audit";
+import { RemoveLink } from "@/components/remove-link";
 import "@/app/admin.css";
 
 const EYEBROW = "Runout admin";
@@ -260,6 +261,7 @@ function AuditScreen({ client }: { client: AccountClient }) {
                   {v.whom && e.subject === e.actor && " (their own account)"}
                 </p>
                 {v.details.length > 0 && <p className="small muted admin-detail">{v.details.join(" · ")}</p>}
+                {linkInEntry(e) && <RemoveLink client={client} link={linkInEntry(e)!} />}
               </li>
             );
           })}
