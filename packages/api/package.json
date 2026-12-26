@@ -23,7 +23,9 @@
     "./rankings": "./src/rankings-contract.ts",
     "./rankings-client": "./src/rankings-client.ts",
     "./venue-staff-client": "./src/venue-staff-client.ts",
-    "./rate-event": "./src/rate-event.ts"
+    "./rate-event": "./src/rate-event.ts",
+    "./venue-form": "./src/venue-form.ts",
+    "./plan-form": "./src/plan-form.ts"
   },
   "scripts": {
     "lint": "eslint",

@@ -49,6 +49,11 @@
               "scheme": "https",
               "host": "runout-dev.vercel.app",
               "pathPrefix": "/account/reset"
+            },
+            {
+              "scheme": "https",
+              "host": "runout-dev.vercel.app",
+              "pathPrefix": "/venue-invite"
             }
           ],
           "category": [
