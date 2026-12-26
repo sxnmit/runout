@@ -38,6 +38,7 @@ function Row({ row, onTap, onPaid }: { row: CheckInRowView; onTap: (row: CheckIn
             {row.name}
           </Text>
           <Text variant="caption">{row.line}</Text>
+          {row.paid?.lockedNote ? <Text variant="caption">{row.paid.lockedNote}</Text> : null}
         </View>
         <Text className={cn("text-small font-semibold", row.here ? "text-status-ok" : "text-muted-foreground")}>{row.state}</Text>
       </Pressable>
@@ -45,8 +46,9 @@ function Row({ row, onTap, onPaid }: { row: CheckInRowView; onTap: (row: CheckIn
         <Button
           size="sm"
           variant={row.paid.paid ? "outline" : "destructive"}
-          accessibilityState={{ selected: row.paid.paid }}
-          aria-label={`${row.name}: ${row.paid.label}`}
+          disabled={Boolean(row.paid.lockedNote)}
+          accessibilityState={{ selected: row.paid.paid, disabled: Boolean(row.paid.lockedNote) }}
+          aria-label={`${row.name}: ${row.paid.label}${row.paid.lockedNote ? ". " + row.paid.lockedNote : ""}`}
           onPress={() => onPaid(row)}
         >
           <Text>{row.paid.label}</Text>

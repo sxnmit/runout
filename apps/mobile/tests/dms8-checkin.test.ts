@@ -4,7 +4,7 @@
 // cancelled, a double tap counts once, and a row never shows a phone, email or Fargo ID.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addPlayer, livesForRating, start, type Tournament } from "@runout/domain/engine";
+import { addPlayer, endEarly, livesForRating, start, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent, CANCELLED } from "@runout/domain/lifecycle";
 import { checkIn, hereLabel, REPEAT_TAP_MS, startWithoutMessage, type Registration, type RegistrationStatus } from "@runout/domain/signup";
 import { startQuestion } from "../components/director/round/round-view.ts";
@@ -225,6 +225,16 @@ test("A1: the Paid button flips paid on a player who is here", () => {
   assert.equal(paid.players[0].paid, true);
   assert.equal(checkInView(paid, regs).confirmed.find((r) => r.here)?.paid?.label, "Paid");
   assert.equal(paidStep(row.paid.playerId, true)(paid).players[0].paid, false);
+});
+
+test("the door shows why a finished payment at the previous entry price is locked", () => {
+  const { regs, ann, zoe } = door();
+  const both = checkIn(checkIn(lives("Thursday Lives"), ann), zoe);
+  const paid = paidStep(both.players[0].id, false)(both);
+  const running = start(updateSettings(paid, { entryFee: paid.entryFee + 10 }));
+  const view = checkInView(endEarly(running, ""), regs);
+  assert.match(view.confirmed.find((r) => r.name === "Ann")?.paid?.lockedNote ?? "", /locked/);
+  assert.equal(view.confirmed.find((r) => r.name === "Zoe")?.paid?.lockedNote, undefined);
 });
 
 test("A2: once started, check-in is closed: rows locked, 'Not here', late player wording, no step", () => {

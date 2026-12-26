@@ -62,7 +62,7 @@ All three modules are plain `.ts` with no React Native or Expo import, so Node r
 
 - Entry and cut are limited to MAX_ENTRY ($10,000), as the web's lives Payouts tab and the engine. The slice text named MAX_DOLLARS; that is the team events' limit.
 - Money is whole dollars everywhere; there are no cents to round. "Leftover cents" in the slice is read as the two places the web rounds: 1st gets `Math.round` of its share (a half dollar goes to 1st, 2nd gets the rest), and an early split leaves whole dollars for the director to settle by hand. Both are tested.
-- Paid toggles are not Undo steps (the web applies them with `undoable: false`) and work in every state, as the web's button.
+- Paid toggles stay outside the Undo history. Undo restores play with each continuing player's latest receipt, including corrections on another device. Once finished, an earlier payment at a different fee is locked to keep the prize and house share fixed. The player list, payouts and check-in use the same rule and show the reason. Current-price payments can still be recorded or corrected.
 - "Still playing" is forgotten when the copy held here becomes done, or is reopened after a cancel, whoever made the change. The web forgets only on changes made in that tab; on the phone the watch is in the shell, so a laptop's finish also clears it. Harmless either way; change it back if review prefers the web's exact trigger.
 - The banner's End early goes to DMS6's manage screen. If DMS5 merges before DMS6, End early has nowhere to go: merge DMS6 first, or hide that one button until it lands (lead's call, not a money rule).
 

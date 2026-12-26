@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, matchesWaiting, reportWinner, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
+import { addPlayer, cancelTournament, createTournament, endEarly, finishWith, matchesWaiting, reportWinner, setPaid, start, toPublic, updateSettings, type Tournament } from "@runout/domain/engine";
 import { cancelEvent } from "@runout/domain/lifecycle";
 import { addRegistrations, type Registration } from "@runout/domain/signup";
 import type { TeamRequest } from "@runout/domain/team-signup";
@@ -416,6 +416,24 @@ const SCREENS: Screen[] = [
       await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
       await expect(page.locator(".person", { hasText: REGISTRATIONS[0].name })).toBeVisible();
       await expect(page.getByText("Cancelled by the player (1)")).toBeVisible();
+      return page;
+    },
+  },
+  {
+    name: "director-checkin-settled",
+    title: "Check-in after a finish with an earlier payment locked",
+    open: async (d) => {
+      const registered = addRegistrations(setupEvent(), REGISTRATIONS);
+      const ann = registered.players.find((p) => p.registrationId === REGISTRATIONS[0].id)!;
+      const paid = setPaid(registered, ann.id, true);
+      const t = playedOutEvent(updateSettings(paid, { entryFee: 40 }));
+      const page = await d.director(t);
+      d.openSignups(t.id, 3);
+      await tabs(page).getByRole("button", { name: "Sign-ups" }).click();
+      await page.getByRole("button", { name: /^Check in at the door/ }).click();
+      const locked = page.locator(".checkin-row", { hasText: "Ann Lee" }).getByRole("button", { name: "Paid", exact: true });
+      await expect(locked).toBeDisabled();
+      await expect(locked).toHaveAccessibleDescription(/locked at \$30/);
       return page;
     },
   },

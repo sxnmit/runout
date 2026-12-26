@@ -83,6 +83,7 @@ export function CheckIn({
           <span className="checkin-who">
             <strong className="checkin-name">{row.name}</strong>
             <span className="small muted">{line(row)}</span>
+            {row.lockedNote && <span id={`receipt-${row.playerId}`} className="small muted">{row.lockedNote}</span>}
           </span>
           <span className="checkin-state">{state}</span>
         </button>
@@ -90,6 +91,8 @@ export function CheckIn({
           <button
             className={`btn small${row.paid ? "" : " danger"}`}
             aria-pressed={row.paid}
+            disabled={Boolean(row.lockedNote)}
+            aria-describedby={row.lockedNote ? `receipt-${row.playerId}` : undefined}
             onClick={() => {
               const playerId = row.playerId;
               if (playerId) apply((x) => setPaid(x, playerId, !row.paid), { undoable: false });

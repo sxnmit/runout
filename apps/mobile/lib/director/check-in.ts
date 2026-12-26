@@ -56,7 +56,7 @@ export type CheckInRowView = {
   pressed: boolean | null;
   disabled: boolean;
   /** The Paid / Not paid button, only for a row that is here. */
-  paid: { playerId: string; label: "Paid" | "Not paid"; paid: boolean } | null;
+  paid: { playerId: string; label: "Paid" | "Not paid"; paid: boolean; lockedNote?: string } | null;
 };
 
 export type CheckInView = {
@@ -94,7 +94,9 @@ function rowView(row: CheckInRow, locked: boolean): CheckInRowView {
     here: row.here,
     pressed: waiting ? null : row.here,
     disabled: locked || waiting,
-    paid: row.here && row.playerId ? { playerId: row.playerId, label: row.paid ? "Paid" : "Not paid", paid: row.paid } : null,
+    paid: row.here && row.playerId
+      ? { playerId: row.playerId, label: row.paid ? "Paid" : "Not paid", paid: row.paid, ...(row.lockedNote && { lockedNote: row.lockedNote }) }
+      : null,
   };
 }
 

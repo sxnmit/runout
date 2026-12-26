@@ -2,7 +2,7 @@
 // Start confirm. Each test names the acceptance criterion it covers.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addPlayer, createTournament, livesForRating, setPaid, start, type Tournament } from "../src/engine.ts";
+import { addPlayer, createTournament, endEarly, livesForRating, setPaid, start, updateSettings, type Tournament } from "../src/engine.ts";
 import {
   addRegistrations,
   checkIn,
@@ -149,6 +149,17 @@ test("a checked-in row shows the player's own lives and paid flag, so Paid at th
   assert.equal(row.playerId, pid);
   assert.equal(row.paid, true);
   assert.equal(row.lives, t.players[0].lives);
+});
+
+test("the door marks an older payment locked once final payouts are set", () => {
+  const regs = fourteen().slice(0, 2);
+  const checked = addRegistrations(createTournament({ entryFee: 30 }), regs);
+  const paid = setPaid(checked, checked.players[0].id, true);
+  const running = start(updateSettings(paid, { entryFee: 40 }));
+  assert.equal(checkInRows(running, regs).confirmed.some((r) => r.lockedNote), false);
+  const rows = checkInRows(endEarly(running, ""), regs).confirmed;
+  assert.match(rows.find((r) => r.paid)?.lockedNote ?? "", /locked at \$30/);
+  assert.equal(rows.find((r) => !r.paid)?.lockedNote, undefined);
 });
 
 test("tapping a checked-in row before the start takes the player off the list again", () => {

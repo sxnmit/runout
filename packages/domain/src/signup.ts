@@ -5,7 +5,7 @@
 // register_player (packages/db/supabase/migrations/0002_signups.sql) still
 // holds its own copy until slice 3's close-out revokes it.
 
-import { addPlayer, livesForRating, removePlayer, type Tournament } from "./engine.ts";
+import { addPlayer, livesForRating, receiptLock, removePlayer, type Tournament } from "./engine.ts";
 
 export type RegistrationStatus = "confirmed" | "waitlisted" | "withdrawn";
 
@@ -440,6 +440,7 @@ export type CheckInRow = {
   /** The player made from this sign-up, once here. */
   playerId: string | null;
   paid: boolean;
+  lockedNote?: string;
 };
 
 const byName = (a: CheckInRow, b: CheckInRow) =>
@@ -450,12 +451,13 @@ const byName = (a: CheckInRow, b: CheckInRow) =>
  * order, each narrowed to names that match the query. Withdrawn sign-ups are never in it.
  */
 export function checkInRows(
-  t: Pick<Tournament, "players">,
+  t: Tournament,
   registrations: Registration[],
   query = "",
 ): { confirmed: CheckInRow[]; waiting: CheckInRow[] } {
   const row = (r: Registration): CheckInRow => {
     const player = t.players.find((p) => p.registrationId === r.id);
+    const lockedNote = player && receiptLock(t, player);
     return {
       registrationId: r.id,
       name: r.name,
@@ -465,6 +467,7 @@ export function checkInRows(
       here: Boolean(player),
       playerId: player?.id ?? null,
       paid: player?.paid ?? false,
+      ...(lockedNote && { lockedNote }),
     };
   };
   const matching = registrations.filter((r) => nameMatches(r.name, query));
