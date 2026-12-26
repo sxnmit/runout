@@ -13,6 +13,8 @@ import type { MyLeaguesReply } from "@/components/leagues/types";
 import type { TeamCode } from "@/components/leagues/codes";
 import { Notice } from "@/components/leagues/parts";
 import { useLoad } from "@/components/leagues/use-load";
+import { RUN_HOME } from "@/components/leagues/operator";
+import { useRunnable } from "@/components/leagues/use-operator";
 import { myLeaguesView, type MyLeagueItem } from "@/components/leagues/view";
 import { useSession } from "@/lib/use-session";
 
@@ -81,6 +83,7 @@ export default function MyLeagues() {
       {load.state === "loading" ? <Notice title="Loading your teams" /> : null}
       {load.state === "failed" ? <Notice title="Couldn't load your teams" text={load.message} onRetry={again} /> : null}
       {load.state === "ready" ? <Lists mine={load.data} signedIn={signedIn} onRetry={again} /> : null}
+      {signedIn ? <RunCard /> : null}
       <Button variant="outline" onPress={() => router.push("/leagues/team/join" as Href)}>
         <Text>Join a team with a code</Text>
       </Button>
@@ -107,5 +110,24 @@ function Lists({ mine, signedIn, onRetry }: { mine: Mine; signedIn: boolean; onR
       <Section title={signedIn ? "On this phone, not on your account yet" : "On this phone"} items={view.onThisPhone} />
       <Section title="Past" items={view.past} />
     </View>
+  );
+}
+
+/** Signed in: the way to the leagues this phone runs for this account (docs/decisions/0043). */
+function RunCard() {
+  const { leagues } = useRunnable();
+  const n = leagues?.length ?? 0;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Leagues you run</CardTitle>
+        <CardDescription>{n === 0 ? "Run a league from this phone: seasons, schedule, results and playoffs." : n === 1 ? "1 league on this phone." : `${n} leagues on this phone.`}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Button variant="outline" onPress={() => router.push(RUN_HOME as Href)}>
+          <Text>{n === 0 ? "Run a league" : "Open leagues you run"}</Text>
+        </Button>
+      </CardContent>
+    </Card>
   );
 }

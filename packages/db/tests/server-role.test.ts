@@ -92,9 +92,10 @@ const LEAGUE_HALL_FUNCTIONS = ["public.server_league_hall", "public.server_leagu
 const LEAGUE_HALL_HELPERS = ["public.league_hall_choice_rows", "public.league_hall_json"];
 
 /** 0200's push functions (PH8, the phone app): save and forget a sign-up's push token, claim a notification once, forget an event's or dead tokens. */
-/** 0232's device access functions (claim, recover, list, remove, and the key lookup every keyed route makes). */
+/** 0232's device access functions (claim, recover, list, remove, and the key lookup every keyed route makes); 0234 adds one key for one thing. */
 const ACCESS_FUNCTIONS = [
   "public.server_access_claim",
+  "public.server_access_grant",
   "public.server_access_list",
   "public.server_access_recover",
   "public.server_access_remove_device",
@@ -551,7 +552,7 @@ test("every table has row security on, and the public roles' write policies can 
 });
 
 test("0012 may run before 0007 to 0010, which are waiting in open pull requests, 0016 skips the unused 0015, and 0018 skips #229's 0017; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232"]);
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233"]);
   const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql", "0011_signup_codes.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
   assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"].sort(), "some have landed");
@@ -605,10 +606,13 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
     migrationOrder([...teams, "0227_a.sql", "0228_b.sql", "0229_c.sql", "0230_d.sql", "0231_e.sql", "0232_device_access.sql"]).slice(-6),
     ["0227_a.sql", "0228_b.sql", "0229_c.sql", "0230_d.sql", "0231_e.sql", "0232_device_access.sql"],
   );
-  // 0233 (sign-in email) skips 0227 to 0232 until those open pull requests land; 0234 may not skip 0233.
+  // 0233 (sign-in email) skips 0227 to 0232 until those open pull requests land.
   assert.deepEqual(migrationOrder([...teams, "0233_account_email_change.sql"]).at(-1), "0233_account_email_change.sql");
   assert.deepEqual(migrationOrder([...teams, "0227_a.sql", "0230_b.sql", "0233_account_email_change.sql"]).slice(-3), ["0227_a.sql", "0230_b.sql", "0233_account_email_change.sql"]);
-  assert.throws(() => migrationOrder([...teams, "0234_next.sql"]), /0233 is missing/, "0233 itself is not waiting");
+  // 0234 (one device key for one thing) skips 0227 to 0233 until they land; 0235 may not skip 0234.
+  assert.deepEqual(migrationOrder([...teams, "0234_device_access_one.sql"]).at(-1), "0234_device_access_one.sql");
+  assert.deepEqual(migrationOrder([...teams, "0232_a.sql", "0233_b.sql", "0234_device_access_one.sql"]).slice(-3), ["0232_a.sql", "0233_b.sql", "0234_device_access_one.sql"]);
+  assert.throws(() => migrationOrder([...teams, "0235_next.sql"]), /0234 is missing/, "0234 itself is not waiting");
 });
 
 test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {

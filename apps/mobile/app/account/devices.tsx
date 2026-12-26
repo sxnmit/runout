@@ -13,6 +13,7 @@ import { phoneAccessDeps } from "@/lib/device-access-app";
 import { copyStore } from "@/lib/director/device";
 import { directorPath } from "@/lib/director/events-here";
 import { useAccount } from "@/lib/use-account";
+import { runLeaguePath } from "@/components/leagues/operator";
 
 // /account/devices (docs/decisions/0041-get-my-events-back.md): Get my events back on this
 // phone, link the events this phone holds to the account, and remove a device whose keys should
@@ -28,7 +29,12 @@ const when = (iso: string) => {
 const pathOf = (t: RecoveredThing) =>
   t.kind === "event"
     ? directorPath(t.id, t.eventKind === "team" ? "team" : "lives")
-    : `/leagues/team/${encodeURIComponent(t.leagueId ?? "")}/${encodeURIComponent(t.seasonId ?? "")}/${encodeURIComponent(t.id)}`;
+    : t.kind === "league"
+      ? runLeaguePath(t.id)
+      : `/leagues/team/${encodeURIComponent(t.leagueId ?? "")}/${encodeURIComponent(t.seasonId ?? "")}/${encodeURIComponent(t.id)}`;
+
+const detailOf = (t: RecoveredThing) => (t.kind === "event" ? "Event" : t.kind === "league" ? "League you run" : `Team in ${t.leagueName ?? "a league"}`);
+const nameOf = (t: RecoveredThing) => t.name || (t.kind === "event" ? "Event" : t.kind === "league" ? "League" : "Team");
 
 export default function DevicesScreen() {
   const { state } = useAccount();
@@ -74,7 +80,7 @@ export default function DevicesScreen() {
   const getBack = () =>
     run(async () => {
       const r = await recoverHere(deps);
-      if (r.ok) setGot([...r.events, ...r.teams]);
+      if (r.ok) setGot([...r.events, ...r.leagues, ...r.teams]);
       return { ok: r.ok, message: r.message };
     });
   const linkHere = () =>
@@ -121,7 +127,7 @@ export default function DevicesScreen() {
         <CardHeader>
           <CardTitle>Get my events back</CardTitle>
           <CardDescription>
-            Events and teams you make while signed in are linked to your account. This phone gets its own keys for them. People you gave a director link keep exactly what you gave them.
+            Events, leagues and teams you make while signed in are linked to your account. This phone gets its own keys for them. People you gave a director link keep exactly what you gave them.
           </CardDescription>
         </CardHeader>
         <CardContent className="gap-3">
@@ -150,7 +156,7 @@ export default function DevicesScreen() {
           ) : null}
         </CardContent>
         {got.map((t) => (
-          <LinkRow key={`${t.kind}:${t.id}`} label={t.name || (t.kind === "event" ? "Event" : "Team")} href={pathOf(t)} detail={t.kind === "event" ? "Event" : `Team in ${t.leagueName ?? "a league"}`} />
+          <LinkRow key={`${t.kind}:${t.id}`} label={nameOf(t)} href={pathOf(t)} detail={detailOf(t)} />
         ))}
       </Card>
       {list && list.devices.length > 0 ? (

@@ -314,7 +314,7 @@ test("4. a wrong code or the operator key is refused and nothing is kept", async
   for (const [res, words] of [
     [() => error(403, "wrong-key", "That isn't this league's operator key."), "That isn't this team's captain code."],
     [() => error(401, "no-key", "This needs the league's operator key."), "That isn't this team's captain code."],
-    [() => teamReply("operator"), "That's the league's operator key. Run the league on the web."],
+    [() => teamReply("operator"), "That's the league's operator key, which this phone doesn't keep. Link the league to your account in a browser, then tap Get my events back here to run it from Leagues you run."],
   ] as const) {
     const d = deps(res);
     const out = await saveCaptainCode(d, { leagueId: L, seasonId: S, teamId: T, teamName: "Break Point" }, CAPTAIN);
@@ -556,7 +556,8 @@ const COMPONENTS: [string, string][] = [
   ["components/leagues/app-deps.ts", "appLeagueDeps"],
 ];
 /** The two files that may hold the app's own api instance: calls.ts takes it, app-deps.ts hands it over. */
-const API_FILES = new Set(["components/leagues/calls.ts", "components/leagues/app-deps.ts"]);
+// operator.ts is the operator screens' calls.ts (docs/decisions/0043): the same routes, with the device key.
+const API_FILES = new Set(["components/leagues/calls.ts", "components/leagues/app-deps.ts", "components/leagues/operator.ts"]);
 
 const filesUnder = (dir: string): string[] =>
   existsSync(dir) ? readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? filesUnder(join(dir, n)) : [join(dir, n)])) : [];

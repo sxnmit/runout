@@ -7,9 +7,10 @@
 //   linkAll     "Link this phone's events": the events this phone made. Anything else held here
 //               (an event opened from a director link, a captain code) comes back as `others`,
 //               each linked only by its own tap (linkOne) under OTHER_WARNING.
+//   claimHere   links one thing and gets this phone's key for it alone (0234), after making a league.
 //   recoverHere "Get my events back": fresh device keys, kept where the phone keeps its own
-//               (the director store's secure keys, the league codes). Leagues are run from a
-//               browser, so the phone says so instead of keeping an operator key.
+//               (the director store's secure keys, the league codes, and for a league the
+//               operator key store, which keeps only device keys: docs/decisions/0043).
 // Pure: every store and the api are passed in (tests/device-access.test.ts runs it in Node).
 // Keys only ever go into the secure store and a request body; never a route, a log or a note.
 
@@ -33,6 +34,10 @@ export type PhoneAccessDeps = {
     list(): Promise<{ teamId: string; leagueId: string; seasonId: string; teamName: string; captainCode?: string }[]>;
     putCaptain(entry: { teamId: string; leagueId: string; seasonId: string; teamName: string; captainCode: string }): Promise<void>;
   };
+  /** The Supabase user id signed in on this phone now, or null (components/leagues/operator-app.ts). */
+  account: () => Promise<string | null>;
+  /** Keeps a league's device key for the given account (components/leagues/operator-keys.ts). False when it couldn't. */
+  keepLeague: (league: { leagueId: string; leagueName: string; key: string; accountId: string }) => Promise<boolean>;
 };
 
 export const DEVICE_ID = "runout.access-device";
@@ -166,35 +171,54 @@ export function deviceName(d: Pick<DeviceView, "id" | "kind">, hereId: string | 
   return `${d.kind === "phone" ? "Phone" : "Browser"} ${code}${d.id === hereId ? " (this phone)" : ""}`;
 }
 
-export function recoverMessage(r: { events: number; teams: number; leagues: number; missed: number; capped?: boolean }): string {
-  const got = [r.events && words(r.events, "event", "events"), r.teams && words(r.teams, "team", "teams")].filter(Boolean) as string[];
+export function recoverMessage(r: { events: number; teams: number; leagues: number; missed: number; leaguesMissed?: number; capped?: boolean }): string {
+  const got = [r.events && words(r.events, "event", "events"), r.leagues && words(r.leagues, "league", "leagues"), r.teams && words(r.teams, "team", "teams")].filter(Boolean) as string[];
+  const list = got.length > 1 ? `${got.slice(0, -1).join(", ")} and ${got.at(-1)}` : got[0];
   const parts: string[] = [];
-  if (got.length) parts.push(`Got back ${got.join(" and ")} on this phone.`);
+  if (got.length) parts.push(`Got back ${list} on this phone.`);
   if (r.missed) parts.push(`${words(r.missed, "event", "events")} couldn't be loaded just now. Try again in a moment.`);
-  if (r.leagues) parts.push(`Your ${r.leagues === 1 ? "league runs" : `${r.leagues} leagues run`} from a browser: sign in there and tap Get my events back.`);
+  if (r.leaguesMissed) parts.push(`${words(r.leaguesMissed, "league", "leagues")} couldn't be kept on this phone. Try again in a moment.`);
   if (r.capped) parts.push(CAPPED);
   return parts.length ? parts.join(" ") : "Nothing is linked to your account yet. Link events from the phone or browser that has them.";
 }
 
-export type Recovered = { ok: true; message: string; events: RecoveredThing[]; teams: RecoveredThing[] } | { ok: false; message: string };
+export type Recovered = { ok: true; message: string; events: RecoveredThing[]; teams: RecoveredThing[]; leagues: RecoveredThing[] } | { ok: false; message: string };
+
+const keepDeviceId = async (notes: Notes, id: string | undefined | null) => {
+  if (!id) return;
+  try {
+    await notes.setItem(DEVICE_ID, id);
+  } catch {
+    // Not kept: the next recovery adds a device instead of replacing this one's keys.
+  }
+};
+
+/**
+ * Links one thing to the signed-in account with the key this phone holds, and has the server
+ * give this phone its own device key for that thing only (0234): no other key on this phone, and
+ * no other device's, changes. Used right after making a league here (docs/decisions/0043 D-P03).
+ */
+export async function claimHere(deps: Pick<PhoneAccessDeps, "api" | "notes">, kind: AccessKind, id: string, key: string): Promise<ApiCall<ClaimReply>> {
+  const r = await deps.api.post<ClaimReply>("/access/claim", { kind, id, key, device: "phone", deviceId: await note(deps.notes, DEVICE_ID) }, { auth: "required" });
+  if (r.ok) await keepDeviceId(deps.notes, r.data.deviceId);
+  return r;
+}
 
 /** "Get my events back" on this phone. */
 export async function recoverHere(deps: PhoneAccessDeps): Promise<Recovered> {
+  // The account is read before the call: league keys are kept only for it, and only if it is
+  // still the one signed in when they come back (0043 D-P02).
+  const accountId = await deps.account();
   const r = await deps.api.post<RecoverReply>("/access/recover", { device: "phone", deviceId: await note(deps.notes, DEVICE_ID) }, { auth: "required" });
   if (!r.ok) return { ok: false, message: r.message };
-  if (r.data.deviceId) {
-    try {
-      await deps.notes.setItem(DEVICE_ID, r.data.deviceId);
-    } catch {
-      // Not kept: the next recovery adds a device instead of replacing this one's keys.
-    }
-  }
+  await keepDeviceId(deps.notes, r.data.deviceId);
   const heldEvents = await deps.events();
   const heldTeams = await deps.teams.list();
   const events: RecoveredThing[] = [];
   const teams: RecoveredThing[] = [];
+  const leagues: RecoveredThing[] = [];
   let missed = 0;
-  let leagues = 0;
+  let leaguesMissed = 0;
   for (const t of r.data.things) {
     if (t.kind === "event") {
       // An event this phone already runs keeps its own copy and key (it may hold unsent changes).
@@ -206,8 +230,19 @@ export async function recoverHere(deps: PhoneAccessDeps): Promise<Recovered> {
         await deps.teams.putCaptain({ teamId: t.id, leagueId: t.leagueId, seasonId: t.seasonId, teamName: t.name, captainCode: t.key });
       }
       teams.push(t);
-    } else if (t.kind === "league") leagues++;
+    } else if (t.kind === "league") {
+      // Always the fresh key: recovering again stopped the one this phone held (0041 D-K05).
+      let kept = false;
+      try {
+        // Someone else signed in (or out) since the call: the key is dropped, never kept for them.
+        kept = accountId !== null && (await deps.account()) === accountId && (await deps.keepLeague({ leagueId: t.id, leagueName: t.name, key: t.key, accountId }));
+      } catch {
+        kept = false;
+      }
+      if (kept) leagues.push(t);
+      else leaguesMissed++;
+    }
   }
   const capped = r.data.things.length >= MAX_RECOVERED;
-  return { ok: true, message: recoverMessage({ events: events.length, teams: teams.length, leagues, missed, capped }), events, teams };
+  return { ok: true, message: recoverMessage({ events: events.length, teams: teams.length, leagues: leagues.length, missed, leaguesMissed, capped }), events, teams, leagues };
 }
