@@ -82,6 +82,9 @@ $undo$;
 
 ## Not done here (later)
 
+- Before running the undo block, keep the more private leaderboard choice: if the person has turned public leaderboards off since the merge, leave it off rather than putting back `publicBefore`.
+- A sign-up through the server route at the very moment of a merge, for an event the kept record is already on, can get a one-off error; a retry answers "listed". `READ_SIGNUP` doesn't yet wait on the merge's row lock the way `register_player` does.
+
 - No undo button: the steps above, by hand.
 - Download my data lists the kept record's sign-ups (with what was typed on them), not the pointer itself (its own name, phone and email). That is fine while every sign-up it held moved with what was typed on it, which a merge always does; a pointer with nothing moved (it held nothing) holds only what the person typed once. Revisit if a pointer ever holds something no moved row carries.
 - Re-running 0003 alone after a merge kept a typed-in record would refuse 0003's narrower players check; the files run in number order, as 0003 says.
