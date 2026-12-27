@@ -22,6 +22,7 @@ import { SignInEmail } from "@/components/sign-in-email";
 import { waitingInvite } from "@/lib/venue-invite";
 import { adminLinks } from "@/lib/admin/links";
 import "@/app/account.css";
+import { ListingAsk } from "@/components/listing-ask";
 import { ClaimPastResults } from "./claim-past-results";
 import { ConsentBanner } from "./consent-banner";
 import { DeviceAccess } from "./device-access";
@@ -343,6 +344,8 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
           </div>
         ))}
         <ClaimPastResults claim={client.claimPlayer} onLinked={() => void client.get().then((g) => g.ok && onChange(g.data.account))} />
+        {/* Once a record is linked (a finished account's sign-up, a claim): ask about public rankings, if not asked yet. */}
+        <ListingAsk who={{ userId: account.userId, playerId: account.players[0]?.playerId ?? null }} moment="records" />
         {account.players.length > 0 && (
           <Link href="/rankings/me">My rankings: your rating, matches and appeals</Link>
         )}

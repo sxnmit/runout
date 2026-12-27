@@ -3,6 +3,10 @@ import * as WebBrowser from "expo-web-browser";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Platform, View, type TextInputProps } from "react-native";
 import type { SignupSummary } from "@runout/api/contract";
+import { startsLine } from "@runout/domain/start-time";
+import { HallRow } from "@/components/live/info-header";
+import { eventDate } from "@/components/live/format";
+import { useEventHall } from "@/components/live/use-live-event";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -79,6 +83,8 @@ function SignUp({ id }: { id: string }) {
   const [done, setDone] = useState<DoneResult | null>(null);
   const [memberLine, setMemberLine] = useState<string | null>(null);
   const stop = useRef<AbortController | null>(null);
+  // Hooks before any early return: where it's played, read once (a failure leaves it out).
+  const place = useEventHall(id);
 
   const sender = useMemo(() => createSignupSender({ api, codes: createSignupCodes(deviceStore()) }), []);
 
@@ -111,6 +117,7 @@ function SignUp({ id }: { id: string }) {
   }
 
   const summary = load.summary;
+  const when = [summary?.date ? eventDate(summary.date) : "", startsLine(summary?.startTime)].filter(Boolean).join(", ");
   const button = buttonState(summary);
   const entryFee = summary?.entryFee ?? 0;
 
@@ -145,10 +152,11 @@ function SignUp({ id }: { id: string }) {
     <>
       <View className="gap-1">
         <Text variant="h1">{summary?.name || "Sign up"}</Text>
-        {summary?.date ? <Text variant="muted">{summary.date}</Text> : null}
+        {when ? <Text variant="muted">{when}</Text> : null}
         {summary && summary.entryFee > 0 ? <Text variant="muted">Entry ${summary.entryFee}</Text> : null}
         {memberLine && !done ? <Text variant="muted">{memberLine}</Text> : null}
       </View>
+      {place && <HallRow hall={place} />}
 
       {done ? (
         <Confirmed done={done} entryFee={entryFee} memberLine={memberLine} />

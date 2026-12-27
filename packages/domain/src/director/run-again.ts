@@ -19,6 +19,7 @@
 
 import { createTournament, updateSettings, type Rng, type Tournament } from "../engine.ts";
 import { createTeamEvent, teamDateProblem, type TeamEvent } from "../teams.ts";
+import { formatStartTime, startTimeProblem } from "../start-time.ts";
 
 export type AgainEvent = Tournament | TeamEvent;
 
@@ -120,6 +121,7 @@ export function copiedSettings(e: AgainEvent): CopiedLine[] {
   }
   return [
     { label: "Format", value: "Lives tournament" },
+    { label: "Start time", value: formatStartTime(e.startTime) || "Not set" },
     { label: "Entry", value: e.entryFee === 0 ? "Free" : money(e.entryFee) },
     { label: "Your cut", value: `${money(e.houseFee)} a player` },
     { label: "First place", value: `${e.firstPct}% of the prize pool` },
@@ -161,7 +163,9 @@ export function againCopy(e: AgainEvent, pick: Pick<AgainPick, "name" | "date">,
       rng,
     );
   }
-  const made = createTournament({ name, date, entryFee: e.entryFee, houseFee: e.houseFee, firstPct: e.firstPct, tables: e.tables }, rng);
+  // A start time that can't be shown (only a hand-edited save has one) isn't copied, so the copy still makes.
+  const startTime = startTimeProblem(e.startTime) === null ? e.startTime : undefined;
+  const made = createTournament({ name, date, startTime, entryFee: e.entryFee, houseFee: e.houseFee, firstPct: e.firstPct, tables: e.tables }, rng);
   return e.depositToHold === true ? updateSettings(made, { depositToHold: true }) : made;
 }
 

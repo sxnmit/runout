@@ -13,6 +13,10 @@ import type { PublicTournament } from "@runout/domain/engine";
 import { isTeam } from "@/lib/use-public-event";
 import { useTeamSignupInfo } from "@/lib/use-team-signup";
 import { FollowPlayer } from "@/components/follow";
+import { EventWhere } from "@/components/event-where";
+import { useEventHall } from "@/lib/use-event-hall";
+import { useMyRecord } from "@/lib/use-my-record";
+import { ListingAsk } from "@/components/listing-ask";
 
 export default function Live() {
   const { id } = useParams<{ id: string }>();
@@ -56,6 +60,10 @@ export default function Live() {
 
 function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw: string; onSeen: (key: string) => void }) {
   const [replay, setReplay] = useState<DrawView | null>(null);
+  const hall = useEventHall(t.id);
+  // A finished event's results: ask a signed-in player with a record about public rankings, if not asked yet.
+  const finished = t.status === "done" && !t.cancelled;
+  const me = useMyRecord(finished);
   const latest = latestDraw(t);
   const latestKey = latest?.key ?? "";
   // A cancelled event deals nothing new; past draws can still be replayed.
@@ -69,6 +77,7 @@ function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw
   return (
     <>
       <RoundHead t={t} />
+      {!playing && <EventWhere hall={hall} />}
       <FollowPlayer t={t} hidden={Boolean(playing)} />
       <Sights />
       {playing ? (
@@ -78,6 +87,7 @@ function LiveTournament({ t, seenDraw, onSeen }: { t: PublicTournament; seenDraw
           <div className="stack">
             {t.cancelled && <CancelledNotice cancelled={t.cancelled} />}
             <WinnerBanner t={t} />
+            {finished && <ListingAsk who={me} moment="results" />}
             {t.status === "setup" && !t.cancelled && (
               <p className="empty">Sign-up is open. Stay on this page to watch the round 1 draw when play starts.</p>
             )}

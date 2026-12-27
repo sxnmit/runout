@@ -21,9 +21,12 @@ import {
   paidStep,
   payoutsView,
   settingChange,
+  startTimeChange,
+  startTimeShown,
   type MoneyLine,
   type SettingField,
 } from "@/components/director/payouts/payouts-view";
+import { START_TIME_HINT, START_TIME_LABEL } from "@runout/domain/start-time";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -120,6 +123,7 @@ export default function PayoutsTab() {
           <Text variant="muted">{view.deposit.note}</Text>
 
           <SettingInput t={t} field="tables" apply={apply} lockedNote={null} />
+          <StartTimeInput t={t} apply={apply} />
         </CardContent>
       </Card>
 
@@ -276,6 +280,65 @@ function SettingInput({ t, field, apply, lockedNote }: { t: Tournament; field: S
           {error}
         </Text>
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * When play starts, shown on the sign-up link, the live page and the board. Commits on Return and
+ * on blur, once (createDraftCommit), as the money fields do; emptying it takes the time off.
+ */
+function StartTimeInput({ t, apply }: { t: Tournament; apply: Apply }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [pending] = useState(createDraftCommit);
+  const [error, setError] = useState<string | null>(null);
+  const labelId = "setting-startTime";
+
+  const commit = async () => {
+    const outcome = await pending.commit(async (text) => {
+      const change = startTimeChange(t, text);
+      if (change.kind === "error") {
+        setError(change.error);
+        return false;
+      }
+      setError(null);
+      return change.kind === "none" || (await apply(change.step));
+    });
+    if (outcome === "saved") setDraft(pending.text());
+  };
+
+  return (
+    <View className="gap-1.5">
+      <Text variant="label" nativeID={labelId}>
+        {START_TIME_LABEL}
+      </Text>
+      <Input
+        value={draft ?? startTimeShown(t)}
+        onChangeText={(text) => {
+          setDraft(text);
+          pending.typed(text);
+          if (error) {
+            const change = startTimeChange(t, text);
+            setError(change.kind === "error" ? change.error : null);
+          }
+        }}
+        onBlur={() => void commit()}
+        onSubmitEditing={() => void commit()}
+        placeholder="7:30 PM"
+        keyboardType="numbers-and-punctuation"
+        autoCapitalize="none"
+        autoCorrect={false}
+        maxLength={12}
+        returnKeyType="done"
+        aria-labelledby={labelId}
+      />
+      {error ? (
+        <Text role="alert" className="text-small font-semibold text-destructive">
+          {error}
+        </Text>
+      ) : (
+        <Text variant="muted">{START_TIME_HINT}</Text>
+      )}
     </View>
   );
 }

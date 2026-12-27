@@ -5,6 +5,7 @@
 // (packages/domain/src/signup.ts: checkSignup, cleanSignup, decideSignup).
 
 import { checkSignup, cleanSignup, decideSignup, hasStarted, problemsMessage, refusalMessage } from "@runout/domain/signup";
+import { startTimeProblem } from "@runout/domain/start-time";
 import type { LimitCheck, SignupSummaryRow, Store } from "@runout/db/server";
 import type { SignupBody, SignupReply, SignupSummary } from "../contract.ts";
 import { OverLimit, type RateLimited } from "./limits.ts";
@@ -43,6 +44,8 @@ export function summaryOf(row: SignupSummaryRow): SignupSummary {
     cap: row.cap,
     name: row.name as string,
     date: row.date as string,
+    // Only a time that can be shown, as toPublic publishes it; none at all when not set.
+    ...(typeof row.startTime === "string" && startTimeProblem(row.startTime) === null && row.startTime !== "" ? { startTime: row.startTime } : {}),
     entryFee: row.entryFee as number,
     started: hasStarted(row.status),
     confirmed: row.confirmed,

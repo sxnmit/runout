@@ -18,6 +18,8 @@ import {
   SignupDetailsBody,
   TeamRequestDetailsBody,
   REV_CACHE_CONTROL,
+  EVENT_HALL_CACHE_CONTROL,
+  type EventHallReply,
   SAVE_ID_HEADER,
   SaveEventBody,
   SaveId,
@@ -97,6 +99,7 @@ type RouteName =
   | "PUT /api/v1/events/:id"
   | "GET /api/v1/events/:id"
   | "GET /api/v1/events/:id/rev"
+  | "GET /api/v1/events/:id/hall"
   | "GET /api/v1/events/:id/signup"
   | "POST /api/v1/events/:id/signups"
   | "GET /api/v1/events/:id/signups"
@@ -112,6 +115,7 @@ const ROUTES: { method: string; rest: string; name: RouteName }[] = [
   { method: "PUT", rest: "", name: "PUT /api/v1/events/:id" },
   { method: "GET", rest: "", name: "GET /api/v1/events/:id" },
   { method: "GET", rest: "/rev", name: "GET /api/v1/events/:id/rev" },
+  { method: "GET", rest: "/hall", name: "GET /api/v1/events/:id/hall" },
   { method: "GET", rest: "/signup", name: "GET /api/v1/events/:id/signup" },
   { method: "POST", rest: "/signups", name: "POST /api/v1/events/:id/signups" },
   { method: "GET", rest: "/signups", name: "GET /api/v1/events/:id/signups" },
@@ -123,7 +127,7 @@ const ROUTES: { method: string; rest: string; name: RouteName }[] = [
   { method: "DELETE", rest: "/players/:entryId/account", name: "DELETE /api/v1/events/:id/players/:entryId/account" },
 ];
 const EVENT_PATH =
-  /^\/api\/v1\/events\/([^/]+)(\/rev|\/signup|\/signup-settings|\/signups(?:\/([^/]+)(\/details)?)?|\/team-requests\/([^/]+)\/details|\/players\/([^/]+)\/(claim-code|account))?$/;
+  /^\/api\/v1\/events\/([^/]+)(\/rev|\/hall|\/signup|\/signup-settings|\/signups(?:\/([^/]+)(\/details)?)?|\/team-requests\/([^/]+)\/details|\/players\/([^/]+)\/(claim-code|account))?$/;
 /** The path after the event id as ROUTES names it: a registration, request or entry id becomes its placeholder. */
 const restOf = (match: RegExpExecArray) =>
   match[6] !== undefined
@@ -180,6 +184,7 @@ const SIGNUP_ADMIN_MESSAGES: Partial<Record<ErrorCode, string>> = {
 const ROUTE_MESSAGES: Partial<Record<RouteName, Partial<Record<ErrorCode, string>>>> = {
   "GET /api/v1/events/:id": READ_MESSAGES,
   "GET /api/v1/events/:id/rev": READ_MESSAGES,
+  "GET /api/v1/events/:id/hall": READ_MESSAGES,
   "GET /api/v1/events/:id/signup": SUMMARY_MESSAGES,
   "POST /api/v1/events/:id/signups": SIGNUP_MESSAGES,
   "GET /api/v1/events/:id/signups": SUMMARY_MESSAGES,
@@ -644,6 +649,22 @@ async function rev(request: Request, rawId: string, ctx: Context): Promise<Event
 }
 
 
+/**
+ * Where the event is played, for anyone (0247): its listed hall page's id, name
+ * and street address, or null. Like /rev, the answer may sit in the edge cache,
+ * so any Authorization header is ignored and a query string is refused before
+ * any database call. Not limited, for the same reason as the sign-up summary:
+ * the pages read it as they open, and the edge answers most of them. Each field
+ * is copied one by one, so nothing else read can slip into the answer.
+ */
+async function hall(request: Request, rawId: string, ctx: Context): Promise<EventHallReply> {
+  if (request.url.split("#")[0].includes("?")) {
+    refuse({ code: "invalid", message: "The hall address takes no query string.", fields: [{ path: "query", message: "none allowed" }] });
+  }
+  const row = (await ctx.store.readEventHall?.(eventId(rawId))) ?? null;
+  return { hall: row ? { id: row.id, name: row.name, addressLine: row.addressLine, city: row.city, region: row.region } : null };
+}
+
 /** One memo per store, so per server instance in production and per test database in tests. */
 const memos = new WeakMap<Store, RevMemo>();
 const memoFor = (store: Store) => {
@@ -713,6 +734,10 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
     if (found.name === "PUT /api/v1/events/:id") body = { data: await save(request, match[1], ctx) };
     else if (found.name === "GET /api/v1/events/:id") body = { data: await load(request, match[1], ctx) };
     else if (found.name === "GET /api/v1/events/:id/signup") body = { data: await summary(match[1], ctx) };
+    else if (found.name === "GET /api/v1/events/:id/hall") {
+      body = { data: await hall(request, match[1], ctx) };
+      cacheControl = EVENT_HALL_CACHE_CONTROL;
+    }
     else if (found.name === "POST /api/v1/events/:id/signups") body = { data: await signup(request, match[1], ctx) };
     else if (found.name === "GET /api/v1/events/:id/signups") body = { data: await signupList(request, match[1], ctx) };
     else if (found.name === "PUT /api/v1/events/:id/signup-settings") body = { data: await signupSettings(request, match[1], ctx) };

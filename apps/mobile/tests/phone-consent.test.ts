@@ -327,6 +327,9 @@ export async function openPage(url) { ${W}.opened.push(url); }`,
 export function useAccount() { return { state: ${W}.state, reload: async () => {}, applyEdit: (r) => { ${W}.applied.push(r); } }; }`,
   "@/lib/use-link-signups": `export async function forgetUnlinked() {}`,
   "@/lib/claim": `export async function claimPastResults() { throw new Error("not in this test"); }`,
+  // The public rankings ask under the player records (tested in listing-ask-phone.test.ts).
+  "@/components/rankings/listing-ask": nothing(["ListingAsk"]),
+  "@/components/rankings/model": `export function myPlayerId(players) { return players && players[0] ? players[0].playerId : null; }`,
 };
 const REALS: Record<string, string> = {
   "@/lib/account": pathToFileURL(join(root, "lib/account.ts")).href,

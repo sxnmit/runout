@@ -41,6 +41,8 @@ import { accountPageUrl } from "@/lib/account-auth";
 import { accountDeps, useAccount } from "@/lib/use-account";
 import { forgetUnlinked } from "@/lib/use-link-signups";
 import { claimPastResults } from "@/lib/claim";
+import { ListingAsk } from "@/components/rankings/listing-ask";
+import { myPlayerId } from "@/components/rankings/model";
 import { CLAIM_INTRO } from "@runout/domain/claims";
 import { Input } from "@/components/ui/input";
 
@@ -450,6 +452,7 @@ function PlayersCard({ account, onDone }: EditProps) {
     if (r?.ok) setCode("");
   };
   return (
+    <>
     <Card>
       <CardHeader>
         <CardTitle>Your player records</CardTitle>
@@ -507,6 +510,9 @@ function PlayersCard({ account, onDone }: EditProps) {
         <StatusLine step={result ? { ok: result.ok, message: result.message } : null} />
       </CardContent>
     </Card>
+    {/* Once a record is linked (a sign-up after finishing the account, or a claim): ask about public rankings, if not asked yet. */}
+    <ListingAsk who={{ userId: account.userId, playerId: myPlayerId(account.players) }} moment="records" />
+    </>
   );
 }
 

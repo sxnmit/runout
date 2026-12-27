@@ -98,10 +98,26 @@ export type SignupSummaryRow = {
   cap: number | null;
   name: string | null;
   date: string | null;
+  /** A lives tournament's start time as stored in its public copy ("19:30"), null when none. Optional, so test doubles need not set it. */
+  startTime?: string | null;
   entryFee: unknown;
   status: string | null;
   confirmed: string[];
   waitlisted: number;
+};
+
+/**
+ * Where an event is played, as its public pages show it (0247's
+ * server_event_hall_public): the listed hall page of the venue account the
+ * event is at, never the account itself. Null: not at a hall, the account has
+ * no hall page, the page is hidden, or the database has no 0247 yet.
+ */
+export type EventHallRow = {
+  id: string;
+  name: string;
+  addressLine: string;
+  city: string;
+  region: string;
 };
 
 /**
@@ -391,6 +407,11 @@ export interface Store {
    */
   readSignupSummaries?(ids: string[]): Promise<(SignupSummaryRow | null)[]>;
   /**
+   * Where the event is played, for its public pages (0247), or null. Optional, so test doubles
+   * need not have it; a caller without it answers null. Takes no lock.
+   */
+  readEventHall?(id: string): Promise<EventHallRow | null>;
+  /**
    * A sign-up in one transaction. `beforeLock` runs first and is handed the
    * limit check of `limit` inside this transaction, so a sign-up refused by
    * a limit (thrown from `beforeLock`) rolls its own counts back and never
@@ -600,6 +621,7 @@ const READ_SIGNUP_SUMMARY = `
   select s.open, s.cap,
          t.state ->> 'name' as name,
          t.state ->> 'date' as date,
+         t.state ->> 'startTime' as start_time,
          t.state -> 'entryFee' as entry_fee,
          t.state ->> 'status' as status,
          coalesce((select jsonb_agg(e.name order by e.created_at, e.id)
@@ -1014,11 +1036,30 @@ type SummaryReadRow = {
   cap: number | null;
   name: string | null;
   date: string | null;
+  start_time: string | null;
   entry_fee: unknown;
   status: string | null;
   confirmed: string[];
   waitlisted: number;
 };
+
+/** Whether this database has 0247's read. to_regprocedure answers null for a missing function and never errors. */
+const HAS_EVENT_HALL = "select to_regprocedure('public.server_event_hall_public(text)') is not null as has";
+
+/**
+ * 0247's read on the transaction `sql`, each field copied one by one, so nothing else the
+ * function might answer later slips into the public pages. Null before 0247 is applied, so
+ * this code can ship before the migration runs.
+ */
+async function readEventHall(sql: Sql, id: string): Promise<EventHallRow | null> {
+  const has = await sql.query<{ has: boolean }>(HAS_EVENT_HALL);
+  if (!has.rows[0]?.has) return null;
+  const { rows } = await sql.query<{ hall: Record<string, unknown> | null }>("select public.server_event_hall_public($1::text) as hall", [id]);
+  const h = rows[0]?.hall;
+  if (!h || typeof h.id !== "string" || typeof h.name !== "string") return null;
+  const text = (x: unknown) => (typeof x === "string" ? x : "");
+  return { id: h.id, name: h.name, addressLine: text(h.addressLine), city: text(h.city), region: text(h.region) };
+}
 
 /** signup_info's read (READ_SIGNUP_SUMMARY) on the transaction `sql`. */
 async function readSummary(sql: Sql, id: string): Promise<SignupSummaryRow | null> {
@@ -1034,6 +1075,7 @@ function summaryOf(row: SummaryReadRow | undefined): SignupSummaryRow | null {
     cap: row.cap ?? null,
     name: row.name ?? null,
     date: row.date ?? null,
+    startTime: row.start_time ?? null,
     entryFee: row.entry_fee ?? null,
     status: row.status ?? null,
     confirmed: row.confirmed,
@@ -1262,6 +1304,9 @@ export function storeOver(connection: Connection): Store {
     },
     readSignupSummary(id) {
       return guarded(connection, (sql) => readSummary(sql, id));
+    },
+    readEventHall(id) {
+      return guarded(connection, (sql) => readEventHall(sql, id));
     },
     readSignupSummaries(ids) {
       if (ids.length === 0) return Promise.resolve([]);

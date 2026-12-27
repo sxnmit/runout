@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
+import { formatStartTime } from "@runout/domain/start-time";
 import { api } from "@/lib/api";
 import type { RecentEvent } from "@/lib/recent-events";
 import type { SignupCode } from "@/lib/signup-codes";
@@ -134,7 +135,7 @@ export function NextUpCard({ codes }: { codes: SignupCode[] }) {
               <Row
                 key={item.eventId}
                 title={title}
-                detail={joined(item.date ? dayLabel(item.date, today) : null, STATE_WORDS[item.state])}
+                detail={joined(item.date ? dayLabel(item.date, today) : null, formatStartTime(item.startTime) || null, STATE_WORDS[item.state])}
                 extra={`Signed up as ${item.signedUpAs}`}
                 label={`${title}, open the event`}
                 onPress={() => open(`/event/${encodeURIComponent(item.eventId)}`)}

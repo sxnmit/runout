@@ -13,7 +13,8 @@ import { defaultTab, eventBanners, info, memberLine, noCopy, offlineBanner, TABS
 import { Banner, Empty, TabBar } from "./parts";
 import { DrawTab, PayoutsTab, StandingsTab, TablesTab } from "./tabs";
 import { TeamPage } from "./team-page";
-import { canReadEvents, useEventPrice, useLiveEvent } from "./use-live-event";
+import { ListingAsk, useMyRecord } from "@/components/rankings/listing-ask";
+import { canReadEvents, useEventHall, useEventPrice, useLiveEvent } from "./use-live-event";
 
 const webBase = apiBaseFromEnv();
 
@@ -22,6 +23,10 @@ export function EventView({ id }: { id: string }) {
   const [chosen, setChosen] = useState<Tab | null>(null);
   const t = snap.event?.kind === "lives" ? snap.event.t : null;
   const price = useEventPrice(id, t?.entryFee ?? snap.summary?.entryFee ?? null);
+  const place = useEventHall(id);
+  // A finished event's results: ask a signed-in player with a record about public rankings, if not asked yet.
+  const finished = t?.status === "done" && !t.cancelled;
+  const me = useMyRecord(Boolean(finished));
 
   if (!canReadEvents) return <Empty text="Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in apps/mobile/.env." />;
   if (snap.load === "deleted") {
@@ -49,7 +54,7 @@ export function EventView({ id }: { id: string }) {
       return (
         <View className="gap-4">
           {offline && <Banner banner={offline} />}
-          <InfoHeader id={id} info={header} hall={price?.venueName ?? null} member={member} />
+          <InfoHeader id={id} info={header} hall={price?.venueName ?? null} place={place} member={member} />
         </View>
       );
     }
@@ -77,7 +82,8 @@ export function EventView({ id }: { id: string }) {
       {banners.map((b) => (
         <Banner key={b.kind} banner={b} />
       ))}
-      <InfoHeader id={id} info={header} hall={price?.venueName ?? null} member={member} />
+      <InfoHeader id={id} info={header} hall={price?.venueName ?? null} place={place} member={member} />
+      {finished && <ListingAsk who={me} moment="results" />}
       <FollowPlayer t={t} />
       <TabBar tabs={TABS} value={tab} onChange={setChosen} />
       {tab === "draw" && <DrawTab t={t} />}

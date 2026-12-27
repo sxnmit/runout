@@ -5,6 +5,7 @@
 import { router } from "expo-router";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
+import { START_TIME_HINT, START_TIME_LABEL } from "@runout/domain/start-time";
 import { asSentence, createDefaults, createEvent, readCreateForm, type CreateFields, type FieldName } from "@/components/director/create/create-event";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -23,6 +24,7 @@ type FieldSpec = { name: FieldName; label: string; hint?: string; numeric?: bool
 const FIELDS: FieldSpec[] = [
   { name: "name", label: "Name" },
   { name: "date", label: "Date", hint: "Year, month, day, like 2026-12-23. Leave it empty for no date.", placeholder: "2026-12-23" },
+  { name: "startTime", label: START_TIME_LABEL, hint: START_TIME_HINT, placeholder: "7:30 PM" },
   { name: "entryFee", label: "Entry fee ($)", hint: "0 for a free event", numeric: true },
   { name: "houseFee", label: "Your cut each ($)", hint: "What the house keeps from each entry", numeric: true },
   { name: "firstPct", label: "1st gets (%)", hint: "Of the prize money. 2nd gets the rest.", numeric: true },
@@ -79,7 +81,7 @@ export function CreateEventForm() {
                 aria-labelledby={`new-${f.name}-label`}
                 aria-invalid={error ? true : undefined}
                 placeholder={f.placeholder}
-                keyboardType={f.numeric ? "number-pad" : f.name === "date" ? "numbers-and-punctuation" : "default"}
+                keyboardType={f.numeric ? "number-pad" : f.name === "date" || f.name === "startTime" ? "numbers-and-punctuation" : "default"}
                 autoCapitalize={f.name === "name" ? "words" : "none"}
                 autoCorrect={false}
                 maxLength={f.name === "name" ? 80 : 12}

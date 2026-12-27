@@ -42,6 +42,7 @@ import { useRegistrations } from "@/lib/use-registrations";
 import { ClaimCode } from "./claim-code";
 import { RunAgainCard } from "@/components/run-again-card";
 import { EventHallCard } from "@/components/event-hall-card";
+import { readStartTime, START_TIME_LABEL } from "@runout/domain/start-time";
 
 type Tab = "round" | "players" | "signups" | "payouts";
 type Apply = ApplyOf<Tournament>;
@@ -759,6 +760,7 @@ function PayoutsTab({
         Just a note for you. Runout won&apos;t ask players for a deposit or track who paid, and players don&apos;t see this.
       </p>
       <NumberField label="Tables" value={t.tables} min={1} max={100} onCommit={(n) => apply((x) => updateSettings(x, { tables: n }))} />
+      <StartTimeField value={t.startTime ?? ""} onCommit={(v) => apply((x) => updateSettings(x, { startTime: v }))} />
 
       <span className="label muted">Links</span>
       <div className="grid-2">
@@ -778,6 +780,51 @@ function PayoutsTab({
         </p>
       )}
       {actions}
+    </div>
+  );
+}
+
+/**
+ * When play starts, on the hall's clock: the browser's time picker ("HH:MM"), saved when the
+ * field is left or Enter is pressed, and only when it changed. Emptied, it takes the time off.
+ * Players see it on the sign-up link, the live page and the board.
+ */
+function StartTimeField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const read = readStartTime(draft.slice(0, 5));
+    if (!read.ok) return setProblem(read.problem);
+    setProblem(null);
+    setDraft(null);
+    if (read.value !== value) onCommit(read.value);
+  };
+  return (
+    <div className="field">
+      <label htmlFor="settings-start-time">{START_TIME_LABEL}</label>
+      <input
+        id="settings-start-time"
+        className="input"
+        type="time"
+        value={draft ?? value}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+        }}
+        aria-invalid={problem ? true : undefined}
+        aria-describedby={problem ? "settings-start-time-error" : "settings-start-time-hint"}
+      />
+      {problem ? (
+        <span id="settings-start-time-error" className="field-error" role="alert">
+          {problem}
+        </span>
+      ) : (
+        <span id="settings-start-time-hint" className="small muted">
+          Players see it on the sign-up link, the live page and the board. Clear it if there&apos;s no set time.
+        </span>
+      )}
     </div>
   );
 }

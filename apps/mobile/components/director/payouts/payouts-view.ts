@@ -8,6 +8,7 @@
 import { payouts, setPaid, updateSettings, type Payouts, type Tournament } from "@runout/domain/engine";
 import { MAX_ENTRY, cutProblem, parseWhole, type WholeRule } from "@runout/domain/money";
 import { directorPot } from "@runout/domain/director/pot";
+import { formatStartTime, readStartTime } from "@runout/domain/start-time";
 
 /** A label and a whole-dollar amount, one line of the tab. */
 export type MoneyLine = { label: string; amount: number };
@@ -139,4 +140,23 @@ export function paidStep(id: string, paid: boolean): (t: Tournament) => Tourname
 /** Turns the deposit-to-hold note on or off (updateSettings), as the web's button. */
 export function depositStep(): (t: Tournament) => Tournament {
   return (t) => updateSettings(t, { depositToHold: t.depositToHold !== true });
+}
+
+/** The start time as the field shows it before any typing: "7:30 PM", or "" with none. */
+export const startTimeShown = (t: Pick<Tournament, "startTime">) => formatStartTime(t.startTime);
+
+/**
+ * What leaving the Start time field with `text` in it does. Unlike a money field, an emptied
+ * field is a change: it takes the time off ("save" with value ""). "none": the same time as
+ * saved. "error": readStartTime's words; nothing is applied. It is never locked: a start time
+ * is only a note on when to come, so it can change at any stage.
+ */
+export type StartTimeChange = { kind: "none" } | { kind: "error"; error: string } | { kind: "save"; value: string; step: (t: Tournament) => Tournament };
+
+export function startTimeChange(t: Pick<Tournament, "startTime">, text: string): StartTimeChange {
+  const typed = readStartTime(text);
+  if (!typed.ok) return { kind: "error", error: typed.problem };
+  if (typed.value === (t.startTime ?? "")) return { kind: "none" };
+  const value = typed.value;
+  return { kind: "save", value, step: (x) => updateSettings(x, { startTime: value }) };
 }

@@ -37,6 +37,7 @@ export {
   type SignupPerson,
   type SignupRow,
   type SignupSummaryRow,
+  type EventHallRow,
   type SignupWriter,
   type Store,
   type InviteWriter,

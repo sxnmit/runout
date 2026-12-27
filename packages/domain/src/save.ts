@@ -6,6 +6,7 @@
 
 import { sameKey } from "./access.ts";
 import { toPublic as toPublicTournament, type PublicTournament, type Tournament } from "./engine.ts";
+import { startTimeProblem } from "./start-time.ts";
 import { teamDateProblem, toPublic as toPublicTeamEvent, type PublicTeamEvent, type TeamEvent } from "./teams.ts";
 
 /** A director's full copy of an event. */
@@ -156,7 +157,12 @@ export function checkSnapshot(id: string, event: unknown): CheckedSnapshot {
 export function checkSave(id: string, event: unknown): CheckedSnapshot {
   const checked = checkSnapshot(id, event);
   const e = checked.ok ? checked.event : null;
-  if (e === null || !("kind" in e) || e.kind !== "team") return checked;
+  if (e === null) return checked;
+  if (!("kind" in e) || e.kind !== "team") {
+    // A lives tournament's start time goes to its public pages, so only "HH:MM" (or none) is kept.
+    const badTime = startTimeProblem((e as Tournament).startTime);
+    return badTime ? refuse("event.startTime", `${badTime} Nothing was saved.`) : checked;
+  }
   const badDate = teamDateProblem(e.date);
   return badDate ? refuse("event.date", `${badDate} Nothing was saved.`) : checked;
 }
