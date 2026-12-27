@@ -42,7 +42,8 @@ const Name = z.string().max(400);
 const Version = z.string().max(100);
 
 /**
- * versions: the version of each document the sign-up form showed (GetAccountReply's `versions`).
+ * versions: the version of each document the sign-up form showed (GetAccountReply's `versions`),
+ * and on a marketing yes the version of the marketing words the form drew (D-A12).
  * The server records a yes only for the current version: none sent is refused (400), an older one
  * is a conflict (409) with nothing written, so the form shows the new version to agree to.
  */
@@ -59,7 +60,7 @@ export type UpdateAccountBody = z.infer<typeof UpdateAccountBody>;
 export const DeleteAccountBody = z.strictObject({ confirm: z.string().max(100) });
 export type DeleteAccountBody = z.infer<typeof DeleteAccountBody>;
 
-/** version: the version of the document the person was shown (the account reply's `versions`). A yes to terms or privacy must send it. */
+/** version: the version of the document or the marketing words the person was shown (D-A06, D-A12). Every yes must send it; a no needs none. */
 export const ConsentBody = z.strictObject({ granted: z.boolean(), version: Version.optional() });
 export type ConsentBody = z.infer<typeof ConsentBody>;
 

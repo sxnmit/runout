@@ -10,7 +10,7 @@
 // this site; supabase-js reads the token from the address and takes it out.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { authErrorMessage, checkEmail, checkPassword, LINK_SENT, SIGNUP_SENT } from "@runout/domain/accounts";
+import { authErrorMessage, checkEmail, checkPassword, LINK_SENT, memoryResendLog, resendConfirmEmail, SIGNUP_SENT, type ResendLog } from "@runout/domain/accounts";
 import { forgetEmailNote } from "./sign-in-email.ts";
 
 type AuthError = { code?: string; status?: number; message?: string } | null;
@@ -56,6 +56,51 @@ export async function signUp(api: AuthApi, input: { email: string; password: str
   } catch {
     return fail(authErrorMessage(null));
   }
+}
+
+/** The part of supabase-js's auth "send the confirm email again" uses (auth.resend). */
+export interface ResendApi {
+  resend(input: { type: "signup"; email: string; options?: { emailRedirectTo?: string } }): Promise<{ error: AuthError }>;
+}
+
+/** This browser's resend times (never the email typed), in its own storage key. */
+export const RESEND_LOG_KEY = "runout:confirm-resends";
+
+type TimesStorage = Pick<Storage, "getItem" | "setItem">;
+
+/**
+ * The resend times this browser keeps, so the once-a-minute and five-an-hour limits (D-A11) hold
+ * across a reload. Only numbers are kept. Without storage (private browsing, server render) the
+ * times live in memory for this page.
+ */
+export function browserResendLog(storage: TimesStorage | null = typeof window === "undefined" ? null : window.localStorage): ResendLog {
+  if (!storage) return memoryResendLog();
+  return {
+    read() {
+      try {
+        const got: unknown = JSON.parse(storage.getItem(RESEND_LOG_KEY) ?? "[]");
+        return Array.isArray(got) ? got.filter((t): t is number => typeof t === "number") : [];
+      } catch {
+        return [];
+      }
+    },
+    write(times) {
+      storage.setItem(RESEND_LOG_KEY, JSON.stringify(times.filter((t) => typeof t === "number")));
+    },
+  };
+}
+
+/**
+ * Send the confirm email again, for an account made but not confirmed yet (D-A11). The link comes
+ * back to /account like the first one. The same words whether the email has no account, a
+ * confirmed one or a waiting one; at most one a minute and five an hour from this browser
+ * (@runout/domain/accounts resendConfirmEmail), on top of Supabase Auth's own limits.
+ */
+export function resendConfirm(api: ResendApi, input: { email: string; origin: string }, log: ResendLog = browserResendLog(), now: number = Date.now()): Promise<Step> {
+  return resendConfirmEmail(
+    { send: (email) => api.resend({ type: "signup", email, options: { emailRedirectTo: linkBack(input.origin, "/account") } }), log, now },
+    input.email,
+  );
 }
 
 export async function signIn(api: AuthApi, input: { email: string; password: string }): Promise<Step> {

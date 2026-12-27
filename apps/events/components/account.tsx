@@ -15,8 +15,10 @@ import { Logo } from "@runout/ui";
 import { DELETE_CONFIRMATION, MIN_PASSWORD_LENGTH } from "@runout/domain/accounts";
 import type { AccountReply } from "@runout/api/account-contract";
 import type { AccountClient } from "@runout/api/account-client";
-import { afterSignIn, authClient, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type Step } from "@/lib/auth";
+import { marketingLabel } from "@runout/api/account-consent";
+import { afterSignIn, authClient, resendConfirm, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type Step } from "@/lib/auth";
 import { linkableSignups, type Linkable } from "@/lib/account-links";
+import { sendMarketing } from "@/lib/marketing";
 import { useAccount } from "@/lib/use-account";
 import { SignInEmail } from "@/components/sign-in-email";
 import { waitingInvite } from "@/lib/venue-invite";
@@ -88,7 +90,14 @@ export function SignUpForm() {
   return (
     <Page eyebrow="Runout account" title="Make an account">
       {sent ? (
-        <Said step={step} />
+        <>
+          <Said step={step} />
+          <section className="card stack" aria-labelledby="resend-h">
+            <h2 id="resend-h" className="account-h2">Didn&apos;t get it?</h2>
+            <p className="small muted">It can take a few minutes. Check your spam folder, then send it again to {email.trim()}.</p>
+            <ResendConfirm email={email} />
+          </section>
+        </>
       ) : (
         <form
           className="card stack"
@@ -171,7 +180,61 @@ export function SignInForm() {
         </button>
       </form>
       <p className="small">
-        <Link href="/account/forgot">Forgot your password?</Link> · <Link href="/account/sign-up">Make an account</Link>
+        <Link href="/account/forgot">Forgot your password?</Link> · <Link href="/account/sign-up">Make an account</Link> · <Link href="/account/confirm">Didn&apos;t get your confirm email?</Link>
+      </p>
+    </Page>
+  );
+}
+
+/**
+ * Send the confirm email again (D-A11). With `email` (just after sign-up) it is one button for that
+ * email; without, it asks for the email. The same words whatever the email (lib/auth.ts resendConfirm).
+ */
+export function ResendConfirm({ email: given }: { email?: string }) {
+  const [typed, setTyped] = useState("");
+  const { busy, step, run } = useAuthForm();
+  const auth = authClient();
+  if (!auth) return null;
+  const email = given ?? typed;
+  return (
+    <form
+      className="stack"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        void run(() => resendConfirm(auth.auth, { email, origin: window.location.origin }));
+      }}
+    >
+      {given === undefined && (
+        <>
+          <label className="field">
+            <span>The email you signed up with</span>
+            <input className="input" type="email" autoComplete="email" value={typed} onChange={(e) => setTyped(e.target.value)} aria-invalid={step?.ok === false && step.field === "email"} />
+          </label>
+          <Said step={step} field="email" />
+        </>
+      )}
+      <Said step={step} field={null} />
+      <Said step={step} />
+      <button className={given === undefined ? "btn primary" : "btn"} type="submit" disabled={busy}>
+        {busy ? "Sending" : "Send the confirm email again"}
+      </button>
+    </form>
+  );
+}
+
+/** /account/confirm: for someone whose confirm email never came, found from the sign-in page. */
+export function ResendForm() {
+  const auth = authClient();
+  if (!auth) return <Page eyebrow="Runout account" title="Confirm your email"><p className="muted">{OFF}</p></Page>;
+  return (
+    <Page eyebrow="Runout account" title="Confirm your email">
+      <section className="card stack">
+        <p className="small muted">Made an account but the confirm email never came? Type the email you signed up with and we&apos;ll send a new link. It can take a few minutes, so check your spam folder too.</p>
+        <ResendConfirm />
+      </section>
+      <p className="small">
+        <Link href="/account/sign-in">Back to sign in</Link>
       </p>
     </Page>
   );
@@ -375,7 +438,7 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
       <section className="card stack" aria-labelledby="privacy-h">
         <h2 id="privacy-h" className="account-h2">Privacy</h2>
         <label className="check">
-          <input type="checkbox" checked={marketing} disabled={busy} onChange={(e) => act(() => client.setConsent("marketing", e.target.checked), (d) => onChange(d.account))} /> Email me about new events and features
+          <input type="checkbox" checked={marketing} disabled={busy} onChange={(e) => act(() => sendMarketing(client, e.target.checked), (d) => onChange(d.account))} /> {marketingLabel()}
         </label>
         <button className="btn" disabled={busy} onClick={download}>
           Download my data

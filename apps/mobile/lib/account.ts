@@ -10,7 +10,9 @@ import {
   consentHeading,
   consentThanks,
   isSignupVersionChanged,
+  marketingChange,
   signupShown,
+  signupVersions,
   type AskedDocument,
   type SignupShown,
 } from "@runout/api/account-consent";
@@ -24,6 +26,8 @@ import {
   CURRENT_VERSIONS,
   DELETE_CONFIRMATION,
   isDeleteConfirmation,
+  MARKETING_BOX,
+  MARKETING_TICK_AGAIN,
   REQUIRED_CONSENTS,
   SIGNUP_SENT,
   SIGNUP_VERSION_MISSING,
@@ -37,6 +41,7 @@ export const ME_ROUTES = {
   signIn: "/account/sign-in",
   signUp: "/account/sign-up",
   forgot: "/account/forgot",
+  confirm: "/account/confirm",
   account: "/account",
   settings: "/account/settings",
   signups: "/me/signups",
@@ -47,7 +52,18 @@ export const ME_ROUTES = {
 export type SignUpForm = { displayName: string; email: string; password: string; terms: boolean; privacy: boolean; marketing: boolean; shown: SignupShown };
 export type FormProblem = { field: "displayName" | "email" | "password" | "terms" | "privacy" | "confirm" | null; message: string };
 /** versions: what the sign-up form showed when the boxes were ticked (null: kept by an older app, so agree again). */
-export type PendingProfile = { email: string; displayName: string; consents: { terms: true; privacy: true; marketing: boolean }; versions: SignupShown | null; at: string };
+/**
+ * A sign-up waiting for its confirm email. `marketingVersion` is the version of the marketing words
+ * the form drew, kept on a marketing yes (null on a no, or from an older app that didn't keep it).
+ */
+export type PendingProfile = {
+  email: string;
+  displayName: string;
+  consents: { terms: true; privacy: true; marketing: boolean };
+  versions: SignupShown | null;
+  marketingVersion?: string | null;
+  at: string;
+};
 export type PendingProfiles = { get(email: string): Promise<PendingProfile | null>; put(p: PendingProfile): Promise<void>; remove(): Promise<void> };
 export type AccountDeps = {
   auth: AccountAuthApi | null;
@@ -173,7 +189,9 @@ function readPending(raw: string | null): PendingProfile | null {
     if (c.terms !== true || c.privacy !== true) return null;
     const v = p.versions as Partial<SignupShown> | null | undefined;
     const versions = v && typeof v.terms === "string" && typeof v.privacy === "string" ? { terms: v.terms, privacy: v.privacy } : null;
-    return { email: p.email, displayName: p.displayName, consents: { terms: true, privacy: true, marketing: c.marketing === true }, versions, at: p.at };
+    const marketing = c.marketing === true;
+    const marketingVersion = marketing && typeof p.marketingVersion === "string" ? p.marketingVersion : null;
+    return { email: p.email, displayName: p.displayName, consents: { terms: true, privacy: true, marketing }, versions, marketingVersion, at: p.at };
   } catch {
     return null;
   }
@@ -205,17 +223,26 @@ export function createPendingProfiles(store: KeyStore): PendingProfiles {
 
 const ALREADY = new Set(["user_already_exists", "email_exists"]);
 
-/** Makes the account with the ticks and the versions the form showed; the server records them only while current. */
-async function postAccount(api: Api, displayName: string, consents: Consents, shown: SignupShown) {
-  return api.post<GetAccountReply>("/account", { displayName, consents, versions: { terms: shown.terms, privacy: shown.privacy } }, { auth: "required" });
+/**
+ * Makes the account with the ticks and the versions the form showed (a marketing yes also names the
+ * version of the marketing words it drew, D-A12); the server records them only while current.
+ */
+async function postAccount(api: Api, displayName: string, consents: Consents, shown: SignupShown, marketingVersion: string = MARKETING_BOX.version) {
+  return api.post<GetAccountReply>("/account", { displayName, consents, versions: signupVersions(shown, consents.marketing, marketingVersion) }, { auth: "required" });
 }
 
 const sameShown = (a: SignupShown | null, b: SignupShown) => !!a && a.terms === b.terms && a.privacy === b.privacy;
 
-/** Why the finish form asks again: the first document whose version moved since the sign-up form showed it. */
-function changedNote(was: SignupShown | null, now: SignupShown): string {
+/** A waiting sign-up's marketing yes still names the current marketing words (a no always does: it agrees to nothing). */
+const marketingStillCurrent = (p: PendingProfile, current: string) => !p.consents.marketing || p.marketingVersion === current;
+
+/** Why the finish form asks again: the first document whose version moved since the sign-up form showed it, else the marketing words. */
+function changedNote(p: PendingProfile, now: SignupShown): string {
+  const was = p.versions;
   if (!was) return SIGNUP_VERSION_MISSING;
-  return CONSENT_CHANGED[was.terms !== now.terms ? "terms" : "privacy"];
+  if (was.terms !== now.terms) return CONSENT_CHANGED.terms;
+  if (was.privacy !== now.privacy) return CONSENT_CHANGED.privacy;
+  return p.marketingVersion ? CONSENT_CHANGED.marketing : MARKETING_TICK_AGAIN;
 }
 
 /**
@@ -236,6 +263,7 @@ export async function createAccount(deps: AccountDeps, form: SignUpForm): Promis
     displayName: name.name,
     consents: { terms: true, privacy: true, marketing: form.marketing },
     versions: { terms: form.shown.terms, privacy: form.shown.privacy },
+    marketingVersion: form.marketing ? MARKETING_BOX.version : null,
     at: new Date((deps.now ?? Date.now)()).toISOString(),
   };
 
@@ -302,9 +330,10 @@ export async function loadAccount(deps: AccountDeps): Promise<AccountState> {
   const pending = email ? await deps.pending.get(email) : null;
   if (!pending) return { kind: "new", email, versions: current };
   // The ticks were for versions the server no longer has as current (or weren't kept): ask again, sending nothing.
-  const again = (versions: SignupShown): AccountState => ({ kind: "new", email, versions, displayName: pending.displayName, note: changedNote(pending.versions, versions) });
-  if (!pending.versions || !sameShown(pending.versions, current)) return again(current);
-  const made = await postAccount(deps.api, pending.displayName, pending.consents, pending.versions);
+  const again = (versions: SignupShown): AccountState => ({ kind: "new", email, versions, displayName: pending.displayName, note: changedNote(pending, versions) });
+  // A marketing yes to words that aren't current any more (or weren't kept) is never sent either.
+  if (!pending.versions || !sameShown(pending.versions, current) || !marketingStillCurrent(pending, got.data.versions.marketing)) return again(current);
+  const made = await postAccount(deps.api, pending.displayName, pending.consents, pending.versions, pending.marketingVersion ?? undefined);
   if (isSignupVersionChanged(made)) {
     // A deploy between the read and the make: read the versions again to show the new ones.
     const fresh = await deps.api.get<GetAccountReply>("/account", { auth: "required" });
@@ -320,7 +349,7 @@ export async function loadAccount(deps: AccountDeps): Promise<AccountState> {
 }
 
 /** The finish form after its answer: the new versions to show and which boxes stay ticked (a version changed), or nothing to change. */
-export type FinishChanged = { shown: SignupShown; terms: boolean; privacy: boolean };
+export type FinishChanged = { shown: SignupShown; terms: boolean; privacy: boolean; marketing: boolean };
 
 /**
  * For a signed-in person with no account yet: their name and their own ticks, with the versions the
@@ -344,7 +373,7 @@ export async function finishProfile(
       await deps.pending.remove();
       return { ok: true, account: fresh.data.account };
     }
-    return { ok: false, message, field: null, changed: afterSignupChange(input, input.shown, signupShown(fresh.data.versions)) };
+    return { ok: false, message, field: null, changed: afterSignupChange(input, input.shown, signupShown(fresh.data.versions), fresh.data.versions.marketing) };
   }
   if (!made.ok || !made.data.account) {
     return { ok: false, message: made.ok ? authErrorMessage(null) : made.message, field: made.ok ? null : fieldOf(made.field) };
@@ -413,7 +442,7 @@ export function accountFacts(email: string, account: AccountReply): AccountFact[
     { label: "Player records", value: account.players.length > 0 ? account.players.map((p) => p.name).join(", ") : "None linked yet" },
     { label: "Terms", value: agreed("terms") },
     { label: "Privacy notice", value: agreed("privacy") },
-    { label: "Email me about new events and features", value: marketing?.granted ? "Yes" : "No" },
+    { label: MARKETING_BOX.label, value: marketing?.granted ? "Yes" : "No" },
     { label: "Account made", value: day(account.createdAt) },
   ];
 }
@@ -546,9 +575,13 @@ export function wantsMarketing(account: AccountReply): boolean {
 export const MARKETING_ON = "You'll get emails about new events and features. You can turn them off here at any time.";
 export const MARKETING_OFF = "You won't get emails about new events and features.";
 
-/** Marketing emails on or off (PUT /api/v1/account/consents/marketing). Records the choice only; sends no email. */
+/**
+ * Marketing emails on or off (PUT /api/v1/account/consents/marketing). Records the choice only; sends
+ * no email. A yes names the version of the words the box showed (marketingChange, shared with the
+ * web), so the server records exactly those words or refuses when newer ones are current (D-A12).
+ */
 export async function setMarketing(api: EditApi, granted: boolean): Promise<EditResult> {
-  return edited(await api.put<GetAccountReply>("/account/consents/marketing", { granted }, { auth: "required" }), granted ? MARKETING_ON : MARKETING_OFF);
+  return edited(await api.put<GetAccountReply>("/account/consents/marketing", marketingChange(granted), { auth: "required" }), granted ? MARKETING_ON : MARKETING_OFF);
 }
 
 /**
@@ -678,7 +711,7 @@ export function oneAtATime(): <T>(fn: () => Promise<T>) => Promise<T | null> {
 }
 
 /** The facts card's rows beside the edit cards: name, player records and marketing are in their own cards, so not twice. */
-export const EDITED_FACTS: readonly string[] = ["Name", "Player records", "Email me about new events and features"];
+export const EDITED_FACTS: readonly string[] = ["Name", "Player records", MARKETING_BOX.label];
 export function screenFacts(email: string, account: AccountReply): AccountFact[] {
   return accountFacts(email, account).filter((f) => !EDITED_FACTS.includes(f.label));
 }

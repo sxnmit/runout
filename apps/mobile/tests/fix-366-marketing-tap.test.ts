@@ -12,7 +12,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { ConsentBody, type AccountReply } from "@runout/api/account-contract";
-import { CURRENT_VERSIONS } from "@runout/domain/accounts";
+import { CURRENT_VERSIONS, MARKETING_BOX } from "@runout/domain/accounts";
 import { createApi } from "../lib/api.ts";
 import {
   accountFacts,
@@ -94,14 +94,15 @@ test("tap: the new choice is the opposite of what the account has now; no record
   assert.equal(marketingTap(account(null)), true);
 });
 
-test("tap: turning on sends exactly one PUT /api/v1/account/consents/marketing { granted: true } with the sign-in", async () => {
+test("tap: turning on sends exactly one PUT /api/v1/account/consents/marketing { granted: true, version } with the sign-in", async () => {
   for (const before of [account(false), account(null)]) {
     const s = honest();
     const r = await tapMarketing(s.api, before);
     assert.equal(s.seen.length, 1, "one call, nothing else");
     assert.equal(s.seen[0]!.method, "PUT");
     assert.equal(s.seen[0]!.path, "/api/v1/account/consents/marketing");
-    assert.deepEqual(s.seen[0]!.body, { granted: true });
+    // The yes names the version of the words the box showed (D-A12).
+    assert.deepEqual(s.seen[0]!.body, { granted: true, version: MARKETING_BOX.version });
     assert.ok(ConsentBody.safeParse(s.seen[0]!.body).success);
     assert.equal(s.seen[0]!.authorization, `Bearer ${TOKEN}`);
     assert.ok(r.ok);
@@ -149,7 +150,7 @@ test("shown: on success the box shows the server's answer, not what was asked fo
   const s = server(() => json(200, { data: { account: account(false, { displayName: "Ann from the server" }) } }));
   const before = ready(account(false));
   const r = await tapMarketing(s.api, account(false));
-  assert.deepEqual(s.seen[0]!.body, { granted: true });
+  assert.deepEqual(s.seen[0]!.body, { granted: true, version: MARKETING_BOX.version });
   const after = afterEdit(before, r);
   assert.ok(after.kind === "ready");
   assert.equal(wantsMarketing(after.account), false, "the server said off");

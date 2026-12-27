@@ -10,6 +10,7 @@ import {
   ACCOUNT_ACTIONS,
   AUDIT_ACTIONS,
   CURRENT_VERSIONS,
+  MARKETING_VERSION_MISSING,
   DAY_MS,
   LINK_SENT,
   MIN_PASSWORD_LENGTH,
@@ -94,8 +95,8 @@ test("consent at sign-up: terms and privacy must be an explicit true; marketing 
       ],
     );
   }
-  const yes = consentAtSignup({ terms: true, privacy: true, marketing: true }, SHOWN);
-  assert.ok(yes.ok && yes.records[2].granted);
+  const yes = consentAtSignup({ terms: true, privacy: true, marketing: true }, { ...SHOWN, marketing: CURRENT_VERSIONS.marketing });
+  assert.ok(yes.ok && yes.records[2].granted && yes.records[2].version === CURRENT_VERSIONS.marketing);
   const stringy = consentAtSignup({ terms: true, privacy: true, marketing: "true" }, SHOWN);
   assert.ok(stringy.ok && !stringy.records[2].granted);
   assert.deepEqual(consentAtSignup({ terms: "yes", privacy: true }, SHOWN), {
@@ -128,6 +129,16 @@ test("consent at sign-up: each yes records the version the form showed, only whi
     const old = consentAtSignup({ terms: true, privacy: true }, { ...SHOWN, [kind]: "2026-01-01-old" });
     assert.deepEqual(old, { ok: false, code: "conflict", field: kind, path: `versions.${kind}`, message: CONSENT_CHANGED[kind] });
   }
+  // Marketing (D-A12): a yes with no version is refused with nothing recorded, never stamped with the current one.
+  assert.deepEqual(consentAtSignup({ terms: true, privacy: true, marketing: true }, SHOWN), {
+    ok: false,
+    code: "invalid",
+    field: "marketing",
+    path: "versions.marketing",
+    message: MARKETING_VERSION_MISSING,
+  });
+  const oddMarketing = consentAtSignup({ terms: true, privacy: true, marketing: true }, { ...SHOWN, marketing: 3 });
+  assert.ok(!oddMarketing.ok && oddMarketing.code === "invalid" && oddMarketing.path === "versions.marketing");
   // Marketing: a no needs no version; a yes naming an old version is a conflict too.
   const oldMarketing = consentAtSignup({ terms: true, privacy: true, marketing: true }, { ...SHOWN, marketing: "2026-01-01-old" });
   assert.ok(!oldMarketing.ok && oldMarketing.code === "conflict" && oldMarketing.path === "versions.marketing");
@@ -220,7 +231,7 @@ test("auth errors: the same words whether or not an email has an account", () =>
   assert.match(LINK_SENT, /If that email has/);
 });
 
-test("consent version: a yes records the version shown, only while it is current; no version on a terms or privacy yes is refused", () => {
+test("consent version: a yes records the version shown, only while it is current; a yes with no version is refused, marketing's too", () => {
   for (const kind of ["terms", "privacy"] as const) {
     assert.deepEqual(checkConsentVersion(kind, true, CURRENT_VERSIONS[kind]), { ok: true, version: CURRENT_VERSIONS[kind] });
     assert.deepEqual(checkConsentVersion(kind, true, "2026-01-01-old"), { ok: false, code: "conflict", message: CONSENT_CHANGED[kind] });
@@ -229,8 +240,11 @@ test("consent version: a yes records the version shown, only while it is current
     const none = checkConsentVersion(kind, true, undefined);
     assert.equal(!none.ok && none.code, "invalid");
   }
-  // Marketing: a yes may leave the version out (current recorded); an older one is refused; a no needs none.
-  assert.deepEqual(checkConsentVersion("marketing", true, undefined), { ok: true, version: CURRENT_VERSIONS.marketing });
-  assert.equal(checkConsentVersion("marketing", true, "2026-01-01-old").ok, false);
+  // Marketing (D-A12): a yes must name the version of the words shown, like terms; an older one is a conflict; a no needs none and always works.
+  assert.deepEqual(checkConsentVersion("marketing", true, CURRENT_VERSIONS.marketing), { ok: true, version: CURRENT_VERSIONS.marketing });
+  assert.deepEqual(checkConsentVersion("marketing", true, undefined), { ok: false, code: "invalid", message: MARKETING_VERSION_MISSING });
+  assert.deepEqual(checkConsentVersion("marketing", true, null), { ok: false, code: "invalid", message: MARKETING_VERSION_MISSING });
+  assert.deepEqual(checkConsentVersion("marketing", true, "2026-01-01-old"), { ok: false, code: "conflict", message: CONSENT_CHANGED.marketing });
+  assert.deepEqual(checkConsentVersion("marketing", false, undefined), { ok: true, version: CURRENT_VERSIONS.marketing });
   assert.deepEqual(checkConsentVersion("marketing", false, "2026-01-01-old"), { ok: true, version: CURRENT_VERSIONS.marketing });
 });

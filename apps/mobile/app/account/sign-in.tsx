@@ -68,6 +68,7 @@ export default function SignInScreen() {
         </CardHeader>
         <LinkRow label="Forgot your password?" href={ME_ROUTES.forgot} />
         <LinkRow label="Create an account" href={ME_ROUTES.signUp} />
+        <LinkRow label="Didn't get your confirm email?" href={ME_ROUTES.confirm} />
       </Card>
     </Screen>
   );

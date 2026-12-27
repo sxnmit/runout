@@ -10,7 +10,7 @@ import { useRef, useState } from "react";
 import { checkDisplayName } from "@runout/domain/accounts";
 import type { AccountClient } from "@runout/api/account-client";
 import type { AccountReply } from "@runout/api/account-contract";
-import { signupShown, signupVersionLines, type SignupShown } from "@runout/api/account-consent";
+import { marketingLabel, signupShown, signupVersionLines, type SignupShown } from "@runout/api/account-consent";
 import { finishOnWeb } from "@/lib/finish-profile";
 
 type Props = {
@@ -50,6 +50,7 @@ export function FinishProfile({ client, email, versions, onDone }: Props) {
             setShown(r.shown);
             setTerms(r.terms);
             setPrivacy(r.privacy);
+            setMarketing(r.marketing);
             return setProblem({ field: null, message: r.message });
           }
           setProblem({ field: r.field, message: r.message });
@@ -74,7 +75,7 @@ export function FinishProfile({ client, email, versions, onDone }: Props) {
       </label>
       <p className="small muted">{privacyLine}</p>
       <label className="check">
-        <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} /> Email me about new events and features (optional)
+        <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} /> {marketingLabel(true)}
       </label>
       {problem && problem.field !== "displayName" && <p className="field-error" role="alert">{problem.message}</p>}
       <button className="btn primary" type="submit" disabled={busy}>

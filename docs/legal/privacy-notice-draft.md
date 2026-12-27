@@ -21,7 +21,7 @@ We collect only what each feature needs (limiting collection).
 | Email and password (stored only as a hash) | People who make an account | Signing in, confirm and reset links | Supabase Auth |
 | A new sign-in email you asked to change to, while it waits for its confirm link | Account holders changing their sign-in email | Sending the confirm link; swapping the address once it's opened | Supabase Auth, until the change is confirmed, cancelled or replaced. The device you asked on also keeps it for up to a day, to show the change as waiting |
 | Display name | Account holders | Shown on your account and to directors you play for | Runout database |
-| Consent history (which document version you agreed to, when; marketing yes or no) | Account holders | Proof of consent; asking again when a document changes | Runout database |
+| Consent history (which document version you agreed to, when; marketing yes or no, with the version of the marketing wording you saw) | Account holders | Proof of consent; asking again when a document or the marketing wording changes | Runout database |
 | Name, phone, optional email, optional Fargo ID and rating, skill | Players signing up for an event | The director runs the event, contacts players, seeds and handicaps | Runout database, visible to that event's director |
 | Team name; captain's name, phone and optional email; each teammate's name and skill level | The captain asking for a spot for a team, from the event's sign-up page on the web or in the Runout phone app (the captain types the teammates' names and skill levels for them) | The director contacts the captain, checks the team fits the event's size and skill cap, and adds the team | Runout database, visible to that event's director. The public sign-up page shows only the names of teams waiting for the host |
 | League team name and roster (display names, captain or player, when each joined or left) | Captains and players in a league; the operator when they bring last season's teams and players into the next season | Running the season: schedule, results, standings | Runout database. League, team names and standings are public; roster names go to the operator and team members |
@@ -46,7 +46,7 @@ We do not collect birth dates, home addresses, payment card numbers (payments, w
 ## Consent
 
 - Making an account needs a yes to the terms and to this notice, each recorded with its version and time. Nothing is pre-ticked.
-- Marketing email is a separate, optional yes that starts off, and can be turned off at any time on the account page.
+- Marketing email is a separate, optional yes that starts off, and can be turned off at any time on the account page. A yes is recorded with the version of the exact words the box showed; when those words change, an older yes to them can't be recorded and the box asks again. Turning it off always works.
 - Signing up for an event without an account: [the sign-up form's consent wording is an open question below].
 - **[Law 25]** Consent must be clear, free, informed, given for specific purposes, requested separately for each purpose, and in simple terms. A minor under 14 needs a parent's consent: [open question below].
 

@@ -2,13 +2,14 @@ import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
+import { ResendConfirm } from "@/components/account/resend-confirm";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import { canSubmitSignUp, createAccount, emptySignUp, ME_ROUTES, OFF_MESSAGE, signUpProblems, type FormProblem, type SignUpForm } from "@/lib/account";
 import { accountPageUrl } from "@/lib/account-auth";
-import { signupVersionLines } from "@runout/api/account-consent";
+import { marketingLabel, signupVersionLines } from "@runout/api/account-consent";
 import { accountDeps } from "@/lib/use-account";
 
 type Field = NonNullable<FormProblem["field"]>;
@@ -23,7 +24,8 @@ export default function SignUpScreen() {
   const [touched, setTouched] = useState<Partial<Record<Field, true>>>({});
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string; field?: FormProblem["field"] } | null>(null);
-  const [sent, setSent] = useState<string | null>(null);
+  // What the form said once sent, and the email it went to (for "send it again"; never kept past this screen).
+  const [sent, setSent] = useState<{ message: string; email: string } | null>(null);
 
   const problems = signUpProblems(form);
   // The versions these boxes agree to, sent with the ticks (createAccount).
@@ -51,8 +53,8 @@ export default function SignUpScreen() {
       setForm(emptySignUp());
       router.replace(ME_ROUTES.account);
     } else if (made.ok) {
+      setSent({ message: made.message, email: form.email.trim() });
       setForm(emptySignUp());
-      setSent(made.message);
     } else {
       setResult({ ok: false, message: made.message, field: made.field });
     }
@@ -64,12 +66,21 @@ export default function SignUpScreen() {
         <Text variant="h1">Check your email</Text>
         <Card>
           <CardHeader>
-            <CardDescription role="status">{sent}</CardDescription>
+            <CardDescription role="status">{sent.message}</CardDescription>
           </CardHeader>
           <CardContent>
             <Button onPress={() => router.replace(ME_ROUTES.signIn)}>
               <Text>Go to sign in</Text>
             </Button>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Didn&apos;t get it?</CardTitle>
+            <CardDescription>It can take a few minutes. Check your spam folder, then send it again to {sent.email}.</CardDescription>
+          </CardHeader>
+          <CardContent className="gap-3">
+            <ResendConfirm email={sent.email} />
           </CardContent>
         </Card>
       </Screen>
@@ -144,7 +155,7 @@ export default function SignUpScreen() {
             </CheckRow>
             <Text variant="muted">{privacyLine}</Text>
             <CheckRow checked={form.marketing} onChange={(v) => set("marketing", v)}>
-              <Text>Email me about new events and features (optional)</Text>
+              <Text>{marketingLabel(true)}</Text>
             </CheckRow>
           </View>
           <View className="flex-row flex-wrap gap-x-4">

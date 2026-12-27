@@ -4,7 +4,7 @@
 // take a small AccountAuthApi so tests run them with a stand-in and never send a real email.
 // No message here ever holds a token or a password: errors become authErrorMessage's words,
 // never the server's own text.
-import { authErrorMessage, checkEmail, checkPassword, LINK_SENT } from "@runout/domain/accounts";
+import { authErrorMessage, checkEmail, checkPassword, LINK_SENT, memoryResendLog, resendConfirmEmail, type ResendLog } from "@runout/domain/accounts";
 import type { AuthApi, Step } from "./auth-steps.ts";
 import { LINK_HOST, WEB_ORIGIN, webUrl } from "./links.ts";
 
@@ -124,4 +124,22 @@ export async function setNewPassword(auth: AccountAuthApi, input: { password: st
   } catch {
     return fail(authErrorMessage(null));
   }
+}
+
+/** The part of supabase-js's auth "send the confirm email again" uses (auth.resend). */
+export interface ResendApi {
+  resend(input: { type: "signup"; email: string; options?: { emailRedirectTo?: string } }): Promise<{ error: AuthError }>;
+}
+
+/** This phone's resend times while the app runs (never the email typed): the once-a-minute and five-an-hour limits (D-A11). */
+const phoneResends: ResendLog = memoryResendLog();
+
+/**
+ * Send the confirm email again, for an account made but not confirmed yet (D-A11). The link comes
+ * back to CONFIRM_LINK like the first one. The same words whether the email has no account, a
+ * confirmed one or a waiting one, with the web's rules and limits (@runout/domain/accounts
+ * resendConfirmEmail), on top of Supabase Auth's own limits.
+ */
+export function resendConfirm(auth: ResendApi, input: { email: string }, log: ResendLog = phoneResends, now: number = Date.now()): Promise<Step> {
+  return resendConfirmEmail({ send: (email) => auth.resend({ type: "signup", email, options: { emailRedirectTo: CONFIRM_LINK } }), log, now }, input.email);
 }
