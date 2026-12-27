@@ -1,5 +1,6 @@
 // /me/memberships: the signed-in person's venue memberships, with when each renews or ends, and
 // cancel (confirm sheet, says when it ends), resume before it ends and remove an ended one.
+// A running one also opens its member pass (app/me/pass.tsx), to show at the hall's counter.
 // The rules and calls are in lib/memberships.ts; this file only lays them out. Joining a plan
 // stays on the web (no checkout in the app).
 import { useRouter } from "expo-router";
@@ -12,7 +13,7 @@ import { ConfirmSheet } from "@/components/signups/confirm-sheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
-import { ME_ROUTES } from "@/lib/account";
+import { ME_ROUTES, passHref } from "@/lib/account";
 import { screenTopPadding } from "@/lib/back";
 import { ordered, rowView, sheetWords, split, type MyMembership } from "@/lib/memberships";
 import { cn } from "@/lib/utils";
@@ -43,6 +44,7 @@ export default function MyMembershipsScreen() {
             onCancel={(id) => act.ask("cancel", id)}
             onResume={(id) => void act.resume(id)}
             onRemove={(id) => act.ask("remove", id)}
+            onPass={(id) => router.push(passHref(id) as never)}
           />
         ))}
       </View>

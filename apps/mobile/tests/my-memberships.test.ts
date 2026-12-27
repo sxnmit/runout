@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { meView } from "../lib/account.ts";
 import { createApi } from "../lib/api.ts";
-import { createMemberships, MEMBERSHIP_PATHS, ordered, rowView, sheetWords, soonText, split, type MyMembership, type ScreenState } from "../lib/memberships.ts";
+import { createMemberships, MEMBERSHIP_PATHS, ordered, rowView, sheetWords, soonText, split, type ListState, type MyMembership, type ScreenState } from "../lib/memberships.ts";
 
 const BASE = "https://runout-dev.example";
 const DAY = 86_400_000;
@@ -350,7 +350,7 @@ const STUBS: Record<string, string> = {
   "@/components/finder/badge": named(["Badge"]),
   "@/components/ui/icon": named(["Icon"]),
   "lucide-react-native": named(["ExternalLink"]),
-  "@/lib/account": `export const ME_ROUTES = { signIn: "/account/sign-in", signUp: "/account/sign-up" };`,
+  "@/lib/account": `export const ME_ROUTES = { signIn: "/account/sign-in", signUp: "/account/sign-up" }; export const passHref = (id) => "/me/pass?id=" + encodeURIComponent(id);`,
   "@/lib/utils": `export const cn = (...c) => c.filter(Boolean).join(" ");`,
   "@/lib/use-memberships": `const rec = (name) => (...args) => { ${W}.calls.push({ name, args }); };
 export function useMemberships() { return { state: ${W}.state, act: { load: rec("load"), ask: rec("ask"), close: rec("close"), confirm: rec("confirm"), resume: rec("resume") } }; }`,
@@ -614,7 +614,8 @@ test("J1: a server error on pull to refresh keeps the list and shows the error a
   await c.load(true);
   assert.equal(seen.length, 2);
   const l = c.state().list;
-  assert.deepEqual(l, { kind: "ready", rows: [mem()], stale: "Runout had a problem. Try again." });
+  // The name and the last good check stay from the first read (the member pass judges how current it is).
+  assert.deepEqual(l, { kind: "ready", rows: [mem()], stale: "Runout had a problem. Try again.", holder: null, checkedAt: NOW });
   assert.equal(c.state().refreshing, false);
 });
 
@@ -716,7 +717,8 @@ test("J1-J4: a cancel, resume or remove still running at a sign-out and new sign
       assert.equal(st.error, null, `${why}: no error from the last account`);
       assert.equal(st.busy, null, why);
       assert.equal(st.ask, null, why);
-      assert.deepEqual(st.list, { kind: "ready", rows: [next], stale: null }, `${why}: the next account's list stays as read`);
+      const l = st.list as Extract<ListState, { kind: "ready" }>;
+      assert.deepEqual({ kind: l.kind, rows: l.rows, stale: l.stale }, { kind: "ready", rows: [next], stale: null }, `${why}: the next account's list stays as read`);
       assert.equal(seen.length, 3, `${why}: the late answer sends no reread`);
       // The next person can use their own list straight away.
       c.ask("cancel", "next-1");

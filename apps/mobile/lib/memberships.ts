@@ -149,8 +149,12 @@ export type ListState =
   /** No answer from Runout and nothing loaded yet. */
   | { kind: "offline"; message: string }
   | { kind: "error"; message: string }
-  /** `stale`: the last reread got no answer, so this is what was loaded before. */
-  | { kind: "ready"; rows: MyMembership[]; stale: string | null };
+  /**
+   * `stale`: the last reread got no answer, so this is what was loaded before. `holder`: the
+   * person's name as a hall's member list shows it; `checkedAt`: when Runout last answered (the
+   * member pass says how current it is). Both left out by older callers.
+   */
+  | { kind: "ready"; rows: MyMembership[]; stale: string | null; holder?: string | null; checkedAt?: number };
 
 export const OFF_WORDS = "This version of the app can't sign in, so memberships aren't available here.";
 const NO_SERVER = "This version of the app isn't set up to reach Runout.";
@@ -158,8 +162,12 @@ const NO_SERVER = "This version of the app isn't set up to reach Runout.";
 const isOffline = (code: string) => code === "offline" || code === "timeout";
 
 /** What a list read means for the screen. `before` is what was on screen, kept when the reread gets no answer. */
-export function listFrom(reply: ApiCall<{ memberships: MyMembership[] }>, before: ListState): ListState {
-  if (reply.ok) return { kind: "ready", rows: Array.isArray(reply.data?.memberships) ? reply.data.memberships : [], stale: null };
+export function listFrom(reply: ApiCall<{ memberships: MyMembership[]; holder?: string | null }>, before: ListState, at?: number): ListState {
+  if (reply.ok) {
+    const rows = Array.isArray(reply.data?.memberships) ? reply.data.memberships : [];
+    if (at === undefined) return { kind: "ready", rows, stale: null };
+    return { kind: "ready", rows, stale: null, holder: typeof reply.data?.holder === "string" ? reply.data.holder : null, checkedAt: at };
+  }
   if (reply.code === "not-signed-in") return { kind: "signed-out" };
   if (reply.code === "no-server") return { kind: "off", message: NO_SERVER };
   if (isOffline(reply.code)) {
@@ -287,10 +295,11 @@ export function createMemberships(deps: MembershipsDeps, emit: (s: ScreenState) 
     if (pull) set({ refreshing: true });
     else if (state.list.kind !== "ready") set({ list: { kind: "loading" } });
     const g = gen;
-    const reply = await deps.api.get<{ memberships: MyMembership[] }>(MEMBERSHIP_PATHS.mine, { auth: "required" });
+    const reply = await deps.api.get<{ memberships: MyMembership[]; holder?: string | null }>(MEMBERSHIP_PATHS.mine, { auth: "required" });
     if (g !== gen) return;
     reading = false;
-    set({ list: listFrom(reply, state.list), refreshing: false, now: deps.now() });
+    const at = deps.now();
+    set({ list: listFrom(reply, state.list, at), refreshing: false, now: at });
   }
 
   /**
@@ -334,8 +343,11 @@ export function createMemberships(deps: MembershipsDeps, emit: (s: ScreenState) 
       if (reply.code === "not-signed-in") set({ ask: null, list: { kind: "signed-out" } });
       return;
     }
-    const rows = state.list.kind === "ready" ? afterDone(state.list.rows, kind, id, reply.data) : [];
-    set({ busy: null, ask: null, said: doneWords(kind, m, now), list: { kind: "ready", rows, stale: null }, now: deps.now() });
+    const was = state.list.kind === "ready" ? state.list : null;
+    const rows = was ? afterDone(was.rows, kind, id, reply.data) : [];
+    // The name and the last check stay as they were (the reread updates them).
+    const facts = was?.checkedAt !== undefined ? { holder: was.holder ?? null, checkedAt: was.checkedAt } : {};
+    set({ busy: null, ask: null, said: doneWords(kind, m, now), list: { kind: "ready", rows, stale: null, ...facts }, now: deps.now() });
     await load(true);
   }
 

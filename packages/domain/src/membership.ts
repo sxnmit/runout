@@ -108,7 +108,7 @@ export function addInterval(at: number, interval: Interval): number {
 }
 
 /** Whether the membership counts (member pricing, the venue's member list) at `now`. */
-export function isMember(m: Membership, now: number): boolean {
+export function isMember(m: Pick<Membership, "status" | "periodEnd">, now: number): boolean {
   if (m.status !== "active" && m.status !== "cancelling" && m.status !== "past_due") return false;
   return m.periodEnd !== null && m.periodEnd > now;
 }

@@ -16,6 +16,10 @@ Venue owner or manager
 4. See members (staff can too): name, plan, status, when the period ends, when it will cancel. Filter by status.
    No email or phone in the list.
 5. Cancel a member's membership (owner or manager): it ends at the end of the paid period.
+6. Check a member at the counter (audit Dec 27, web and phone): Find a member narrows the loaded list by name
+   (start of any name word, any case, accents ignored; it sends nothing and shows nothing the list didn't), and
+   each row says Member or Not a member right now (member prices apply now). The member shows their pass; staff
+   compare it with the row. Rules: @runout/domain/member-check.
 
 Player
 1. See a venue's plans (no sign-in needed), cheapest first.
@@ -40,6 +44,10 @@ Player
 6. Payment fails: past_due; member pricing stays until the period ends while Stripe retries.
 7. Remove a membership from my list: allowed when pending (never charged) or ended; a live one must be cancelled first.
 8. Rejoin after it ended.
+10. Member pass (web /memberships/pass/:id, phone Me > My memberships > Show member pass, while it runs): the hall,
+    my name as the hall's member list shows it, Member or Not a member right now, the plan and the staff list's own
+    status line, a clock ticking to the second and when Runout last answered (after 5 minutes it asks to check
+    again and stops looking current). No id, code, email or phone. It reads only GET /me.
 
 Stripe webhook
 - Signed with Stripe's scheme (t=..., v1=HMAC-SHA256), 5 minute tolerance. Bad, old or missing signature: 400, nothing changes.
@@ -145,7 +153,8 @@ Staff (Bearer token, venue role)
 Player (Bearer token)
 - POST   /venues/:venueId/plans/:planId/join -> 201 { membership (status pending), checkoutUrl }. billing null -> 503 and no membership made.
   Refusals -> 409. A pending one for the same plan is replaced, not duplicated (ASSUMED small).
-- GET    /me -> 200 { memberships: (Membership & { planName; venueName })[] } the caller's only.
+- GET    /me -> 200 { memberships: (Membership & { planName; venueName })[]; holder: string | null } the caller's only;
+  holder is the caller's own display name, read as the staff member list reads it (null with no account).
 - POST   /me/:membershipId/cancel -> 200 { membership } cancelling, cancelAt = periodEnd; billing.cancelAtPeriodEnd(subscriptionId). Someone else's -> 404.
 - POST   /me/:membershipId/resume -> 200 { membership } active; billing.resume(subscriptionId).
 - DELETE /me/:membershipId -> 200 when removable (pending: no charge ever made, or cancelled); live -> 409 cancelFirst.

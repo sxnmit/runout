@@ -21,6 +21,7 @@ import { parseDirectorLink } from "@/lib/event-venue";
 import { authClient, authEnabled } from "@/lib/auth";
 import { useNow } from "@/components/ui";
 import { rowView } from "@/lib/membership-row";
+import { cleanSearch, counterWord, MAX_SEARCH, searchLine, searchMembers, showsPass } from "@runout/domain/member-check";
 import { HallRequests } from "@/components/hall-requests";
 import "@/app/memberships.css";
 
@@ -102,6 +103,9 @@ function SignInFirst({ what }: { what: string }) {
 }
 
 const OFF = "Accounts aren't switched on in this build, so memberships aren't either.";
+
+// The member pass page (components/member-pass.tsx) uses the same frame, sign-in and words.
+export { Page as MembershipsPage, Said, SignInFirst, useSession as useMembershipSession, tokenOf, OFF as MEMBERSHIPS_OFF };
 
 // ---------------------------------------------------------------------------
 // A venue's plans (public), and joining one
@@ -222,6 +226,11 @@ function MyRow({ m, client, onChange, onSay }: { m: MyMembership; client: Member
                 : `, ended ${day(m.periodEnd)}`)}
       </p>
       <div className="memberships-actions">
+        {showsPass(m, now) && (
+          <Link className="btn primary" href={`/memberships/pass/${encodeURIComponent(m.id)}`}>
+            Show member pass
+          </Link>
+        )}
         {v.resume && (
           <button className="btn" disabled={busy} onClick={() => void act("resume")}>
             Keep my membership
@@ -400,6 +409,8 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
   const [events, setEvents] = useState<VenueEvent[] | null>(null);
   const [link, setLink] = useState("");
   const [filter, setFilter] = useState<MembershipStatus | "">("");
+  // The counter's name search: over the rows already loaded, so it shows staff nothing new.
+  const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const [failed, setFailed] = useState("");
@@ -433,6 +444,7 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
   if (session.kind === "signed-out") return <Page eyebrow="Venue" title="Memberships"><SignInFirst what="manage this venue's memberships" /></Page>;
   if (forbidden) return <Page eyebrow="Venue" title="Memberships"><p className="banner" role="alert">{"Only this venue's staff can see its members."}</p></Page>;
   const c = membershipClient(token);
+  const shownMembers = members === null ? [] : searchMembers(members, search);
   const say = (text: string) => {
     setSaid(text);
     setFailed("");
@@ -586,14 +598,32 @@ export function ManageMemberships({ venueId }: { venueId: string }) {
             </select>
           </label>
         </div>
+        <label className="field">
+          <span>Find a member</span>
+          <input
+            type="search"
+            value={search}
+            maxLength={MAX_SEARCH}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Type a name"
+            onChange={(e) => setSearch(cleanSearch(e.target.value))}
+          />
+          <span className="muted">Check a member at the counter: their member pass shows the same plan and status as this list.</span>
+        </label>
+        <p className={members !== null && searchLine(shownMembers.length, members.length, search) ? "muted" : "visually-hidden"} role="status" aria-live="polite">
+          {members !== null ? (searchLine(shownMembers.length, members.length, search) ?? "") : ""}
+        </p>
         {members === null && <p className="empty">Loading</p>}
         {members !== null && members.length === 0 && <p className="empty">No members to show.</p>}
-        {members !== null && members.length > 0 && (
+        {members !== null && shownMembers.length > 0 && (
           <ul className="memberships-list" aria-label="Members">
-            {members.map((m) => (
+            {shownMembers.map((m) => (
               <li key={m.membershipId} className="card memberships-row">
                 <span>
-                  <strong>{m.name ?? "A player"}</strong> {m.planName}
+                  <strong>{m.name ?? "A player"}</strong> {m.planName}{" "}
+                  {/* The same word the member's pass shows, by the same rule (member prices apply now). */}
+                  <span className={`memberships-counter${counterWord(m, now).member ? " member" : ""}`}>{counterWord(m, now).word}</span>
                   <br />
                   <span className="muted">
                     {STATUS_WORDS[m.status]}

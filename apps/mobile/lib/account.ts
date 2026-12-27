@@ -41,7 +41,14 @@ export const ME_ROUTES = {
   settings: "/account/settings",
   signups: "/me/signups",
   memberships: "/me/memberships",
+  /** One membership's member pass, to show at a hall's counter (?id=<membership id>). */
+  pass: "/me/pass",
+  /** The player's own rankings page (opened from Me and the Play tab). */
+  rankings: "/rankings/me",
 } as const;
+
+/** The member pass for one membership. */
+export const passHref = (membershipId: string) => `${ME_ROUTES.pass}?id=${encodeURIComponent(membershipId)}`;
 
 /** shown: the versions of the terms and the privacy notice the form shows next to their boxes, and sends with the ticks. */
 export type SignUpForm = { displayName: string; email: string; password: string; terms: boolean; privacy: boolean; marketing: boolean; shown: SignupShown };
@@ -360,6 +367,7 @@ export async function finishProfile(
 const SETTINGS_LINK = { label: "Settings", href: ME_ROUTES.settings };
 const SIGNUPS_LINK = { label: "My sign-ups", href: ME_ROUTES.signups };
 const MEMBERSHIPS_LINK = { label: "My memberships", href: ME_ROUTES.memberships };
+const RANKINGS_LINK = { label: "My rankings", href: ME_ROUTES.rankings };
 
 export function meView(state: AccountState): MeView {
   switch (state.kind) {
@@ -388,7 +396,7 @@ export function meView(state: AccountState): MeView {
         heading: state.account.displayName,
         detail: `Signed in as ${state.email}`,
         signedIn: true,
-        links: [SIGNUPS_LINK, MEMBERSHIPS_LINK, { label: "Account", href: ME_ROUTES.account }, SETTINGS_LINK],
+        links: [SIGNUPS_LINK, MEMBERSHIPS_LINK, RANKINGS_LINK, { label: "Account", href: ME_ROUTES.account }, SETTINGS_LINK],
       };
   }
 }

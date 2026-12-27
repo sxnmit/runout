@@ -498,3 +498,39 @@ test("SC6: what an owner typed in the invite boxes goes when the list leaves the
   assert.equal(box().props.value, "", "the next owner's email box is empty");
   assert.equal(of(draw(Staff), "Choices", (e) => e.props.label === "Role")[0].props.value, "staff", "and the role is back to staff");
 });
+
+// ---- the counter's name search (audit Dec 27, item 6) -----------------------------------------
+
+test("SM5: Find a member narrows the loaded list by name and counts; it reads nothing new and shows no new field", async () => {
+  const Members = await screen("app/venues/manage/[venueId]/memberships.tsx");
+  world.state = plansState("staff");
+  const before = draw(Members);
+  const field = () => of(draw(Members), "Field", (e) => e.props.label === "Find a member")[0];
+  assert.ok(field(), "the search box is there for plain staff too");
+  const names = (tree: unknown) => of(tree, "CardTitle").map((t) => textOf(t.props.children)).filter((x) => x === "Zoe Ng" || x === "Al Wu");
+  assert.deepEqual(names(before), ["Zoe Ng", "Al Wu"]);
+
+  (field().props.onChangeText as (t: string) => void)("zo");
+  const found = draw(Members);
+  assert.deepEqual(names(found), ["Zoe Ng"]);
+  assert.ok(textOf(found).includes('1 of 2 members fit "zo".'), textOf(found));
+  assert.deepEqual(world.calls, [], "typing sends nothing");
+  // Nothing appears that the list didn't already show.
+  for (const bit of ["u-zoe", "@", "555", "m-1"]) assert.ok(!textOf(found).includes(bit), bit);
+
+  (field().props.onChangeText as (t: string) => void)("nobody");
+  const none = draw(Members);
+  assert.deepEqual(names(none), []);
+  assert.match(textOf(none), /Nobody on this list is called "nobody"/);
+
+  (field().props.onChangeText as (t: string) => void)("x".repeat(400));
+  assert.equal(String(field().props.value).length, 60, "a pasted page is cut");
+});
+
+test("SM6: each member's pill says Member or Not a member right now by the pass's own rule", async () => {
+  const Members = await screen("app/venues/manage/[venueId]/memberships.tsx");
+  world.state = plansState("staff");
+  const pills = of(draw(Members), "Badge").map((b) => textOf(b.props.children));
+  assert.ok(pills.includes("Member"), pills.join(", "));
+  assert.ok(pills.includes("Not a member right now"), "Al Wu's failed renewal is past its paid time");
+});

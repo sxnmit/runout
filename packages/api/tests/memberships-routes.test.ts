@@ -394,3 +394,40 @@ rt("past_due then a paid invoice brings the member back to active", async () => 
   const m = (await s.call("GET", "/me", { as: U_ANN })).body.data.memberships.find((x: { id: string }) => x.id === id);
   assert.equal(m.status, "active");
 });
+
+// ---- counter check (audit Dec 27, item 6): the member pass shows what the staff list shows ----
+
+rt("member pass: GET /me names only the caller, as the staff list names them; the pass and the staff row say the same", async () => {
+  const { memberPass, staffLine, counterWord } = await import("@runout/domain/member-check");
+  const s = await setup();
+  const p = await plan(s.call);
+  const id = await member(s, p.id);
+  const ann = await s.call("GET", "/me", { as: U_ANN });
+  assert.equal(ann.status, 200);
+  assert.equal(ann.body.data.holder, "Ann Lee");
+  const staff = await s.call("GET", `/venues/${SHY}/members`, { as: U_STAFF });
+  const row = staff.body.data.members.find((x: { membershipId: string }) => x.membershipId === id);
+  assert.equal(row.name, ann.body.data.holder, "the pass's name is the staff list's name");
+  const mine = ann.body.data.memberships.find((x: { id: string }) => x.id === id);
+  const pass = memberPass(mine, ann.body.data.holder, s.clock.now);
+  assert.equal(pass.line, staffLine(row.status, row.periodEnd), "the pass line is the staff row's line");
+  assert.equal(pass.headline, counterWord(row, s.clock.now).word);
+  assert.equal(pass.member, true);
+
+  // Nobody else's name or ids ride along: not other staff, not other members.
+  const text = JSON.stringify(ann.body);
+  for (const other of ["Bob Ray", "Olive Owner", "Max Manager", "Sam Staff", "Oscar Other", U_BOB, U_OWNER, U_STAFF]) assert.ok(!text.includes(other), other);
+  assert.doesNotMatch(text, /email|phone/i);
+
+  // Bob, with no membership, gets his own name and nothing of Ann's.
+  const bob = await s.call("GET", "/me", { as: U_BOB });
+  assert.equal(bob.body.data.holder, "Bob Ray");
+  assert.equal(bob.body.data.memberships.length, 0);
+  assert.ok(!JSON.stringify(bob.body).includes("Ann Lee"));
+
+  // A sign-in with no Runout account yet: no name, nothing else.
+  const nobody = await s.call("GET", "/me", { as: "00000000-0000-4000-8000-0000000000e9" });
+  assert.equal(nobody.status, 200, JSON.stringify(nobody.body));
+  assert.deepEqual(nobody.body.data, { memberships: [], holder: null });
+  assert.equal((await s.call("GET", "/me")).status, 401, "signed out: nothing");
+});

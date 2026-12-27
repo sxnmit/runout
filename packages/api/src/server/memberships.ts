@@ -571,7 +571,10 @@ async function mine({ store, userId }: Ctx) {
     const plans = new Map((await tx.plansById([...new Set(rows.map((m) => m.planId))])).map((p) => [p.id, p]));
     const venues = new Map<string, string>();
     for (const id of new Set(rows.map((m) => m.venueId))) venues.set(id, (await tx.venue(id))?.name ?? "");
-    return { memberships: rows.map((m) => ({ ...view(m), planName: plans.get(m.planId)?.name ?? "", venueName: venues.get(m.venueId) ?? "" })) };
+    // holder: the caller's own display name, read the way a hall's member list reads it, so the
+    // member pass shows the same name staff see (@runout/domain/member-check). Only ever the caller's own.
+    const holder = (await tx.names([userId as string])).get(userId as string) ?? null;
+    return { memberships: rows.map((m) => ({ ...view(m), planName: plans.get(m.planId)?.name ?? "", venueName: venues.get(m.venueId) ?? "" })), holder };
   });
 }
 
