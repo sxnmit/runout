@@ -1,20 +1,23 @@
 // /venues/<id>: a hall's page (journey V3), the same as the web venue page for the same hall:
-// photos, where, contact, hours with open now, tables by size, upcoming events, about. A Runout
-// event opens its event screen. GET /api/v1/venue-profiles/:id, with the sign-in token when
+// photos, where, contact, hours with open now, tables by size, upcoming events, about. The
+// events are the hall's one list (Runout events at the hall by themselves, and what its staff
+// posted), each marked with its kind; a Runout event opens its event screen. GET /api/v1/venue-profiles/:id, with the sign-in token when
 // someone is signed in, so a hall's owner sees their hidden hall with the web's note. Below the
 // events: the leagues played there (GET /api/v1/leagues/at/:id, 0237, no sign-in) and, when the
 // hall's staff linked their venue account, the hall's own leaderboard.
 import { TABLE_SIZES, TABLE_SIZE_LABELS, WEEKDAYS } from "@runout/domain/venue-finder";
 import type { VenueDetailReply } from "@runout/api/venue-finder-contract";
+import { POST_HINT } from "@runout/api/hall-events-view";
 import { router, useLocalSearchParams } from "expo-router";
-import { ChevronLeft, ChevronRight, Globe, Mail, Phone } from "lucide-react-native";
+import { ChevronLeft, Globe, Mail, Phone } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Image, Linking, Pressable, ScrollView, View } from "react-native";
+import { Image, Linking, ScrollView, View } from "react-native";
 import { Badge } from "@/components/finder/badge";
 import { fetchHall } from "@/components/finder/data";
 import { fetchHallLeagues, hallLeaguesView, type LeaguesAtHallReply } from "@/components/finder/hall-leagues";
 import { HallLeaguesCard, HallRankingsCard } from "@/components/finder/hall-leagues-card";
-import { eventWhen, hoursText, safeWebsite, telHref, venueErrorView } from "@/components/finder/format";
+import { hoursText, safeWebsite, telHref, venueErrorView } from "@/components/finder/format";
+import { HallEventRow } from "@/components/finder/hall-event-row";
 import { Loading, Problem } from "@/components/finder/states";
 import { HallMemberships } from "@/components/memberships/hall-memberships";
 import { Screen } from "@/components/screen";
@@ -209,36 +212,11 @@ export default function HallScreen() {
         </CardHeader>
         <CardContent className="gap-3">
           {events.length === 0 ? (
-            <Text variant="muted">Nothing posted yet.</Text>
+            <Text variant="muted">Nothing coming up here yet.</Text>
           ) : (
-            events.map((e) => {
-              const when = eventWhen(e.startsAt, v.timezone);
-              const body = (
-                <View className="flex-1 gap-0.5">
-                  <Text variant="h3">{e.title}</Text>
-                  <Text variant="muted">{when}</Text>
-                  {e.note ? <Text variant="small">{e.note}</Text> : null}
-                </View>
-              );
-              return e.eventId ? (
-                <Pressable
-                  key={e.id}
-                  role="link"
-                  accessibilityLabel={`${e.title}, ${when}`}
-                  accessibilityHint="Opens the event"
-                  onPress={() => router.push(`/event/${encodeURIComponent(e.eventId!)}` as never)}
-                  className="min-h-11 flex-row items-center gap-2 rounded-control active:bg-accent"
-                >
-                  {body}
-                  <Icon as={ChevronRight} size={18} className="text-muted-foreground" />
-                </Pressable>
-              ) : (
-                <View key={e.id} className="min-h-11 flex-row items-center">
-                  {body}
-                </View>
-              );
-            })
+            events.map((e) => <HallEventRow key={e.id} event={e} timezone={v.timezone} />)
           )}
+          {canEdit ? <Text variant="caption">{POST_HINT} Posting is on the Runout website.</Text> : null}
         </CardContent>
       </Card>
 

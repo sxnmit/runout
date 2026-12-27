@@ -8,8 +8,10 @@
 // Which halls: the venue finder's own search (checkFinderQuery): near a point when both
 // latitude and longitude are given (radiusKm 1 to 250, default 25), otherwise in a city. At
 // most 50 halls, as the finder. Hidden halls never appear.
-// Which events: each hall's posted events that are still upcoming or running (the hall page's
-// list), ending at or after `from` and starting at or before `to`. `from` and `to` are ISO
+// Which events: each hall's one upcoming list, as its page shows it (the posted events still
+// upcoming or running, and the Runout events put at the hall, dated today or later at the
+// hall), ending at or after `from` and starting at or before `to`. A Runout event with only a
+// day runs to the end of that day. `from` and `to` are ISO
 // dates (2027-01-08, read as UTC midnight) or ISO date-times. `from` defaults to now and is
 // never earlier than now; `to` defaults to 60 days after `from` and may be at most 366 days
 // after it. In start order, then by hall, at most MAX_UPCOMING; `truncated` says more matched.
@@ -55,7 +57,7 @@ export type UpcomingRunout = Omit<SignupSummary, "confirmed"> & {
 };
 
 export type UpcomingEvent = {
-  /** The hall's posted event's id. */
+  /** The hall's posted event's id, or runout-<eventId> for a Runout event at the hall. */
   id: string;
   title: string;
   startsAt: string;
@@ -66,6 +68,10 @@ export type UpcomingEvent = {
   hall: UpcomingHall;
   /** Null without an eventId, or when that event takes no sign-ups. */
   runout: UpcomingRunout | null;
+  /** The hall page's own kind for the row (VenueEvent's): posted by the hall, or a Runout event at the hall. */
+  kind: "posted" | "runout";
+  /** Only the day is known (2027-01-08): show the day, no time. Null otherwise. */
+  day: string | null;
 };
 
 export type UpcomingReply = {

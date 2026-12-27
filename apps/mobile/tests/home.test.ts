@@ -127,8 +127,8 @@ test("Next up offline as a whole shows the card's error", async () => {
 
 const venue = (id: string, over: Partial<FinderResult> = {}): FinderResult =>
   ({ id, name: `Hall ${id}`, city: "Toronto", distanceKm: 2.36, upcomingEvents: 1, openNow: true, ...over }) as FinderResult;
-const vEvent = (id: string, startsAt: Date, over: Partial<VenueEvent> = {}): VenueEvent => ({ id, title: `Event ${id}`, startsAt: startsAt.toISOString(), endsAt: null, eventId: null, note: "", ...over });
-const detail = (v: FinderResult, events: VenueEvent[]): VenueDetailReply => ({ venue: v, events, openNow: true, canEdit: false });
+const vEvent = (id: string, startsAt: Date, over: Partial<VenueEvent> = {}): VenueEvent => ({ id, title: `Event ${id}`, startsAt: startsAt.toISOString(), endsAt: null, eventId: null, note: "", kind: "posted", day: null, postedIds: [id], ...over });
+const detail = (v: FinderResult, events: VenueEvent[]): VenueDetailReply => ({ venue: v, events, openNow: true, canEdit: false, undatedRunout: 0 });
 
 test("Near you lists the soonest upcoming events across the nearest halls", () => {
   const a = venue("a");

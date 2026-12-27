@@ -64,6 +64,8 @@ const event = (over: Partial<UpcomingEvent> = {}): UpcomingEvent => ({
   eventId: null,
   hall: hall(),
   runout: null,
+  kind: "posted",
+  day: null,
   ...over,
 });
 const runout = (over: Partial<NonNullable<UpcomingEvent["runout"]>> = {}): NonNullable<UpcomingEvent["runout"]> => ({

@@ -320,6 +320,7 @@ async function loadPage(h: { current: Harness | null }) {
     "next/navigation": mod(`export const useRouter = () => ${H}.router;`),
     "@/components/site-nav": mod(`export function SiteHeader() { return null; }`),
     "@runout/api/upcoming-client": pathToFileURL(join(repo, "packages/api/src/upcoming-client.ts")).href,
+    "@runout/api/hall-events-view": pathToFileURL(join(repo, "packages/api/src/hall-events-view.ts")).href,
     "@/lib/upcoming-view": pathToFileURL(join(root, "lib/upcoming-view.ts")).href,
   };
   // Style sheets draw nothing here.
@@ -342,6 +343,8 @@ const event = (over: Partial<UpcomingEvent> = {}): UpcomingEvent => ({
   eventId: null,
   hall: { id: "hall-1", name: "Shy Lounge", addressLine: "1 King St W", city: "Toronto", region: "ON", timezone: "America/Toronto", distanceKm: null },
   runout: null,
+  kind: "posted",
+  day: null,
   ...over,
 });
 const cityReply: UpcomingReply = { mode: "city", city: "Toronto", events: [event({ id: "city-1", title: "Thursday 8-ball" })], truncated: false } as UpcomingReply;

@@ -17,6 +17,7 @@
     "./venue-finder-contract": "./src/venue-finder-contract.ts",
     "./venue-finder-client": "./src/venue-finder-client.ts",
     "./upcoming-contract": "./src/upcoming-contract.ts",
+    "./hall-events-view": "./src/hall-events-view.ts",
     "./upcoming-client": "./src/upcoming-client.ts",
     "./membership-client": "./src/membership-client.ts",
     "./client": "./src/client.ts",

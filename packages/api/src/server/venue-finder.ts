@@ -11,6 +11,7 @@ import {
   checkVenueEvent,
   checkVenueProfile,
   deleteConfirmed,
+  hallEvents,
   isOpenAt,
   isAdmin,
   mayDo,
@@ -19,10 +20,12 @@ import {
   MAX_OWNED_VENUES,
   MAX_RESULTS,
   MAX_UPCOMING_EVENTS,
+  runoutFromDay,
   TABLE_SIZES,
+  type HallEvent,
   type TableSize,
 } from "@runout/domain/venue-finder";
-import type { AccountStore, VenueFinderStore, VenueProfileRow } from "@runout/db/server";
+import type { AccountStore, VenueDetailRow, VenueFinderStore, VenueFoundRow, VenueProfileRow } from "@runout/db/server";
 import type {
   AddedEventReply,
   CreatedVenueReply,
@@ -53,6 +56,18 @@ export const NOT_ACCOUNT_OWNER = "Only an owner of that venue account can link i
 export const NO_VENUE_ACCOUNT = "There is no such venue account.";
 export const LINK_HELD = "This hall page is linked to a venue account you don't own. Only an owner of that venue account, the hall page's owner or a Runout admin can unlink it, and only an owner of that account can change it.";
 const NOT_ADMIN = "Only a Runout admin can do this.";
+export const RUNOUT_HERE = "That Runout event is at this hall, so it's already on the hall's list by itself. Post here only what Runout doesn't run.";
+export const RUNOUT_ELSEWHERE = "That Runout event is at another hall, so it can't go on this hall's list.";
+
+/**
+ * A hall's one upcoming list (@runout/domain/venue-finder hallEvents): its posted events and
+ * the Runout events put at the venue account behind it, in the hall's own time zone. A hall
+ * page with no venue account linked has only its posts. One more read when it has one.
+ */
+export async function hallList(store: VenueFinderStore, row: Pick<VenueDetailRow, "venueId" | "timezone" | "events">, now: number): Promise<{ events: HallEvent[]; undated: number }> {
+  const runout = row.venueId ? ((await store.runoutAt([row.venueId], runoutFromDay(now))).get(row.venueId) ?? []) : [];
+  return hallEvents(row.events, runout, row.timezone, now);
+}
 
 /** The caller's roles: none when signed out or before they make an account. */
 export async function rolesFor(accounts: AccountStore | undefined, userId: string | null): Promise<Role[] | null> {
@@ -95,6 +110,26 @@ const openNow = (row: VenueProfileRow, now: number) => {
   }
 };
 
+/**
+ * Each found hall's count of upcoming events as its own page lists them (hallList), so a
+ * finder card never says fewer than the page shows. A hall with no venue account linked keeps
+ * the finder's own count of its posts. Two more reads, and only when a found hall is linked.
+ */
+async function listCounts(store: VenueFinderStore, rows: VenueFoundRow[], now: number): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  const linked = rows.filter((r) => r.venueId !== null);
+  if (linked.length === 0) return counts;
+  const withPosts = linked.filter((r) => r.upcomingEvents > 0).map((r) => r.id);
+  const posted = withPosts.length > 0 ? await store.upcomingEvents(withPosts, new Date(now)) : new Map();
+  const runout = await store.runoutAt([...new Set(linked.map((r) => r.venueId!))], runoutFromDay(now));
+  for (const r of linked) {
+    const posts = r.upcomingEvents > 0 ? posted.get(r.id) : [];
+    // No entry: hidden or deleted since the finder read; its own count stands.
+    if (posts) counts.set(r.id, hallEvents(posts, runout.get(r.venueId!) ?? [], r.timezone, now).events.length);
+  }
+  return counts;
+}
+
 export async function findVenues(store: VenueFinderStore, query: Record<string, string | null>, now: number): Promise<VenueOutcome<FinderReply>> {
   const checked = checkFinderQuery(query);
   if (!checked.ok) return no("invalid", checked.message, checked.field);
@@ -102,19 +137,21 @@ export async function findVenues(store: VenueFinderStore, query: Record<string, 
   const at = new Date(now);
   if (q.mode === "near") {
     const rows = await store.findNear(q.latitude, q.longitude, q.radiusKm, at, MAX_RESULTS);
+    const counts = await listCounts(store, rows, now);
     return ok({
       mode: "near",
       latitude: q.latitude,
       longitude: q.longitude,
       radiusKm: q.radiusKm,
-      results: rows.map((r) => ({ ...profileOf(r), distanceKm: r.distanceKm, upcomingEvents: r.upcomingEvents, openNow: openNow(r, now) })),
+      results: rows.map((r) => ({ ...profileOf(r), distanceKm: r.distanceKm, upcomingEvents: counts.get(r.id) ?? r.upcomingEvents, openNow: openNow(r, now) })),
     });
   }
   const rows = await store.findInCity(q.cityKey, at, MAX_RESULTS);
+  const counts = await listCounts(store, rows, now);
   return ok({
     mode: "city",
     city: q.city,
-    results: rows.map((r) => ({ ...profileOf(r), distanceKm: null, upcomingEvents: r.upcomingEvents, openNow: openNow(r, now) })),
+    results: rows.map((r) => ({ ...profileOf(r), distanceKm: null, upcomingEvents: counts.get(r.id) ?? r.upcomingEvents, openNow: openNow(r, now) })),
   });
 }
 
@@ -129,7 +166,9 @@ export async function venueDetail(
   const roles = (await rolesFor(accounts, input.userId)) ?? [];
   const isOwner = input.userId !== null && row.owners.includes(input.userId);
   if (!mayView(roles, row.hidden, isOwner)) return no("not-found", NO_VENUE);
-  return ok({ venue: profileOf(row), events: row.events, openNow: openNow(row, input.now), canEdit: mayDo(roles, "edit", isOwner) });
+  const canEdit = mayDo(roles, "edit", isOwner);
+  const list = await hallList(store, row, input.now);
+  return ok({ venue: profileOf(row), events: list.events, openNow: openNow(row, input.now), canEdit, undatedRunout: canEdit ? list.undated : 0 });
 }
 
 export async function myVenues(store: VenueFinderStore, accounts: AccountStore | undefined, userId: string): Promise<VenueOutcome<MyVenuesReply>> {
@@ -168,7 +207,7 @@ async function mayChange(
   venueId: string | null,
   action: "edit" | "hide" | "delete" | "post-event" | "link-account",
   now: number,
-): Promise<VenueOutcome<{ name: string; hidden: boolean }>> {
+): Promise<VenueOutcome<{ name: string; hidden: boolean; venueAccountId: string | null }>> {
   if (!venueId) return no("not-found", NO_VENUE);
   const row = await store.get(venueId, new Date(now));
   if (!row) return no("not-found", NO_VENUE);
@@ -177,7 +216,7 @@ async function mayChange(
   // A hidden venue that isn't yours is "no such venue", as for a read.
   if (!mayView(roles, row.hidden, isOwner)) return no("not-found", NO_VENUE);
   if (!mayDo(roles, action, isOwner)) return no("forbidden", NOT_YOURS);
-  return ok({ name: row.name, hidden: row.hidden });
+  return ok({ name: row.name, hidden: row.hidden, venueAccountId: row.venueId });
 }
 
 export async function updateVenue(
@@ -227,6 +266,12 @@ export async function addVenueEvent(
   if (!allowed.ok) return allowed;
   const checked = checkVenueEvent(input.body, input.now);
   if (!checked.ok) return no("invalid", checked.message, checked.field);
+  // A Runout event at a hall is listed by itself: at this hall it would show twice, at
+  // another hall it would send players to the wrong place. One at no hall may be posted.
+  if (checked.value.eventId) {
+    const at = await store.eventHall(checked.value.eventId);
+    if (at !== null) return no("conflict", at === allowed.reply.venueAccountId ? RUNOUT_HERE : RUNOUT_ELSEWHERE, "eventId");
+  }
   const id = await store.addEvent(input.userId, input.venueId!, checked.value, new Date(input.now), MAX_UPCOMING_EVENTS);
   if (id === "no-venue") return no("not-found", NO_VENUE);
   if (id === "too-many") return no("refused", `A venue can list at most ${MAX_UPCOMING_EVENTS} upcoming events. Remove one first.`);

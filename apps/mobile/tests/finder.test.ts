@@ -54,6 +54,8 @@ const event = (over: Partial<UpcomingEvent> = {}): UpcomingEvent => ({
   eventId: null,
   hall: { id: "h1", name: "Shy Lounge", addressLine: "1 King St W", city: "Toronto", region: "ON", timezone: "America/Toronto", distanceKm: null },
   runout: null,
+  kind: "posted",
+  day: null,
   ...over,
 });
 

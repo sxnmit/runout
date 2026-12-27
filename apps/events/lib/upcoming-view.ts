@@ -10,6 +10,7 @@
 import { formatDistance } from "@runout/domain/venue-finder";
 import type { UpcomingEvent, UpcomingRunout } from "@runout/api/upcoming-contract";
 import { DEFAULT_WINDOW_DAYS, windowDays, type WindowDays } from "@runout/api/upcoming-client";
+import { hallEventTime } from "@runout/api/hall-events-view";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,6 +50,9 @@ export function eventTime(startsAt: string, timezone: string, locale = "en-CA"):
   return new Date(startsAt).toLocaleTimeString(locale, { timeZone: timezone, hour: "numeric", minute: "2-digit" });
 }
 
+/** A row's time column: eventTime, or "Time not set" for a Runout event with only a day (the phone's, from @runout/api/hall-events-view). */
+export const rowTime = (e: Pick<UpcomingEvent, "startsAt" | "day" | "hall">): string => hallEventTime(e, e.hall.timezone);
+
 /** "$25 entry", "Free entry" (the phone's feeText). */
 export function feeText(fee: number): string {
   if (!Number.isFinite(fee) || fee <= 0) return "Free entry";
@@ -86,7 +90,7 @@ export function rowHref(e: Pick<UpcomingEvent, "eventId" | "hall" | "runout">): 
 /** What a row says out loud: what, when, where, fee, spots. */
 export function rowLabel(e: UpcomingEvent): string {
   const spot = e.runout ? spotsText(e.runout).text : null;
-  return [e.title, eventTime(e.startsAt, e.hall.timezone), whereLine(e), e.runout ? feeText(e.runout.entryFee) : null, spot].filter(Boolean).join(", ");
+  return [e.title, rowTime(e), whereLine(e), e.runout ? feeText(e.runout.entryFee) : null, spot].filter(Boolean).join(", ");
 }
 
 /** "in Toronto", "within 25 km of you". */

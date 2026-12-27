@@ -4,7 +4,7 @@
 
 import type { SignupSummary } from "@runout/api/contract";
 import type { FinderResult, VenueDetailReply } from "@runout/api/venue-finder-contract";
-import { isUpcoming } from "@runout/domain/venue-finder";
+import { eventSpan } from "@runout/domain/venue-finder";
 import type { ApiCall } from "../../lib/api.ts";
 import type { RecentEvent } from "../../lib/recent-events.ts";
 import type { SignupCode } from "../../lib/signup-codes.ts";
@@ -153,7 +153,13 @@ export type NearYouItem = {
   distanceKm: number | null;
   /** The Runout event it is, when the venue linked one: the app opens /event/<id>. */
   eventId: string | null;
+  /** Only the day is known (a Runout event with no start time): show the day, no time. */
+  day: string | null;
 };
+
+/** A near-you row's when: "Today, 7:00 PM", or only "Today" for a day-only Runout event. */
+export const nearWhen = (item: Pick<NearYouItem, "startsAt" | "day">, now: Date, locale?: string): string | null =>
+  item.day ? dayLabel(item.day, localDay(now), locale) : whenLabel(item.startsAt, now, locale);
 
 /** Venues looked up for their event list, nearest first. Each costs one request. */
 export const NEAR_VENUES = 4;
@@ -169,7 +175,8 @@ export function nearYou(venues: FinderResult[], details: Map<string, ApiCall<Ven
     const reply = details.get(v.id);
     if (!reply || !reply.ok) continue;
     for (const e of reply.data.events) {
-      if (!Number.isFinite(Date.parse(e.startsAt)) || !isUpcoming(e, now.getTime())) continue;
+      // A day-only Runout event counts to the end of its day at the hall, as on the hall's page.
+      if (!Number.isFinite(Date.parse(e.startsAt)) || eventSpan(e, reply.data.venue.timezone, now.getTime()).end < now.getTime()) continue;
       items.push({
         key: `${v.id}:${e.id}`,
         title: e.title,
@@ -179,6 +186,7 @@ export function nearYou(venues: FinderResult[], details: Map<string, ApiCall<Ven
         city: reply.data.venue.city,
         distanceKm: v.distanceKm,
         eventId: e.eventId,
+        day: e.day ?? null,
       });
     }
   }
