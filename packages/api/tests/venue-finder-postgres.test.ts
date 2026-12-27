@@ -376,3 +376,57 @@ test("race (0193): an admin clears a hall page while the account's owner moves t
     await a.admin.end();
   }
 });
+
+// ---------------------------------------------------------------------------
+// A hall's one upcoming list: the Runout events at venue accounts, on real Postgres
+// ---------------------------------------------------------------------------
+
+const HALL_A = "0b000000-0000-4000-8000-00000000a1e1";
+const HALL_B = "0b000000-0000-4000-8000-00000000b1e1";
+
+before(() => {
+  if (!BIN) return;
+  (cluster as Cluster).createDatabase("hallev", "ven");
+  const t = (id: string, state: Record<string, unknown>) => `insert into public.tournaments (id, state) values ('${id}', '${JSON.stringify({ id, ...state })}'::jsonb);`;
+  (cluster as Cluster).psqlFile(
+    "hallev",
+    `insert into venue.venues (id, name, timezone) values ('${HALL_A}', 'Hall A', 'America/Toronto'), ('${HALL_B}', 'Hall B', 'America/Toronto');
+     ${t("sunday01", { name: "Sunday 9-Ball", date: "2026-12-20", status: "setup" })}
+     ${t("monteam1", { kind: "team", name: "Monday Doubles", date: "2026-12-21", startTime: "19:00" })}
+     ${t("nodate01", { name: "No date", date: "", status: "setup" })}
+     ${t("calledof", { name: "Called off", date: "2026-12-22", status: "setup", cancelled: { at: 1 } })}
+     ${t("finished", { name: "Finished", date: "2026-12-20", status: "done" })}
+     ${t("lastweek", { name: "Last week", date: "2026-12-01", status: "setup" })}
+     ${t("bhall001", { name: "At B", date: "2026-12-20", status: "running" })}
+     ${t("nohall01", { name: "At no hall", date: "2026-12-20", status: "setup" })}
+     insert into public.event_venues (event_id, venue_id) values ('sunday01', '${HALL_A}'), ('monteam1', '${HALL_A}'), ('nodate01', '${HALL_A}'),
+       ('calledof', '${HALL_A}'), ('finished', '${HALL_A}'), ('lastweek', '${HALL_A}'), ('bhall001', '${HALL_B}');`,
+  );
+});
+
+test("runoutAt and eventHall on real Postgres: ids as one text parameter, days compared as text, called off and finished left out", { skip }, async () => {
+  const { dir, port } = cluster as Cluster;
+  const v = postgresStore({ host: dir, port, user: "runout_server", database: "hallev" }).venues!;
+  const got = await v.runoutAt([HALL_A, HALL_B], "2026-12-17");
+  assert.deepEqual(
+    (got.get(HALL_A) ?? []).map((r) => [r.eventId, r.name, r.date, r.startTime, r.status, r.cancelled]),
+    [
+      ["nodate01", "No date", "", null, "setup", false],
+      ["sunday01", "Sunday 9-Ball", "2026-12-20", null, "setup", false],
+      ["monteam1", "Monday Doubles", "2026-12-21", "19:00", null, false],
+    ],
+  );
+  assert.deepEqual((got.get(HALL_B) ?? []).map((r) => r.eventId), ["bhall001"]);
+  assert.deepEqual([...(await v.runoutAt([HALL_B], "2026-12-17")).keys()], [HALL_B]);
+  assert.equal((await v.runoutAt([], "2026-12-17")).size, 0);
+  assert.equal(await v.eventHall("sunday01"), HALL_A);
+  assert.equal(await v.eventHall("nohall01"), null);
+  assert.equal(await v.eventHall("nosuch01"), null);
+  // The server login can read these two tables but not write where an event is (0243).
+  const server = postgres({ host: dir, port, user: "runout_server", database: "hallev", max: 1 });
+  try {
+    await assert.rejects(server`insert into public.event_venues (event_id, venue_id) values ('nohall01', ${HALL_A})`, /permission denied/);
+  } finally {
+    await server.end();
+  }
+});

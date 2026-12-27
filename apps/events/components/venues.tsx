@@ -28,8 +28,8 @@ import { venueStaffClient } from "@runout/api/venue-staff-client";
 import type { Plan } from "@runout/domain/membership";
 import type { FinderReply, MyVenuesReply, VenueDetailReply, VenueProfile } from "@runout/api/venue-finder-contract";
 import { accessToken, authClient, authEnabled } from "@/lib/auth";
-import { blankForm, bodyOf, eventWhen, formOf, hoursText, instantIn, tablesText, venueErrorView, type VenueForm } from "@/lib/venue-form";
-import { venueEventLink } from "@/lib/venue-event-link";
+import { blankForm, bodyOf, formOf, hoursText, tablesText, venueErrorView, type VenueForm } from "@/lib/venue-form";
+import { EventsEditor, HallEventsList } from "@/components/hall-events";
 import { fetchEventStatus } from "@/lib/signup-api";
 import type { PublicStatus } from "@runout/domain/my-signups";
 import { linkChoices, linkedText, ownsLink, planLine, plansPath, shownPlans, type AccountChoice } from "@/lib/hall-plans";
@@ -334,25 +334,7 @@ export function VenuePage() {
             </Link>
           )}
         </div>
-        {events.length === 0 ? (
-          <p className="small muted">Nothing posted yet.</p>
-        ) : (
-          <ul className="venue-rows">
-            {events.map((e) => {
-              const link = e.eventId ? venueEventLink(e.eventId, statuses[e.eventId] ?? null) : null;
-              return (
-                <li key={e.id} className="venue-event">
-                  <span className="venue-row">
-                    <strong>{link ? <Link href={link.href}>{e.title}</Link> : e.title}</strong>
-                    {link?.tag && <span className={link.tag === "Live now" ? "tag ok" : "tag"}>{link.tag}</span>}
-                  </span>
-                  <span className="small muted">{eventWhen(e.startsAt, v.timezone)}</span>
-                  {e.note && <span className="small">{e.note}</span>}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <HallEventsList events={events} timezone={v.timezone} statuses={statuses} />
       </section>
       <HallPublicLeagues hallId={v.id} />
       <HallRankingsLink venueAccountId={v.venueAccountId} name={v.name} />
@@ -832,7 +814,7 @@ export function EditVenue() {
 
       <HallLeagues hallId={v.id} token={token} />
 
-      <EventsEditor venue={v} events={data.events} api={api} onChange={load} />
+      <EventsEditor venue={v} events={data.events} undated={data.undatedRunout ?? 0} api={api} onChange={load} />
 
       <section className="card stack" aria-labelledby="f-delete">
         <h2 className="venues-h2" id="f-delete">
@@ -950,109 +932,6 @@ function AccountLink({ venue, api, token, onChange }: { venue: VenueProfile; api
           {problem}
         </p>
       )}
-    </section>
-  );
-}
-
-function EventsEditor({ venue, events, api, onChange }: { venue: VenueProfile; events: VenueDetailReply["events"]; api: VenueClient; onChange: () => Promise<void> }) {
-  const [title, setTitle] = useState("");
-  const [starts, setStarts] = useState("");
-  const [ends, setEnds] = useState("");
-  const [code, setCode] = useState("");
-  const [note, setNote] = useState("");
-  const [problem, setProblem] = useState<{ field: string | null; message: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  return (
-    <section className="card stack" aria-labelledby="f-events">
-      <h2 className="venues-h2" id="f-events">
-        Upcoming events
-      </h2>
-      {events.length === 0 ? (
-        <p className="small muted">No upcoming events posted.</p>
-      ) : (
-        <ul className="venue-rows">
-          {events.map((e) => (
-            <li key={e.id} className="venue-row">
-              <span className="stack" style={{ gap: 2 }}>
-                <strong>{e.title}</strong>
-                <span className="small muted">{eventWhen(e.startsAt, venue.timezone)}</span>
-              </span>
-              <button
-                className="btn small"
-                type="button"
-                disabled={busy}
-                aria-label={`Remove ${e.title}`}
-                onClick={async () => {
-                  setBusy(true);
-                  const r = await api.removeEvent(venue.id, e.id);
-                  setBusy(false);
-                  if (!r.ok) return setProblem({ field: null, message: r.message });
-                  await onChange();
-                }}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <form
-        className="stack"
-        noValidate
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          const r = await api.addEvent(venue.id, {
-            title,
-            startsAt: instantIn(starts, venue.timezone) ?? starts,
-            endsAt: ends ? (instantIn(ends, venue.timezone) ?? ends) : null,
-            eventId: code || null,
-            note,
-          });
-          setBusy(false);
-          if (!r.ok) return setProblem({ field: r.field, message: r.message });
-          setProblem(null);
-          setTitle("");
-          setStarts("");
-          setEnds("");
-          setCode("");
-          setNote("");
-          await onChange();
-        }}
-      >
-        <h3 className="small">Post an event</h3>
-        <label className="field">
-          <span>Event name</span>
-          <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <div className="venue-two">
-          <label className="field">
-            <span>Starts (venue time)</span>
-            <input className="input" type="datetime-local" value={starts} onChange={(e) => setStarts(e.target.value)} />
-          </label>
-          <label className="field">
-            <span>Ends (optional)</span>
-            <input className="input" type="datetime-local" value={ends} onChange={(e) => setEnds(e.target.value)} />
-          </label>
-        </div>
-        <label className="field">
-          <span>Runout event code (optional, the part after /t/ in its link)</span>
-          <input className="input" value={code} onChange={(e) => setCode(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>Note (optional)</span>
-          <input className="input" value={note} onChange={(e) => setNote(e.target.value)} />
-        </label>
-        {problem && (
-          <p className="field-error" role="alert">
-            {problem.message}
-          </p>
-        )}
-        <button className="btn primary" type="submit" disabled={busy}>
-          {busy ? "Posting" : "Post event"}
-        </button>
-      </form>
     </section>
   );
 }

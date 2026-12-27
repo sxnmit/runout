@@ -1,21 +1,22 @@
-// One upcoming event in the Events tab: what, when (the hall's clock), where, and for a Runout
-// event its entry fee and spots left. Tapping opens the Runout event, or the hall when the
+// One upcoming event in the Events tab: what, when (the hall's clock; a Runout event with only a
+// day says so), where, and for a Runout event its entry fee and spots left. Tapping opens the Runout event, or the hall when the
 // posted event isn't on Runout.
 import { formatDistance } from "@runout/domain/venue-finder";
 import type { UpcomingEvent } from "@runout/api/upcoming-contract";
+import { hallEventTime, kindText } from "@runout/api/hall-events-view";
 import { router } from "expo-router";
 import { ChevronRight } from "lucide-react-native";
 import { Pressable, View } from "react-native";
 import { Icon } from "@/components/ui/icon";
 import { Text } from "@/components/ui/text";
 import { Badge } from "./badge";
-import { awayText, eventTime, feeText, rowTarget, spotsText, type Spots } from "./format.ts";
+import { awayText, feeText, rowTarget, spotsText, type Spots } from "./format.ts";
 
 export function EventRow({ event, spots }: { event: UpcomingEvent; spots?: Spots | null }) {
   const live = spots ?? event.runout;
   const spot = live ? spotsText(live) : null;
   const where = [event.hall.name, event.hall.distanceKm !== null ? awayText(formatDistance(event.hall.distanceKm)) : event.hall.city].join(" · ");
-  const time = eventTime(event.startsAt, event.hall.timezone);
+  const time = hallEventTime(event, event.hall.timezone);
   const label = [event.title, time, where, event.runout ? feeText(event.runout.entryFee) : null, spot?.text].filter(Boolean).join(", ");
   return (
     <Pressable
@@ -44,9 +45,9 @@ export function EventRow({ event, spots }: { event: UpcomingEvent; spots?: Spots
               </Badge>
             ) : null}
           </View>
-        ) : event.eventId ? null : (
-          <Text variant="caption">Posted by the hall</Text>
-        )}
+        ) : event.kind === "posted" && !event.eventId ? (
+          <Text variant="caption">{kindText(event)}</Text>
+        ) : null}
       </View>
       <Icon as={ChevronRight} size={18} className="text-muted-foreground" />
     </Pressable>

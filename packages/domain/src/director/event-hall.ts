@@ -42,7 +42,7 @@ export type HallSummary = {
   detail: string;
 };
 
-const MEMBER_LINE = "Its members see their member price on the sign-up page.";
+const MEMBER_LINE = "It shows on the hall's page with its upcoming events, and its members see their member price on the sign-up page.";
 export const NOBODY_TOLD = "Nobody is emailed or texted. The hall sees the event's name and date, never who asked.";
 export const SIGN_IN_TO_ASK = "Sign in to ask a hall. The hall sees the event's name and date, never who you are.";
 export const NO_ACCOUNT_HALL = "Can't take Runout events yet";

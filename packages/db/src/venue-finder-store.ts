@@ -7,6 +7,7 @@
 // is always an object, never a bare array (postgres.js would send an array as
 // a Postgres array).
 
+import type { RunoutAtHall } from "@runout/domain/venue-finder";
 import type { Row, Sql } from "./store.ts";
 import type { Run } from "./accounts-store.ts";
 
@@ -80,6 +81,17 @@ export interface VenueFinderStore {
   accountRole(accountId: string, userId: string): Promise<string | null>;
   /** Links the hall page `venueId` to the venue account `accountId` (moving it from another hall page), or clears the link (null). */
   link(userId: string, venueId: string, accountId: string | null): Promise<VenueLinkStatus>;
+  /**
+   * The Runout events put at each of these venue accounts (event_venues), by account id, for
+   * the hall's one upcoming list: those dated `fromDay` or later, and those with no real date
+   * (counted for the hall's staff), never one called off or finished. The server places them
+   * in each hall's own time zone (@runout/domain/venue-finder hallEvents), so `fromDay` is a
+   * day early enough for every zone. One statement; at most 500 rows in all. An account with
+   * none has no entry.
+   */
+  runoutAt(accountIds: string[], fromDay: string): Promise<Map<string, RunoutAtHall[]>>;
+  /** The venue account a Runout event is at (event_venues), or null: at none, or no such event. */
+  eventHall(eventId: string): Promise<string | null>;
 }
 
 const str = (x: unknown) => (x instanceof Date ? x.toISOString() : String(x));
@@ -217,6 +229,36 @@ export function venueFinderStore(run: Run): VenueFinderStore {
           await one(sql, "select public.server_venue_profile_link($1::uuid, $2::uuid, $3::uuid) as r", [userId, venueId, accountId]),
         );
         return r.status;
+      }),
+    runoutAt: (accountIds, fromDay) =>
+      run(async (sql) => {
+        const out = new Map<string, RunoutAtHall[]>();
+        if (accountIds.length === 0) return out;
+        // Plain reads, as the memberships store's venueEvents: runout_server may select
+        // event_venues (0181, kept by 0243) and tournaments. The ids as one text parameter.
+        const { rows } = await sql.query<{ account_id: string; event_id: string; name: string | null; date: string | null; start_time: string | null; status: string | null }>(
+          `select e.venue_id::text as account_id, t.id as event_id, t.state ->> 'name' as name, t.state ->> 'date' as date,
+                  t.state ->> 'startTime' as start_time, t.state ->> 'status' as status
+             from public.event_venues e join public.tournaments t on t.id = e.event_id
+            where e.venue_id = any (string_to_array($1::text, ',')::uuid[])
+              and jsonb_typeof(t.state -> 'cancelled') is distinct from 'object'
+              and coalesce(t.state ->> 'status', '') <> 'done'
+              and (coalesce(t.state ->> 'date', '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' or t.state ->> 'date' >= $2::text)
+            order by t.state ->> 'date', t.id
+            limit 500`,
+          [accountIds.join(","), fromDay],
+        );
+        for (const r of rows) {
+          const list = out.get(r.account_id) ?? [];
+          list.push({ eventId: r.event_id, name: r.name ?? "", date: r.date, startTime: r.start_time, status: r.status, cancelled: false });
+          out.set(r.account_id, list);
+        }
+        return out;
+      }),
+    eventHall: (eventId) =>
+      run(async (sql) => {
+        const { rows } = await sql.query<{ venue_id: string }>("select venue_id::text as venue_id from public.event_venues where event_id = $1::text", [eventId]);
+        return rows[0]?.venue_id ?? null;
       }),
   };
 }

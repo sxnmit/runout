@@ -32,7 +32,7 @@ Until now only a hall's owner or manager could put an event at the hall, on the 
 ## Not done here
 
 - (Done in the PR 407 fixes) Run this again (0045 D-A04) now asks last week's hall with `POST .../hall-request`: its owner or manager is put there at once, anyone else leaves a request and is told the hall answers in the app. Nothing tells a director to hand the director link to the hall's people.
-- The hall's public page keeps its own list of posted events (venue-profiles events), apart from the events put at the hall (the audit's open "two event lists" question).
+- (Done Dec 27, decision 0034 D-V12 to D-V16) The hall's public page now shows one list: events put at the hall appear by themselves beside what the hall posts by hand.
 - Near me in the picker: only a city search for now (the finder's location search works, the picker just doesn't offer it yet).
 - Browser screenshots: this machine has no browser; the web and phone pieces are pressed in Node tests, and UI QA's walk on `runout-dev` covers the look.
 

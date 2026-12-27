@@ -4,16 +4,19 @@
 //   2. the server path is on (use-legacy without the database or the limits' secret);
 //   3. the caller's address is counted, with the finder's numbers (429);
 //   4. the query (400): the finder's own check for where to look, then the dates and game;
-//   5. three reads: the finder's search (at most 50 halls), the posted events of the halls
-//      that have any (one statement), and the sign-up summaries of the linked Runout events
-//      (one round trip). The time is three round trips, whatever the number of halls.
+//   5. reads: the finder's search (at most 50 halls), the posted events of the halls that
+//      have any (one statement), the Runout events put at the halls linked to a venue account
+//      (one statement, only when a hall is linked), and the sign-up summaries of the Runout
+//      events listed (one round trip). Each hall's list is built as its own page builds it
+//      (@runout/domain/venue-finder hallEvents). At most four round trips, whatever the number
+//      of halls.
 // A 200 is cached briefly at the edge (UPCOMING_CACHE_CONTROL); errors are no-store. Any
 // Authorization header is ignored. The request log holds the method, the route pattern, the
 // status, the time and the request id; never the query, which can hold a location.
 
 import { randomUUID } from "node:crypto";
 import { StoreUnavailable, type SignupSummaryRow, type Store, type VenueEventRow, type VenueFoundRow } from "@runout/db/server";
-import { checkFinderQuery, DEFAULT_EVENT_HOURS, MAX_RESULTS } from "@runout/domain/venue-finder";
+import { checkFinderQuery, eventSpan, hallEvents, MAX_RESULTS, runoutFromDay, type RunoutAtHall } from "@runout/domain/venue-finder";
 import { isGameType } from "@runout/domain/rating";
 import { spotsLeft } from "@runout/domain/signup";
 import { ERROR_STATUS, type ApiError } from "../contract.ts";
@@ -52,7 +55,6 @@ const ROUTE = "GET /api/v1/events/upcoming";
 export const isUpcomingPath = (path: string): boolean => path.replace(/\/+$/, "") === UPCOMING_PATH;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const HOUR_MS = 60 * 60 * 1000;
 const ISO = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/;
 
 const MESSAGES: Partial<Record<Failure["code"], string>> = {
@@ -106,10 +108,12 @@ export function checkUpcomingDates(q: { from: string | null; to: string | null; 
   return { from, to, game: rawGame === "" ? null : rawGame };
 }
 
-/** Whether a posted event overlaps [from, to]: an event with no end runs DEFAULT_EVENT_HOURS. */
-export function inWindow(e: Pick<VenueEventRow, "startsAt" | "endsAt">, from: number, to: number): boolean {
-  const start = Date.parse(e.startsAt);
-  const end = e.endsAt ? Date.parse(e.endsAt) : start + DEFAULT_EVENT_HOURS * HOUR_MS;
+/**
+ * Whether a hall's event overlaps [from, to]: a posted event with no end runs
+ * DEFAULT_EVENT_HOURS, a day-only Runout event to the end of its day in the hall's zone.
+ */
+export function inWindow(e: Pick<VenueEventRow, "startsAt" | "endsAt"> & { day?: string | null }, from: number, to: number, timezone = "UTC"): boolean {
+  const { start, end } = eventSpan(e, timezone);
   return end >= from && start <= to;
 }
 
@@ -136,20 +140,27 @@ export async function upcomingEvents(store: Store, params: URLSearchParams, now:
   const q = where.value;
   const halls: VenueFoundRow[] =
     q.mode === "near" ? await venues.findNear(q.latitude, q.longitude, q.radiusKm, at, MAX_RESULTS) : await venues.findInCity(q.cityKey, at, MAX_RESULTS);
-  const withEvents = halls.filter((h) => !h.hidden && h.upcomingEvents > 0);
+  const listed = halls.filter((h) => !h.hidden);
+  const withEvents = listed.filter((h) => h.upcomingEvents > 0);
   const byHall = await venues.upcomingEvents(
     withEvents.map((h) => h.id),
     at,
   );
+  const accounts = [...new Set(listed.map((h) => h.venueId).filter((id): id is string => id !== null))];
+  const runoutBy: Map<string, RunoutAtHall[]> = accounts.length > 0 ? await venues.runoutAt(accounts, runoutFromDay(now)) : new Map();
 
   const rows: Omit<UpcomingEvent, "runout">[] = [];
-  for (const h of withEvents) {
-    const events = byHall.get(h.id);
+  for (const h of listed) {
+    const posted = h.upcomingEvents > 0 ? byHall.get(h.id) : [];
     // No entry: the hall was hidden or deleted between the two reads.
-    if (!events) continue;
+    if (!posted) continue;
+    const runout = h.venueId ? (runoutBy.get(h.venueId) ?? []) : [];
+    if (posted.length === 0 && runout.length === 0) continue;
     const hall = { id: h.id, name: h.name, addressLine: h.addressLine, city: h.city, region: h.region, timezone: h.timezone, distanceKm: h.distanceKm };
-    for (const e of events) {
-      if (inWindow(e, from, to)) rows.push({ id: e.id, title: e.title, startsAt: e.startsAt, endsAt: e.endsAt, note: e.note, eventId: e.eventId, hall });
+    for (const e of hallEvents(posted, runout, h.timezone, now).events) {
+      if (inWindow(e, from, to, h.timezone)) {
+        rows.push({ id: e.id, title: e.title, startsAt: e.startsAt, endsAt: e.endsAt, note: e.note, eventId: e.eventId, hall, kind: e.kind, day: e.day });
+      }
     }
   }
   rows.sort(

@@ -167,3 +167,11 @@
   border-left: 3px solid var(--warn);
   border-radius: var(--radius-control);
 }
+
+/* A hall event's kind and state tags, beside its title (one upcoming list, Runout and posted). */
+.venue-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}

@@ -25,10 +25,10 @@ import {
   type WindowDays,
 } from "@runout/api/upcoming-client";
 import type { UpcomingEvent, UpcomingReply } from "@runout/api/upcoming-contract";
+import { kindText } from "@runout/api/hall-events-view";
 import {
   byDay,
   countText,
-  eventTime,
   feeText,
   lastCity,
   NO_LOCATION,
@@ -38,6 +38,7 @@ import {
   rememberCity,
   rowHref,
   rowLabel,
+  rowTime,
   spotsText,
   whereLine,
   whereText,
@@ -286,12 +287,12 @@ function Results({ reply, at, kind, days, radiusKm }: { reply: UpcomingReply; at
   );
 }
 
-/** One event: when (the hall's clock), what, where, and a Runout event's entry fee and spots. */
+/** One event: when (the hall's clock, or "Time not set" for a day-only Runout event), what, where, and a Runout event's entry fee and spots. */
 function EventRow({ event: e }: { event: UpcomingEvent }) {
   const spot = e.runout ? spotsText(e.runout) : null;
   return (
     <Link className="card upcoming-row" href={rowHref(e)} aria-label={rowLabel(e)}>
-      <span className="upcoming-time">{eventTime(e.startsAt, e.hall.timezone)}</span>
+      <span className="upcoming-time">{rowTime(e)}</span>
       <span className="upcoming-main">
         <span className="upcoming-title">{e.title}</span>
         <span className="small muted upcoming-where">{whereLine(e)}</span>
@@ -300,9 +301,9 @@ function EventRow({ event: e }: { event: UpcomingEvent }) {
             <span className="upcoming-pill">{feeText(e.runout.entryFee)}</span>
             {spot && <span className={`upcoming-pill ${spot.tone}`}>{spot.text}</span>}
           </span>
-        ) : e.eventId ? null : (
-          <span className="small muted">Posted by the hall</span>
-        )}
+        ) : e.kind === "posted" && !e.eventId ? (
+          <span className="small muted">{kindText(e)}</span>
+        ) : null}
       </span>
       <span className="upcoming-chevron" aria-hidden="true">
         ›

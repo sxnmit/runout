@@ -14,7 +14,8 @@
 //   PUT    /api/v1/venue-profiles/:id                            replace its profile (owner or admin)
 //   PUT    /api/v1/venue-profiles/:id/hidden                     { hidden } hide it or list it again (owner or admin)
 //   DELETE /api/v1/venue-profiles/:id                            { confirm: <its name> } (owner or admin)
-//   POST   /api/v1/venue-profiles/:id/events                     post an upcoming event (owner or admin)
+//   POST   /api/v1/venue-profiles/:id/events                     post an upcoming event (owner or admin); a Runout event
+//                                                                at this hall or another is refused (409 conflict, field eventId)
 //   DELETE /api/v1/venue-profiles/:id/events/:eventId            remove one (owner or admin)
 //   PUT    /api/v1/venue-profiles/:id/account                    { venueAccountId } link the hall to the venue account
 //                                                                that owns its membership plans, or null to unlink
@@ -91,9 +92,36 @@ export type VenueProfile = {
   venueAccountId: string | null;
 };
 
-export type VenueEvent = { id: string; title: string; startsAt: string; endsAt: string | null; eventId: string | null; note: string };
+/**
+ * One row of a hall's upcoming list. The list is one for everyone (web, phone, the upcoming
+ * events page): the Runout events put at the hall (by its director or its staff, 0181 and
+ * 0243) appear by themselves as `runout` rows, and what the hall's staff posted by hand stays
+ * as `posted` rows, for what Runout doesn't run. A post naming a Runout event that is at the
+ * hall is folded into that event's row, so nothing shows twice.
+ */
+export type VenueEvent = {
+  /** A posted event's id, or runout-<eventId> for a Runout row (never removable by this id). */
+  id: string;
+  title: string;
+  /** For a day-only Runout row, the start of that day at the hall. */
+  startsAt: string;
+  endsAt: string | null;
+  /** The Runout event's id: always for a Runout row, and on a post that links one. */
+  eventId: string | null;
+  note: string;
+  kind: "posted" | "runout";
+  /** Only the day is known (a Runout event with no start time, 2027-01-08); null otherwise. Show the day, no time. */
+  day: string | null;
+  /** The hall's own posts in this row: a posted row's own id, or the earlier posts of a Runout event folded into its row. Staff remove one with DELETE .../events/:eventId. */
+  postedIds: string[];
+};
 
-export type FinderResult = VenueProfile & { distanceKm: number | null; upcomingEvents: number; openNow: boolean };
+export type FinderResult = VenueProfile & {
+  distanceKm: number | null;
+  /** How many events the hall's page lists (its one upcoming list: posts and Runout events at the hall). */
+  upcomingEvents: number;
+  openNow: boolean;
+};
 export type FinderReply =
   | { mode: "near"; latitude: number; longitude: number; radiusKm: number; results: FinderResult[] }
   | { mode: "city"; city: string; results: FinderResult[] };
@@ -104,6 +132,11 @@ export type VenueDetailReply = {
   openNow: boolean;
   /** The caller owns it or is an admin: the page shows Edit. */
   canEdit: boolean;
+  /**
+   * For the hall's owner or an admin (0 for everyone else): Runout events at the hall that
+   * aren't listed because they have no date yet.
+   */
+  undatedRunout: number;
 };
 
 export type MyVenuesReply = {

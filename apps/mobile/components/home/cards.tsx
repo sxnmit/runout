@@ -15,7 +15,7 @@ import type { RecentEvent } from "@/lib/recent-events";
 import type { SignupCode } from "@/lib/signup-codes";
 import { loadLeagues, loadNearYou, loadNextUp, type Place } from "./load.ts";
 import { canLocate, locate } from "../../lib/location.ts";
-import { dayLabel, daysUntil, distanceLabel, localDay, recentShown, recentTitle, STATE_WORDS, whenLabel, type NearYouItem } from "./model.ts";
+import { dayLabel, daysUntil, distanceLabel, localDay, nearWhen, recentShown, recentTitle, STATE_WORDS, type NearYouItem } from "./model.ts";
 import { useCardLoad, type CardLoad } from "./use-home.ts";
 
 const open = (path: string) => router.push(path as Href);
@@ -347,7 +347,7 @@ function NearYouList({ state, where, onRetry }: { state: CardLoad<{ items: NearY
         <Row
           key={item.key}
           title={item.title}
-          detail={whenLabel(item.startsAt, now)}
+          detail={nearWhen(item, now)}
           extra={joined(item.venueName, item.city, distanceLabel(item.distanceKm))}
           label={`${item.title} at ${item.venueName}, open the event`}
           onPress={item.eventId ? () => open(`/event/${encodeURIComponent(item.eventId as string)}`) : undefined}

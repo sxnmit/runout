@@ -31,9 +31,9 @@ test("a deleted event gets no link, and odd ids can't break out of the path (#34
 });
 
 test("no link on the venue pages opens the director view (#346)", () => {
-  const src = read("components/venues.tsx");
+  const src = read("components/venues.tsx") + read("components/hall-events.tsx");
   assert.doesNotMatch(src, /href=\{`\/t\//);
-  assert.match(src, /venueEventLink\(/);
+  assert.match(read("components/hall-events.tsx"), /venueEventLink\(/);
 });
 
 test("a started event's sign-up page links to its live view (#346)", () => {

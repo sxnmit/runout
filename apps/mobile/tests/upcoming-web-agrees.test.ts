@@ -49,7 +49,7 @@ test("both say the same about fees, spots and an empty list", () => {
 
 test("for halls in the reader's own zone, both put the same events under the same day headings", () => {
   const hall = { id: "h", name: "Shy Lounge", addressLine: "1 King St W", city: "Toronto", region: "ON", timezone: "America/Toronto", distanceKm: null };
-  const at = (ms: number, id: string): UpcomingEvent => ({ id, title: id, startsAt: new Date(ms).toISOString(), endsAt: null, note: "", eventId: null, hall, runout: null });
+  const at = (ms: number, id: string): UpcomingEvent => ({ id, title: id, startsAt: new Date(ms).toISOString(), endsAt: null, note: "", eventId: null, hall, runout: null, kind: "posted", day: null });
   const events = [at(NOW - 3 * HOUR, "running"), at(NOW + 2 * HOUR, "tonight"), at(NOW + 23 * HOUR, "tomorrow"), at(NOW + 80 * HOUR, "later")];
   const phone = byDay(events, NOW, "America/Toronto").map((d) => [d.title, d.data.map((e) => e.id)]);
   const site = web.byDay(events, NOW).map((d) => [d.title, d.events.map((e) => e.id)]);
