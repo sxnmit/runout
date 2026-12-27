@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { StoreUnavailable, type SignupSummaryRow, type Store, type VenueEventRow, type VenueFoundRow } from "@runout/db/server";
-import { checkFinderQuery, eventSpan, hallEvents, MAX_RESULTS, runoutFromDay, type RunoutAtHall } from "@runout/domain/venue-finder";
+import { checkFinderQuery, eventSpan, hallEvents, hallZone, MAX_RESULTS, runoutFromDay, type RunoutAtHall } from "@runout/domain/venue-finder";
 import { isGameType } from "@runout/domain/rating";
 import { spotsLeft } from "@runout/domain/signup";
 import { ERROR_STATUS, type ApiError } from "../contract.ts";
@@ -110,10 +110,17 @@ export function checkUpcomingDates(q: { from: string | null; to: string | null; 
 
 /**
  * Whether a hall's event overlaps [from, to]: a posted event with no end runs
- * DEFAULT_EVENT_HOURS, a day-only Runout event to the end of its day in the hall's zone.
+ * DEFAULT_EVENT_HOURS, a day-only Runout event to the end of its day in the hall's zone, and
+ * a live one (still running at `now`) at least until now.
  */
-export function inWindow(e: Pick<VenueEventRow, "startsAt" | "endsAt"> & { day?: string | null }, from: number, to: number, timezone = "UTC"): boolean {
-  const { start, end } = eventSpan(e, timezone);
+export function inWindow(
+  e: Pick<VenueEventRow, "startsAt" | "endsAt"> & { day?: string | null; live?: boolean },
+  from: number,
+  to: number,
+  timezone = "UTC",
+  now?: number,
+): boolean {
+  const { start, end } = eventSpan(e, timezone, now);
   return end >= from && start <= to;
 }
 
@@ -156,9 +163,12 @@ export async function upcomingEvents(store: Store, params: URLSearchParams, now:
     if (!posted) continue;
     const runout = h.venueId ? (runoutBy.get(h.venueId) ?? []) : [];
     if (posted.length === 0 && runout.length === 0) continue;
-    const hall = { id: h.id, name: h.name, addressLine: h.addressLine, city: h.city, region: h.region, timezone: h.timezone, distanceKm: h.distanceKm };
-    for (const e of hallEvents(posted, runout, h.timezone, now).events) {
-      if (inWindow(e, from, to, h.timezone)) {
+    // A stored zone that isn't one reads as the default, here and on the screens that format
+    // the row's times with it, so one bad hall can't break the whole list.
+    const zone = hallZone(h.timezone);
+    const hall = { id: h.id, name: h.name, addressLine: h.addressLine, city: h.city, region: h.region, timezone: zone, distanceKm: h.distanceKm };
+    for (const e of hallEvents(posted, runout, zone, now).events) {
+      if (inWindow(e, from, to, zone, now)) {
         rows.push({ id: e.id, title: e.title, startsAt: e.startsAt, endsAt: e.endsAt, note: e.note, eventId: e.eventId, hall, kind: e.kind, day: e.day });
       }
     }

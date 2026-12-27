@@ -6,8 +6,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_TIMEZONE,
   eventSpan,
   hallEvents,
+  hallZone,
   isCalendarDay,
   localDay,
   MAX_UPCOMING_EVENTS,
@@ -151,3 +153,56 @@ function nextDays(day: string, n: number): string {
   for (let i = 0; i < n; i++) d = nextDay(d);
   return d;
 }
+
+test("a lives night still running past the hall's midnight stays listed, marked live, and counts until now", () => {
+  // Saturday 01:30 in Toronto: the 18th's lives night is still going.
+  const late = Date.parse("2026-12-19T06:30:00Z");
+  assert.equal(localDay(late, TO), "2026-12-19");
+  const running = runoutPlace(lives("a", { date: "2026-12-18", status: "running" }), TO, late);
+  assert.deepEqual(running, { startsAt: "2026-12-18T05:00:00.000Z", day: "2026-12-18", live: true });
+  // Not running (set up, never started): over at the hall's midnight, as before.
+  assert.equal(runoutPlace(lives("a", { date: "2026-12-18" }), TO, late), "over");
+  // Called off or finished still wins over running.
+  assert.equal(runoutPlace(lives("a", { date: "2026-12-18", status: "running", cancelled: true }), TO, late), "over");
+  const { events } = hallEvents([], [lives("livenite", { date: "2026-12-18", status: "running" }), lives("setupold", { date: "2026-12-18" })], TO, late);
+  assert.deepEqual(events.map((e) => [e.eventId, e.live]), [["livenite", true]]);
+  // Only a running row carries live.
+  assert.equal("live" in hallEvents([], [lives("sun")], TO, late).events[0], false);
+  // Its span reaches now (so the upcoming page and the phone's Home keep it), and only with now given.
+  const row = events[0];
+  assert.ok(eventSpan(row, TO, late).end >= late);
+  assert.ok(eventSpan(row, TO).end < late);
+  assert.ok(eventSpan({ ...row, live: undefined }, TO, late).end < late);
+});
+
+test("a hall's stored zone that isn't one reads as the default, never a RangeError", () => {
+  for (const bad of ["Mars/Olympus_Mons", "not a zone", ""]) {
+    assert.equal(hallZone(bad), DEFAULT_TIMEZONE, bad);
+    assert.equal(localDay(NOW, bad), localDay(NOW, DEFAULT_TIMEZONE));
+    assert.equal(zonedInstant("2026-12-20", "19:00", bad), zonedInstant("2026-12-20", "19:00", DEFAULT_TIMEZONE));
+    assert.deepEqual(runoutPlace(lives("a"), bad, NOW), runoutPlace(lives("a"), DEFAULT_TIMEZONE, NOW));
+    const list = hallEvents([post("p-sat")], [lives("evtsun01"), lives("evtmon01", { date: "2026-12-21", startTime: "19:00" })], bad, NOW);
+    assert.deepEqual(list, hallEvents([post("p-sat")], [lives("evtsun01"), lives("evtmon01", { date: "2026-12-21", startTime: "19:00" })], DEFAULT_TIMEZONE, NOW));
+    assert.deepEqual(eventSpan(list.events[1], bad), eventSpan(list.events[1], DEFAULT_TIMEZONE));
+  }
+  // A real zone is kept as it is.
+  assert.equal(hallZone("Asia/Tokyo"), "Asia/Tokyo");
+});
+
+test("hallEvents: a hall's old post of a Runout event at the hall that was called off is hidden with it", () => {
+  const { events, undated } = hallEvents(
+    [post("p-off", { title: "Sunday nine ball", eventId: "evtoff01", note: "Cash only" }), post("p-keep"), post("p-else", { eventId: "elsewhr1" })],
+    [lives("evtoff01", { cancelled: true }), lives("nodate01", { date: null, cancelled: true }), lives("evtsun01")],
+    TO,
+    NOW,
+  );
+  assert.deepEqual(events.map((e) => [e.kind, e.id]), [
+    ["posted", "p-else"],
+    ["posted", "p-keep"],
+    ["runout", `${RUNOUT_ROW_PREFIX}evtsun01`],
+  ]);
+  // A called-off event with no date isn't counted as waiting for one.
+  assert.equal(undated, 0);
+  // A duplicate read of the same event, one called off: called off wins, nothing listed.
+  assert.deepEqual(hallEvents([post("p-dup", { eventId: "dup00001" })], [lives("dup00001"), lives("dup00001", { cancelled: true })], TO, NOW).events, []);
+});

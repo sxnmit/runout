@@ -128,6 +128,19 @@ test("a post: outline badge, its time, no Sign up; it opens only when it links a
   assert.equal(hallEventTarget({ eventId: null }), null);
 });
 
+test("a Runout row that is live says Live now, not Sign up; a bad hall zone still draws the row", async () => {
+  const { HallEventRow } = await loadRow();
+  const live = HallEventRow({ event: { ...sunday, live: true }, timezone: TO });
+  assert.match(textOf(live), /Live now/);
+  assert.doesNotMatch(textOf(live), /Sign up/);
+  assert.equal(live.props.accessibilityHint, "Opens the event");
+  // A post (never live) and a Runout row that isn't live keep their words.
+  assert.match(textOf(HallEventRow({ event: sunday, timezone: TO })), /Sign up/);
+  // A stored zone that isn't one reads as the default (Toronto), never a RangeError.
+  const odd = HallEventRow({ event: row({}), timezone: "Mars/Olympus_Mons" });
+  assert.match(textOf(odd), /Sat, Dec 19, 6:00/);
+});
+
 test("the hall screen draws every event with the shared row and tells its owner what to post", () => {
   const src = readFileSync(join(here, "app/venues/[id].tsx"), "utf8");
   assert.match(src, /events\.map\(\(e\) => <HallEventRow key=\{e\.id\} event=\{e\} timezone=\{v\.timezone\} \/>\)/);

@@ -14,6 +14,16 @@ type Row = Pick<VenueEvent, "kind" | "startsAt" | "day" | "eventId">;
 
 const DAY_ONLY: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
 
+/** The hall's zone, or the server's default (America/Toronto) when the stored one isn't a zone this runtime knows, so one bad row can't throw. */
+export function shownZone(timezone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: timezone });
+    return timezone;
+  } catch {
+    return "America/Toronto";
+  }
+}
+
 /** "Sun, Dec 20" for a YYYY-MM-DD day, whatever the reader's zone. */
 export function dayText(day: string, locale = "en-CA"): string {
   const [y, m, d] = day.split("-").map(Number);
@@ -23,7 +33,7 @@ export function dayText(day: string, locale = "en-CA"): string {
 /** When, in the hall's own time zone: "Sat, Dec 19, 6:00 p.m.", or only "Sun, Dec 20" for a day-only Runout event. */
 export function hallEventWhen(e: Pick<Row, "startsAt" | "day">, timezone: string, locale = "en-CA"): string {
   if (e.day) return dayText(e.day, locale);
-  return new Date(e.startsAt).toLocaleString(locale, { timeZone: timezone, ...DAY_ONLY, hour: "numeric", minute: "2-digit" });
+  return new Date(e.startsAt).toLocaleString(locale, { timeZone: shownZone(timezone), ...DAY_ONLY, hour: "numeric", minute: "2-digit" });
 }
 
 /** The words in a list's time column when a Runout event has only a day. */
@@ -32,13 +42,16 @@ export const NO_TIME = "Time not set";
 /** The time alone, for a row under a day heading: "7:00 p.m.", or NO_TIME for a day-only Runout event. */
 export function hallEventTime(e: Pick<Row, "startsAt" | "day">, timezone: string, locale = "en-CA"): string {
   if (e.day) return NO_TIME;
-  return new Date(e.startsAt).toLocaleTimeString(locale, { timeZone: timezone, hour: "numeric", minute: "2-digit" });
+  return new Date(e.startsAt).toLocaleTimeString(locale, { timeZone: shownZone(timezone), hour: "numeric", minute: "2-digit" });
 }
 
 /** The row's kind, in words: what every reader sees beside the title. */
 export function kindText(e: Pick<Row, "kind">): string {
   return e.kind === "runout" ? "Runout event" : "Posted by the hall";
 }
+
+/** The words on a Runout row's button on the phone: Live now while it runs, else Sign up. */
+export const runoutAction = (e: Pick<VenueEvent, "live">): string => (e.live ? "Live now" : "Sign up");
 
 /** What the hall's staff are told about a row in their editor. */
 export function ownerRowText(e: Pick<VenueEvent, "kind" | "postedIds" | "eventId">): string {

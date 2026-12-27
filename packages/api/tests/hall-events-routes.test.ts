@@ -342,3 +342,71 @@ test("finder: each hall card counts what its page lists (posts and Runout events
   assert.deepEqual(calls, []);
   await t.pg.close();
 });
+
+test("a lives night still running after the hall's midnight stays on its page (marked live) and on the upcoming page", async () => {
+  const { t, shy } = await hallWithEvents();
+  await t.runout("livenite", { name: "Friday Lives", date: "2026-12-18", status: "running" }, SHY_ACCOUNT);
+  await t.runout("setupfri", { name: "Never started", date: "2026-12-18", status: "setup" }, SHY_ACCOUNT);
+  const before = detail(await t.venue("GET", `/api/v1/venue-profiles/${shy}`)).events.find((e) => e.eventId === "livenite");
+  assert.equal(before?.live, true);
+  // Saturday 01:30 in Toronto: past the hall's midnight, the night is still going.
+  t.tick(5.5 * HOUR);
+  const page = detail(await t.venue("GET", `/api/v1/venue-profiles/${shy}`)).events;
+  assert.deepEqual(page.map((e) => [e.eventId, e.live ?? false]), [
+    ["livenite", true],
+    ["sunday01", false],
+    ["monteam1", false],
+  ]);
+  const up = ups(await t.upcoming("?city=Toronto"));
+  assert.deepEqual(up.events.filter((e) => e.hall.id === shy).map((e) => e.eventId), ["livenite", "sunday01", "monteam1"]);
+  // A window that starts tomorrow doesn't pull in tonight's live night.
+  const tomorrow = ups(await t.upcoming(`?city=Toronto&from=${encodeURIComponent("2026-12-20T00:00:00-05:00")}`));
+  assert.equal(tomorrow.events.some((e) => e.eventId === "livenite"), false);
+  // Once its director finishes it, it leaves the list.
+  await t.pg.query(`update public.tournaments set state = jsonb_set(state, '{status}', '"done"') where id = 'livenite'`);
+  assert.equal(detail(await t.venue("GET", `/api/v1/venue-profiles/${shy}`)).events.some((e) => e.eventId === "livenite"), false);
+  await t.pg.close();
+});
+
+test("one hall with a stored time zone that isn't one: the city's finder and upcoming page still answer, that hall read in the default zone", async () => {
+  const { t, shy, back } = await hallWithEvents();
+  // Saves check the zone; the database only checks its length.
+  await t.pg.query("update public.venue_profiles set timezone = 'Mars/Olympus_Mons' where id = $1::uuid", [back]);
+  const finder = await t.venue("GET", "/api/v1/finder?city=Toronto");
+  assert.equal(finder.status, 200, JSON.stringify(finder.body));
+  const count = Object.fromEntries((finder.body.data as { results: { name: string; upcomingEvents: number }[] }).results.map((r) => [r.name, r.upcomingEvents]));
+  assert.deepEqual(count, { "Back Room": 1, "Shy Lounge": 2 });
+  const near = await t.venue("GET", "/api/v1/finder?latitude=43.65&longitude=-79.38&radiusKm=50");
+  assert.equal(near.status, 200, JSON.stringify(near.body));
+  const up = await t.upcoming("?city=Toronto");
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  assert.deepEqual(ups(up).events.map((e) => [e.eventId, e.hall.name, e.hall.timezone]), [
+    ["backroom", "Back Room", "America/Toronto"],
+    ["sunday01", "Shy Lounge", "America/Toronto"],
+    ["monteam1", "Shy Lounge", "America/Toronto"],
+  ]);
+  // The hall's own page answers too, its list read in the default zone.
+  const page = await t.venue("GET", `/api/v1/venue-profiles/${back}`);
+  assert.equal(page.status, 200, JSON.stringify(page.body));
+  assert.deepEqual(detail(page).events.map((e) => [e.eventId, e.startsAt]), [["backroom", "2026-12-20T05:00:00.000Z"]]);
+  assert.equal((await t.venue("GET", `/api/v1/venue-profiles/${shy}`)).status, 200);
+  await t.pg.close();
+});
+
+test("a hall's old hand post of a Runout event at the hall that was called off is hidden with it, on the page, the finder and the upcoming page", async () => {
+  const { t, shy } = await hallWithEvents();
+  // Posted by hand before this change (the route now refuses it), with its own title and note.
+  await t.pg.query("insert into public.venue_events (venue_id, title, starts_at, event_id, note) values ($1, 'Tuesday snow open', $2, 'calledof', 'Bring a cue')", [
+    shy,
+    iso(START + 96 * HOUR),
+  ]);
+  await t.venue("POST", `/api/v1/venue-profiles/${shy}/events`, { user: OWNER, body: { title: "League night", startsAt: iso(START + 22 * HOUR) } });
+  const page = detail(await t.venue("GET", `/api/v1/venue-profiles/${shy}`, { user: OWNER }));
+  assert.deepEqual(page.events.map((e) => e.title), ["League night", "Sunday 9-Ball", "Monday Scotch Doubles"]);
+  assert.equal(page.undatedRunout, 1, "the called-off event isn't counted as waiting for a date");
+  const count = Object.fromEntries(((await t.venue("GET", "/api/v1/finder?city=Toronto")).body.data as { results: { name: string; upcomingEvents: number }[] }).results.map((r) => [r.name, r.upcomingEvents]));
+  assert.equal(count["Shy Lounge"], 3);
+  const up = JSON.stringify((await t.upcoming("?city=Toronto")).body);
+  assert.doesNotMatch(up, /Tuesday snow open|Bring a cue|calledof/);
+  await t.pg.close();
+});

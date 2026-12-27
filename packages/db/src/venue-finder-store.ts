@@ -84,7 +84,8 @@ export interface VenueFinderStore {
   /**
    * The Runout events put at each of these venue accounts (event_venues), by account id, for
    * the hall's one upcoming list: those dated `fromDay` or later, and those with no real date
-   * (counted for the hall's staff), never one called off or finished. The server places them
+   * (counted for the hall's staff), never one finished. One called off comes marked cancelled,
+   * so the hall's old posts of it are hidden with it (it is never listed). The server places them
    * in each hall's own time zone (@runout/domain/venue-finder hallEvents), so `fromDay` is a
    * day early enough for every zone. One statement; at most 500 rows in all. An account with
    * none has no entry.
@@ -236,12 +237,20 @@ export function venueFinderStore(run: Run): VenueFinderStore {
         if (accountIds.length === 0) return out;
         // Plain reads, as the memberships store's venueEvents: runout_server may select
         // event_venues (0181, kept by 0243) and tournaments. The ids as one text parameter.
-        const { rows } = await sql.query<{ account_id: string; event_id: string; name: string | null; date: string | null; start_time: string | null; status: string | null }>(
+        const { rows } = await sql.query<{
+          account_id: string;
+          event_id: string;
+          name: string | null;
+          date: string | null;
+          start_time: string | null;
+          status: string | null;
+          cancelled: boolean;
+        }>(
           `select e.venue_id::text as account_id, t.id as event_id, t.state ->> 'name' as name, t.state ->> 'date' as date,
-                  t.state ->> 'startTime' as start_time, t.state ->> 'status' as status
+                  t.state ->> 'startTime' as start_time, t.state ->> 'status' as status,
+                  coalesce(jsonb_typeof(t.state -> 'cancelled') = 'object', false) as cancelled
              from public.event_venues e join public.tournaments t on t.id = e.event_id
             where e.venue_id = any (string_to_array($1::text, ',')::uuid[])
-              and jsonb_typeof(t.state -> 'cancelled') is distinct from 'object'
               and coalesce(t.state ->> 'status', '') <> 'done'
               and (coalesce(t.state ->> 'date', '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' or t.state ->> 'date' >= $2::text)
             order by t.state ->> 'date', t.id
@@ -250,7 +259,7 @@ export function venueFinderStore(run: Run): VenueFinderStore {
         );
         for (const r of rows) {
           const list = out.get(r.account_id) ?? [];
-          list.push({ eventId: r.event_id, name: r.name ?? "", date: r.date, startTime: r.start_time, status: r.status, cancelled: false });
+          list.push({ eventId: r.event_id, name: r.name ?? "", date: r.date, startTime: r.start_time, status: r.status, cancelled: r.cancelled === true });
           out.set(r.account_id, list);
         }
         return out;

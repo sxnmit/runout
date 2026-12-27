@@ -449,6 +449,8 @@ export type HallEvent = VenueEventDoc & {
    * earlier post of it (its note shows on the row). Staff remove a post by these ids.
    */
   postedIds: string[];
+  /** A Runout event still running at the time of the read (set only then): listed past its own day, and the phone says Live now. */
+  live?: true;
 };
 
 /** A Runout row's id: never a posted event's (those are uuids). */
@@ -458,9 +460,27 @@ const DAY_SHAPE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_SHAPE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DAY_MS = 24 * HOUR;
 
-/** The calendar day of a moment in a time zone, as 2026-12-19. */
+const knownZones = new Map<string, boolean>();
+
+/**
+ * The zone to read a hall's times in: its own, or DEFAULT_TIMEZONE when the stored one isn't a
+ * zone this runtime knows. Saves check the zone, but the database only checks its length, so
+ * one bad row must not throw (a RangeError) for every hall read with it on the finder or the
+ * upcoming page.
+ */
+export function hallZone(timezone: string): string {
+  let known = knownZones.get(timezone);
+  if (known === undefined) {
+    known = isTimeZone(timezone);
+    if (knownZones.size >= 1000) knownZones.clear();
+    knownZones.set(timezone, known);
+  }
+  return known ? timezone : DEFAULT_TIMEZONE;
+}
+
+/** The calendar day of a moment in a time zone (DEFAULT_TIMEZONE for one that isn't), as 2026-12-19. */
 export function localDay(at: number, timezone: string): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
+  return new Intl.DateTimeFormat("en-CA", { timeZone: hallZone(timezone), year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
 }
 
 /** Whether a string is a real calendar day written YYYY-MM-DD. */
@@ -479,8 +499,9 @@ export function nextDay(day: string): string {
   return new Date(Date.UTC(y, mo - 1, d + 1)).toISOString().slice(0, 10);
 }
 
-/** A wall-clock time on a day in a time zone (2027-01-08, 19:00, America/Toronto) as an instant. */
-export function zonedInstant(day: string, time: string, timezone: string): number {
+/** A wall-clock time on a day in a time zone (2027-01-08, 19:00, America/Toronto) as an instant; DEFAULT_TIMEZONE for a zone that isn't one. */
+export function zonedInstant(day: string, time: string, zone: string): number {
+  const timezone = hallZone(zone);
   const [y, mo, d] = day.split("-").map(Number);
   const [h, mi] = time.split(":").map(Number);
   const guess = Date.UTC(y, mo - 1, d, h, mi);
@@ -498,15 +519,20 @@ export function zonedInstant(day: string, time: string, timezone: string): numbe
 /**
  * Where a Runout event at a hall sits on the hall's list at `now`: its start (and, with no
  * start time, its day), or why it isn't listed. Listed through the end of its own day at the
- * hall, unless called off or finished; one with no real date can't be placed on a list.
+ * hall, unless called off or finished; one with no real date can't be placed on a list. A
+ * lives night still running (status running) stays listed past the hall's midnight, marked
+ * live, until its director finishes it.
  */
-export function runoutPlace(r: RunoutAtHall, timezone: string, now: number): { startsAt: string; day: string | null } | "undated" | "over" {
+export function runoutPlace(r: RunoutAtHall, timezone: string, now: number): { startsAt: string; day: string | null; live?: true } | "undated" | "over" {
   if (r.cancelled || r.status === "done") return "over";
   if (!isCalendarDay(r.date)) return "undated";
-  if (r.date < localDay(now, timezone)) return "over";
+  const live = r.status === "running";
+  if (!live && r.date < localDay(now, timezone)) return "over";
   const time = r.startTime?.trim() ?? "";
-  if (TIME_SHAPE.test(time)) return { startsAt: new Date(zonedInstant(r.date, time, timezone)).toISOString(), day: null };
-  return { startsAt: new Date(zonedInstant(r.date, "00:00", timezone)).toISOString(), day: r.date };
+  const at = TIME_SHAPE.test(time)
+    ? { startsAt: new Date(zonedInstant(r.date, time, timezone)).toISOString(), day: null }
+    : { startsAt: new Date(zonedInstant(r.date, "00:00", timezone)).toISOString(), day: r.date };
+  return live ? { ...at, live: true } : at;
 }
 
 /**
@@ -516,12 +542,17 @@ export function runoutPlace(r: RunoutAtHall, timezone: string, now: number): { s
  */
 export const runoutFromDay = (now: number): string => new Date(now - 2 * DAY_MS).toISOString().slice(0, 10);
 
-/** When a listed event starts and stops counting: a posted event without an end runs 6 hours, a day-only Runout event to the end of its day. */
-export function eventSpan(e: { startsAt: string; endsAt: string | null; day?: string | null }, timezone: string): { start: number; end: number } {
+/**
+ * When a listed event starts and stops counting: a posted event without an end runs 6 hours, a
+ * day-only Runout event to the end of its day. A live one (still running at `now`) counts at
+ * least until `now`, even past its own day.
+ */
+export function eventSpan(e: { startsAt: string; endsAt: string | null; day?: string | null; live?: boolean }, timezone: string, now?: number): { start: number; end: number } {
   const start = Date.parse(e.startsAt);
-  if (e.endsAt) return { start, end: Date.parse(e.endsAt) };
-  if (e.day && isCalendarDay(e.day)) return { start, end: zonedInstant(nextDay(e.day), "00:00", timezone) - 1 };
-  return { start, end: start + DEFAULT_EVENT_HOURS * HOUR };
+  const until = (end: number) => ({ start, end: e.live && now !== undefined ? Math.max(end, now) : end });
+  if (e.endsAt) return until(Date.parse(e.endsAt));
+  if (e.day && isCalendarDay(e.day)) return until(zonedInstant(nextDay(e.day), "00:00", timezone) - 1);
+  return until(start + DEFAULT_EVENT_HOURS * HOUR);
 }
 
 const byStart = (a: HallEvent, b: HallEvent) =>
@@ -533,8 +564,10 @@ const byStart = (a: HallEvent, b: HallEvent) =>
  * A hall's one upcoming list: the Runout events at the hall that are still to come (or on
  * today), and the posted events, in start order. A post naming a Runout event that is listed
  * here is folded into that event's row: the row keeps the event's own name and day, takes the
- * post's note, and lists the post's id so staff can still remove it. `undated` counts the
- * Runout events at the hall that can't be listed because they have no date yet.
+ * post's note, and lists the post's id so staff can still remove it. A post naming a Runout
+ * event at the hall that was called off is hidden with it. `undated` counts the Runout events
+ * at the hall that can't be listed because they have no date yet. A hall zone that isn't one
+ * reads as DEFAULT_TIMEZONE (hallZone).
  */
 export function hallEvents(
   posted: readonly (VenueEventDoc & { id: string })[],
@@ -543,9 +576,10 @@ export function hallEvents(
   now: number,
 ): { events: HallEvent[]; undated: number } {
   let undated = 0;
-  const listed = new Map<string, { r: RunoutAtHall; startsAt: string; day: string | null }>();
+  const listed = new Map<string, { r: RunoutAtHall; startsAt: string; day: string | null; live?: true }>();
+  const calledOff = new Set(runout.filter((r) => r.cancelled).map((r) => r.eventId));
   for (const r of runout) {
-    if (listed.has(r.eventId)) continue;
+    if (listed.has(r.eventId) || calledOff.has(r.eventId)) continue;
     const place = runoutPlace(r, timezone, now);
     if (place === "undated") undated += 1;
     else if (place !== "over") listed.set(r.eventId, { r, ...place });
@@ -555,10 +589,11 @@ export function hallEvents(
   const folded = new Map<string, (VenueEventDoc & { id: string })[]>();
   const events: HallEvent[] = [];
   for (const p of [...posted].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt) || (a.id < b.id ? -1 : 1))) {
+    if (p.eventId && calledOff.has(p.eventId)) continue;
     if (p.eventId && runoutIds.has(p.eventId)) folded.set(p.eventId, [...(folded.get(p.eventId) ?? []), p]);
     else events.push({ ...p, kind: "posted", day: null, postedIds: [p.id] });
   }
-  for (const { r, startsAt, day } of kept) {
+  for (const { r, startsAt, day, live } of kept) {
     const posts = folded.get(r.eventId) ?? [];
     events.push({
       id: `${RUNOUT_ROW_PREFIX}${r.eventId}`,
@@ -570,6 +605,7 @@ export function hallEvents(
       note: posts.find((p) => p.note)?.note ?? "",
       day,
       postedIds: posts.map((p) => p.id),
+      ...(live ? { live } : {}),
     });
   }
   return { events: events.sort(byStart), undated };

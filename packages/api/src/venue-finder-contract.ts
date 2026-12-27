@@ -114,6 +114,8 @@ export type VenueEvent = {
   day: string | null;
   /** The hall's own posts in this row: a posted row's own id, or the earlier posts of a Runout event folded into its row. Staff remove one with DELETE .../events/:eventId. */
   postedIds: string[];
+  /** A Runout event still running when the page was read (only then present): it stays listed past its own day, and the row says Live now. */
+  live?: true;
 };
 
 export type FinderResult = VenueProfile & {

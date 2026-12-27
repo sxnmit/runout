@@ -2,7 +2,7 @@
 // same as the web hall page's. Each row says its kind (a Runout event at the hall, or posted by
 // the hall) in the shared words of @runout/api/hall-events-view. A Runout event (or a post
 // that links one) opens its event screen, where players sign up; a plain post doesn't open.
-import { hallEventWhen, kindText } from "@runout/api/hall-events-view";
+import { hallEventWhen, kindText, runoutAction } from "@runout/api/hall-events-view";
 import type { VenueEvent } from "@runout/api/venue-finder-contract";
 import { router } from "expo-router";
 import { ChevronRight } from "lucide-react-native";
@@ -42,13 +42,13 @@ export function HallEventRow({ event: e, timezone }: { event: VenueEvent; timezo
     <Pressable
       role="link"
       accessibilityLabel={hallEventLabel(e, timezone)}
-      accessibilityHint={e.kind === "runout" ? "Opens the event, where you can sign up" : "Opens the event"}
+      accessibilityHint={e.kind === "runout" && !e.live ? "Opens the event, where you can sign up" : "Opens the event"}
       onPress={() => router.push(target as never)}
       className="min-h-11 flex-row items-center gap-2 rounded-control active:bg-accent"
     >
       {body}
       {e.kind === "runout" ? (
-        <Text className="text-small font-semibold text-primary">Sign up</Text>
+        <Text className="text-small font-semibold text-primary">{runoutAction(e)}</Text>
       ) : null}
       <Icon as={ChevronRight} size={18} className="text-muted-foreground" />
     </Pressable>

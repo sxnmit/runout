@@ -404,7 +404,7 @@ before(() => {
   );
 });
 
-test("runoutAt and eventHall on real Postgres: ids as one text parameter, days compared as text, called off and finished left out", { skip }, async () => {
+test("runoutAt and eventHall on real Postgres: ids as one text parameter, days compared as text, finished left out, called off marked (so its old posts hide with it)", { skip }, async () => {
   const { dir, port } = cluster as Cluster;
   const v = postgresStore({ host: dir, port, user: "runout_server", database: "hallev" }).venues!;
   const got = await v.runoutAt([HALL_A, HALL_B], "2026-12-17");
@@ -414,6 +414,7 @@ test("runoutAt and eventHall on real Postgres: ids as one text parameter, days c
       ["nodate01", "No date", "", null, "setup", false],
       ["sunday01", "Sunday 9-Ball", "2026-12-20", null, "setup", false],
       ["monteam1", "Monday Doubles", "2026-12-21", "19:00", null, false],
+      ["calledof", "Called off", "2026-12-22", null, "setup", true],
     ],
   );
   assert.deepEqual((got.get(HALL_B) ?? []).map((r) => r.eventId), ["bhall001"]);

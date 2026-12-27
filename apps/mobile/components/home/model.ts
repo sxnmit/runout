@@ -176,7 +176,7 @@ export function nearYou(venues: FinderResult[], details: Map<string, ApiCall<Ven
     if (!reply || !reply.ok) continue;
     for (const e of reply.data.events) {
       // A day-only Runout event counts to the end of its day at the hall, as on the hall's page.
-      if (!Number.isFinite(Date.parse(e.startsAt)) || eventSpan(e, reply.data.venue.timezone).end < now.getTime()) continue;
+      if (!Number.isFinite(Date.parse(e.startsAt)) || eventSpan(e, reply.data.venue.timezone, now.getTime()).end < now.getTime()) continue;
       items.push({
         key: `${v.id}:${e.id}`,
         title: e.title,
