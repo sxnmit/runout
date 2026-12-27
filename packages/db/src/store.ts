@@ -5,6 +5,7 @@
 
 import { practiceStoreOver, type PracticeStore } from "./practice.ts";
 import { accountStore, type AccountStore } from "./accounts-store.ts";
+import { playerMergeStore, type PlayerMergeStore } from "./player-merge-store.ts";
 import { accessStore, type AccessStore } from "./access-store.ts";
 import { setActor, venueStaffStore, type VenueStaffStore } from "./venue-staff-store.ts";
 import { venueFinderStore, type VenueFinderStore } from "./venue-finder-store.ts";
@@ -347,6 +348,8 @@ export interface Store {
   venues?: VenueFinderStore;
   /** Device access: owners, recovered devices and device keys (migration 0232, access-store.ts). Optional like accounts. */
   access?: AccessStore;
+  /** An admin's merging of duplicate player records (migration 0245, player-merge-store.ts). Optional like accounts. */
+  playerMerge?: PlayerMergeStore;
   /**
    * A director's load. Reads the key hash first (null when the event row has
    * no key row) and asks `mayRead`; only when it says yes are both copies and
@@ -1239,6 +1242,7 @@ export function storeOver(connection: Connection): Store {
     venueStaff: venueStaffStore((fn) => guarded(connection, fn)),
     venues: venueFinderStore((fn) => guarded(connection, fn)),
     access: accessStore((fn) => guarded(connection, fn)),
+    playerMerge: playerMergeStore((fn) => guarded(connection, fn)),
     loadEvent(id, mayRead) {
       return guarded(connection, async (sql) => {
         const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);

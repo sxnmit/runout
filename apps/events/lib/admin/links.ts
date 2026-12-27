@@ -9,6 +9,7 @@ export const ADMIN_LINKS: readonly { href: string; label: string }[] = [
   { href: "/admin/people", label: "People and roles" },
   { href: "/admin/audit", label: "Audit log" },
   { href: "/admin/halls", label: "Hall pages" },
+  { href: "/admin/players", label: "Duplicate players" },
 ];
 
 export const adminLinks = (roles: readonly (Role | string)[]) => (roles.includes("admin") ? ADMIN_LINKS : []);

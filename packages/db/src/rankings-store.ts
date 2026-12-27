@@ -64,6 +64,8 @@ export interface RankingsTx {
    * or links. players.account_id (0140's old hook) is not read.
    */
   playersOfAccount(userId: string): Promise<string[]>;
+  /** The record a player id stands for now: the kept record for one merged away (0245), the id itself otherwise; null when there is no such record. */
+  keptPlayer(id: string): Promise<string | null>;
   setPublic(playerId: string, isPublic: boolean, at: Date): Promise<void>;
   /** Changes a match and keeps the record of why. */
   correct(matchId: string, change: { winner: string; scoreA?: number; scoreB?: number; voided: boolean }, record: CorrectionRecord): Promise<void>;
@@ -210,6 +212,10 @@ function rankingsTx(sql: Sql): RankingsTx {
     async venueRole(venueId, userId) {
       const { rows } = await sql.query<{ role: string | null }>("select public.server_venue_role($1::uuid, $2::uuid) as role", [venueId, userId]);
       return rows[0]?.role ?? null;
+    },
+    async keptPlayer(id) {
+      const { rows } = await sql.query<{ id: string }>("select coalesce(p.merged_into, p.id)::text as id from public.players p where p.id = $1::uuid", [id]);
+      return rows[0]?.id ?? null;
     },
     async playersOfAccount(userId) {
       // runout_server can't read account_players; accounts' own

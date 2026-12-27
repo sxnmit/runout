@@ -17,6 +17,8 @@ import ts from "typescript";
 import type { AccountReply, AuditEntry, AuditReply, FindAccountsReply, FoundAccount, RoleReply } from "@runout/api/account-contract";
 import type { AccountState } from "../lib/use-account.ts";
 import { LAST_ADMIN, describe } from "../lib/admin/people.ts";
+import type { DuplicatesReply, MergePreviewReply, MergeReply, PlayerCard, PlayerDetail } from "@runout/api/account-contract";
+import { clashWords } from "@runout/domain/player-merge";
 
 const root = new URL("..", import.meta.url).pathname;
 const ANN = "00000000-0000-4000-8000-0000000000a1";
@@ -160,6 +162,8 @@ async function loadScreens(h: { current: Harness | null }, state: () => AccountS
     "@/lib/admin/people": file("lib/admin/people.ts"),
     "@/lib/admin/audit": file("lib/admin/audit.ts"),
     "@/lib/admin/halls": file("lib/admin/halls.ts"),
+    "@/lib/admin/players": file("lib/admin/players.ts"),
+    "@runout/domain/player-merge": file("../../packages/domain/src/player-merge.ts"),
     // The hall page read: whichever fake the test set, given the token it was built with.
     "@runout/api/venue-finder-client": mod(`export const venueClient = (token) => globalThis.__adminVenues(token);`),
     "@/app/admin.css": mod(""),
@@ -170,7 +174,7 @@ async function loadScreens(h: { current: Harness | null }, state: () => AccountS
     assert.ok(spec in stubs, `admin.tsx imports ${spec}, which the harness doesn't know`);
     return `${lead}"${stubs[spec]}"`;
   });
-  return (await import(mod(wired))) as { AdminPeople: () => unknown; AdminAudit: () => unknown; AdminHalls: () => unknown };
+  return (await import(mod(wired))) as { AdminPeople: () => unknown; AdminAudit: () => unknown; AdminHalls: () => unknown; AdminPlayers: () => unknown };
 }
 
 const settle = async () => {
@@ -210,12 +214,29 @@ function fakeClient(answers: { find?: Answer<FindAccountsReply>[]; role?: Answer
       sent.push(`audit before=${before ?? "-"} action=${filter.action ?? "-"} account=${filter.account ?? "-"}`);
       return answers.audit ? answers.audit(before, filter) : next<AuditReply>(undefined);
     },
+    // The duplicate players screen's calls: recorded, so a non-admin's page is seen to ask nothing.
+    async playerDuplicates() {
+      sent.push("players duplicates");
+      return next<unknown>(undefined);
+    },
+    async findPlayers(q: string) {
+      sent.push(`players find ${q}`);
+      return next<unknown>(undefined);
+    },
+    async previewMerge(a: string, b: string) {
+      sent.push(`players preview ${a} ${b}`);
+      return next<unknown>(undefined);
+    },
+    async mergePlayers(a: string, b: string) {
+      sent.push(`players merge ${a} ${b}`);
+      return next<unknown>(undefined);
+    },
   };
   return { client, sent };
 }
 
 /** `afterReload`: the account useAccount reads again when the screen asks it to (none: it stays as it was). */
-async function draw(which: "AdminPeople" | "AdminAudit" | "AdminHalls", state: AccountState, afterReload?: () => AccountState) {
+async function draw(which: "AdminPeople" | "AdminAudit" | "AdminHalls" | "AdminPlayers", state: AccountState, afterReload?: () => AccountState) {
   const ref: { current: Harness | null } = { current: null };
   let now = state;
   const reloads = { count: 0 };
@@ -285,7 +306,7 @@ const ready = (roles: AccountReply["roles"], client: unknown): AccountState => (
 (globalThis as unknown as { window: unknown }).window = { location: { search: "" } };
 
 test("a non-admin, a signed-out visitor and a build without accounts all get the app's not-found page, and nothing is asked of the server", async () => {
-  for (const which of ["AdminPeople", "AdminAudit", "AdminHalls"] as const) {
+  for (const which of ["AdminPeople", "AdminAudit", "AdminHalls", "AdminPlayers"] as const) {
     const { client, sent } = fakeClient({});
     const venues = fakeVenues([]);
     for (const state of [
@@ -526,11 +547,150 @@ test("hall pages: another site's word or a broken id reads nothing; an unlinked 
 // The account page lists the admin pages for an admin only (audit gap: /admin was linked from nowhere).
 test("an admin's account page lists every admin page, each a real page; nobody else's lists any", async () => {
   const { ADMIN_LINKS, adminLinks } = await import("../lib/admin/links.ts");
-  assert.deepEqual(adminLinks(["player", "admin"]).map((l) => l.href), ["/admin/people", "/admin/audit", "/admin/halls"]);
+  assert.deepEqual(adminLinks(["player", "admin"]).map((l) => l.href), ["/admin/people", "/admin/audit", "/admin/halls", "/admin/players"]);
   for (const roles of [[], ["player"], ["player", "director", "venue_staff"]]) assert.deepEqual(adminLinks(roles), [], roles.join());
   for (const l of ADMIN_LINKS) assert.ok(existsSync(join(root, "app", l.href, "page.tsx")), `${l.href} has a page`);
   const account = readFileSync(join(root, "components/account.tsx"), "utf8");
   assert.match(account, /adminLinks\(account\.roles\)\.map/, "the account page draws the list it is given");
   assert.match(account, /href="\/rankings\/me"/, "and links My rankings for a player");
   assert.ok(existsSync(join(root, "app/rankings/me/page.tsx")));
+});
+
+// ---------------------------------------------------------------------------
+// Duplicate players (/admin/players, decision 0051)
+// ---------------------------------------------------------------------------
+
+const WILL_ID = "11111111-1111-4111-8111-111111111111";
+const WILLT_ID = "22222222-2222-4222-8222-222222222222";
+const OLU_ID = "66666666-6666-4666-8666-666666666666";
+const pcard = (id: string, name: string, kind: PlayerCard["kind"], linked = false): PlayerCard => ({
+  id,
+  name,
+  kind,
+  createdAt: "2026-12-01T10:00:00Z",
+  signups: kind === "signed-up" ? 3 : 1,
+  linked,
+  lastEvent: { eventId: "ev1", name: "Friday 9-ball", date: "2026-12-04" },
+});
+const pdetail = (c: PlayerCard, extra: Partial<PlayerDetail> = {}): PlayerDetail => ({
+  ...c,
+  events: [{ eventId: "ev1", name: "Friday 9-ball", date: "2026-12-04", how: c.kind === "signed-up" ? "signup" : "director", status: "confirmed" }],
+  matches: 2,
+  ratedMatches: 4,
+  leagueTeams: 0,
+  appeals: 0,
+  claimCodes: 0,
+  account: null,
+  publicRankings: true,
+  ...extra,
+});
+const PWILL = pcard(WILL_ID, "Will Park", "signed-up");
+const PWILLT = pcard(WILLT_ID, "Will Park", "typed-in", true);
+const POLU = pcard(OLU_ID, "Olu Ade", "signed-up");
+
+/** A fake for the duplicate players screen's four calls: each recorded, answers from the test. */
+function playersClient(previews: Record<string, Answer<MergePreviewReply>>, merges: Answer<MergeReply>[]) {
+  const sent: string[] = [];
+  const groups: DuplicatesReply = { groups: [{ reason: "same-name", records: [PWILL, PWILLT] }] };
+  const client = {
+    async playerDuplicates(): Promise<Answer<DuplicatesReply>> {
+      sent.push("duplicates");
+      return { ok: true, data: groups };
+    },
+    async findPlayers(q: string) {
+      sent.push(`find ${q}`);
+      return { ok: true as const, data: { players: [PWILL, POLU] } };
+    },
+    async previewMerge(a: string, b: string) {
+      sent.push(`preview ${a} ${b}`);
+      return previews[[a, b].sort().join()] ?? { ok: false as const, code: "not-found", message: "gone", field: null, status: 404 };
+    },
+    async mergePlayers(a: string, b: string, token: string) {
+      sent.push(`merge ${a} ${b} ${token}`);
+      return merges.length > 1 ? merges.shift()! : merges[0];
+    },
+  };
+  return { client, sent };
+}
+
+test("duplicate players: likely duplicates show names and counts only; Compare shows which stays and what moves; one tap on Merge only asks; Cancel sends nothing; the yes sends once", async () => {
+  const plan: MergePreviewReply = {
+    keep: pdetail(PWILL),
+    drop: pdetail(PWILLT, { account: { userId: BOB, displayName: "Bob Ray" } }),
+    moves: { signups: 1, matches: 2, ratedMatches: 4, leagueTeams: 0, appeals: 0, accountLink: "moves", claimCodesCancelled: 0, publicAfter: true, keptLeavesEvent: false },
+    clashes: [],
+    token: "c".repeat(32),
+  };
+  const done: MergeReply = { keepId: WILL_ID, dropId: WILLT_ID, already: false, moved: { signups: 1, matches: 2, ratedMatches: 4, leagueTeams: 0, appeals: 0, accountLink: "moves", claimCodesCancelled: 0 } };
+  const { client, sent } = playersClient({ [[WILL_ID, WILLT_ID].sort().join()]: { ok: true, data: plan } }, [{ ok: true, data: done }]);
+  const t = await draw("AdminPlayers", ready(["player", "admin"], client));
+  assert.deepEqual(sent, ["duplicates"], "the list is read once, as the page opens");
+  assert.match(t.shown(), /Duplicate players/);
+  assert.match(t.shown(), /Likely duplicates \(1\)/);
+  assert.match(t.shown(), /Same name/);
+  assert.match(t.shown(), /Signed up · 3 sign-ups · last: Friday 9-ball \(2026-12-04\)/);
+  assert.match(t.shown(), /Typed in by a director · 1 sign-up · .* · linked to an account/);
+
+  await t.press("Compare Will Park and Will Park");
+  assert.deepEqual(sent.slice(1), [`preview ${WILL_ID} ${WILLT_ID}`]);
+  const sides = t.all().filter((n) => n.type === "section" && String(n.props["aria-label"] ?? "").includes(": Will Park"));
+  assert.deepEqual(sides.map((n) => n.props["aria-label"]), ["Stays: Will Park", "Merged into it: Will Park"]);
+  assert.match(t.shown(), /The signed-up record stays/);
+  assert.match(t.shown(), /Moves 1 event sign-up/);
+  assert.match(t.shown(), /Moves 4 rated matches \(rating history\)/);
+  assert.match(t.shown(), /The link to Bob Ray moves to the kept record/);
+  assert.match(t.shown(), /Download my data/);
+  assert.match(t.shown(), /Old links to Will Park's rankings page open Will Park's/);
+
+  await t.press("Merge these records");
+  assert.equal(sent.length, 2, "one tap only asks");
+  assert.match(t.shown(), /can't be undone from this page/);
+  assert.equal(t.h.focused, "button:Yes, merge them", "the question takes focus");
+  await t.press("Cancel");
+  assert.equal(sent.length, 2);
+  assert.equal(t.all().filter((n) => n.props.role === "alertdialog").length, 0);
+  assert.equal(t.h.focused, "button:Merge these records", "focus goes back to Merge");
+
+  await t.press("Merge these records");
+  const yes = t.button("Yes, merge them");
+  (yes.props.onClick as () => void)();
+  (yes.props.onClick as () => void)();
+  await settle();
+  assert.deepEqual(sent.slice(2), [`merge ${WILLT_ID} ${WILL_ID} ${"c".repeat(32)}`, "duplicates"], "the yes sends once, then the list is read again");
+  assert.match(t.shown(), /Merged\. Will Park now holds both records' sign-ups and results/);
+  assert.equal(t.all().filter((n) => n.props["aria-label"] === "Compare two records").length, 0, "the comparison closes");
+  // Nothing on the page is a contact detail (the server never sends one; the page adds none).
+  assert.doesNotMatch(t.shown(), /@|555|\d{3}[ -]\d{4}/);
+});
+
+test("duplicate players: a clash shows in plain words and there is no Merge button; search and Pick build a pair; a third pick starts over", async () => {
+  const clash: MergePreviewReply = {
+    keep: pdetail(PWILL),
+    drop: pdetail(POLU),
+    moves: { signups: 3, matches: 0, ratedMatches: 0, leagueTeams: 0, appeals: 0, accountLink: "none", claimCodesCancelled: 0, publicAfter: true, keptLeavesEvent: false },
+    clashes: [{ kind: "same-event", eventId: "ev1", name: "Friday 9-ball", date: "2026-12-04" }, { kind: "played-each-other", count: 2 }],
+    token: "d".repeat(32),
+  };
+  const { client, sent } = playersClient({ [[WILL_ID, OLU_ID].sort().join()]: { ok: true, data: clash } }, []);
+  const t = await draw("AdminPlayers", ready(["player", "admin"], client));
+  await t.type("  park ");
+  await t.submit();
+  assert.deepEqual(sent.slice(1), ["find   park "], "the words go as typed; the server trims them");
+  assert.match(t.shown(), /Records found/);
+  const picks = () => t.all().filter((n) => n.type === "button" && text(n) === "Pick");
+  (picks()[0].props.onClick as () => void)();
+  await settle();
+  assert.match(t.shown(), /Pick one more record/);
+  assert.equal(sent.length, 2, "one pick reads nothing");
+  const olu = t.all().find((n) => n.type === "button" && String(n.props["aria-label"]).startsWith("Pick Olu Ade"));
+  (olu!.props.onClick as () => void)();
+  await settle();
+  assert.deepEqual(sent.slice(2), [`preview ${WILL_ID} ${OLU_ID}`]);
+  assert.match(t.shown(), /These can't be merged yet/);
+  for (const c of clash.clashes) assert.ok(t.shown().includes(clashWords(c)), clashWords(c));
+  assert.equal(t.all().filter((n) => n.type === "button" && text(n) === "Merge these records").length, 0, "no Merge while a clash is left");
+  // Taking one out ends the comparison's preview.
+  await t.press("Take Olu Ade out of the comparison");
+  assert.doesNotMatch(t.shown(), /These can't be merged yet/);
+  assert.ok(!sent.some((s) => s.startsWith("merge")));
 });

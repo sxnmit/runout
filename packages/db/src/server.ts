@@ -71,6 +71,19 @@ export type {
   LinkedPlayerRow,
   SignInEmailRow,
 } from "./accounts-store.ts";
+export type {
+  DuplicateGroupRow,
+  MergeClashRow,
+  MergeMovedRow,
+  MergeMovesRow,
+  MergePlanRow,
+  MergeResultRow,
+  PlayerCardRow,
+  PlayerDetailRow,
+  PlayerEventRow,
+  PlayerKind,
+  PlayerMergeStore,
+} from "./player-merge-store.ts";
 export type { AccessKind, AccessList, AccessScope, AccessStore, ClaimResult, DeviceKind, DeviceRow, GrantResult, OwnedRow, RecoverResult, RecoveredThing } from "./access-store.ts";
 export type { InvitePeekRow, InviteRow, MyVenueRow, StaffRow, VenueStaffStore } from "./venue-staff-store.ts";
 export { rankingsStoreOver, type AppealRow, type CorrectionRecord, type EventMatchWrite, type RankingsPlayer, type RankingsStore, type RankingsTx, type RatedMatchRow } from "./rankings-store.ts";
