@@ -57,11 +57,14 @@ export type MembershipCardProps = {
   onCancel: (id: string) => void;
   onResume: (id: string) => void;
   onRemove: (id: string) => void;
+  /** Opens the member pass (shown only while the membership runs). */
+  onPass?: (id: string) => void;
 };
 
-export function MembershipCard({ m, view, busy, onCancel, onResume, onRemove }: MembershipCardProps) {
+export function MembershipCard({ m, view, busy, onCancel, onResume, onRemove, onPass }: MembershipCardProps) {
   const venue = m.venueName || "Venue";
-  const any = view.resume || view.cancel !== null || view.remove;
+  const pass = view.live && onPass !== undefined;
+  const any = pass || view.resume || view.cancel !== null || view.remove;
   return (
     <Card>
       <CardHeader>
@@ -93,8 +96,13 @@ export function MembershipCard({ m, view, busy, onCancel, onResume, onRemove }: 
       ) : null}
       {any && (
         <CardFooter className="flex-wrap">
+          {pass && (
+            <Button size="sm" onPress={() => onPass?.(m.id)} accessibilityLabel={`Show my member pass for ${venue}`}>
+              <Text>Show member pass</Text>
+            </Button>
+          )}
           {view.resume && (
-            <Button size="sm" disabled={busy} onPress={() => onResume(m.id)} accessibilityLabel={`Keep my membership at ${venue}`}>
+            <Button size="sm" variant={pass ? "outline" : "default"} disabled={busy} onPress={() => onResume(m.id)} accessibilityLabel={`Keep my membership at ${venue}`}>
               <Text>Keep my membership</Text>
             </Button>
           )}

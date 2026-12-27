@@ -111,7 +111,8 @@ export const membershipClient = (token: string | null, opts: MembershipClientOpt
     call<HallAnswerReply>(token, "POST", `${v(venueId)}/hall-requests/${encodeURIComponent(eventId)}/${accept ? "accept" : "refuse"}`, undefined, opts),
   /** The events at a venue: its staff only. */
   venueEvents: (venueId: string) => call<{ events: VenueEvent[] }>(token, "GET", `${v(venueId)}/events`, undefined, opts),
-  mine: () => call<{ memberships: MyMembership[] }>(token, "GET", "/me", undefined, opts),
+  /** holder: the caller's display name as a hall's member list shows it (null with no name; absent from an older server). */
+  mine: () => call<{ memberships: MyMembership[]; holder?: string | null }>(token, "GET", "/me", undefined, opts),
   cancel: (membershipId: string) => call<{ membership: Membership }>(token, "POST", `/me/${encodeURIComponent(membershipId)}/cancel`, undefined, opts),
   resume: (membershipId: string) => call<{ membership: Membership }>(token, "POST", `/me/${encodeURIComponent(membershipId)}/resume`, undefined, opts),
   remove: (membershipId: string) => call<{ removed: string }>(token, "DELETE", `/me/${encodeURIComponent(membershipId)}`, undefined, opts),

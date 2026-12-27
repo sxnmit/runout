@@ -67,3 +67,74 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* The staff list's counter word, the same as the member's pass says. */
+.memberships-counter {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.memberships-counter.member {
+  color: var(--ok);
+}
+
+/* The member pass (/memberships/pass/[id]): big and plain, to show at a hall's counter. */
+.member-pass {
+  border-width: 2px;
+}
+
+.member-pass.good {
+  border-color: var(--ok);
+}
+
+.member-pass-headline {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.1;
+  margin: 0;
+  color: var(--muted);
+}
+
+.member-pass.good .member-pass-headline {
+  color: var(--ok);
+}
+
+.member-pass-holder {
+  font-size: 22px;
+  font-weight: 600;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-pass-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+.member-pass-clock {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+.member-pass-clock .muted {
+  font-size: 13px;
+}
+
+.member-pass-tick {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.member-pass-tick.on {
+  background: var(--ok);
+}

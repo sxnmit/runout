@@ -5,10 +5,12 @@
 // plan and paying stay where they are (Stripe test only). Steps and rules: lib/hall-tools/plans.ts.
 import { useLocalSearchParams } from "expo-router";
 import { HeaderShownContext } from "expo-router/react-navigation";
-import { use } from "react";
+import { use, useState } from "react";
 import { RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { draftOf, EMPTY_PLAN, priceText } from "@runout/api/plan-form";
+import { cleanSearch, counterWord, MAX_SEARCH, searchLine, searchMembers } from "@runout/domain/member-check";
+import { Field } from "@/components/account/parts";
 import { Badge } from "@/components/finder/badge";
 import { Choices, NotReady, Notice, Section, Stale } from "@/components/hall-tools/parts";
 import { PlanForm } from "@/components/hall-tools/plan-form";
@@ -27,6 +29,8 @@ export default function VenueMembershipsScreen() {
   const headerShown = use(HeaderShownContext);
   const { state, act } = useHall<PlansState, ReturnType<typeof createPlans>>((emit) => createPlans({ ...hallDeps(), venueId: id }, emit));
   const { load, busy, said, problem, ask, editing, filter, now } = state;
+  // The counter's name search: over the rows already loaded, so it shows staff nothing new.
+  const [search, setSearch] = useState("");
   const top = { paddingTop: screenTopPadding(headerShown, insets.top) };
 
   if (load.kind !== "ready") {
@@ -41,6 +45,8 @@ export default function VenueMembershipsScreen() {
   }
 
   const { name, role, plans, members } = load.data;
+  const shown = searchMembers(members, search);
+  const found = searchLine(shown.length, members.length, search);
   const manage = managesPlans(role);
   const asked = ask ? members.find((m) => m.membershipId === ask.membershipId) ?? null : null;
   const words = asked ? cancelWords(asked, name, now) : null;
@@ -62,6 +68,53 @@ export default function VenueMembershipsScreen() {
         </View>
         <Stale text={load.stale} />
         <Notice said={said} problem={ask || formOpen ? null : problem} />
+
+        <Section title="Members" detail="Names only. Members' emails and phones never show here.">
+          <Field
+            label="Find a member"
+            value={search}
+            onChangeText={(t) => setSearch(cleanSearch(t))}
+            placeholder="Type a name"
+            hint="Check a member at the counter: their member pass shows the same plan and status as this list."
+            autoCorrect={false}
+            autoComplete="off"
+            maxLength={MAX_SEARCH}
+            returnKeyType="search"
+          />
+          <Choices label="Show" options={FILTERS} value={filter} wordsOf={filterLabel} onChange={(f) => void act.setFilter(f)} />
+          {found ? (
+            <Text variant="small" aria-live="polite">
+              {found}
+            </Text>
+          ) : null}
+          {members.length === 0 ? <Text variant="muted">No members to show.</Text> : null}
+          {shown.map((m) => (
+            <Card key={m.membershipId}>
+              <CardHeader>
+                <View className="flex-row items-center gap-3">
+                  <View className="flex-1 gap-0.5">
+                    <CardTitle numberOfLines={2}>{m.name ?? "A player"}</CardTitle>
+                    <Text variant="muted">{m.planName}</Text>
+                  </View>
+                  {/* The same word the member's pass shows, by the same rule (member prices apply now). */}
+                  <Badge variant={counterWord(m, now).member ? "ok" : "outline"}>
+                    <Text>{counterWord(m, now).word}</Text>
+                  </Badge>
+                </View>
+              </CardHeader>
+              <CardContent>
+                <Text variant="small">{memberLine(m)}</Text>
+              </CardContent>
+              {manage && cancellable(m) ? (
+                <CardFooter>
+                  <Button size="sm" variant="outline" disabled={busy} onPress={() => act.askCancel(m.membershipId)} accessibilityLabel={`${cancelsNowRow(m, now) ? "End" : "Cancel"} ${m.name ?? "this member"}'s membership`}>
+                    <Text>{cancelsNowRow(m, now) ? "End now" : "Cancel at period end"}</Text>
+                  </Button>
+                </CardFooter>
+              ) : null}
+            </Card>
+          ))}
+        </Section>
 
         <Section title="Plans" detail={manage ? "Add, edit and close plans. A price change applies to new members only." : "Owners and managers change plans."}>
           {plans.length === 0 ? <Text variant="muted">No plans yet.</Text> : null}
@@ -120,28 +173,6 @@ export default function VenueMembershipsScreen() {
           ) : null}
         </Section>
 
-        <Section title="Members" detail="Names only. Members' emails and phones never show here.">
-          <Choices label="Show" options={FILTERS} value={filter} wordsOf={filterLabel} onChange={(f) => void act.setFilter(f)} />
-          {members.length === 0 ? <Text variant="muted">No members to show.</Text> : null}
-          {members.map((m) => (
-            <Card key={m.membershipId}>
-              <CardHeader>
-                <CardTitle numberOfLines={2}>{m.name ?? "A player"}</CardTitle>
-                <Text variant="muted">{m.planName}</Text>
-              </CardHeader>
-              <CardContent>
-                <Text variant="small">{memberLine(m)}</Text>
-              </CardContent>
-              {manage && cancellable(m) ? (
-                <CardFooter>
-                  <Button size="sm" variant="outline" disabled={busy} onPress={() => act.askCancel(m.membershipId)} accessibilityLabel={`${cancelsNowRow(m, now) ? "End" : "Cancel"} ${m.name ?? "this member"}'s membership`}>
-                    <Text>{cancelsNowRow(m, now) ? "End now" : "Cancel at period end"}</Text>
-                  </Button>
-                </CardFooter>
-              ) : null}
-            </Card>
-          ))}
-        </Section>
       </ScrollView>
       <ConfirmSheet
         open={ask !== null && words !== null}
