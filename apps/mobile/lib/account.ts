@@ -3,7 +3,8 @@
 // Same rules and words as the web app's account pages through @runout/domain/accounts, and
 // the same /api/v1/account routes through lib/api.ts. Pure: Supabase Auth, the server and
 // the secure store are passed in (AccountDeps), so Node tests run every step.
-import type { AccountReply, GetAccountReply } from "@runout/api/account-contract";
+import type { AccountReply, DeletionCheckReply, GetAccountReply } from "@runout/api/account-contract";
+import type { AccountCall } from "@runout/api/account-client";
 import {
   afterSignupChange,
   consentAsks,
@@ -431,6 +432,16 @@ export async function downloadMyData(api: Api, save: Saver): Promise<{ ok: boole
   if (outcome === "saved") return { ok: true, message: `Your data is saved as ${EXPORT_FILE_NAME}.` };
   if (outcome === "shared") return { ok: true, message: "Your data is ready to save or send." };
   return { ok: false, message: "Nothing was saved." };
+}
+
+/**
+ * What the delete waits on (GET /api/v1/account/deletion, decision 0053): the venue accounts the
+ * person is the only owner of. Read as the web reads it, so @runout/api/account-delete's
+ * deleteGate draws the same card on both.
+ */
+export async function readDeletionCheck(deps: Pick<AccountDeps, "api">): Promise<AccountCall<DeletionCheckReply>> {
+  const r = await deps.api.get<DeletionCheckReply>("/account/deletion", { auth: "required" });
+  return r.ok ? { ok: true, data: r.data } : { ok: false, code: r.code, message: r.message, field: r.field, status: r.status };
 }
 
 /** The Delete button's enabled state: the confirm words typed, any letter case and spacing. */

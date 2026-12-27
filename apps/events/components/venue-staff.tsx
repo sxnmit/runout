@@ -19,7 +19,9 @@ import { useAccount, type AccountState } from "@/lib/use-account";
 import { dropInvite, inviteFrom, keepInvite } from "@/lib/venue-invite";
 import { mayUseRankingsDesk, rankingsDeskPath, staffRankingsLinks } from "@/lib/venue-rankings";
 import { HallRequests } from "@/components/hall-requests";
+import { DeleteVenue } from "@/components/venue-delete";
 import { OFF, Page } from "./account";
+import { ONLY_OWNER, VENUE_DELETE_WORDS } from "@runout/domain/venue-close";
 import "@/app/account.css";
 
 type Ready = Extract<AccountState, { kind: "ready" }>;
@@ -91,6 +93,11 @@ function MyVenues({ token }: { token: string }) {
       live = false;
     };
   }, [client]);
+  const [deleted, setDeleted] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setDeleted(new URLSearchParams(window.location.search).get("deleted")), 0);
+    return () => clearTimeout(t);
+  }, []);
 
   const make = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,6 +112,7 @@ function MyVenues({ token }: { token: string }) {
 
   return (
     <>
+      {deleted && <p className="banner" role="status">{VENUE_DELETE_WORDS.done(deleted)}</p>}
       {problem && <p className="banner" role="alert">{problem}</p>}
       <section className="card stack" aria-labelledby="venues-h">
         <h2 id="venues-h" className="account-h2">Venues you work at</h2>
@@ -235,6 +243,7 @@ function Staff({ token, venueId }: { token: string; venueId: string }) {
       <div className="sr-only" aria-live="polite">{note ?? ""}</div>
       {note && <p className="banner" role="status">{note}</p>}
 
+      {owner && owners === 1 && <p className="small muted">{ONLY_OWNER}</p>}
       <section className="card stack" aria-labelledby="staff-h">
         <h2 id="staff-h" className="account-h2">Staff</h2>
         <ul className="list">
@@ -376,6 +385,7 @@ function Staff({ token, venueId }: { token: string; venueId: string }) {
         </section>
       )}
       {(view.role === "owner" || view.role === "manager") && <HallRequests venueId={venueId} token={token} hallName="this hall" quietWhenEmpty />}
+      {owner && <DeleteVenue token={token} venueId={venueId} />}
       <Link className="small" href={`/memberships/manage/${venueId}`}>Memberships at this venue</Link>
       {staffRankingsLinks(venueId, view.role).map((l) => (
         <Link key={l.href} className="small" href={l.href}>

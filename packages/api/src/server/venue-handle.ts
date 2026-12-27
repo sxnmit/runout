@@ -28,6 +28,7 @@ import { StoreUnavailable, type Store } from "@runout/db/server";
 import {
   AcceptInviteBody,
   CreateVenueBody,
+  DeleteVenueBody,
   ERROR_STATUS,
   InviteBody,
   PeekInviteBody,
@@ -46,6 +47,7 @@ import {
   changeMember,
   changeSettings,
   createVenue,
+  deleteVenueAccount,
   invite,
   myVenues,
   peekInvite,
@@ -79,6 +81,7 @@ type VenueRouteName =
   | "POST /api/v1/invites/peek"
   | "POST /api/v1/venues"
   | "PATCH /api/v1/venues/:venueId"
+  | "DELETE /api/v1/venues/:venueId"
   | "POST /api/v1/venues/:venueId/invites"
   | "DELETE /api/v1/venues/:venueId/invites/:inviteId"
   | "POST /api/v1/invites/accept"
@@ -105,7 +108,11 @@ function route(method: string, path: string): Matched | null {
   if (!m) return null;
   const [, venueId, kind, itemId] = m;
   if (venueId === undefined) return method === "POST" ? { name: "POST /api/v1/venues" } : method === "GET" ? { name: "GET /api/v1/venues" } : null;
-  if (kind === undefined) return method === "PATCH" ? { name: "PATCH /api/v1/venues/:venueId", venueId } : null;
+  if (kind === undefined) {
+    if (method === "PATCH") return { name: "PATCH /api/v1/venues/:venueId", venueId };
+    if (method === "DELETE") return { name: "DELETE /api/v1/venues/:venueId", venueId };
+    return null;
+  }
   if (kind === "invites" && itemId === undefined) return method === "POST" ? { name: "POST /api/v1/venues/:venueId/invites", venueId } : null;
   if (kind === "invites") return method === "DELETE" ? { name: "DELETE /api/v1/venues/:venueId/invites/:inviteId", venueId, itemId } : null;
   if (kind === "staff" && itemId === undefined) return method === "GET" ? { name: "GET /api/v1/venues/:venueId/staff", venueId } : null;
@@ -213,6 +220,11 @@ export async function handleVenue(request: Request, deps: VenueDeps): Promise<Re
       case "PATCH /api/v1/venues/:venueId": {
         const patch = await body(request, VenueSettingsBody, "A settings change names at least one of the venue's settings, nothing else.");
         data = settle(await changeSettings(store, { venueId, userId, patch }));
+        break;
+      }
+      case "DELETE /api/v1/venues/:venueId": {
+        const { confirm } = await body(request, DeleteVenueBody, 'Deleting a venue account needs { "confirm": "<the venue\'s name>" }.');
+        data = settle(await deleteVenueAccount(store, { venueId, userId, confirm }));
         break;
       }
       case "POST /api/v1/venues/:venueId/invites": {

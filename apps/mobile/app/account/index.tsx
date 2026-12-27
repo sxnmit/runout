@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Share, View } from "react-native";
 import { CheckRow, Field, LinkRow, openPage, StatusLine } from "@/components/account/parts";
 import { SignInEmail } from "@/components/account/sign-in-email";
@@ -7,7 +7,10 @@ import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
-import type { AccountReply } from "@runout/api/account-contract";
+import type { AccountReply, DeletionCheckReply } from "@runout/api/account-contract";
+import type { AccountCall } from "@runout/api/account-client";
+import { deleteGate, mayDelete } from "@runout/api/account-delete";
+import { HALL_ROUTES } from "@/lib/hall-tools/common";
 import { consentAsks, consentButton, consentVersionLines, signupVersionLines, type SignupShown } from "@runout/api/account-consent";
 import { DELETE_CONFIRMATION } from "@runout/domain/accounts";
 import {
@@ -20,6 +23,7 @@ import {
   CONSENT_INTRO,
   consentNote,
   deleteMyAccount,
+  readDeletionCheck,
   downloadMyData,
   finishProfile,
   ME_ROUTES,
@@ -74,6 +78,17 @@ export default function AccountScreen() {
   const [note, setNote] = useState<Note>(null);
   const [confirm, setConfirm] = useState("");
   const [deleteNote, setDeleteNote] = useState<{ message: string; field: "confirm" | null } | null>(null);
+  // What the delete waits on (decision 0053): read once the account is ready, again after a refused delete.
+  const [deleteCheck, setDeleteCheck] = useState<AccountCall<DeletionCheckReply> | null>(null);
+  const ready = state.kind === "ready";
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    void readDeletionCheck(deps).then((a) => live && setDeleteCheck(a));
+    return () => {
+      live = false;
+    };
+  }, [ready, deps]);
 
   const run = async (fn: () => Promise<Note>) => {
     if (busy) return;
@@ -104,6 +119,7 @@ export default function AccountScreen() {
       return;
     }
     setDeleteNote({ message: r.message, field: r.field });
+    if (r.field === null) setDeleteCheck(await readDeletionCheck(deps));
   };
 
   if (state.kind !== "ready") {
@@ -140,6 +156,7 @@ export default function AccountScreen() {
   }
 
   const { account, email } = state;
+  const gate = deleteGate(deleteCheck);
   const sections: Record<AccountSection, React.ReactNode> = {
     name: <NameCard key="name" account={account} onDone={applyEdit} />,
     players: <PlayersCard key="players" account={account} onDone={applyEdit} />,
@@ -221,7 +238,24 @@ export default function AccountScreen() {
           </CardDescription>
         </CardHeader>
         <CardContent className="gap-3">
+          {gate.kind === "waits" ? (
+            <View className="gap-3 rounded-control border border-status-caution px-3 py-3" role="group" aria-label={gate.heading}>
+              <Text variant="h3" className="text-status-caution">
+                {gate.heading}
+              </Text>
+              {gate.halls.map((h) => (
+                <View key={h.venueId} className="gap-2">
+                  <Text variant="small">{h.advice}</Text>
+                  <Button size="sm" variant="outline" className="self-start" onPress={() => router.push(HALL_ROUTES.venue(h.venueId) as never)}>
+                    <Text>{h.removable ? `Hand on or delete ${h.name}` : `Hand on ${h.name}`}</Text>
+                  </Button>
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {gate.kind === "unknown" ? <Text variant="muted">{gate.message}</Text> : null}
           <Field
+            editable={mayDelete(gate)}
             label={`Type "${DELETE_CONFIRMATION}" to confirm`}
             value={confirm}
             onChangeText={(v) => {
@@ -232,8 +266,8 @@ export default function AccountScreen() {
             autoCapitalize="none"
             autoCorrect={false}
           />
-          <Button variant="destructive" disabled={busy || !canDelete(confirm)} onPress={() => void remove()}>
-            <Text>{busy ? "Deleting" : "Delete my account"}</Text>
+          <Button variant="destructive" disabled={busy || !canDelete(confirm) || !mayDelete(gate)} onPress={() => void remove()}>
+            <Text>{busy ? "Deleting" : gate.kind === "checking" ? "Checking your venues" : "Delete my account"}</Text>
           </Button>
           <StatusLine step={deleteNote && deleteNote.field !== "confirm" ? { ok: false, message: deleteNote.message } : null} />
         </CardContent>

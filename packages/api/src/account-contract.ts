@@ -6,7 +6,10 @@
 //   GET    /api/v1/account                        your account, or { account: null } before you make one
 //   POST   /api/v1/account                        make it: display name and consent
 //   PATCH  /api/v1/account                        change the display name
-//   DELETE /api/v1/account                        delete it ({ confirm: "delete my account" })
+//   DELETE /api/v1/account                        delete it ({ confirm: "delete my account" }); 409 refused
+//                                                  while you are a venue account's only owner (0053)
+//   GET    /api/v1/account/deletion               what the delete waits on: the venue accounts you are
+//                                                  the only owner of (decision 0053)
 //   GET    /api/v1/account/export                 everything Runout keeps about you, as JSON
 //   PUT    /api/v1/account/consents/:kind         give or withdraw one consent (marketing; terms and privacy only on)
 //   POST   /api/v1/account/players                link a player record by a sign-up's private code
@@ -34,6 +37,7 @@
 
 import { z } from "zod";
 import type { ConsentKind, GrantableRole, Role } from "@runout/domain/accounts";
+import type { DeletionCheck } from "@runout/domain/venue-close";
 import { EventId } from "./contract.ts";
 
 /** Long enough for any real name; the rule (60 characters) is checked after cleaning, with the domain's own words. */
@@ -105,6 +109,12 @@ export type ClaimPlayerReply = LinkPlayerReply;
 /** DELETE /api/v1/admin/accounts/:userId/players/:playerId: the link is gone. */
 export type AdminUnlinkReply = { removed: true };
 export type DeleteAccountReply = { deleted: true; signInRemoved: boolean };
+/**
+ * GET /api/v1/account/deletion: what the delete waits on (decision 0053). `halls` lists the venue
+ * accounts the caller is the only owner of, by name; removable means its owner may delete it
+ * (DELETE /api/v1/venues/:venueId). Empty: nothing stops the delete.
+ */
+export type DeletionCheckReply = DeletionCheck;
 export type RoleReply = { userId: string; role: GrantableRole; granted: boolean; changed: boolean };
 /** actorName and subjectName: the account's display name now, or null once it is gone (the log holds ids only). */
 export type AuditEntry = {

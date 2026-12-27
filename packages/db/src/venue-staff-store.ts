@@ -34,6 +34,12 @@ export interface VenueStaffStore {
   invites(venueId: string, userId: string): Promise<InviteRow[]>;
   /** An invite by its token's hash, read without a lock; null when no invite has that hash. */
   peekInvite(tokenHash: string, userId: string): Promise<InvitePeekRow | null>;
+  /**
+   * An owner deletes a venue account that keeps nothing (0246, decision 0053), under the venue's
+   * lock: no-venue (none, or the caller isn't on its staff), not-owner, or has-records (memberships,
+   * rated results or table sessions).
+   */
+  deleteVenue(venueId: string, userId: string): Promise<"deleted" | "no-venue" | "not-owner" | "has-records">;
 }
 
 const MY_VENUES = "select venue_id::text as venue_id, name, role from public.server_my_venues($1::uuid)";
@@ -81,6 +87,13 @@ export function venueStaffStore(run: Run): VenueStaffStore {
           userId,
         ]);
         return rows.map((r) => ({ id: r.id, role: r.role, email: r.email ?? null, createdAt: iso(r.created_at), expiresAt: iso(r.expires_at) }));
+      });
+    },
+    deleteVenue(venueId, userId) {
+      return run(async (sql) => {
+        const { rows } = await sql.query<{ r: string }>("select public.server_venue_account_delete($1::uuid, $2::uuid) as r", [userId, venueId]);
+        const r = rows[0]?.r;
+        return r === "deleted" || r === "not-owner" || r === "has-records" ? r : "no-venue";
       });
     },
     peekInvite(tokenHash, userId) {

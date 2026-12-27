@@ -66,7 +66,10 @@ export interface AccountStore {
   adminUnlinkPlayer(actor: string, userId: string, playerId: string): Promise<"removed" | "not-linked" | "not-admin">;
   /** The export document, or null when Runout holds nothing about this user. */
   exportData(userId: string): Promise<Record<string, unknown> | null>;
-  delete(userId: string): Promise<"deleted" | "queued" | "last-admin">;
+  /** "last-owner" (0246): the user is a venue account's only owner; nothing changed. */
+  delete(userId: string): Promise<"deleted" | "queued" | "last-admin" | "last-owner">;
+  /** The venue accounts the user is the only owner of (0246), by name: what the delete waits on. */
+  deletionCheck(userId: string): Promise<{ halls: { venueId: string; name: string; removable: boolean }[] }>;
   setRole(actor: string, target: string, role: string, grant: boolean): Promise<"changed" | "unchanged" | "no-account" | "last-admin">;
   readAudit(actor: string, limit: number, before: number | null): Promise<AuditEntryRow[]>;
   /** Accounts whose sign-in email is exactly `query`, or whose display name holds it (admins only, 0229). */
@@ -138,7 +141,12 @@ export function accountStore(run: Run): AccountStore {
       ),
     exportData: (userId) =>
       run(async (sql) => json<Record<string, unknown> | null>(await one(sql, "select public.server_account_export($1::uuid) as r", [userId]))),
-    delete: (userId) => run((sql) => one<"deleted" | "queued" | "last-admin">(sql, "select public.server_account_delete($1::uuid) as r", [userId])),
+    delete: (userId) => run((sql) => one<"deleted" | "queued" | "last-admin" | "last-owner">(sql, "select public.server_account_delete($1::uuid) as r", [userId])),
+    deletionCheck: (userId) =>
+      run(async (sql) => {
+        const r = json<{ halls: Record<string, unknown>[] }>(await one(sql, "select public.server_account_deletion_check($1::uuid) as r", [userId]));
+        return { halls: r.halls.map((h) => ({ venueId: String(h.venueId), name: String(h.name), removable: h.removable === true })) };
+      }),
     setRole: (actor, target, role, grant) =>
       run(async (sql) => {
         const r = json<{ status: "changed" | "unchanged" | "no-account" | "last-admin" }>(

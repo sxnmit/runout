@@ -370,6 +370,11 @@ export type AcceptInviteBody = z.infer<typeof AcceptInviteBody>;
 /** 200 to POST /api/v1/invites/accept: the venue joined and the role. */
 export type AcceptInviteReply = { venueId: string; role: VenueRole };
 
+/** DELETE /api/v1/venues/:venueId (decision 0053): an owner deletes a venue account that keeps nothing, typing its name. */
+export const DeleteVenueBody = z.strictObject({ confirm: z.string().max(200) });
+export type DeleteVenueBody = z.infer<typeof DeleteVenueBody>;
+export type DeleteVenueReply = { venueId: string; deleted: true };
+
 /** PATCH /api/v1/venues/:venueId/staff/:userId (owner): the member's new role. */
 export const StaffRoleBody = z.strictObject({ role: VenueRoleSchema });
 export type StaffRoleBody = z.infer<typeof StaffRoleBody>;

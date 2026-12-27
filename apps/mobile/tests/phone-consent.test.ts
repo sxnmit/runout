@@ -307,7 +307,8 @@ const STUBS: Record<string, string> = {
   if (!(k in s.slots)) s.slots[k] = typeof init === "function" ? init() : init;
   return [s.slots[k], (v) => { s.slots[k] = typeof v === "function" ? v(s.slots[k]) : v; }];
 }
-export function useMemo(fn) { return fn(); }`,
+export function useMemo(fn) { return fn(); }
+export function useEffect() {}`,
   "react/jsx-runtime": `export const Fragment = "Fragment";
 export function jsx(type, props) { return { type, props }; }
 export const jsxs = jsx;`,
@@ -327,12 +328,14 @@ export async function openPage(url) { ${W}.opened.push(url); }`,
 export function useAccount() { return { state: ${W}.state, reload: async () => {}, applyEdit: (r) => { ${W}.applied.push(r); } }; }`,
   "@/lib/use-link-signups": `export async function forgetUnlinked() {}`,
   "@/lib/claim": `export async function claimPastResults() { throw new Error("not in this test"); }`,
+  "@/lib/hall-tools/common": `export const HALL_ROUTES = { venue: (id) => "/venues/manage/" + id };`,
 };
 const REALS: Record<string, string> = {
   "@/lib/account": pathToFileURL(join(root, "lib/account.ts")).href,
   "@runout/domain/accounts": import.meta.resolve("@runout/domain/accounts"),
   "@runout/domain/claims": import.meta.resolve("@runout/domain/claims"),
   "@runout/api/account-consent": import.meta.resolve("@runout/api/account-consent"),
+  "@runout/api/account-delete": import.meta.resolve("@runout/api/account-delete"),
 };
 
 const dir = mkdtempSync(join(tmpdir(), "phone-consent-"));

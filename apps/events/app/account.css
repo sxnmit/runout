@@ -54,3 +54,22 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* The delete card's list of venues it waits on (components/account-delete.tsx). */
+.account-waits {
+  border-left: 3px solid var(--warn);
+  padding-left: 12px;
+  gap: 8px;
+}
+
+.account-h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--warn);
+}
+
+.account-waits .list li {
+  gap: 6px;
+  overflow-wrap: anywhere;
+}

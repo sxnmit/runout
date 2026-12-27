@@ -306,7 +306,7 @@ test("retention empties account_deletions: retried, done rows leave, unfinished 
   assert.equal((await db.query("select 1 from auth.users where id = $1", [CAL])).rows.length, 0, "CAL's auth user removed on retry");
   const log = await audit(db);
   assert.deepEqual(log.map((e) => [e.action, e.subject]), [["account.deletion_unfinished", BOB], ["audit.purged", null]]);
-  assert.deepEqual(log[1].detail, { before: log[1].detail.before, count: 0, deletionsDone: 2, deletionsDropped: 1 });
+  assert.deepEqual(log[1].detail, { before: log[1].detail.before, count: 0, deletionsDone: 2, deletionsDropped: 1, deletionsFailed: 0 });
   // A recent row that still can't be finished waits for the next run.
   await db.query("insert into public.account_deletions (user_id) values ($1)", [BOB]);
   await server(db, "select public.server_audit_purge(null, now() - interval '2 years') as r");

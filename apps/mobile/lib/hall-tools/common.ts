@@ -14,6 +14,8 @@ import { route, type Api, type ApiCall } from "../api.ts";
 export const HALL_PATHS = {
   /** The caller's venue accounts and their role at each. */
   accounts: "/venues",
+  /** One venue account: DELETE with { confirm: its name } (owner, decision 0053). */
+  venueAccount: (venueId: string) => route`/venues/${venueId}`,
   staff: (venueId: string) => route`/venues/${venueId}/staff`,
   invites: (venueId: string) => route`/venues/${venueId}/invites`,
   invite: (venueId: string, inviteId: string) => route`/venues/${venueId}/invites/${inviteId}`,

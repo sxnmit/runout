@@ -2,8 +2,9 @@
 // its hours, tables, contact, photos and about, and whether the finder shows it. Only its owner
 // (or a Runout admin) gets the form; anyone else sees that they can't change it. The same form
 // and checks as the web editor (@runout/api/venue-form; the server names the field that's
-// wrong). Posting events, linking the venue account behind its plans and deleting the page are
-// on the web; the screen opens it. Steps: lib/hall-tools/hall-page.ts.
+// wrong). Below it, the leagues that name the hall, each with Remove (components/hall-tools/
+// hall-leagues.tsx, as on the web). Posting events, linking the venue account behind its plans
+// and deleting the page are on the web; the screen opens it. Steps: lib/hall-tools/hall-page.ts.
 import { router, useLocalSearchParams } from "expo-router";
 import { HeaderShownContext } from "expo-router/react-navigation";
 import { ExternalLink } from "lucide-react-native";
@@ -13,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TABLE_SIZES, TABLE_SIZE_LABELS, WEEKDAYS, type TableSize } from "@runout/domain/venue-finder";
 import type { VenueForm } from "@runout/api/venue-form";
 import { CheckRow, Field } from "@/components/account/parts";
+import { HallLeagues } from "@/components/hall-tools/hall-leagues";
 import { NotReady, Notice, Section, Stale } from "@/components/hall-tools/parts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -175,6 +177,8 @@ export default function EditHallScreen() {
         <Button disabled={busy} onPress={() => void act.save()}>
           <Text>{busy ? "Saving" : "Save changes"}</Text>
         </Button>
+
+        <HallLeagues hallId={v.id} />
 
         <Card>
           <CardContent className="gap-3">

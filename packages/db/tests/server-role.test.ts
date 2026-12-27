@@ -32,6 +32,7 @@ const VENUE_STAFF_FUNCTIONS = [
   "public.server_invite_email_check",
   "public.server_invite_peek",
   "public.server_my_venues",
+  "public.server_venue_account_delete",
   "public.server_venue_add_email_invite",
   "public.server_venue_invite_list",
   "public.server_venue_staff_list",
@@ -54,6 +55,8 @@ const ACCOUNT_FUNCTIONS = [
   "public.server_account_consent",
   "public.server_account_create",
   "public.server_account_delete",
+  // 0246: what the delete waits on (the venue accounts the caller is the only owner of).
+  "public.server_account_deletion_check",
   "public.server_account_email_begin",
   "public.server_account_email_cancel",
   "public.server_account_email_get",
@@ -566,7 +569,7 @@ test("every table has row security on, and the public roles' write policies can 
 });
 
 test("0012 may run before 0007 to 0010, which are waiting in open pull requests, 0016 skips the unused 0015, and 0018 skips #229's 0017; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0237", "0238", "0240", "0241", "0242"]);
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0237", "0238", "0240", "0241", "0242", "0244", "0245"]);
   const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql", "0011_signup_codes.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
   assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"].sort(), "some have landed");
