@@ -27,7 +27,7 @@ import {
   DELETE_CONFIRMATION,
   isDeleteConfirmation,
   MARKETING_BOX,
-  MARKETING_VERSION_MISSING,
+  MARKETING_TICK_AGAIN,
   REQUIRED_CONSENTS,
   SIGNUP_SENT,
   SIGNUP_VERSION_MISSING,
@@ -242,7 +242,7 @@ function changedNote(p: PendingProfile, now: SignupShown): string {
   if (!was) return SIGNUP_VERSION_MISSING;
   if (was.terms !== now.terms) return CONSENT_CHANGED.terms;
   if (was.privacy !== now.privacy) return CONSENT_CHANGED.privacy;
-  return p.marketingVersion ? CONSENT_CHANGED.marketing : MARKETING_VERSION_MISSING;
+  return p.marketingVersion ? CONSENT_CHANGED.marketing : MARKETING_TICK_AGAIN;
 }
 
 /**

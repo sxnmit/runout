@@ -5,15 +5,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { RESEND_SENT } from "@runout/domain/accounts";
+import { createClient } from "@supabase/supabase-js";
+import { RESEND_OFFLINE, RESEND_SENT } from "@runout/domain/accounts";
 import { browserResendLog, linkBack, RESEND_LOG_KEY, resendConfirm, type ResendApi } from "../lib/auth.ts";
 import { memoryResendLog } from "@runout/domain/accounts";
+import { fileUrl, loadModule, Mini, nodes, reactStub, settle, text, dataUrl, type El } from "./mini-react.ts";
 
 const ORIGIN = "https://runout-dev.example";
 const T0 = Date.parse("2026-12-27T15:00:00.000Z");
 
+type FakeError = { code?: string; status?: number; name?: string; message?: string };
+
+/** supabase-js 2.x auth.resend's answer when no HTTP reply came (offline): an error with status 0 and no code, not a throw. */
+const OFFLINE: FakeError = { name: "AuthRetryableFetchError", message: "fetch failed", status: 0 };
+
 /** A stand-in auth.resend that records each call and answers with `error`. */
-function fakeResend(error: { code?: string; status?: number } | null = null) {
+function fakeResend(error: FakeError | null = null) {
   const calls: unknown[] = [];
   const api: ResendApi = {
     resend: async (input) => {
@@ -86,4 +93,154 @@ test("pages: the sign-up page offers to send it again to the email typed; sign-i
   assert.ok(existsSync(page));
   assert.match(readFileSync(page, "utf8"), /return <ResendForm \/>;/);
   assert.match(readFileSync(page, "utf8"), /robots: \{ index: false \}/);
+});
+
+// ---------------------------------------------------------------------------
+// Offline: supabase-js returns an error with status 0, it doesn't throw
+// ---------------------------------------------------------------------------
+
+test("resend offline: the client's no-reply answer says it couldn't reach Runout, and the try isn't counted (a reload can ask at once)", async () => {
+  const store = storage();
+  const off = fakeResend(OFFLINE);
+  const r = await resendConfirm(off.api, { email: "ann@example.com", origin: ORIGIN }, browserResendLog(store), T0);
+  assert.deepEqual(r, { ok: false, message: RESEND_OFFLINE, field: null });
+  assert.equal(off.calls.length, 1);
+  assert.equal(store.values.get(RESEND_LOG_KEY), "[]", "nothing was sent, so nothing is counted");
+  const on = fakeResend();
+  assert.deepEqual(await resendConfirm(on.api, { email: "ann@example.com", origin: ORIGIN }, browserResendLog(store), T0 + 2_000), { ok: true, message: RESEND_SENT });
+  assert.equal(store.values.get(RESEND_LOG_KEY), JSON.stringify([T0 + 2_000]));
+});
+
+test("resend offline: the real supabase-js client over a fetch that fails gives the offline words, not 'on its way' (no network is used)", async () => {
+  const urls: string[] = [];
+  const client = createClient("https://runout-test.invalid", "test-anon-key", {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: {
+      fetch: async (input: RequestInfo | URL) => {
+        urls.push(String(input instanceof Request ? input.url : input));
+        throw new TypeError("fetch failed");
+      },
+    },
+  });
+  const store = storage();
+  const r = await resendConfirm(client.auth, { email: "ann@example.com", origin: ORIGIN }, browserResendLog(store), T0);
+  assert.deepEqual(r, { ok: false, message: RESEND_OFFLINE, field: null });
+  assert.ok(urls.length >= 1, "the real client went through the stand-in fetch");
+  for (const u of urls) assert.ok(u.startsWith("https://runout-test.invalid/auth/v1/resend"), u);
+  assert.equal(store.values.get(RESEND_LOG_KEY), "[]", "not counted");
+  // Answered requests still read the same as sent, through the real client too (a 500 is a failed send: a real waiting account).
+  for (const [status, body] of [[200, {}], [500, { code: "unexpected_failure", msg: "x" }], [429, { code: "over_email_send_rate_limit", msg: "x" }]] as const) {
+    const answered = createClient("https://runout-test.invalid", "test-anon-key", {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { fetch: async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-supabase-api-version": "2024-01-01" } }) },
+    });
+    assert.deepEqual(await resendConfirm(answered.auth, { email: "ann@example.com", origin: ORIGIN }, memoryResendLog(), T0), { ok: true, message: RESEND_SENT }, String(status));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The ResendConfirm part in components/account.tsx, pressed
+// ---------------------------------------------------------------------------
+
+type PartMod = { ResendConfirm: (p: Record<string, unknown>) => El | null };
+const none = (...names: string[]) => dataUrl(names.map((n) => `export function ${n}() { return null; }`).join("\n"));
+
+/** Loads components/account.tsx with stand-ins, its resend going through the real lib/auth.ts resendConfirm to `api`. */
+async function drawPart(api: ResendApi, props: Record<string, unknown>) {
+  const holder: { current: Mini | null } = { current: null };
+  const key = `__resendApi${Math.random().toString(36).slice(2)}`;
+  (globalThis as Record<string, unknown>)[key] = api;
+  const auth = dataUrl(
+    [
+      `export { resendConfirm } from ${JSON.stringify(fileUrl("lib/auth.ts"))};`,
+      `export function authClient() { return { auth: globalThis[${JSON.stringify(key)}] }; }`,
+      ...["afterSignIn", "sendMagicLink", "sendReset", "setNewPassword", "signIn", "signOut", "signUp"].map((n) => `export function ${n}() { throw new Error("${n} pressed"); }`),
+    ].join("\n"),
+  );
+  const mod = await loadModule<PartMod>("components/account.tsx", {
+    ...reactStub(holder),
+    "next/navigation": dataUrl("export function useRouter() { return { push() {}, replace() {} }; }"),
+    "@runout/ui": none("Logo"),
+    "@runout/domain/accounts": import.meta.resolve("@runout/domain/accounts"),
+    "@runout/api/account-consent": import.meta.resolve("@runout/api/account-consent"),
+    "@/lib/auth": auth,
+    "@/lib/account-links": none("linkableSignups"),
+    "@/lib/marketing": none("sendMarketing"),
+    "@/lib/use-account": none("useAccount"),
+    "@/components/sign-in-email": none("SignInEmail"),
+    "@/lib/venue-invite": none("waitingInvite"),
+    "@/lib/admin/links": none("adminLinks"),
+    "@/app/account.css": dataUrl(""),
+    "./claim-past-results": none("ClaimPastResults"),
+    "./consent-banner": none("ConsentBanner"),
+    "./device-access": none("DeviceAccess"),
+    "./finish-profile": none("FinishProfile"),
+  });
+  const m = new Mini(() => ({ type: mod.ResendConfirm, props }));
+  holder.current = m;
+  m.render();
+  const form = () => nodes(m.tree).find((x) => x.type === "form")!;
+  const submit = async () => {
+    (form().props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault() {} });
+    await settle(20);
+  };
+  return { m, submit, said: () => text(m.tree) };
+}
+
+/** A browser window stand-in for the press: this site's address and a storage the resend log writes to. */
+function withWindow<T>(fn: (store: ReturnType<typeof storage>) => Promise<T>): Promise<T> {
+  const g = globalThis as Record<string, unknown>;
+  const had = "window" in g;
+  const before = g.window;
+  const store = storage();
+  g.window = { location: { origin: ORIGIN }, localStorage: store };
+  return fn(store).finally(() => {
+    if (had) g.window = before;
+    else delete g.window;
+  });
+}
+
+test("web part pressed: after sign-up, one button sends a resend for the email just typed, back to /account, and shows the same words", async () => {
+  await withWindow(async (store) => {
+    const f = fakeResend();
+    const p = await drawPart(f.api, { email: " Ann@Example.com " });
+    assert.equal(nodes(p.m.tree).filter((x) => x.type === "input").length, 0, "no email box: it's the one just typed");
+    assert.match(p.said(), /Send the confirm email again/);
+    await p.submit();
+    assert.deepEqual(f.calls, [{ type: "signup", email: "ann@example.com", options: { emailRedirectTo: `${ORIGIN}/account` } }]);
+    assert.match(p.said(), new RegExp(RESEND_SENT.slice(0, 40)));
+    assert.equal(store.values.get(RESEND_LOG_KEY)?.startsWith("["), true, "counted in this browser's storage");
+    // Pressed again straight away: the limit answers, nothing sent.
+    await p.submit();
+    assert.equal(f.calls.length, 1);
+    assert.match(p.said(), /You just asked/);
+  });
+});
+
+test("web part pressed: on /account/confirm it sends the email typed in the box", async () => {
+  await withWindow(async () => {
+    const f = fakeResend();
+    const p = await drawPart(f.api, {});
+    const input = nodes(p.m.tree).find((x) => x.type === "input")!;
+    (input.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "Bob@Example.com" } });
+    await p.submit();
+    assert.deepEqual(f.calls, [{ type: "signup", email: "bob@example.com", options: { emailRedirectTo: `${ORIGIN}/account` } }]);
+  });
+});
+
+test("web part pressed offline: it says it couldn't reach Runout, never that a link is on its way, and the next press goes at once", async () => {
+  await withWindow(async (store) => {
+    let error: FakeError | null = OFFLINE;
+    const calls: unknown[] = [];
+    const api: ResendApi = { resend: async (input) => (calls.push(input), { error }) };
+    const p = await drawPart(api, { email: "ann@example.com" });
+    await p.submit();
+    assert.match(p.said(), new RegExp(RESEND_OFFLINE.slice(0, 30)));
+    assert.doesNotMatch(p.said(), /on its way/);
+    assert.equal(store.values.get(RESEND_LOG_KEY), "[]");
+    error = null;
+    await p.submit();
+    assert.equal(calls.length, 2, "back online, not held back by the failed try");
+    assert.match(p.said(), new RegExp(RESEND_SENT.slice(0, 40)));
+  });
 });

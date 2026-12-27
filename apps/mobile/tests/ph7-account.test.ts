@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { AccountReply } from "@runout/api/account-contract";
-import { authErrorMessage, CONSENT_CHANGED, CURRENT_VERSIONS, SIGNUP_VERSION_MISSING, DELETE_CONFIRMATION, LINK_SENT, MARKETING_BOX, MARKETING_VERSION_MISSING, SIGNUP_SENT } from "@runout/domain/accounts";
+import { authErrorMessage, CONSENT_CHANGED, CURRENT_VERSIONS, SIGNUP_VERSION_MISSING, DELETE_CONFIRMATION, LINK_SENT, MARKETING_BOX, MARKETING_TICK_AGAIN, MARKETING_VERSION_MISSING, SIGNUP_SENT } from "@runout/domain/accounts";
 import { EMAIL_NOTE_KEY } from "@runout/domain/email-change";
 import { createApi } from "../lib/api.ts";
 import { phoneEmailNote } from "../lib/sign-in-email.ts";
@@ -1025,8 +1025,11 @@ test("marketing words: a waiting sign-up from an older app (no marketing version
   const d = deps(server, fakeAuth().auth);
   await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: true }, versions: SHOWN, at: "2026-12-20T19:00:00.000Z" });
   const loaded = await loadAccount(d);
-  assert.deepEqual(loaded, { kind: "new", email: EMAIL, versions: SHOWN, displayName: "Ann Lee", note: MARKETING_VERSION_MISSING });
+  assert.deepEqual(loaded, { kind: "new", email: EMAIL, versions: SHOWN, displayName: "Ann Lee", note: MARKETING_TICK_AGAIN });
   assert.equal(posts(server).length, 0, "a marketing yes with no version is never sent");
+  // The app is already up to date, so the words say what to do here, not to reload or update.
+  assert.doesNotMatch(MARKETING_TICK_AGAIN, /reload|update the app/i);
+  assert.match(MARKETING_TICK_AGAIN, /Tick the marketing box again/);
 });
 
 test("marketing words: new words deployed while the confirm email waited: the old yes is never posted; a no still finishes at once", async () => {

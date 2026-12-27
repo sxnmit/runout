@@ -10,9 +10,11 @@ import {
   MARKETING_WORDING,
   RESEND_GAP_SECONDS,
   RESEND_PER_HOUR,
+  RESEND_OFFLINE,
   RESEND_SENT,
   keptResends,
   memoryResendLog,
+  noAnswer,
   resendAnswer,
   resendConfirmEmail,
   resendWait,
@@ -22,8 +24,17 @@ import {
 const T0 = Date.parse("2026-12-27T15:00:00.000Z");
 const MIN = 60_000;
 
+type FakeError = { code?: string; status?: number; name?: string; message?: string };
+
+/**
+ * What supabase-js 2.x auth.resend gives back when the request gets no HTTP reply (offline, a lost
+ * connection): it doesn't throw, it returns this error (auth-js lib/fetch.js _request wraps the
+ * failed fetch in AuthRetryableFetchError with status 0 and no code; resend returns it as `error`).
+ */
+const OFFLINE: FakeError = { name: "AuthRetryableFetchError", message: "fetch failed", status: 0 };
+
 /** A send stand-in that records each email and answers with `error` (or throws). */
-function fakeSend(error: { code?: string; status?: number } | null | "throw" = null) {
+function fakeSend(error: FakeError | null | "throw" = null) {
   const sent: string[] = [];
   const send = async (email: string) => {
     sent.push(email);
@@ -124,7 +135,7 @@ test("resend: the sixth in an hour sends nothing", async () => {
   assert.equal(f.sent.length, RESEND_PER_HOUR);
 });
 
-test("resend: an account-revealing error reads as sent; a thrown call says try again and still counts", async () => {
+test("resend: an account-revealing error reads as sent; a thrown call says it couldn't reach Runout and isn't counted", async () => {
   const unknown = fakeSend({ code: "user_not_found", status: 404 });
   const waiting = fakeSend(null);
   const a = await resendConfirmEmail({ send: unknown.send, log: memoryResendLog(), now: T0 }, "nobody@example.com");
@@ -133,10 +144,58 @@ test("resend: an account-revealing error reads as sent; a thrown call says try a
   const log = memoryResendLog();
   const down = fakeSend("throw");
   const r = await resendConfirmEmail({ send: down.send, log, now: T0 }, "ann@example.com");
-  assert.deepEqual(r, { ok: false, message: "Something went wrong. Try again in a moment.", field: null });
-  assert.deepEqual(log.read(), [T0], "counted before the call");
+  assert.deepEqual(r, { ok: false, message: RESEND_OFFLINE, field: null });
+  assert.deepEqual(log.read(), [], "nothing was sent, so the try is taken back");
   const limited = await resendConfirmEmail({ send: fakeSend({ code: "over_request_rate_limit", status: 429 }).send, log: memoryResendLog(), now: T0 }, "ann@example.com");
   assert.ok(!limited.ok && limited.field === null && /Too many tries/.test(limited.message));
+});
+
+test("resend offline: the real client's no-reply answer (status 0, no code) says it couldn't reach Runout, never that a link is on its way", async () => {
+  assert.equal(noAnswer(OFFLINE), true);
+  assert.deepEqual(resendAnswer(OFFLINE), { ok: false, message: RESEND_OFFLINE });
+  // Answered requests are not "no answer": a 5xx is also an AuthRetryableFetchError, with its real status.
+  for (const answered of [null, undefined, { name: "AuthRetryableFetchError", status: 503 }, { status: 500 }, { code: "over_request_rate_limit", status: 0 }, { status: 429 }]) {
+    assert.equal(noAnswer(answered), false, JSON.stringify(answered));
+  }
+  assert.deepEqual(resendAnswer({ name: "AuthRetryableFetchError", status: 503 } as FakeError), { ok: true, message: RESEND_SENT }, "a failed send only happens for a real waiting account");
+  const log = memoryResendLog();
+  const f = fakeSend(OFFLINE);
+  const r = await resendConfirmEmail({ send: f.send, log, now: T0 }, "ann@example.com");
+  assert.deepEqual(r, { ok: false, message: RESEND_OFFLINE, field: null });
+  assert.equal(f.sent.length, 1, "it did try");
+  assert.deepEqual(log.read(), [], "the try isn't counted");
+  assert.doesNotMatch(RESEND_OFFLINE, /on its way|sent|account/i);
+});
+
+test("resend offline: back online, the next tap goes at once; earlier tries stay counted, the five-an-hour limit still holds", async () => {
+  const log = memoryResendLog();
+  const ok = fakeSend();
+  assert.ok((await resendConfirmEmail({ send: ok.send, log, now: T0 }, "ann@example.com")).ok);
+  const off = fakeSend(OFFLINE);
+  // A minute later, offline: tried, not counted, and the earlier send stays on the log.
+  assert.deepEqual(await resendConfirmEmail({ send: off.send, log, now: T0 + MIN }, "ann@example.com"), { ok: false, message: RESEND_OFFLINE, field: null });
+  assert.deepEqual(log.read(), [T0]);
+  // Straight after, online: not held back by the failed try.
+  assert.deepEqual(await resendConfirmEmail({ send: ok.send, log, now: T0 + MIN + 1_000 }, "ann@example.com"), { ok: true, message: RESEND_SENT });
+  assert.deepEqual(log.read(), [T0, T0 + MIN + 1_000]);
+  // Offline tries never fill the hour; four more real sends do.
+  for (let i = 0; i < 8; i++) await resendConfirmEmail({ send: off.send, log, now: T0 + (3 + i) * MIN }, "ann@example.com");
+  assert.deepEqual(log.read(), [T0, T0 + MIN + 1_000]);
+  for (let i = 0; i < 3; i++) assert.ok((await resendConfirmEmail({ send: ok.send, log, now: T0 + (20 + i * 2) * MIN }, "ann@example.com")).ok);
+  const sixth = await resendConfirmEmail({ send: ok.send, log, now: T0 + 30 * MIN }, "ann@example.com");
+  assert.ok(!sixth.ok && /5 times this hour/.test(sixth.message));
+});
+
+test("resend offline: taking the try back leaves a try made meanwhile (a second tab) on the log", async () => {
+  const log = memoryResendLog();
+  let release: (v: { error: FakeError }) => void = () => {};
+  const slow = (_email: string) => new Promise<{ error: FakeError }>((r) => (release = r));
+  const pending = resendConfirmEmail({ send: slow, log, now: T0 }, "ann@example.com");
+  // While it waits, another tab's send is written to the same log.
+  log.write([T0, T0 + 500]);
+  release({ error: OFFLINE });
+  assert.deepEqual(await pending, { ok: false, message: RESEND_OFFLINE, field: null });
+  assert.deepEqual(log.read(), [T0 + 500]);
 });
 
 test("resend: a log that can't be read or saved still lets the send go, and the log keeps times only, never the email", async () => {

@@ -185,6 +185,8 @@ export const CONSENT_CHANGED: Record<ConsentKind, string> = {
 export const CONSENT_VERSION_MISSING = "Agree from your account page, so Runout records the version you read.";
 /** A marketing yes that sent no version (an old copy of the page or app): the server can't tell which words were ticked. */
 export const MARKETING_VERSION_MISSING = "Reload the page or update the app, then choose again, so Runout records the words you saw.";
+/** A waiting phone sign-up kept by an older build with a marketing yes but no version: the box is shown unticked again. */
+export const MARKETING_TICK_AGAIN = "Tick the marketing box again if you want Runout's emails, so Runout records the words you saw.";
 /** A sign-up whose form sent no version (an old copy of the page or app): read and agree again. */
 export const SIGNUP_VERSION_MISSING = "Read the terms and the privacy notice again, then agree, so Runout records the version you read.";
 
@@ -435,15 +437,35 @@ export function resendWait(times: readonly unknown[], now: number): { ok: true }
  * tell a stranger that the email has an account.
  */
 export function resendAnswer(error: { code?: unknown; status?: unknown } | null | undefined): { ok: true; message: string } | { ok: false; message: string } {
+  if (noAnswer(error)) return { ok: false, message: RESEND_OFFLINE };
   if (error && error.code === "over_request_rate_limit") return { ok: false, message: authErrorMessage(error) };
   return { ok: true, message: RESEND_SENT };
 }
 
 /**
+ * What the resend says when no answer came back from Supabase Auth (offline, a lost connection, a
+ * blocked request). Nothing was sent, so it says so and the try isn't counted. No HTTP answer
+ * means nothing about any account, so these words tell a stranger nothing.
+ */
+export const RESEND_OFFLINE = "Couldn't reach Runout. Check your connection, then try again.";
+
+/**
+ * Whether `error` is supabase-js's answer to a request that got no HTTP reply. auth-js doesn't throw
+ * then: it returns an AuthRetryableFetchError with status 0 and no code (lib/fetch.js _request).
+ * A 5xx is also an AuthRetryableFetchError, but with its real status: that one was answered.
+ */
+export function noAnswer(error: { code?: unknown; status?: unknown } | null | undefined): boolean {
+  if (!error || error.status !== 0) return false;
+  return error.code === undefined || error.code === null || error.code === "";
+}
+
+/**
  * Send the confirm email again for an account that isn't confirmed yet: checks the email, then the
- * limit, counts the try (before the call, so a failed or thrown call still counts), then asks
- * Supabase Auth through `send` and words the answer with resendAnswer. Never throws. Both apps run
- * this with their own `send` (supabase-js auth.resend with type "signup" and their confirm link).
+ * limit, counts the try (before the call, so two taps at once send one), then asks Supabase Auth
+ * through `send` and words the answer with resendAnswer. When no answer came back (noAnswer: the
+ * real client's offline answer, or a thrown call) nothing was sent: it says RESEND_OFFLINE and takes
+ * the try back off the count. Never throws. Both apps run this with their own `send` (supabase-js
+ * auth.resend with type "signup" and their confirm link).
  */
 export async function resendConfirmEmail(
   deps: { send: (email: string) => Promise<{ error: { code?: unknown; status?: unknown } | null }>; log: ResendLog; now: number },
@@ -459,17 +481,38 @@ export async function resendConfirmEmail(
   }
   const wait = resendWait(times, deps.now);
   if (!wait.ok) return { ok: false, message: wait.message, field: null };
+  let counted = false;
   try {
     deps.log.write(keptResends([...times, deps.now], deps.now));
+    counted = true;
   } catch {
     // A log that can't be saved (private browsing, full storage) still lets the send go; Supabase Auth's own limits stand.
   }
+  const offline = () => {
+    if (counted) uncount(deps.log, deps.now);
+    return { ok: false as const, message: RESEND_OFFLINE, field: null };
+  };
+  let error: { code?: unknown; status?: unknown } | null;
   try {
-    const { error } = await deps.send(email.email);
-    const said = resendAnswer(error);
-    return said.ok ? said : { ...said, field: null };
+    ({ error } = await deps.send(email.email));
   } catch {
-    return { ok: false, message: authErrorMessage(null), field: null };
+    return offline();
+  }
+  if (noAnswer(error)) return offline();
+  const said = resendAnswer(error);
+  return said.ok ? said : { ...said, field: null };
+}
+
+/** Takes this try (the time `at`) back off the log, once: nothing was sent. Another try made meanwhile stays. */
+function uncount(log: ResendLog, at: number): void {
+  try {
+    const times = [...log.read()];
+    const i = times.lastIndexOf(at);
+    if (i < 0) return;
+    times.splice(i, 1);
+    log.write(times);
+  } catch {
+    // A log that can't be read or saved keeps what it has; Supabase Auth's own limits stand.
   }
 }
 

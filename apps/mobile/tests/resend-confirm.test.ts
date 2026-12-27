@@ -11,14 +11,19 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
-import { memoryResendLog, RESEND_SENT } from "@runout/domain/accounts";
+import { memoryResendLog, RESEND_OFFLINE, RESEND_SENT } from "@runout/domain/accounts";
 import { CONFIRM_LINK, resendConfirm, type ResendApi } from "../lib/account-auth.ts";
 import { ME_ROUTES } from "../lib/account.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const T0 = Date.parse("2026-12-27T15:00:00.000Z");
 
-function fakeResend(error: { code?: string; status?: number } | null = null) {
+type FakeError = { code?: string; status?: number; name?: string; message?: string };
+
+/** supabase-js 2.x auth.resend's answer when no HTTP reply came (offline): an error with status 0 and no code, not a throw. */
+const OFFLINE: FakeError = { name: "AuthRetryableFetchError", message: "Network request failed", status: 0 };
+
+function fakeResend(error: FakeError | null = null) {
   const calls: unknown[] = [];
   const auth: ResendApi = {
     resend: async (input) => {
@@ -45,6 +50,17 @@ test("resend: the same words for no account, a confirmed one and a waiting one; 
   const again = await resendConfirm(f.auth, { email: "bob@example.com" }, log, T0 + 15_000);
   assert.ok(!again.ok && /Wait 45 seconds/.test(again.message));
   assert.equal(f.calls.length, 1);
+});
+
+test("resend offline: the client's no-reply answer says it couldn't reach Runout and isn't counted, so the next tap goes at once", async () => {
+  const log = memoryResendLog();
+  const off = fakeResend(OFFLINE);
+  assert.deepEqual(await resendConfirm(off.auth, { email: "ann@example.com" }, log, T0), { ok: false, message: RESEND_OFFLINE, field: null });
+  assert.equal(off.calls.length, 1);
+  assert.deepEqual(log.read(), []);
+  const on = fakeResend();
+  assert.deepEqual(await resendConfirm(on.auth, { email: "ann@example.com" }, log, T0 + 1_000), { ok: true, message: RESEND_SENT });
+  assert.deepEqual(log.read(), [T0 + 1_000]);
 });
 
 // ---------------------------------------------------------------------------
@@ -132,6 +148,27 @@ test("part: with the email from sign-up it is one button; a press sends one rese
     tree = p.draw({ email: "ann@example.com" });
     const said = byName(tree, "StatusLine")[0].props.step as { ok: boolean; message: string };
     assert.ok(!said.ok && /You just asked/.test(said.message));
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("part pressed offline: the status line says it couldn't reach Runout, never that a link is on its way; back online the next tap sends", async () => {
+  let error: FakeError | null = OFFLINE;
+  const calls: unknown[] = [];
+  const auth: ResendApi = { resend: async (input) => (calls.push(input), { error }) };
+  const p = await loadPart(auth);
+  try {
+    let tree = p.draw({ email: "ann@example.com" });
+    await press(tree);
+    tree = p.draw({ email: "ann@example.com" });
+    assert.deepEqual(byName(tree, "StatusLine")[0].props.step, { ok: false, message: RESEND_OFFLINE, field: null });
+    assert.equal(byName(tree, "Button")[0].props.disabled, false, "the button can be pressed again");
+    error = null;
+    await press(tree);
+    assert.equal(calls.length, 2, "not held back by the failed try");
+    tree = p.draw({ email: "ann@example.com" });
+    assert.deepEqual(byName(tree, "StatusLine")[0].props.step, { ok: true, message: RESEND_SENT });
   } finally {
     p.cleanup();
   }
