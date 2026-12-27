@@ -31,10 +31,15 @@
 //   POST   /api/v1/admin/audit/purge              run retention now (admin)
 //   DELETE /api/v1/admin/venue-profiles/:id/account   clear a hall page's link to a venue account
 //                                                  (admin; logged; venue-finder-contract.ts's VenueAccountReply)
+//   GET    /api/v1/admin/players/duplicates       likely duplicate player records (admin; decision 0052)
+//   POST   /api/v1/admin/players/search           player records by part of a name, or by id ({ query }, admin)
+//   GET    /api/v1/admin/players/merge?a=&b=      what merging two records would do; nothing changes (admin)
+//   POST   /api/v1/admin/players/merge            merge them ({ a, b, token } from the preview; admin; logged)
 
 import { z } from "zod";
 import type { ConsentKind, GrantableRole, Role } from "@runout/domain/accounts";
-import { EventId } from "./contract.ts";
+import type { DuplicateReason, MergeClash } from "@runout/domain/player-merge";
+import { EventId, Uuid } from "./contract.ts";
 
 /** Long enough for any real name; the rule (60 characters) is checked after cleaning, with the domain's own words. */
 const Name = z.string().max(400);
@@ -132,3 +137,61 @@ export type FindAccountsBody = z.infer<typeof FindAccountsBody>;
 export const FIND_MIN = 2;
 export const FIND_MAX = 200;
 export type PurgeReply = { purged: number; before: string };
+
+// ---------------------------------------------------------------------------
+// Merging duplicate player records (admin, decision 0052, migration 0245).
+// Nothing here holds a phone, an email, a Fargo ID or a rating.
+// ---------------------------------------------------------------------------
+
+export type PlayerEvent = { eventId: string; name: string; date: string };
+/** A player record in the admin's lists. kind: found by a sign-up's phone, or typed in by a director. */
+export type PlayerCard = {
+  id: string;
+  name: string;
+  kind: "signed-up" | "typed-in";
+  createdAt: string;
+  signups: number;
+  linked: boolean;
+  lastEvent: PlayerEvent | null;
+};
+/** One record in a preview: its newest events (up to 8) and counts of everything a merge moves. */
+export type PlayerDetail = PlayerCard & {
+  events: (PlayerEvent & { how: "signup" | "director"; status: string })[];
+  matches: number;
+  ratedMatches: number;
+  leagueTeams: number;
+  appeals: number;
+  claimCodes: number;
+  account: { userId: string; displayName: string } | null;
+  publicRankings: boolean;
+};
+export type MergeMoves = {
+  signups: number;
+  matches: number;
+  ratedMatches: number;
+  leagueTeams: number;
+  appeals: number;
+  accountLink: "moves" | "same-account" | "none" | "clash";
+  claimCodesCancelled: number;
+  /** The kept record is on public leaderboards only if both records said yes. */
+  publicAfter: boolean;
+  /** The kept record is a typed-in one that will no longer belong to one event (a director's claim code can't hand it over after this). */
+  keptLeavesEvent: boolean;
+};
+export type { MergeClash };
+export type DuplicateGroup = { reason: DuplicateReason; records: PlayerCard[] };
+export type DuplicatesReply = { groups: DuplicateGroup[] };
+export type PlayerSearchReply = { players: PlayerCard[] };
+/** token: send it back with the merge; it stands for exactly this picture. clashes: a merge is refused while any is left. */
+export type MergePreviewReply = { keep: PlayerDetail; drop: PlayerDetail; moves: MergeMoves; clashes: MergeClash[]; token: string };
+export type MergeReply = {
+  keepId: string;
+  dropId: string;
+  /** True when this pair was merged already (a retry after a lost answer): nothing else changed. */
+  already: boolean;
+  moved: Omit<MergeMoves, "publicAfter" | "keptLeavesEvent"> | null;
+};
+export const PlayerSearchBody = z.strictObject({ query: z.string().max(1000) });
+export type PlayerSearchBody = z.infer<typeof PlayerSearchBody>;
+export const MergePlayersBody = z.strictObject({ a: Uuid, b: Uuid, token: z.string().regex(/^[0-9a-f]{32}$/) });
+export type MergePlayersBody = z.infer<typeof MergePlayersBody>;

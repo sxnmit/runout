@@ -25,6 +25,7 @@
     "./accounts": "./src/accounts.ts",
     "./email-change": "./src/email-change.ts",
     "./claims": "./src/claims.ts",
+    "./player-merge": "./src/player-merge.ts",
     "./drills": "./src/drills.ts",
     "./league": "./src/league.ts",
     "./league-near": "./src/league-near.ts",

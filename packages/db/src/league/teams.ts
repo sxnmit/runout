@@ -99,18 +99,29 @@ export async function activeTeamOf(tx: LeagueTx, seasonId: string, playerId: str
   return rows[0]?.team_id ?? null;
 }
 
-/** The player row for this phone, added when new (same statement as a sign-up: a returning phone keeps its row). */
+/**
+ * The record a phone's row stands for: itself, or for a record an admin merged
+ * away (0245) the record it was merged into, which now holds its teams. Read
+ * through to_jsonb so a database without 0245 still works.
+ */
+const STANDS_FOR = "coalesce((to_jsonb(p) ->> 'merged_into')::uuid, p.id)";
+
+/**
+ * The player row for this phone, added when new (same statement as a sign-up: a
+ * returning phone keeps its row). A merged-away record's phone answers the kept
+ * record, so "already on a team this season" sees the person's team.
+ */
 export async function playerFor(tx: LeagueTx, p: { name: string; phone: string; phoneKey: string; email: string | null }): Promise<string> {
   const add = await tx.sql.query<{ id: string }>(
     `with added as (
        insert into public.players (name, phone, phone_key, email) values ($1::text, $2::text, $3::text, $4::text)
        on conflict (phone_key) do nothing returning id)
-     select id from added union all select id from public.players where phone_key = $3::text`,
+     select id from added union all select ${STANDS_FOR} from public.players p where p.phone_key = $3::text`,
     [p.name, p.phone, p.phoneKey, p.email],
   );
   if (add.rows[0]) return add.rows[0].id;
   // Another transaction added this phone at the same moment; its row is visible now.
-  const again = await tx.sql.query<{ id: string }>("select id from public.players where phone_key = $1::text", [p.phoneKey]);
+  const again = await tx.sql.query<{ id: string }>(`select ${STANDS_FOR} as id from public.players p where p.phone_key = $1::text`, [p.phoneKey]);
   return again.rows[0].id;
 }
 

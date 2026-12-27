@@ -16,7 +16,18 @@
 
 import { randomUUID } from "node:crypto";
 import { StoreUnavailable, type RankingsStore, type Store } from "@runout/db/server";
-import { ChangeEmailBody, ClaimPlayerBody, ConsentBody, CreateAccountBody, DeleteAccountBody, FindAccountsBody, LinkPlayerBody, UpdateAccountBody } from "../account-contract.ts";
+import {
+  ChangeEmailBody,
+  ClaimPlayerBody,
+  ConsentBody,
+  CreateAccountBody,
+  DeleteAccountBody,
+  FindAccountsBody,
+  LinkPlayerBody,
+  MergePlayersBody,
+  PlayerSearchBody,
+  UpdateAccountBody,
+} from "../account-contract.ts";
 import { EMAIL_CHANGE_OFF } from "@runout/domain/email-change";
 import { ERROR_STATUS, Uuid, type ApiError, type ErrorCode } from "../contract.ts";
 import { codeOf, isJson, issues, readLimited, refuse, Refused, reply, type Failure } from "./http.ts";
@@ -42,6 +53,7 @@ import {
 } from "./accounts.ts";
 import { adminUnlinkVenueAccount } from "./venue-finder.ts";
 import { ratingHistoryOf, venueLinksOf } from "./account-export.ts";
+import { findDuplicates, mergePlayers, previewMerge, searchPlayers } from "./player-merge.ts";
 
 export type AccountRequestLog = { method: string; route: string; status: number; ms: number; requestId: string };
 export type AccountErrorReport = { requestId: string; route: string; kind: "unavailable" | "internal"; code: string };
@@ -97,7 +109,11 @@ export type AccountRouteName =
   | "DELETE /api/v1/admin/accounts/:userId/roles/:role"
   | "GET /api/v1/admin/audit"
   | "POST /api/v1/admin/audit/purge"
-  | "DELETE /api/v1/admin/venue-profiles/:id/account";
+  | "DELETE /api/v1/admin/venue-profiles/:id/account"
+  | "GET /api/v1/admin/players/duplicates"
+  | "POST /api/v1/admin/players/search"
+  | "GET /api/v1/admin/players/merge"
+  | "POST /api/v1/admin/players/merge";
 
 type Matched = { name: AccountRouteName; a?: string; b?: string };
 
@@ -107,6 +123,7 @@ const ROLE_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/roles\/([^/]+)$/;
 const FIND_PATH = /^\/api\/v1\/admin\/accounts\/search$/;
 const AUDIT_PATH = /^\/api\/v1\/admin\/audit(\/purge)?$/;
 const HALL_LINK_PATH = /^\/api\/v1\/admin\/venue-profiles\/([^/]+)\/account$/;
+const PLAYERS_PATH = /^\/api\/v1\/admin\/players\/(duplicates|search|merge)$/;
 
 /** Whether a path belongs to these routes (the app's catch-all sends those here). */
 export const isAccountPath = (path: string): boolean => /^\/api\/v1\/(account|admin)(\/|$)/.test(path.replace(/\/+$/, ""));
@@ -125,6 +142,14 @@ function route(method: string, path: string): Matched | null {
   if (audit) {
     if (audit[1]) return method === "POST" ? { name: "POST /api/v1/admin/audit/purge" } : null;
     return method === "GET" ? { name: "GET /api/v1/admin/audit" } : null;
+  }
+  const players = PLAYERS_PATH.exec(path);
+  if (players) {
+    if (players[1] === "duplicates") return method === "GET" ? { name: "GET /api/v1/admin/players/duplicates" } : null;
+    if (players[1] === "search") return method === "POST" ? { name: "POST /api/v1/admin/players/search" } : null;
+    if (method === "GET") return { name: "GET /api/v1/admin/players/merge" };
+    if (method === "POST") return { name: "POST /api/v1/admin/players/merge" };
+    return null;
   }
   const hall = HALL_LINK_PATH.exec(path);
   if (hall) return method === "DELETE" ? { name: "DELETE /api/v1/admin/venue-profiles/:id/account", a: hall[1] } : null;
@@ -161,6 +186,14 @@ const MESSAGES: Partial<Record<ErrorCode, string>> = {
   unavailable: "Could not reach the database. Nothing was changed. Try again in a moment.",
   internal: "Something went wrong on the server. Nothing was changed.",
 };
+
+/** A player merge's two records, from the address: an id each, or a 400. */
+function pairParams(url: URL): { a: string | null; b: string | null } {
+  const a = url.searchParams.get("a");
+  const b = url.searchParams.get("b");
+  if (a === null || b === null) refuse({ code: "invalid", message: "A merge preview names two player records: ?a=<id>&b=<id>.", fields: [{ path: a === null ? "a" : "b", message: "missing" }] });
+  return { a: idOf(a), b: idOf(b) };
+}
 
 /** A search sent any other way than its words in the body. */
 const FIND_SHAPE = 'A search sends its words as { "query": "..." }, nothing else.';
@@ -357,6 +390,23 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
       case "POST /api/v1/admin/audit/purge":
         data = settle(await purgeAudit(accounts, { userId, now }));
         break;
+      case "GET /api/v1/admin/players/duplicates":
+      case "POST /api/v1/admin/players/search":
+      case "GET /api/v1/admin/players/merge":
+      case "POST /api/v1/admin/players/merge": {
+        const merge = store.playerMerge;
+        if (!merge) refuse({ code: "use-legacy" });
+        if (found.name === "GET /api/v1/admin/players/duplicates") data = settle(await findDuplicates(accounts, merge, { userId }));
+        else if (found.name === "POST /api/v1/admin/players/search") {
+          const { query } = await body(request, PlayerSearchBody, 'A player search sends its words as { "query": "..." }, nothing else.');
+          data = settle(await searchPlayers(accounts, merge, { userId, query }));
+        } else if (found.name === "GET /api/v1/admin/players/merge") data = settle(await previewMerge(accounts, merge, { userId, ...pairParams(url) }));
+        else {
+          const input = await body(request, MergePlayersBody, "A merge sends the two records and the preview's token: { a, b, token }.");
+          data = settle(await mergePlayers(accounts, merge, { userId, ...input }));
+        }
+        break;
+      }
       case "DELETE /api/v1/admin/venue-profiles/:id/account":
         if (!store.venues) refuse({ code: "use-legacy" });
         data = settle(await adminUnlinkVenueAccount(store.venues, accounts, { userId, venueId: idOf(found.a), now }));

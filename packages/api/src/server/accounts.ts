@@ -105,7 +105,7 @@ export async function createAccount(store: AccountStore, input: { userId: string
 }
 
 /** Runs `fn` for a caller who has an account and is allowed `action`. */
-async function withAccount<T>(
+export async function withAccount<T>(
   store: AccountStore,
   userId: string,
   action: Parameters<typeof can>[1],

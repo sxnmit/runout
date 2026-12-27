@@ -5,6 +5,7 @@
 
 import { practiceStoreOver, type PracticeStore } from "./practice.ts";
 import { accountStore, type AccountStore } from "./accounts-store.ts";
+import { playerMergeStore, type PlayerMergeStore } from "./player-merge-store.ts";
 import { accessStore, type AccessStore } from "./access-store.ts";
 import { setActor, venueStaffStore, type VenueStaffStore } from "./venue-staff-store.ts";
 import { venueFinderStore, type VenueFinderStore } from "./venue-finder-store.ts";
@@ -347,6 +348,8 @@ export interface Store {
   venues?: VenueFinderStore;
   /** Device access: owners, recovered devices and device keys (migration 0232, access-store.ts). Optional like accounts. */
   access?: AccessStore;
+  /** An admin's merging of duplicate player records (migration 0245, player-merge-store.ts). Optional like accounts. */
+  playerMerge?: PlayerMergeStore;
   /**
    * A director's load. Reads the key hash first (null when the event row has
    * no key row) and asks `mayRead`; only when it says yes are both copies and
@@ -626,10 +629,21 @@ const LOCK_SIGNUP_SETTINGS = "select open, cap from public.signup_settings where
 const LOCK_EVENT_FOR_SIGNUP = "select 1 from public.tournaments where id = $1::text for share";
 
 /**
+ * The player a phone stands for, as a subquery on its phone key: the record
+ * itself, or for a record an admin merged away (0245) the record it was merged
+ * into. A merged-away record keeps its phone, but its sign-ups, teams and
+ * results now name the kept record, so every "this phone's ..." lookup goes
+ * through this. merged_into is read through to_jsonb, not by name, so a
+ * database without 0245 (staging until it runs) still takes sign-ups.
+ */
+const playerByPhone = (param: string) =>
+  `(select coalesce((to_jsonb(p) ->> 'merged_into')::uuid, p.id) from public.players p where p.phone_key = ${param})`;
+
+/**
  * The event as a sign-up needs it, in one statement after the lock (a new
  * snapshot, so it sees every sign-up committed before the lock was ours):
  * its public status, its sign-ups (every status) and the confirmed ones, and
- * this phone's sign-up for it, found through the player the phone belongs to.
+ * this phone's sign-up for it, found through the player the phone stands for.
  */
 const READ_SIGNUP = `
   select t.state ->> 'status' as status,
@@ -637,8 +651,8 @@ const READ_SIGNUP = `
          (select count(*) from public.registrations r
            where r.event_id = $1::text and r.source = 'signup' and r.status = 'confirmed')::int as confirmed,
          (select jsonb_build_object('id', r.id, 'status', r.status)
-            from public.registrations r join public.players p on p.id = r.player_id
-           where r.event_id = $1::text and r.source = 'signup' and p.phone_key = $2::text) as existing
+            from public.registrations r
+           where r.event_id = $1::text and r.source = 'signup' and r.player_id = ${playerByPhone("$2::text")}) as existing
     from public.tournaments t
    where t.id = $1::text`;
 
@@ -668,7 +682,7 @@ const ADD_PLAYER = `
  */
 const ADD_REGISTRATION = `
   insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status, created_at)
-  values ($1::text, (select id from public.players where phone_key = $9::text), $2::text, $3::text, $4::text, $5::text, $6::int, $7::int, $8::text, clock_timestamp())
+  values ($1::text, ${playerByPhone("$9::text")}, $2::text, $3::text, $4::text, $5::text, $6::int, $7::int, $8::text, clock_timestamp())
   returning id`;
 
 /** A withdrawn sign-up coming back, to the back of the line. Only a withdrawn row is changed. */
@@ -681,11 +695,11 @@ const REJOIN = `
 /** A private code for a sign-up written in this transaction (0018), sent with the writes and the commit. */
 const ISSUE_CODE = "select public.server_signup_code($1::uuid) as code";
 
-/** The same for a new sign-up, found by its event and its player's phone key (one sign-up per player and event). */
+/** The same for a new sign-up, found by its event and the player its phone key stands for (one sign-up per player and event). */
 const ISSUE_NEW_CODE = `
   select public.server_signup_code(
-    (select r.id from public.registrations r join public.players p on p.id = r.player_id
-      where r.event_id = $1::text and p.phone_key = $2::text)) as code`;
+    (select r.id from public.registrations r
+      where r.event_id = $1::text and r.player_id = ${playerByPhone("$2::text")})) as code`;
 
 /**
  * Whether the database has 0018's code function, read with the lock (no lock
@@ -1239,6 +1253,7 @@ export function storeOver(connection: Connection): Store {
     venueStaff: venueStaffStore((fn) => guarded(connection, fn)),
     venues: venueFinderStore((fn) => guarded(connection, fn)),
     access: accessStore((fn) => guarded(connection, fn)),
+    playerMerge: playerMergeStore((fn) => guarded(connection, fn)),
     loadEvent(id, mayRead) {
       return guarded(connection, async (sql) => {
         const keyed = await sql.query<{ key_hash: string | null }>(READ_KEY, [id]);

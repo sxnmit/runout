@@ -66,6 +66,11 @@ const ACCOUNT_FUNCTIONS = [
   // 0229's admin screens: find an account, and the audit log filtered and with names.
   "public.server_admin_audit_page",
   "public.server_admin_find_accounts",
+  // 0245's merging of duplicate player records: likely duplicates, a search, the preview and the merge.
+  "public.server_admin_player_duplicates",
+  "public.server_admin_player_merge",
+  "public.server_admin_player_merge_preview",
+  "public.server_admin_player_search",
   "public.server_admin_unlink_player",
   "public.server_audit_purge",
   "public.server_audit_read",
@@ -566,7 +571,7 @@ test("every table has row security on, and the public roles' write policies can 
 });
 
 test("0012 may run before 0007 to 0010, which are waiting in open pull requests, 0016 skips the unused 0015, and 0018 skips #229's 0017; any other gap still stops the run", () => {
-  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0237", "0238", "0240", "0241", "0242"]);
+  assert.deepEqual(WAITING_FOR, ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0237", "0238", "0240", "0241", "0242", "0244"]);
   const dev = ["0001_a.sql", "0002_b.sql", "0003_c.sql", "0004_d.sql", "0005_e.sql", "0006_f.sql", "0011_signup_codes.sql"];
   assert.deepEqual(migrationOrder([...dev, "0012_server_role.sql"]), [...dev, "0012_server_role.sql"]);
   assert.deepEqual(migrationOrder([...dev, "0007_g.sql", "0012_server_role.sql"]), [...dev, "0007_g.sql", "0012_server_role.sql"].sort(), "some have landed");
@@ -639,6 +644,11 @@ test("0012 may run before 0007 to 0010, which are waiting in open pull requests,
     ["0237_a.sql", "0238_b.sql", "0239_player_claims.sql"],
   );
   assert.throws(() => migrationOrder([...teams, "0232_a.sql", ...exportPair, "0240_next.sql"]), /0239 is missing/, "0239 itself is not waiting");
+  // 0245 (merging duplicate players) skips 0244 (the members download, PR 409) until it lands; 0243 itself is not waiting.
+  const hall = [...teams, "0232_a.sql", ...exportPair, "0239_player_claims.sql", "0243_event_hall_requests.sql"];
+  assert.deepEqual(migrationOrder([...hall, "0245_player_merge.sql"]).slice(-2), ["0243_event_hall_requests.sql", "0245_player_merge.sql"]);
+  assert.deepEqual(migrationOrder([...hall, "0244_a.sql", "0245_player_merge.sql"]).slice(-2), ["0244_a.sql", "0245_player_merge.sql"]);
+  assert.throws(() => migrationOrder([...hall.filter((f) => !f.startsWith("0243")), "0245_player_merge.sql"]), /0243 is missing/, "0243 itself is not waiting");
 });
 
 test("0017, as runout_server: no venue table, only the approved functions, each checking the caller's venue role; also after a re-run", async () => {

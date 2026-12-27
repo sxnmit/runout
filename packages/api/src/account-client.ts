@@ -11,6 +11,10 @@ import type {
   AuditReply,
   ClaimPlayerReply,
   CreateAccountBody,
+  DuplicatesReply,
+  MergePreviewReply,
+  MergeReply,
+  PlayerSearchReply,
   FindAccountsReply,
   DeleteAccountReply,
   GetAccountReply,
@@ -94,6 +98,15 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
   purgeAudit: () => call<PurgeReply>(token, "POST", "/api/v1/admin/audit/purge", undefined, opts),
   unlinkHallAccount: (hallId: string) =>
     call<VenueAccountReply>(token, "DELETE", `/api/v1/admin/venue-profiles/${encodeURIComponent(hallId)}/account`, undefined, opts),
+  /** Admin: likely duplicate player records (decision 0052). */
+  playerDuplicates: () => call<DuplicatesReply>(token, "GET", "/api/v1/admin/players/duplicates", undefined, opts),
+  /** Admin: player records by part of a name, or by id. A POST so the words never sit in a URL. */
+  findPlayers: (query: string) => call<PlayerSearchReply>(token, "POST", "/api/v1/admin/players/search", { query }, opts),
+  /** Admin: what merging two records would do. Nothing changes. */
+  previewMerge: (a: string, b: string) =>
+    call<MergePreviewReply>(token, "GET", `/api/v1/admin/players/merge?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`, undefined, opts),
+  /** Admin: the merge, with the preview's token. */
+  mergePlayers: (a: string, b: string, mergeToken: string) => call<MergeReply>(token, "POST", "/api/v1/admin/players/merge", { a, b, token: mergeToken }, opts),
 });
 
 export type AccountClient = ReturnType<typeof accountClient>;

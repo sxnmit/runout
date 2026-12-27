@@ -44,6 +44,7 @@ const ACTION_NAMES: Record<string, string> = {
   "player.claim_code_issued": "A director made a claim code",
   "player.claimed": "Claimed a walk-in's results",
   "player.link_removed": "Removed a player record's link",
+  "player.merged": "Merged two player records",
   "role.granted": "Gave a role",
   "role.revoked": "Took a role away",
   "audit.purged": "Cleared old log entries",
