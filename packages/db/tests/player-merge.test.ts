@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PGlite } from "@electric-sql/pglite";
+import { readdirSync, readFileSync } from "node:fs";
 import { freshDatabase } from "../src/local.ts";
 
 const ADMIN = "00000000-0000-4000-8000-0000000000a1";
@@ -124,7 +125,10 @@ const snapshot = async (db: PGlite) =>
 
 /** No phone, email, Fargo ID or rating anywhere in a reply (ids dropped first, so digits in them can't match). */
 function holdsNoContact(reply: unknown) {
-  const text = JSON.stringify(reply, (k, v) => (/^(id|userId|eventId|token|keepId|dropId|mergedInto)$/.test(k) ? undefined : v));
+  const text = JSON.stringify(reply, (k, v) => (/^(id|userId|eventId|token|keepId|dropId|mergedInto)$/.test(k) ? undefined : v)).replace(
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
+    "<id>",
+  );
   for (const bit of ["555", "0101", "example.com", "F-1234", "phone", "email", "fargo", "rating\""]) {
     assert.ok(!text.toLowerCase().includes(bit.toLowerCase()), `reply holds ${bit}: ${text}`);
   }
@@ -254,8 +258,8 @@ test("the merge moves sign-ups, matches, racks, rated matches, corrections, appe
   const pointer = await player(db, WILL_T2);
   assert.equal(pointer.merged_into, WILL);
   assert.ok(pointer.merged_at);
-  assert.equal(pointer.name, "Will Park", "the pointer takes the kept name");
-  assert.equal(pointer.email, null);
+  assert.equal(pointer.name, "will  park", "the pointer keeps its own name (an undo needs nothing written down)");
+  assert.equal(pointer.only_in_event, "ev2");
   const kept = await player(db, WILL);
   assert.ok(kept.kept_at);
   assert.equal(kept.phone_key, "4165550101");
@@ -269,6 +273,8 @@ test("the merge moves sign-ups, matches, racks, rated matches, corrections, appe
   assert.equal(audit[0].subject, BOB, "the account whose link moved");
   const regId = (await col(db, `select id from public.registrations where event_id = 'ev2' and player_id = '${WILL}'`))[0].id;
   const appealId = (await col(db, "select id from public.rating_appeals"))[0].id;
+  const gameIds = (await col(db, "select id from public.games order by id")).map((g) => g.id);
+  const correctionId = (await col(db, "select id from public.rating_corrections"))[0].id;
   assert.deepEqual(audit[0].detail, {
     keepId: WILL,
     dropId: WILL_T2,
@@ -276,11 +282,15 @@ test("the merge moves sign-ups, matches, racks, rated matches, corrections, appe
     ratedMatches: [RATED_1],
     appeals: [appealId],
     roster: [],
-    matches: 1,
-    games: 2,
-    corrections: 1,
+    matches: ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb01"],
+    games: gameIds,
+    corrections: [correctionId],
+    repointed: [],
     claimCodesCancelled: 0,
     accountLink: "moves",
+    droppedLinkAt: null,
+    publicBefore: { keep: true, drop: true },
+    keptBefore: { onlyInEvent: null, keptAt: null },
   });
   holdsNoContact(audit[0].detail);
 });
@@ -400,7 +410,142 @@ test("the pointer: a new sign-up with the old phone, a stale write and a chain a
   assert.equal((await mergeNow(db, DEE, WILL)).status, "merged");
   assert.equal((await player(db, DEE_2)).merged_into, WILL);
   assert.equal((await player(db, DEE)).merged_into, WILL);
-  assert.equal((await player(db, DEE)).email, null, "a pointer keeps no email");
+  assert.equal((await player(db, DEE)).email, "dee@example.com", "a pointer keeps its own email, as it keeps its phone");
   assert.equal((await player(db, DEE)).phone_key, "4165550104", "but keeps its phone, so a sign-up with it still finds the person");
   assert.deepEqual(await col(db, `select player_id from public.account_players where user_id = '${CAL}'`), [{ player_id: WILL }]);
+});
+
+// ---------------------------------------------------------------------------
+// Undoing a merge by hand, from its audit entry alone (decision 0052)
+// ---------------------------------------------------------------------------
+
+/** The decision record's undo block, exactly as an engineer would run it. */
+const UNDO = (() => {
+  const doc = readFileSync(new URL("../../../docs/decisions/0052-merge-duplicate-players.md", import.meta.url), "utf8");
+  const block = /```sql\n(do \$undo\$[\s\S]*?\$undo\$;)\n```/.exec(doc);
+  assert.ok(block, "0052 holds the undo block");
+  return block[1];
+})();
+
+/** Everything a merge changes, as an undo must put it back (when a leaderboard choice was made is not kept). */
+const undoSnapshot = async (db: PGlite) =>
+  JSON.stringify(
+    await Promise.all(
+      [
+        "select * from public.players order by id",
+        "select id, player_id, event_id, name, phone, email from public.registrations order by id",
+        "select * from public.matches order by id",
+        "select * from public.games order by id",
+        "select id, player_a, player_b, winner from public.rated_matches order by id",
+        "select id, old_winner, new_winner from public.rating_corrections order by id",
+        "select * from public.rating_appeals order by id",
+        "select player_id, public from public.rating_privacy order by player_id",
+        "select * from public.account_players order by player_id",
+        "select id, player_id, team_id from league.roster order by id",
+      ].map((q) => col(db, q)),
+    ),
+  );
+
+async function undoLast(db: PGlite) {
+  const id = (await col(db, "select max(id)::text as id from public.audit_log where action = 'player.merged'"))[0].id as string;
+  await db.exec(UNDO.replaceAll("AUDIT_ID", id));
+}
+
+test("hand undo: the decision record's block puts back every row, the account link, both leaderboard choices and the kept record's event, from the audit entry alone", async () => {
+  // A typed-in record into a signed-up one: sign-up, match, racks, rated match, correction, appeal, a moved account link.
+  let db = await database();
+  let before = await undoSnapshot(db);
+  await mergeNow(db, WILL, WILL_T2);
+  assert.notEqual(await undoSnapshot(db), before);
+  await undoLast(db);
+  assert.equal(await undoSnapshot(db), before);
+  assert.equal((await preview(db, WILL, WILL_T2)).status, "ok", "the two can be looked at again");
+
+  // Two signed-up records of one account: the dropped link comes back with its own time; Dee said yes, Deanna never chose.
+  db = await database();
+  before = await undoSnapshot(db);
+  await mergeNow(db, DEE, DEE_2);
+  const detail = (await col(db, "select detail from public.audit_log where action = 'player.merged'"))[0].detail as Record<string, unknown>;
+  assert.equal(detail.accountLink, "same-account");
+  assert.ok(detail.droppedLinkAt);
+  assert.deepEqual(detail.publicBefore, { keep: true, drop: null });
+  holdsNoContact({ ...detail, droppedLinkAt: null });
+  await undoLast(db);
+  assert.equal(await undoSnapshot(db), before, "Deanna again has no leaderboard choice and her own link");
+
+  // Two typed-in records: the kept one belongs to its event again, and goes with it.
+  db = await database();
+  before = await undoSnapshot(db);
+  await mergeNow(db, WILL_T2, WILL_T3);
+  assert.deepEqual(((await col(db, "select detail from public.audit_log where action = 'player.merged'"))[0].detail as Record<string, unknown>).keptBefore, {
+    onlyInEvent: "ev2",
+    keptAt: null,
+  });
+  await undoLast(db);
+  assert.equal(await undoSnapshot(db), before);
+
+  // A chain: Deanna into Dee, then Dee into Will. Undoing the second points Deanna back at Dee.
+  db = await database();
+  await mergeNow(db, DEE, DEE_2);
+  await db.exec(`delete from public.registrations where event_id = 'ev1' and player_id = '${DEE}'`);
+  before = await undoSnapshot(db);
+  await mergeNow(db, DEE, WILL);
+  assert.deepEqual(((await col(db, "select detail from public.audit_log where action = 'player.merged' order by id desc limit 1"))[0].detail as Record<string, unknown>).repointed, [DEE_2]);
+  await undoLast(db);
+  assert.equal(await undoSnapshot(db), before);
+  assert.equal((await player(db, DEE_2)).merged_into, DEE);
+});
+
+test("after a merge, a director's phone correction can't give another sign-up the person's other phone, and a re-added sign-up's record follows the pointer", async () => {
+  const db = await database();
+  await mergeNow(db, DEE, DEE_2);
+  // ev1 has Dee's own sign-up (her first phone) and Olu's. Deanna's phone is Dee now.
+  const olu = (await col(db, `select id from public.registrations where event_id = 'ev1' and player_id = '${OLU}'`))[0].id as string;
+  await assert.rejects(
+    server(db, "select public.server_signup_edit('ev1', $1, 'Olu Ade', '647 555 0199', null) as r", [olu]),
+    /another sign-up for this event already has that phone/,
+  );
+  assert.equal((await server<{ found: boolean }>(db, "select public.server_signup_edit('ev1', $1, 'Olu Ade', '416 555 0108', null) as r", [olu])).found, true, "another phone is fine");
+  // 0010's relink: a sign-up whose record went missing is found again by its phone; Deanna's phone finds Dee.
+  await db.exec(`insert into public.registrations (event_id, player_id, name, phone, status, source) values ('ev4', '00000000-0000-4000-8000-00000000dead', 'Deanna Ray', '647 555 0199', 'confirmed', 'signup')`);
+  assert.deepEqual(await col(db, "select player_id from public.registrations where event_id = 'ev4'"), [{ player_id: DEE }]);
+});
+
+test("0245's copies of register_player, sign_up, relink_signup_player and server_signup_edit are the latest ones but for the marked lines", () => {
+  const read = (file: string) => readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8");
+  const fn = (text: string, name: string) => {
+    const start = text.indexOf(`create or replace function public.${name}(`);
+    assert.ok(start >= 0, name);
+    return text.slice(start, text.indexOf("\n$$;", start) + 4);
+  };
+  const ours = read("0245_player_merge.sql");
+  const cases: [string, string, [string, string][]][] = [
+    ["0010_event_lifecycle.sql", "register_player", [[
+      "    select id into v_player from public.players where phone_key = public.phone_key(v_phone);",
+      "    -- 0245: a merged-away record's phone stands for the record it was merged into; waits for a merge in progress.\n    select coalesce(merged_into, id) into v_player from public.players where phone_key = public.phone_key(v_phone) for key share;",
+    ]]],
+    ["0010_event_lifecycle.sql", "relink_signup_player", [[
+      "    select id into v_player from public.players where phone_key = public.phone_key(new.phone);",
+      "    -- 0245: a merged-away record's phone stands for the record it was merged into.\n    select coalesce(merged_into, id) into v_player from public.players where phone_key = public.phone_key(new.phone);",
+    ]]],
+    ["0011_signup_codes.sql", "sign_up", [[
+      "  select r.id into v_registration\n    from public.registrations r\n    join public.players p on p.id = r.player_id\n   where r.event_id = p_event_id and r.source = 'signup' and p.phone_key = public.phone_key(p_phone);",
+      "  -- 0245: through the record the phone stands for now (the kept one, for a merged-away record's phone).\n  select r.id into v_registration\n    from public.registrations r\n   where r.event_id = p_event_id and r.source = 'signup'\n     and r.player_id = (select coalesce(p.merged_into, p.id) from public.players p where p.phone_key = public.phone_key(p_phone));",
+    ]]],
+    ["0230_signup_corrections.sql", "server_signup_edit", [[
+      "            and (public.phone_key(r.phone) = v_new_key or p.phone_key = v_new_key)",
+      "            -- 0245: or the record the new phone stands for now (the kept one, for a merged-away record's phone).\n            and (public.phone_key(r.phone) = v_new_key\n                 or p.id = (select coalesce(q.merged_into, q.id) from public.players q where q.phone_key = v_new_key))",
+    ]]],
+  ];
+  for (const [file, name, changes] of cases) {
+    let expected = fn(read(file), name);
+    for (const [from, to] of changes) {
+      assert.equal(expected.split(from).length, 2, `${name}: the line 0245 changes is in ${file}`);
+      expected = expected.replace(from, to);
+    }
+    assert.equal(fn(ours, name), expected, `${name} in 0245 is ${file}'s but for the marked lines`);
+  }
+  // No later file redefines them after 0245's copy was taken.
+  const later = readdirSync(new URL("../supabase/migrations/", import.meta.url)).filter((f) => f.slice(0, 4) > "0245");
+  for (const f of later) for (const [, name] of cases) assert.ok(!read(f).includes(`function public.${name}(`), `${f} redefines ${name}: copy it into 0245's pattern`);
 });

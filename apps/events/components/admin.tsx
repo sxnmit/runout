@@ -24,7 +24,7 @@ import { START as AUDIT_START, accountFromSearch, actionName, auditController, e
 import { START as HALLS_START, describeUnlink, hallsController, type HallCalls, type HallsView } from "@/lib/admin/halls";
 import { NO_DUPLICATES, START as PLAYERS_START, describeMerge, playersController, type PlayerCalls, type PlayersView } from "@/lib/admin/players";
 import type { PlayerCard, PlayerDetail } from "@runout/api/account-contract";
-import { DUPLICATE_REASONS, accountLinkWords, clashWords, moveLines } from "@runout/domain/player-merge";
+import { DUPLICATE_REASONS, MERGE_WORDS, accountLinkWords, clashWords, moveLines } from "@runout/domain/player-merge";
 import { RemoveLink } from "@/components/remove-link";
 import "@/app/admin.css";
 
@@ -557,6 +557,7 @@ function PlayersScreen({ calls }: { calls: PlayerCalls }) {
                       <li key={line}>Moves {line}</li>
                     ))}
                     {moveLines(p.moves).length === 0 && <li>Nothing to move: the merged record holds no sign-ups or results.</li>}
+                    {p.moves.ratedMatches > 0 && <li>{MERGE_WORDS.ratingAgain}</li>}
                     <li>{accountLinkWords(p.moves.accountLink, p.drop.account?.displayName ?? null)}</li>
                     <li>
                       {p.moves.publicAfter

@@ -8,7 +8,7 @@ import { DUPLICATE_REASONS, MERGE_AUDIT_ACTION, accountLinkWords, clashWords, mo
 test("each clash reads as a plain sentence that says how to fix it", () => {
   assert.equal(
     clashWords({ kind: "same-event", eventId: "ev1", name: "Friday 9-ball", date: "2026-12-04" }),
-    "Both are on the list for Friday 9-ball (2026-12-04). One person can't be in an event twice: remove the wrong entry there first.",
+    "Both are on the list for Friday 9-ball (2026-12-04). One person can't be in an event twice: ask that event's director to remove the wrong entry first.",
   );
   assert.match(clashWords({ kind: "same-event", eventId: "ev1", name: "", date: "" }), /list for an event\./);
   assert.match(clashWords({ kind: "played-each-other", count: 1 }), /in a rated match, so they're two people/);

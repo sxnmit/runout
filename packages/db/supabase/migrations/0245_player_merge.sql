@@ -8,11 +8,20 @@
 -- record.
 --
 --   players.merged_into / merged_at   set on the merged-away record (the
---                                     pointer). Its phone and phone_key stay,
---                                     so a sign-up with that phone still finds
---                                     the person; its email is cleared and its
---                                     name becomes the kept record's. A pointer
---                                     goes when the kept record goes.
+--                                     pointer). Nothing else on it changes: its
+--                                     name, phone, phone_key and email stay, so
+--                                     a sign-up with that phone still finds the
+--                                     person and an undo by hand needs nothing
+--                                     written down about it. Every lookup of a
+--                                     player by phone follows the pointer to the
+--                                     kept record (coalesce(merged_into, id)):
+--                                     register_player, sign_up,
+--                                     relink_signup_player and
+--                                     server_signup_edit's same-phone check are
+--                                     redefined at the end of this file, and the
+--                                     server's own (packages/db/src/store.ts,
+--                                     league/teams.ts playerFor) do the same. A
+--                                     pointer goes when the kept record goes.
 --   players.kept_at                   set on a record the first time it takes
 --                                     in another. A kept record's name no
 --                                     longer follows a director's list (the
@@ -62,9 +71,12 @@
 -- counts, event names and dates, and the linked account's display name, which
 -- an admin already sees. The merge is in the audit log with ids only:
 -- player.merged (actor the admin; subject the linked account, if any; the kept
--- and merged-away ids and the ids of every row moved, so it can be unpicked by
--- hand). The action check gains player.merged, read from the check itself as
--- 0239 does.
+-- and merged-away ids, the ids of every row moved or re-pointed, each record's
+-- leaderboard choice before (true, false or null for none), the kept record's
+-- only_in_event and kept_at before, and when a dropped account link was made),
+-- so it can be unpicked by hand: decision 0052 has the steps. No name, phone
+-- or email. The action check gains player.merged, read from the check itself
+-- as 0239 does.
 --
 -- Every function is security definer with an empty search_path; the server_
 -- ones check the actor is an admin (42501) behind the server's own check and
@@ -75,8 +87,10 @@
 -- number order, as 0003 says.
 --
 -- To take it back (no merge done): drop the triggers, the functions and the
--- three columns, and put back 0003's check. After a merge, the audit entries
--- say which rows moved.
+-- three columns, put back 0003's check, and run 0010's register_player and
+-- relink_signup_player, 0011's sign_up and 0230's server_signup_edit again.
+-- After a merge, undo each one by hand from its audit entry first (decision
+-- 0052, "Undoing a merge by hand").
 
 do $migration$
 declare
@@ -479,17 +493,22 @@ begin
     v_keep_user uuid;
     v_drop_user uuid;
     v_registrations jsonb;
-    v_matches bigint;
-    v_games bigint;
+    v_matches jsonb;
+    v_games jsonb;
     v_rated jsonb;
-    v_corrections bigint;
+    v_corrections jsonb;
     v_appeals jsonb;
     v_roster jsonb;
     v_codes bigint;
     v_link text;
     v_public boolean;
     v_had_privacy boolean;
-    v_name text;
+    v_keep_public boolean;
+    v_drop_public boolean;
+    v_kept_event text;
+    v_kept_at timestamptz;
+    v_dropped_link timestamptz;
+    v_repointed jsonb;
   begin
     if not public.account_is_admin(p_actor) then
       raise exception 'only an admin can merge player records' using errcode = '42501';
@@ -532,7 +551,8 @@ begin
        where x.player_a = v_drop or x.player_b = v_drop or x.winner = v_drop
       returning x.id
     )
-    select coalesce((select pg_catalog.jsonb_agg(r.id order by r.id) from r), '[]'::jsonb), (select pg_catalog.count(*) from m)
+    select coalesce((select pg_catalog.jsonb_agg(r.id order by r.id) from r), '[]'::jsonb),
+           coalesce((select pg_catalog.jsonb_agg(m.id order by m.id) from m), '[]'::jsonb)
       into v_registrations, v_matches;
 
     with g as (
@@ -540,8 +560,8 @@ begin
          set winner = case when x.winner = v_drop then v_keep else x.winner end,
              breaker = case when x.breaker = v_drop then v_keep else x.breaker end
        where x.winner = v_drop or x.breaker = v_drop
-      returning 1
-    ) select pg_catalog.count(*) into v_games from g;
+      returning x.id
+    ) select coalesce(pg_catalog.jsonb_agg(g.id order by g.id), '[]'::jsonb) into v_games from g;
 
     with x as (
       update public.rated_matches m
@@ -557,8 +577,8 @@ begin
          set old_winner = case when c.old_winner = v_drop then v_keep else c.old_winner end,
              new_winner = case when c.new_winner = v_drop then v_keep else c.new_winner end
        where c.old_winner = v_drop or c.new_winner = v_drop
-      returning 1
-    ) select pg_catalog.count(*) into v_corrections from c;
+      returning c.id
+    ) select coalesce(pg_catalog.jsonb_agg(c.id order by c.id), '[]'::jsonb) into v_corrections from c;
 
     with a as (
       update public.rating_appeals a set player_id = v_keep where a.player_id = v_drop returning a.id
@@ -569,7 +589,11 @@ begin
     ) select coalesce(pg_catalog.jsonb_agg(x.id order by x.id), '[]'::jsonb) into v_roster from x;
 
     -- Leaderboards: public only if both records said yes (no row is hidden).
-    v_had_privacy := exists (select 1 from public.rating_privacy v where v.player_id in (v_keep, v_drop));
+    -- Each record's choice before the merge (null: it had none) goes in the
+    -- audit entry, so a hand undo puts back exactly what each said.
+    select v.public into v_keep_public from public.rating_privacy v where v.player_id = v_keep;
+    select v.public into v_drop_public from public.rating_privacy v where v.player_id = v_drop;
+    v_had_privacy := v_keep_public is not null or v_drop_public is not null;
     if v_had_privacy then
       v_public := (v_plan -> 'moves' ->> 'publicAfter')::boolean;
       delete from public.rating_privacy v where v.player_id = v_drop;
@@ -585,7 +609,7 @@ begin
     if v_drop_user is not null and v_keep_user is null then
       update public.account_players l set player_id = v_keep where l.player_id = v_drop;
     elsif v_drop_user is not null then
-      delete from public.account_players l where l.player_id = v_drop;
+      delete from public.account_players l where l.player_id = v_drop returning l.linked_at into v_dropped_link;
     end if;
 
     with c as (
@@ -593,14 +617,19 @@ begin
     ) select pg_catalog.count(*) into v_codes from c;
 
     -- Earlier merges into the merged-away record point at the kept one, so a link is one step.
-    update public.players p set merged_into = v_keep where p.merged_into = v_drop;
+    with x as (
+      update public.players p set merged_into = v_keep where p.merged_into = v_drop returning p.id
+    ) select coalesce(pg_catalog.jsonb_agg(x.id order by x.id), '[]'::jsonb) into v_repointed from x;
+    -- What the kept record had before, for the audit entry (a hand undo puts it back).
+    select p.only_in_event, p.kept_at into v_kept_event, v_kept_at from public.players p where p.id = v_keep;
     update public.players p
        set kept_at = coalesce(p.kept_at, now()),
            only_in_event = null
-     where p.id = v_keep
-    returning p.name into v_name;
+     where p.id = v_keep;
+    -- The pointer keeps its own name, phone and email: only the two pointer
+    -- columns change, so nothing about it needs writing down to undo.
     update public.players p
-       set merged_into = v_keep, merged_at = now(), name = v_name, email = null
+       set merged_into = v_keep, merged_at = now()
      where p.id = v_drop;
 
     insert into public.audit_log (actor, subject, action, detail)
@@ -614,13 +643,17 @@ begin
       'matches', v_matches,
       'games', v_games,
       'corrections', v_corrections,
+      'repointed', v_repointed,
       'claimCodesCancelled', v_codes,
-      'accountLink', v_link
+      'accountLink', v_link,
+      'droppedLinkAt', v_dropped_link,
+      'publicBefore', pg_catalog.jsonb_build_object('keep', v_keep_public, 'drop', v_drop_public),
+      'keptBefore', pg_catalog.jsonb_build_object('onlyInEvent', v_kept_event, 'keptAt', v_kept_at)
     ));
 
     return pg_catalog.jsonb_build_object('status', 'merged', 'keepId', v_keep, 'dropId', v_drop, 'moved', pg_catalog.jsonb_build_object(
       'signups', pg_catalog.jsonb_array_length(v_registrations),
-      'matches', v_matches,
+      'matches', pg_catalog.jsonb_array_length(v_matches),
       'ratedMatches', pg_catalog.jsonb_array_length(v_rated),
       'leagueTeams', pg_catalog.jsonb_array_length(v_roster),
       'appeals', pg_catalog.jsonb_array_length(v_appeals),
@@ -654,3 +687,249 @@ begin
   grant execute on function public.server_admin_player_merge(uuid, uuid, uuid, text) to runout_server;
 end
 $migration$;
+
+-- ---------------------------------------------------------------------------
+-- Finding a player by phone follows the pointer
+-- ---------------------------------------------------------------------------
+--
+-- A pointer keeps its phone, but everything it held now names the kept
+-- record, so "this phone's sign-up" must be looked up through the kept record.
+-- The four functions below are the latest copies (0010's register_player and
+-- relink_signup_player, 0011's sign_up, 0230's server_signup_edit), word for
+-- word except for the lines marked 0245 (a test compares them). create or
+-- replace keeps their grants. When an earlier copy changes, change this one the
+-- same way.
+
+create or replace function public.register_player(
+  p_event_id text,
+  p_name text,
+  p_phone text,
+  p_email text default null,
+  p_fargo_rating integer default null,
+  p_skill integer default null,
+  p_fargo_id text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_name text := btrim(coalesce(p_name, ''));
+  v_phone text := btrim(coalesce(p_phone, ''));
+  v_email text := nullif(btrim(coalesce(p_email, '')), '');
+  v_fargo_id text := nullif(btrim(coalesce(p_fargo_id, '')), '');
+  v_digits integer := length(regexp_replace(v_phone, '\D', '', 'g'));
+  v_settings public.signup_settings%rowtype;
+  v_state jsonb;
+  v_player uuid;
+  v_registration public.registrations%rowtype;
+  v_had_registration boolean;
+  v_confirmed bigint;
+  v_status text;
+begin
+  -- An if on a null comparison does not raise, so a null id is refused by name (#156).
+  if p_event_id is null or p_event_id !~ '^[a-z0-9]{6,16}$' then
+    raise exception 'no such event';
+  end if;
+  if v_name = '' or length(v_name) > 60 then
+    raise exception 'enter your name';
+  end if;
+  if not (v_phone ~ '^[0-9 ()+.-]+$' and length(v_phone) <= 30 and v_digits between 10 and 15) then
+    raise exception 'enter a phone number the host can reach you on';
+  end if;
+  if v_email is not null and not (v_email ~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' and length(v_email) <= 120) then
+    raise exception 'that does not look like an email address';
+  end if;
+  if p_fargo_rating is not null and p_fargo_rating not between 100 and 999 then
+    raise exception 'a Fargo rating is a number from 100 to 999';
+  end if;
+  if p_skill is not null and p_skill not between 1 and 9 then
+    raise exception 'a league skill level is a number from 1 to 9';
+  end if;
+  if v_fargo_id is not null and v_fargo_id !~ '^[0-9]{1,12}$' then
+    raise exception 'a Fargo ID is made of digits only';
+  end if;
+
+  -- Locking the settings row makes two people signing up for the last spot take turns.
+  select * into v_settings from public.signup_settings where event_id = p_event_id for update;
+  if not found then
+    raise exception 'sign-ups are not open for this event';
+  end if;
+  if not v_settings.open then
+    raise exception 'sign-ups are closed';
+  end if;
+  -- 0010: the event row, for share, before any registration row (see above).
+  select state into v_state from public.tournaments where id = p_event_id for share;
+  if (v_state ->> 'status') is distinct from 'setup' then
+    raise exception 'this tournament has already started';
+  end if;
+  if (select count(*) from public.registrations where event_id = p_event_id and source = 'signup') >= 400 then
+    raise exception 'this event has reached its sign-up limit';
+  end if;
+
+  -- A returning player is found by phone. Anyone can type any phone, so a
+  -- later sign-up never changes the player row. Everything typed this time,
+  -- the Fargo ID included, is kept on the registration for the director to see.
+  insert into public.players (name, phone, phone_key, email)
+  values (v_name, v_phone, public.phone_key(v_phone), v_email)
+  on conflict (phone_key) do nothing
+  returning id into v_player;
+  if v_player is null then
+    -- 0245: a merged-away record's phone stands for the record it was merged into; waits for a merge in progress.
+    select coalesce(merged_into, id) into v_player from public.players where phone_key = public.phone_key(v_phone) for key share;
+  end if;
+
+  select * into v_registration from public.registrations
+   where event_id = p_event_id and player_id = v_player and source = 'signup' for update;
+  v_had_registration := found;
+  if v_had_registration and v_registration.status <> 'withdrawn' then
+    -- Whoever typed this phone may not be its owner, so the answer says only
+    -- that the number is on the list, never whether it has a spot. That much
+    -- anyone can already tell from the public summary: a sign-up that adds
+    -- nobody to it was a number already on the list.
+    return jsonb_build_object('status', 'listed');
+  end if;
+
+  select count(*) into v_confirmed from public.registrations where event_id = p_event_id and source = 'signup' and status = 'confirmed';
+  v_status := case when v_settings.cap is null or v_confirmed < v_settings.cap then 'confirmed' else 'waitlisted' end;
+
+  if v_had_registration then
+    -- Coming back after withdrawing puts them at the back of the line.
+    update public.registrations
+       set status = v_status, name = v_name, phone = v_phone, email = v_email,
+           fargo_id = v_fargo_id, fargo_rating = p_fargo_rating, skill = p_skill, created_at = now()
+     where id = v_registration.id;
+  else
+    insert into public.registrations (event_id, player_id, name, phone, email, fargo_id, fargo_rating, skill, status)
+    values (p_event_id, v_player, v_name, v_phone, v_email, v_fargo_id, p_fargo_rating, p_skill, v_status);
+  end if;
+  return jsonb_build_object('status', v_status);
+end;
+$$;
+
+
+create or replace function public.sign_up(
+  p_event_id text,
+  p_name text,
+  p_phone text,
+  p_email text default null,
+  p_fargo_rating integer default null,
+  p_skill integer default null,
+  p_fargo_id text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_reply jsonb;
+  v_registration uuid;
+  v_code text;
+begin
+  v_reply := public.register_player(p_event_id, p_name, p_phone, p_email, p_fargo_rating, p_skill, p_fargo_id);
+  if v_reply ->> 'status' not in ('confirmed', 'waitlisted') then
+    return v_reply;
+  end if;
+  -- register_player found or made this phone's sign-up in this transaction and
+  -- still holds the event's settings row, so nothing else changed it since.
+  -- 0245: through the record the phone stands for now (the kept one, for a merged-away record's phone).
+  select r.id into v_registration
+    from public.registrations r
+   where r.event_id = p_event_id and r.source = 'signup'
+     and r.player_id = (select coalesce(p.merged_into, p.id) from public.players p where p.phone_key = public.phone_key(p_phone));
+  v_code := replace(gen_random_uuid()::text, '-', '');
+  insert into public.signup_codes (registration_id, code_hash)
+  values (v_registration, encode(sha256(convert_to(v_code, 'UTF8')), 'hex'))
+  on conflict (registration_id) do update set code_hash = excluded.code_hash, created_at = now();
+  return v_reply || jsonb_build_object('code', v_code);
+end;
+$$;
+
+
+create or replace function public.relink_signup_player()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_player uuid;
+begin
+  if new.source <> 'signup' then
+    return new;
+  end if;
+  perform 1 from public.players where id = new.player_id for key share;
+  if found then
+    return new;
+  end if;
+  insert into public.players (name, phone, phone_key, email)
+  values (new.name, new.phone, public.phone_key(new.phone), new.email)
+  on conflict (phone_key) do nothing
+  returning id into v_player;
+  if v_player is null then
+    -- 0245: a merged-away record's phone stands for the record it was merged into.
+    select coalesce(merged_into, id) into v_player from public.players where phone_key = public.phone_key(new.phone);
+  end if;
+  new.player_id := v_player;
+  return new;
+end;
+$$;
+
+
+create or replace function public.server_signup_edit(p_event_id text, p_registration_id uuid, p_name text, p_phone text, p_email text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_reg public.registrations%rowtype;
+  v_new_key text := public.phone_key(p_phone);
+  v_email text := nullif(btrim(coalesce(p_email, '')), '');
+  v_fields text[] := '{}';
+begin
+  if coalesce(btrim(p_name), '') = '' or length(p_name) > 60 then
+    raise exception 'enter the player''s name';
+  end if;
+  if coalesce(btrim(p_phone), '') = '' or length(p_phone) > 30 then
+    raise exception 'enter the player''s phone number';
+  end if;
+
+  select * into v_reg from public.registrations
+   where id = p_registration_id and event_id = p_event_id and source = 'signup'
+   for update;
+  if not found then
+    return jsonb_build_object('found', false, 'fields', '[]'::jsonb);
+  end if;
+
+  if v_reg.name is distinct from p_name then v_fields := array_append(v_fields, 'name'); end if;
+  if v_reg.phone is distinct from p_phone then v_fields := array_append(v_fields, 'phone'); end if;
+  if v_reg.email is distinct from v_email then v_fields := array_append(v_fields, 'email'); end if;
+  if cardinality(v_fields) = 0 then
+    return jsonb_build_object('found', true, 'fields', '[]'::jsonb);
+  end if;
+
+  if 'phone' = any (v_fields) then
+    if v_new_key is distinct from public.phone_key(v_reg.phone)
+       and exists (
+         select 1 from public.registrations r join public.players p on p.id = r.player_id
+          where r.event_id = p_event_id and r.id <> v_reg.id
+            -- 0245: or the record the new phone stands for now (the kept one, for a merged-away record's phone).
+            and (public.phone_key(r.phone) = v_new_key
+                 or p.id = (select coalesce(q.merged_into, q.id) from public.players q where q.phone_key = v_new_key))
+       ) then
+      raise exception 'another sign-up for this event already has that phone';
+    end if;
+  end if;
+
+  -- The sign-up's own fields only: player_id and the players row are never touched.
+  update public.registrations set name = p_name, phone = p_phone, email = v_email where id = v_reg.id;
+  insert into public.audit_log (actor, subject, action, detail)
+  values (null, null, 'signup.updated',
+          jsonb_build_object('eventId', p_event_id, 'registrationId', v_reg.id, 'fields', to_jsonb(v_fields)));
+  return jsonb_build_object('found', true, 'fields', to_jsonb(v_fields));
+end;
+$$;
+

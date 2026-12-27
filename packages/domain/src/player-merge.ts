@@ -26,7 +26,7 @@ const eventWords = (name: string, date: string) => (name ? `${name}${date ? ` ($
 export function clashWords(c: MergeClash): string {
   switch (c.kind) {
     case "same-event":
-      return `Both are on the list for ${eventWords(c.name, c.date)}. One person can't be in an event twice: remove the wrong entry there first.`;
+      return `Both are on the list for ${eventWords(c.name, c.date)}. One person can't be in an event twice: ask that event's director to remove the wrong entry first.`;
     case "played-each-other":
       return `They played each other in ${c.count === 1 ? "a rated match" : `${c.count} rated matches`}, so they're two people.`;
     case "two-accounts":
@@ -44,6 +44,8 @@ export const MERGE_WORDS = {
   clash: "These records can't be merged as they stand.",
   already: "These two were already merged. Nothing else changed.",
   tooShort: "Type at least 2 letters of a name, or paste a player's rankings link or id.",
+  /** Shown when rated matches move: ratings are worked out from the matches on every read. */
+  ratingAgain: "The kept record's rating and seed are worked out again from both records' rated matches, so its opponents' ratings can move a little too.",
 } as const;
 
 /** What happens to the account link, in a sentence. */

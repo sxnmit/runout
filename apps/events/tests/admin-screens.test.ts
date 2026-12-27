@@ -638,6 +638,7 @@ test("duplicate players: likely duplicates show names and counts only; Compare s
   assert.match(t.shown(), /The signed-up record stays/);
   assert.match(t.shown(), /Moves 1 event sign-up/);
   assert.match(t.shown(), /Moves 4 rated matches \(rating history\)/);
+  assert.match(t.shown(), /rating and seed are worked out again from both records' rated matches/);
   assert.match(t.shown(), /The link to Bob Ray moves to the kept record/);
   assert.match(t.shown(), /Download my data/);
   assert.match(t.shown(), /Old links to Will Park's rankings page open Will Park's/);
@@ -688,6 +689,7 @@ test("duplicate players: a clash shows in plain words and there is no Merge butt
   assert.deepEqual(sent.slice(2), [`preview ${WILL_ID} ${OLU_ID}`]);
   assert.match(t.shown(), /These can't be merged yet/);
   for (const c of clash.clashes) assert.ok(t.shown().includes(clashWords(c)), clashWords(c));
+  assert.match(t.shown(), /ask that event's director to remove the wrong entry first/, "only that event's director can take an entry off");
   assert.equal(t.all().filter((n) => n.type === "button" && text(n) === "Merge these records").length, 0, "no Merge while a clash is left");
   // Taking one out ends the comparison's preview.
   await t.press("Take Olu Ade out of the comparison");
