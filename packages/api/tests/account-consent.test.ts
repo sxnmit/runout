@@ -4,7 +4,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { AccountReply } from "../src/account-contract.ts";
-import { consentAsks, consentButton, consentHeading, consentThanks, consentVersionLines, isConsentChanged } from "../src/account-consent.ts";
+import { MARKETING_BOX } from "@runout/domain/accounts";
+import { afterSignupChange, consentAsks, consentButton, consentHeading, consentThanks, consentVersionLines, isConsentChanged, marketingChange, marketingLabel, signupVersions } from "../src/account-consent.ts";
 
 const VERSIONS = { terms: "2027-01-05-terms", privacy: "2027-01-05-privacy", marketing: "2026-12-17-draft" };
 const rec = (kind: "terms" | "privacy" | "marketing", granted: boolean, current: boolean) => ({ kind, version: current ? VERSIONS[kind] : "old", granted, at: "2026-12-18T15:00:00.000Z", current });
@@ -52,4 +53,33 @@ test("a refusal for a newer version is told apart from any other failure", () =>
   assert.equal(isConsentChanged({ ok: false, code: "conflict", field: null }), false);
   assert.equal(isConsentChanged({ ok: false, code: "unavailable", field: "version" }), false);
   assert.equal(isConsentChanged({ ok: true }), false);
+});
+
+// ---------------------------------------------------------------------------
+// Marketing words (decision 0033 D-A12)
+// ---------------------------------------------------------------------------
+
+test("marketing: a yes names the version of the box's words; a no names none", () => {
+  assert.deepEqual(marketingChange(true), { granted: true, version: MARKETING_BOX.version });
+  assert.deepEqual(marketingChange(false), { granted: false });
+  assert.equal(marketingLabel(), MARKETING_BOX.label);
+  assert.equal(marketingLabel(true), `${MARKETING_BOX.label} (optional)`);
+});
+
+test("marketing: a sign-up sends the marketing version only with a yes, the kept one when given", () => {
+  const shown = { terms: "t1", privacy: "p1" };
+  assert.deepEqual(signupVersions(shown, false), { terms: "t1", privacy: "p1" });
+  assert.deepEqual(signupVersions(shown, true), { terms: "t1", privacy: "p1", marketing: MARKETING_BOX.version });
+  assert.deepEqual(signupVersions(shown, true, "kept-v"), { terms: "t1", privacy: "p1", marketing: "kept-v" });
+  assert.deepEqual(signupVersions(shown, false, "kept-v"), { terms: "t1", privacy: "p1" });
+});
+
+test("marketing: after a refusal the marketing box keeps its tick only while the server's words are the ones it drew", () => {
+  const was = { terms: "t1", privacy: "p1" };
+  const form = { terms: true, privacy: true, marketing: true };
+  assert.equal(afterSignupChange(form, was, was, MARKETING_BOX.version).marketing, true);
+  assert.equal(afterSignupChange(form, was, was, "2027-02-01-new-words").marketing, false);
+  assert.equal(afterSignupChange(form, was, was).marketing, true, "no word from the server: unchanged");
+  assert.equal(afterSignupChange({ ...form, marketing: false }, was, was, MARKETING_BOX.version).marketing, false, "never ticks a box the person didn't");
+  assert.deepEqual(afterSignupChange({ terms: true, privacy: true }, was, { terms: "t1", privacy: "p2" }), { shown: { terms: "t1", privacy: "p2" }, terms: true, privacy: false, marketing: false });
 });

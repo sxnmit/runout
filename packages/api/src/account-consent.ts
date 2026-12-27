@@ -5,6 +5,7 @@
 // one the apps send back, so the server records exactly what the person saw (or refuses, when a new
 // version deployed while the card was up).
 
+import { MARKETING_BOX } from "@runout/domain/accounts";
 import type { AccountReply } from "./account-contract.ts";
 
 export type AskedDocument = "terms" | "privacy";
@@ -70,12 +71,49 @@ export const isSignupVersionChanged = (r: { ok: boolean; code?: string; field?: 
 /**
  * The form after the server answered that a version changed: it shows the new versions, and each
  * box whose document changed is unticked, so the person ticks it again for the version now shown.
- * A box whose document didn't change keeps its tick.
+ * A box whose document didn't change keeps its tick. The marketing box draws this build's words
+ * (MARKETING_BOX), so it is unticked when the server's current marketing version (`nowMarketing`,
+ * the reply's `versions.marketing`) is not the one those words are.
  */
 export function afterSignupChange(
-  form: { terms: boolean; privacy: boolean },
+  form: { terms: boolean; privacy: boolean; marketing?: boolean },
   was: SignupShown,
   now: SignupShown,
-): { shown: SignupShown; terms: boolean; privacy: boolean } {
-  return { shown: { ...now }, terms: form.terms && was.terms === now.terms, privacy: form.privacy && was.privacy === now.privacy };
+  nowMarketing?: string,
+): { shown: SignupShown; terms: boolean; privacy: boolean; marketing: boolean } {
+  return {
+    shown: { ...now },
+    terms: form.terms && was.terms === now.terms,
+    privacy: form.privacy && was.privacy === now.privacy,
+    marketing: form.marketing === true && (nowMarketing === undefined || nowMarketing === MARKETING_BOX.version),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Marketing emails (decision 0033 D-A12)
+// ---------------------------------------------------------------------------
+
+/** The marketing box's words, as every form and the account page draw them. */
+export const marketingLabel = (optional = false): string => (optional ? `${MARKETING_BOX.label} (optional)` : MARKETING_BOX.label);
+
+/**
+ * What a tap on the account page's marketing box sends (PUT /api/v1/account/consents/marketing): a
+ * yes names the version of the words the box showed, so the server records exactly those words (or
+ * refuses, when newer words are current); a no names none and always works.
+ */
+export function marketingChange(granted: boolean): { granted: true; version: string } | { granted: false } {
+  return granted ? { granted: true, version: MARKETING_BOX.version } : { granted: false };
+}
+
+/**
+ * The versions a sign-up or finish form sends with its ticks: the terms and privacy notice versions
+ * it showed, and on a marketing yes the version of the marketing words (`marketingVersion`: the
+ * box's own, or the one a waiting phone sign-up kept). A marketing no sends no marketing version.
+ */
+export function signupVersions(
+  shown: SignupShown,
+  marketing: boolean,
+  marketingVersion: string = MARKETING_BOX.version,
+): { terms: string; privacy: string; marketing?: string } {
+  return marketing ? { terms: shown.terms, privacy: shown.privacy, marketing: marketingVersion } : { terms: shown.terms, privacy: shown.privacy };
 }

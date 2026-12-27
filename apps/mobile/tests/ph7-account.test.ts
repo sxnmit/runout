@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { AccountReply } from "@runout/api/account-contract";
-import { authErrorMessage, CONSENT_CHANGED, CURRENT_VERSIONS, SIGNUP_VERSION_MISSING, DELETE_CONFIRMATION, LINK_SENT, SIGNUP_SENT } from "@runout/domain/accounts";
+import { authErrorMessage, CONSENT_CHANGED, CURRENT_VERSIONS, SIGNUP_VERSION_MISSING, DELETE_CONFIRMATION, LINK_SENT, MARKETING_BOX, MARKETING_VERSION_MISSING, SIGNUP_SENT } from "@runout/domain/accounts";
 import { EMAIL_NOTE_KEY } from "@runout/domain/email-change";
 import { createApi } from "../lib/api.ts";
 import { phoneEmailNote } from "../lib/sign-in-email.ts";
@@ -173,10 +173,18 @@ const accountServer = (state: { account: AccountReply | null; versions?: Record<
     const versions = state.versions ?? { ...CURRENT_VERSIONS };
     if (s.path === "/api/v1/account" && s.method === "GET") return json(200, { data: { account: state.account, versions } });
     if (s.path === "/api/v1/account" && s.method === "POST") {
-      const body = s.body as { displayName: string; versions?: Record<string, string> };
+      const body = s.body as { displayName: string; consents?: { marketing?: boolean }; versions?: Record<string, string> };
       for (const kind of ["terms", "privacy"] as const) {
         if (body.versions?.[kind] !== versions[kind]) {
           return json(409, { error: { code: "conflict", message: CONSENT_CHANGED[kind], requestId: "req-1", fields: [{ path: `versions.${kind}`, message: CONSENT_CHANGED[kind] }] } });
+        }
+      }
+      // As the server does (D-A12): a marketing yes names the version of the words shown, and only the current one.
+      if (body.consents?.marketing === true) {
+        const sent = body.versions?.marketing;
+        if (typeof sent !== "string") return apiError(400, "invalid", MARKETING_VERSION_MISSING);
+        if (sent !== versions.marketing) {
+          return json(409, { error: { code: "conflict", message: CONSENT_CHANGED.marketing, requestId: "req-1", fields: [{ path: "versions.marketing", message: CONSENT_CHANGED.marketing }] } });
         }
       }
       state.account = account({ displayName: body.displayName, players: [] });
@@ -243,7 +251,8 @@ test("1: with a session back, the account is made with the consents exactly as t
     assert.equal(made.ok && made.kind, "signed-in");
     const post = server.seen.find((s) => s.method === "POST" && s.path === "/api/v1/account");
     assert.ok(post, "POST /api/v1/account was sent");
-    assert.deepEqual(post.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing }, versions: SHOWN });
+    // A marketing yes also names the version of the marketing words the form drew (D-A12); a no names none.
+    assert.deepEqual(post.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing }, versions: marketing ? { ...SHOWN, marketing: MARKETING_BOX.version } : SHOWN });
     assert.equal(post.authorization, `Bearer ${TOKEN}`);
     assert.equal(await d.pending.get(EMAIL), null, "nothing left pending once the account is made");
 
@@ -266,6 +275,7 @@ test("1: with the email still to confirm, the form says so and the account is ma
   const pending = await d.pending.get(EMAIL);
   assert.ok(pending);
   assert.deepEqual(pending.consents, { terms: true, privacy: true, marketing: true });
+  assert.equal(pending.marketingVersion, MARKETING_BOX.version, "the version of the marketing words shown is kept with the yes");
   assert.equal(pending.displayName, "Ann Lee");
 
   // Signed out until the email is confirmed.
@@ -277,7 +287,7 @@ test("1: with the email still to confirm, the form says so and the account is ma
   const loaded = await loadAccount(d2);
   assert.equal(loaded.kind, "ready", JSON.stringify(loaded));
   const post = server.seen.find((s) => s.method === "POST");
-  assert.deepEqual(post?.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: true }, versions: SHOWN });
+  assert.deepEqual(post?.body, { displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: true }, versions: { ...SHOWN, marketing: MARKETING_BOX.version } });
   assert.equal(await d.pending.get(EMAIL), null);
 });
 
@@ -900,7 +910,7 @@ test("sign-up versions: a new version deploys while the sign-up form is open: no
   const made = await createAccount(d, f);
   assert.deepEqual(made, { ok: true, kind: "finish", message: CONSENT_CHANGED.privacy });
   assert.equal(state.account, null, "no account with a version the person never saw");
-  assert.deepEqual(posts(server).map((p) => (p.body as { versions: unknown }).versions), [SHOWN], "it sent what the form showed");
+  assert.deepEqual(posts(server).map((p) => (p.body as { versions: unknown }).versions), [{ ...SHOWN, marketing: MARKETING_BOX.version }], "it sent what the form showed");
   const kept = await d.pending.get(EMAIL);
   assert.deepEqual(kept?.versions, SHOWN, "the pending profile keeps what was shown, not what is current");
 
@@ -918,7 +928,7 @@ test("sign-up versions: a new version deploys while the sign-up form is open: no
   if (loaded.kind !== "new") throw new Error("not new");
   const done = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: true, marketing: true, shown: loaded.versions });
   assert.equal(done.ok, true, JSON.stringify(done));
-  assert.deepEqual((posts(server).at(-1)?.body as { versions: unknown }).versions, { terms: CURRENT_VERSIONS.terms, privacy: "2027-01-05-lawyer" });
+  assert.deepEqual((posts(server).at(-1)?.body as { versions: unknown }).versions, { terms: CURRENT_VERSIONS.terms, privacy: "2027-01-05-lawyer", marketing: MARKETING_BOX.version });
   assert.equal(await d.pending.get(EMAIL), null);
 });
 
@@ -972,7 +982,7 @@ test("sign-up versions: the finish form refused as changed: the new version come
     ok: false,
     message: CONSENT_CHANGED.privacy,
     field: null,
-    changed: { shown: { terms: CURRENT_VERSIONS.terms, privacy: "2027-01-05-lawyer" }, terms: true, privacy: false },
+    changed: { shown: { terms: CURRENT_VERSIONS.terms, privacy: "2027-01-05-lawyer" }, terms: true, privacy: false, marketing: false },
   });
   assert.equal(state.account, null);
   if (r.ok || !r.changed) throw new Error("expected changed");
@@ -1002,4 +1012,67 @@ test("sign-up versions: both screens show the versions and send them (source)", 
   assert.match(screen, /setShown\(r\.changed\.shown\)/);
   assert.match(screen, /setPrivacy\(r\.changed\.privacy\)/);
   assert.match(screen, /signupVersionLines\(shown\)/);
+});
+
+// ---------------------------------------------------------------------------
+// Marketing words (decision 0033 D-A12): a yes records the version of the words the form drew
+// ---------------------------------------------------------------------------
+
+const NEW_MARKETING = { ...CURRENT_VERSIONS, marketing: "2027-02-01-new-words" };
+
+test("marketing words: a waiting sign-up from an older app (no marketing version kept) is never posted; the form asks again", async () => {
+  const server = accountServer({ account: null });
+  const d = deps(server, fakeAuth().auth);
+  await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: true }, versions: SHOWN, at: "2026-12-20T19:00:00.000Z" });
+  const loaded = await loadAccount(d);
+  assert.deepEqual(loaded, { kind: "new", email: EMAIL, versions: SHOWN, displayName: "Ann Lee", note: MARKETING_VERSION_MISSING });
+  assert.equal(posts(server).length, 0, "a marketing yes with no version is never sent");
+});
+
+test("marketing words: new words deployed while the confirm email waited: the old yes is never posted; a no still finishes at once", async () => {
+  const state = { account: null as AccountReply | null, versions: NEW_MARKETING };
+  const server = accountServer(state);
+  const d = deps(server, fakeAuth().auth);
+  await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: true }, versions: SHOWN, marketingVersion: MARKETING_BOX.version, at: "2026-12-20T19:00:00.000Z" });
+  const loaded = await loadAccount(d);
+  assert.deepEqual(loaded, { kind: "new", email: EMAIL, versions: SHOWN, displayName: "Ann Lee", note: CONSENT_CHANGED.marketing });
+  assert.equal(posts(server).length, 0);
+
+  // A waiting no agrees to nothing, so new marketing words don't hold it up.
+  const d2 = deps(server, fakeAuth().auth);
+  await d2.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, versions: SHOWN, marketingVersion: null, at: "2026-12-20T19:00:00.000Z" });
+  assert.equal((await loadAccount(d2)).kind, "ready");
+  assert.deepEqual((posts(server).at(-1)?.body as { versions: unknown }).versions, SHOWN, "a no sends no marketing version");
+});
+
+test("marketing words: the kept version is only kept with a yes, and survives the secure store", async () => {
+  const d = deps(accountServer({ account: null }), fakeAuth({ session: null }).auth);
+  await createAccount(d, form({ marketing: false }));
+  assert.equal((await d.pending.get(EMAIL))?.marketingVersion, null);
+  await createAccount(d, form({ marketing: true }));
+  assert.equal((await d.pending.get(EMAIL))?.marketingVersion, MARKETING_BOX.version);
+  // A stored version on a no (hand-edited or corrupt) is dropped.
+  await d.pending.put({ email: EMAIL, displayName: "Ann Lee", consents: { terms: true, privacy: true, marketing: false }, versions: SHOWN, marketingVersion: "x", at: "2026-12-20T19:00:00.000Z" });
+  assert.equal((await d.pending.get(EMAIL))?.marketingVersion, null);
+});
+
+test("marketing words: the finish form refused because the marketing words changed: only the marketing box is unticked", async () => {
+  const state = { account: null as AccountReply | null, versions: NEW_MARKETING };
+  const server = accountServer(state);
+  const d = deps(server, fakeAuth().auth);
+  const r = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: true, marketing: true, shown: SHOWN });
+  assert.deepEqual(r, { ok: false, message: CONSENT_CHANGED.marketing, field: null, changed: { shown: SHOWN, terms: true, privacy: true, marketing: false } });
+  assert.equal(state.account, null, "nothing made for words this app didn't show");
+  assert.deepEqual((posts(server)[0]!.body as { versions: unknown }).versions, { ...SHOWN, marketing: MARKETING_BOX.version }, "it sent the version of the words it drew, not the server's");
+  // With the box unticked (a no), the account is made.
+  const again = await finishProfile(d, { displayName: "Ann Lee", terms: true, privacy: true, marketing: false, shown: SHOWN });
+  assert.equal(again.ok, true);
+});
+
+test("marketing words: every marketing box on the phone draws the shared words; none types its own", () => {
+  for (const file of ["app/account/sign-up.tsx", "app/account/index.tsx"]) {
+    const src = readFileSync(join(root, file), "utf8");
+    assert.doesNotMatch(src, /Email me about new events/, `${file} types the marketing words itself`);
+    assert.match(src, /marketingLabel\(/, `${file} draws marketingLabel`);
+  }
 });

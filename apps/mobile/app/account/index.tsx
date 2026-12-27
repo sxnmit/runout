@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Text } from "@/components/ui/text";
 import type { AccountReply } from "@runout/api/account-contract";
-import { consentAsks, consentButton, consentVersionLines, signupVersionLines, type SignupShown } from "@runout/api/account-consent";
+import { consentAsks, consentButton, consentVersionLines, marketingLabel, signupVersionLines, type SignupShown } from "@runout/api/account-consent";
 import { DELETE_CONFIRMATION } from "@runout/domain/accounts";
 import {
   ACCOUNT_SECTIONS,
@@ -269,7 +269,7 @@ function FinishProfile({ email, versions, displayName: named, note, onDone }: Fi
   const [displayName, setDisplayName] = useState(named ?? "");
   const [terms, setTerms] = useState(false);
   const [privacy, setPrivacy] = useState(false);
-  const [marketing, setMarketing] = useState(false);
+  const [marketing, setMarketingTick] = useState(false);
   const [shown, setShown] = useState<SignupShown>(versions);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<{ message: string; field: FormProblem["field"] } | null>(note ? { message: note, field: null } : null);
@@ -284,6 +284,7 @@ function FinishProfile({ email, versions, displayName: named, note, onDone }: Fi
       setShown(r.changed.shown);
       setTerms(r.changed.terms);
       setPrivacy(r.changed.privacy);
+      setMarketingTick(r.changed.marketing);
     }
     setProblem({ message: r.message, field: r.field });
   };
@@ -304,8 +305,8 @@ function FinishProfile({ email, versions, displayName: named, note, onDone }: Fi
           <Text>I agree to the privacy notice</Text>
         </CheckRow>
         <Text variant="muted">{privacyLine}</Text>
-        <CheckRow checked={marketing} onChange={setMarketing}>
-          <Text>Email me about new events and features (optional)</Text>
+        <CheckRow checked={marketing} onChange={setMarketingTick}>
+          <Text>{marketingLabel(true)}</Text>
         </CheckRow>
         <View className="flex-row flex-wrap gap-x-4">
           <Button variant="link" size="sm" className="px-0" onPress={() => void openPage(accountPageUrl("terms"))}>
@@ -523,7 +524,7 @@ function EmailsCard({ account, onDone }: EditProps) {
       </CardHeader>
       <CardContent className="gap-3">
         <CheckRow checked={on} disabled={busy} onChange={() => void edit(() => tapMarketing(deps.api, account))}>
-          <Text>Email me about new events and features</Text>
+          <Text>{marketingLabel()}</Text>
           <Text variant="caption">{busy ? "Saving" : on ? "On" : "Off"}</Text>
         </CheckRow>
         <StatusLine step={result ? { ok: result.ok, message: result.message } : null} />

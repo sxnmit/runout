@@ -3,7 +3,7 @@
 // keeps the account's state current as the person signs in and out.
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import type { AccountAuthApi } from "./account-auth.ts";
+import type { AccountAuthApi, ResendApi } from "./account-auth.ts";
 import { afterEdit, createPendingProfiles, loadAccount, reloadsAfter, type AccountDeps, type AccountState, type EditResult } from "./account.ts";
 import { api } from "./api.ts";
 import { authClient } from "./auth.ts";
@@ -15,6 +15,12 @@ import { operatorKeys, signedInAccount } from "@/components/leagues/operator-app
 export function accountAuth(): AccountAuthApi | null {
   const client = authClient();
   return client ? (client.auth as unknown as AccountAuthApi) : null;
+}
+
+/** Supabase Auth's resend, for "send the confirm email again". Null without a Supabase project. */
+export function resendAuth(): ResendApi | null {
+  const client = authClient();
+  return client ? (client.auth as unknown as ResendApi) : null;
 }
 
 export function accountDeps(): AccountDeps {

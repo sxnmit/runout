@@ -102,6 +102,21 @@ export const CURRENT_VERSIONS: Record<ConsentKind, string> = {
   marketing: "2026-12-17-draft",
 };
 
+/**
+ * The marketing box's words, by marketing version. Each app draws this build's words (MARKETING_BOX)
+ * and a yes sends this build's version, so the record names exactly the words the person ticked
+ * (decision 0033 D-A12). New words need a new CURRENT_VERSIONS.marketing and a new entry here; old
+ * entries stay, so an old record still reads as the words it agreed to.
+ */
+export const MARKETING_WORDING: Readonly<Record<string, string>> = {
+  "2026-12-17-draft": "Email me about new events and features",
+};
+/** The marketing box this build draws: its words and the version a yes sends. */
+export const MARKETING_BOX: { readonly version: string; readonly label: string } = {
+  version: CURRENT_VERSIONS.marketing,
+  label: MARKETING_WORDING[CURRENT_VERSIONS.marketing],
+};
+
 /** Terms and privacy must be agreed to make an account. Marketing is never required and starts off (Law 25: privacy by default). */
 export const REQUIRED_CONSENTS: readonly ConsentKind[] = ["terms", "privacy"];
 
@@ -153,7 +168,7 @@ export function consentAtSignup(
     const sent = shown[kind];
     const check = checkConsentVersion(kind, granted, typeof sent === "string" ? sent : undefined);
     if (!check.ok) {
-      const message = check.code === "invalid" ? SIGNUP_VERSION_MISSING : check.message;
+      const message = check.code === "invalid" ? (kind === "marketing" ? MARKETING_VERSION_MISSING : SIGNUP_VERSION_MISSING) : check.message;
       return { ok: false, code: check.code, field: kind, path: `versions.${kind}`, message };
     }
     records.push({ kind, version: check.version, granted });
@@ -168,14 +183,17 @@ export const CONSENT_CHANGED: Record<ConsentKind, string> = {
   marketing: "What marketing emails cover changed. Read it again, then choose.",
 };
 export const CONSENT_VERSION_MISSING = "Agree from your account page, so Runout records the version you read.";
+/** A marketing yes that sent no version (an old copy of the page or app): the server can't tell which words were ticked. */
+export const MARKETING_VERSION_MISSING = "Reload the page or update the app, then choose again, so Runout records the words you saw.";
 /** A sign-up whose form sent no version (an old copy of the page or app): read and agree again. */
 export const SIGNUP_VERSION_MISSING = "Read the terms and the privacy notice again, then agree, so Runout records the version you read.";
 
 /**
- * A yes records the version the person was shown, and only while it is still the current one. A yes
- * to the terms or the privacy notice must name its version (no version, no record: the server never
- * stamps one the person didn't see). A yes that names an older version is refused with nothing
- * written, so the app shows the new one. A no (marketing off) needs no version: it agrees to nothing.
+ * A yes records the version the person was shown, and only while it is still the current one. Every
+ * yes must name its version, marketing's too (no version, no record: the server never stamps one the
+ * person didn't see; D-A12). A yes that names an older version is refused with nothing written, so the
+ * app shows the new one. A no (marketing off) is never refused and records the current version: it
+ * agrees to nothing, and turning marketing off must always work.
  */
 export function checkConsentVersion(
   kind: ConsentKind,
@@ -185,7 +203,7 @@ export function checkConsentVersion(
   const current = CURRENT_VERSIONS[kind];
   if (!granted) return { ok: true, version: current };
   if (version === null || version === undefined) {
-    return REQUIRED_CONSENTS.includes(kind) ? { ok: false, code: "invalid", message: CONSENT_VERSION_MISSING } : { ok: true, version: current };
+    return { ok: false, code: "invalid", message: kind === "marketing" ? MARKETING_VERSION_MISSING : CONSENT_VERSION_MISSING };
   }
   if (version !== current) return { ok: false, code: "conflict", message: CONSENT_CHANGED[kind] };
   return { ok: true, version };
@@ -354,3 +372,109 @@ export function authErrorMessage(error: { code?: unknown; status?: unknown } | n
 export const SIGNUP_SENT = "Check your email for a link to confirm your account. If you already have an account, sign in instead.";
 /** What the reset and magic-link forms say once sent, whether or not the email has an account. */
 export const LINK_SENT = "If that email has a Runout account, a link is on its way. It works once and expires within an hour.";
+
+// ---------------------------------------------------------------------------
+// Send the confirm email again (decision 0033 D-A11)
+// ---------------------------------------------------------------------------
+
+/**
+ * What "send the confirm email again" says after any answer from Supabase Auth, whether the email
+ * has no account, an account that is already confirmed, or one waiting for its confirm link. It
+ * never says which, so the form can't be used to find out who has an account.
+ */
+export const RESEND_SENT = "If that email has an account that isn't confirmed yet, a new confirm link is on its way. Check your spam folder too.";
+/** At most one resend a minute from this browser or phone, whatever email is typed. */
+export const RESEND_GAP_SECONDS = 60;
+/** At most this many resends an hour from this browser or phone, whatever email is typed. */
+export const RESEND_PER_HOUR = 5;
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * When this browser or phone asked for a resend (milliseconds since 1970), newest last. It keeps
+ * times only, never the email typed. Saved by each app (web: this browser's storage; phone: memory).
+ */
+export interface ResendLog {
+  read(): readonly number[];
+  write(times: readonly number[]): void;
+}
+
+/** The times still counted at `now`: the last hour's, oldest first. A time after `now` (a clock moved back) or not a number is dropped. */
+export function keptResends(times: readonly unknown[], now: number): number[] {
+  return times
+    .filter((t): t is number => typeof t === "number" && Number.isFinite(t) && t <= now && now - t < HOUR_MS)
+    .sort((a, b) => a - b)
+    .slice(-RESEND_PER_HOUR);
+}
+
+/**
+ * Whether this browser or phone may ask for another resend at `now`: one a minute and
+ * RESEND_PER_HOUR an hour, counted for every email alike (so the limit says nothing about any
+ * email). The wait is in whole seconds, rounded up.
+ */
+export function resendWait(times: readonly unknown[], now: number): { ok: true } | { ok: false; seconds: number; message: string } {
+  const kept = keptResends(times, now);
+  if (kept.length >= RESEND_PER_HOUR) {
+    const seconds = Math.max(1, Math.ceil((kept[0] + HOUR_MS - now) / 1000));
+    const minutes = Math.ceil(seconds / 60);
+    return { ok: false, seconds, message: `You've asked ${RESEND_PER_HOUR} times this hour. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, and check your spam folder.` };
+  }
+  const last = kept[kept.length - 1];
+  if (last !== undefined && now - last < RESEND_GAP_SECONDS * 1000) {
+    const seconds = Math.max(1, Math.ceil((last + RESEND_GAP_SECONDS * 1000 - now) / 1000));
+    return { ok: false, seconds, message: `You just asked. Wait ${seconds} ${seconds === 1 ? "second" : "seconds"} before asking again.` };
+  }
+  return { ok: true };
+}
+
+/**
+ * Plain words for Supabase Auth's answer to a resend. Every answer reads as RESEND_SENT, errors
+ * included, except a limit on this whole address (over_request_rate_limit, which counts every
+ * email alike). Supabase's other answers can depend on the account: user_not_found, an already
+ * confirmed email, a per-email limit (over_email_send_rate_limit only bites an email that was just
+ * sent a link) or a failed send (only tried for a real waiting account). Saying any of them would
+ * tell a stranger that the email has an account.
+ */
+export function resendAnswer(error: { code?: unknown; status?: unknown } | null | undefined): { ok: true; message: string } | { ok: false; message: string } {
+  if (error && error.code === "over_request_rate_limit") return { ok: false, message: authErrorMessage(error) };
+  return { ok: true, message: RESEND_SENT };
+}
+
+/**
+ * Send the confirm email again for an account that isn't confirmed yet: checks the email, then the
+ * limit, counts the try (before the call, so a failed or thrown call still counts), then asks
+ * Supabase Auth through `send` and words the answer with resendAnswer. Never throws. Both apps run
+ * this with their own `send` (supabase-js auth.resend with type "signup" and their confirm link).
+ */
+export async function resendConfirmEmail(
+  deps: { send: (email: string) => Promise<{ error: { code?: unknown; status?: unknown } | null }>; log: ResendLog; now: number },
+  rawEmail: unknown,
+): Promise<{ ok: true; message: string } | { ok: false; message: string; field: "email" | null }> {
+  const email = checkEmail(rawEmail);
+  if (!email.ok) return { ok: false, message: email.message, field: "email" };
+  let times: readonly unknown[];
+  try {
+    times = deps.log.read();
+  } catch {
+    times = [];
+  }
+  const wait = resendWait(times, deps.now);
+  if (!wait.ok) return { ok: false, message: wait.message, field: null };
+  try {
+    deps.log.write(keptResends([...times, deps.now], deps.now));
+  } catch {
+    // A log that can't be saved (private browsing, full storage) still lets the send go; Supabase Auth's own limits stand.
+  }
+  try {
+    const { error } = await deps.send(email.email);
+    const said = resendAnswer(error);
+    return said.ok ? said : { ...said, field: null };
+  } catch {
+    return { ok: false, message: authErrorMessage(null), field: null };
+  }
+}
+
+/** A ResendLog kept in memory (the phone's, and the web's when this browser can't save one). */
+export function memoryResendLog(): ResendLog {
+  let times: readonly number[] = [];
+  return { read: () => times, write: (t) => void (times = [...t]) };
+}

@@ -81,7 +81,7 @@ async function setup(opts: { store?: (pg: PGlite) => Store | null; auth?: Accoun
     as(user, "POST", "/api/v1/account", {
       displayName: name,
       consents: { terms: true, privacy: true, ...(marketing === undefined ? {} : { marketing }) },
-      versions: { terms: CURRENT_VERSIONS.terms, privacy: CURRENT_VERSIONS.privacy },
+      versions: { terms: CURRENT_VERSIONS.terms, privacy: CURRENT_VERSIONS.privacy, ...(marketing ? { marketing: CURRENT_VERSIONS.marketing } : {}) },
     });
   const admin = (user: string) => pg.query("insert into public.account_roles (user_id, role) values ($1, 'admin')", [user]);
   const auditActions = async () => (await pg.query<{ action: string }>("select action from public.audit_log order by id")).rows.map((r) => r.action);
@@ -242,13 +242,13 @@ test("a new version deploys while the sign-up form is open: refused, nothing wri
 test("profile and consent: edit the name, marketing on and off, terms can't be withdrawn, no account first", async () => {
   const t = await setup();
   assert.equal((await t.as(ANN, "PATCH", "/api/v1/account", { displayName: "X" })).body.error?.code, "not-found");
-  assert.equal((await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true })).status, 404);
+  assert.equal((await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true, version: CURRENT_VERSIONS.marketing })).status, 404);
   await t.make(ANN);
   const renamed = await t.as(ANN, "PATCH", "/api/v1/account", { displayName: "Ann L." });
   assert.equal(account(renamed).displayName, "Ann L.");
   const tooLong = await t.as(ANN, "PATCH", "/api/v1/account", { displayName: "x".repeat(61) });
   assert.equal(tooLong.status, 400);
-  const on = await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true });
+  const on = await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true, version: CURRENT_VERSIONS.marketing });
   assert.equal(account(on).consents.find((c) => c.kind === "marketing")?.granted, true);
   const off = await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: false });
   assert.equal(account(off).consents.find((c) => c.kind === "marketing")?.granted, false);
@@ -308,10 +308,22 @@ test("a yes records the version the person was shown: an older one is refused wi
   assert.deepEqual(rows.at(-1), { kind: "privacy", version: CURRENT_VERSIONS.privacy, granted: true });
   assert.equal(rows.length, before.length + 1, "exactly one row for the one yes");
 
-  // Marketing: a no names no version; a yes may leave it out, but an older one is refused too.
+  // Marketing (D-A12): a no names no version and always works; a yes must name the version of the
+  // words shown, like the terms: none is refused and an older one is a conflict, nothing written either way.
   assert.equal((await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: false })).status, 200);
-  assert.equal((await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true, version: "older" })).status, 409);
-  assert.equal((await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true })).status, 200);
+  const marketingBefore = await consentRows(t, ANN);
+  const marketingAudits = await t.auditActions();
+  const olderWords = await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true, version: "older" });
+  assert.equal(olderWords.status, 409);
+  assert.equal(olderWords.body.error?.fields[0]?.path, "version");
+  const missing = await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true });
+  assert.equal(missing.status, 400, "a marketing yes with no version is never stamped with the current one");
+  assert.equal(missing.body.error?.fields[0]?.path, "version");
+  assert.deepEqual(await consentRows(t, ANN), marketingBefore, "no row for either refused yes");
+  assert.deepEqual(await t.auditActions(), marketingAudits, "and no audit entry");
+  const yes = await t.as(ANN, "PUT", "/api/v1/account/consents/marketing", { granted: true, version: CURRENT_VERSIONS.marketing });
+  assert.equal(yes.status, 200);
+  assert.deepEqual((await consentRows(t, ANN)).at(-1), { kind: "marketing", version: CURRENT_VERSIONS.marketing, granted: true });
   await t.pg.close();
 });
 
@@ -552,7 +564,11 @@ test("the browser client, over the real handler: the whole journey, and offline 
   assert.ok(!refused.ok && refused.field === "consents.terms" && refused.status === 400);
   const stale = await client.create({ displayName: "Ann", consents: { terms: true, privacy: true }, versions: { ...shown, terms: "2026-01-01-old" } });
   assert.ok(!stale.ok && stale.code === "conflict" && stale.field === "versions.terms" && stale.status === 409);
-  const made = await client.create({ displayName: "Ann", consents: { terms: true, privacy: true, marketing: true }, versions: shown });
+  // A marketing yes at sign-up names the version of the words shown too (D-A12): none is refused, nothing made.
+  const noMarketingVersion = await client.create({ displayName: "Ann", consents: { terms: true, privacy: true, marketing: true }, versions: shown });
+  assert.ok(!noMarketingVersion.ok && noMarketingVersion.field === "versions.marketing" && noMarketingVersion.status === 400);
+  assert.deepEqual(await client.get(), { ok: true, data: { account: null, versions: CURRENT_VERSIONS } }, "no account made");
+  const made = await client.create({ displayName: "Ann", consents: { terms: true, privacy: true, marketing: true }, versions: { ...shown, marketing: CURRENT_VERSIONS.marketing } });
   assert.ok(made.ok && made.data.account?.consents.find((c) => c.kind === "marketing")?.granted === true);
   assert.ok((await client.rename("Ann Lee")).ok);
   assert.ok((await client.setConsent("marketing", false)).ok);

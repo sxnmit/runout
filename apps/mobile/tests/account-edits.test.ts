@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { ConsentBody, UpdateAccountBody, type AccountReply } from "@runout/api/account-contract";
-import { checkDisplayName, CURRENT_VERSIONS } from "@runout/domain/accounts";
+import { checkDisplayName, CURRENT_VERSIONS, MARKETING_BOX } from "@runout/domain/accounts";
 import { createApi, type ApiCall } from "../lib/api.ts";
 import {
   ACCOUNT_SECTIONS,
@@ -193,12 +193,12 @@ test("emails: the current state is the newest marketing record, off when there i
   assert.equal(facts.find((f) => f.label.startsWith("Email me"))?.value, "Yes");
 });
 
-test("emails: turning on sends PUT /api/v1/account/consents/marketing { granted: true } and shows the new state", async () => {
+test("emails: turning on sends PUT /api/v1/account/consents/marketing { granted: true, version } and shows the new state", async () => {
   const s = server((x) => json(200, { data: { account: account({ consents: [consent("terms", true), consent("privacy", true), consent("marketing", (x.body as { granted: boolean }).granted)] }) } }));
   const on = await setMarketing(s.api, true);
   assert.equal(s.seen[0]!.method, "PUT");
   assert.equal(s.seen[0]!.path, "/api/v1/account/consents/marketing");
-  assert.deepEqual(s.seen[0]!.body, { granted: true });
+  assert.deepEqual(s.seen[0]!.body, { granted: true, version: MARKETING_BOX.version }, "a yes names the version of the words shown (D-A12)");
   assert.ok(ConsentBody.safeParse(s.seen[0]!.body).success);
   assert.equal(s.seen[0]!.authorization, `Bearer ${TOKEN}`);
   assert.ok(on.ok);

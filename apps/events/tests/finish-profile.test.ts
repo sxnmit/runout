@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AccountReply, CreateAccountBody, GetAccountReply } from "@runout/api/account-contract";
 import type { AccountCall } from "@runout/api/account-client";
-import { CONSENT_CHANGED, CURRENT_VERSIONS } from "@runout/domain/accounts";
+import { CONSENT_CHANGED, CURRENT_VERSIONS, MARKETING_BOX } from "@runout/domain/accounts";
 import { dataUrl, fileUrl, loadModule, Mini, nodes, reactStub, settle, text, type El } from "./mini-react.ts";
 
 type Kind = "terms" | "privacy" | "marketing";
@@ -27,6 +27,12 @@ function server() {
         const v = body.versions?.[kind];
         if (v === undefined) return { ok: false, code: "invalid", message: "no version", field: `versions.${kind}`, status: 400 };
         if (v !== current[kind]) return { ok: false, code: "conflict", message: CONSENT_CHANGED[kind], field: `versions.${kind}`, status: 409 };
+      }
+      // As the route does (D-A12): a marketing yes names the version of the words shown, only the current one.
+      if (body.consents.marketing === true) {
+        const v = body.versions?.marketing;
+        if (v === undefined) return { ok: false, code: "invalid", message: "no version", field: "versions.marketing", status: 400 };
+        if (v !== current.marketing) return { ok: false, code: "conflict", message: CONSENT_CHANGED.marketing, field: "versions.marketing", status: 409 };
       }
       made = {
         userId: "11111111-1111-4111-8111-111111111111",
@@ -176,4 +182,40 @@ test("useAccount: with no account yet, the finish form gets the server's version
     versions: { terms: "2027-02-01-lawyer", privacy: CURRENT_VERSIONS.privacy },
     userId: "u1",
   });
+});
+
+test("finish form (D-A12): the marketing box draws the shared words, and a yes sends the version of those words", async () => {
+  const f = await draw();
+  assert.match(f.shown(), new RegExp(`${MARKETING_BOX.label} \\(optional\\)`));
+  f.type("Ann Lee");
+  f.tick(0);
+  f.tick(1);
+  f.tick(2);
+  await f.submit();
+  assert.deepEqual(f.srv.sent, [
+    {
+      displayName: "Ann Lee",
+      consents: { terms: true, privacy: true, marketing: true },
+      versions: { terms: CURRENT_VERSIONS.terms, privacy: CURRENT_VERSIONS.privacy, marketing: MARKETING_BOX.version },
+    },
+  ]);
+  assert.equal(f.done.length, 1);
+});
+
+test("finish form (D-A12): new marketing words deployed while it was open: refused, nothing made, only the marketing box unticked, the next Finish goes", async () => {
+  const f = await draw();
+  f.type("Ann Lee");
+  f.tick(0);
+  f.tick(1);
+  f.tick(2);
+  f.srv.current.marketing = "2027-02-01-new-words";
+  await f.submit();
+  assert.equal(f.srv.made(), null, "no record of a yes to words this page didn't show");
+  assert.deepEqual(f.done, []);
+  assert.equal(f.srv.sent[0].versions?.marketing, MARKETING_BOX.version, "it sent the version of the words it drew");
+  assert.match(f.shown(), /What marketing emails cover changed/);
+  assert.deepEqual(f.boxes().map((b) => b.props.checked), [true, true, false], "only the marketing box is unticked");
+  await f.submit();
+  assert.deepEqual(f.srv.sent.at(-1)?.versions, { terms: CURRENT_VERSIONS.terms, privacy: CURRENT_VERSIONS.privacy }, "a no sends no marketing version");
+  assert.equal(f.done.length, 1);
 });
