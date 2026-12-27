@@ -33,9 +33,11 @@ import {
   type VenueSettings,
 } from "@runout/domain/venue-access";
 import type { LockedVenue, Store, VenueRow, VenueWriter } from "@runout/db/server";
+import { VENUE_DELETE_WORDS, isVenueDeleteConfirmation } from "@runout/domain/venue-close";
 import type {
   AcceptInviteReply,
   CreateVenueReply,
+  DeleteVenueReply,
   InviteReply,
   MyVenuesReply,
   PeekInviteReply,
@@ -271,6 +273,30 @@ export async function changeMember(
     if (codeOf(e) === RAISED) return { ok: false, code: "refused", message: LAST_OWNER };
     throw e;
   }
+}
+
+/**
+ * Deletes a venue account (owner only, decision 0053), once its name is typed, and only while it
+ * keeps nothing a delete would lose (0246's server_venue_account_delete decides, under the venue's
+ * lock). The caller's role is read first, so anyone not on its staff (or a venue that doesn't exist)
+ * gets NOT_STAFF and learns nothing, and a wrong name changes nothing.
+ */
+export async function deleteVenueAccount(
+  store: Store,
+  input: { venueId: string | null; userId: string; confirm: string },
+): Promise<VenueOutcome<DeleteVenueReply> | null> {
+  const reads = staffReads(store);
+  if (!reads) return null;
+  if (input.venueId === null) return forbidden(NOT_STAFF);
+  const mine = (await reads.myVenues(input.userId)).find((v) => v.venueId === input.venueId);
+  if (!mine) return forbidden(NOT_STAFF);
+  if (mine.role !== "owner") return forbidden(VENUE_DELETE_WORDS.notOwner);
+  if (!isVenueDeleteConfirmation(input.confirm, mine.name)) return { ok: false, code: "invalid", message: VENUE_DELETE_WORDS.mismatch, field: "confirm" };
+  const result = await reads.deleteVenue(input.venueId, input.userId);
+  if (result === "no-venue") return forbidden(NOT_STAFF);
+  if (result === "not-owner") return forbidden(VENUE_DELETE_WORDS.notOwner);
+  if (result === "has-records") return { ok: false, code: "refused", message: VENUE_DELETE_WORDS.hasRecords };
+  return { ok: true, reply: { venueId: input.venueId, deleted: true } };
 }
 
 // ---------------------------------------------------------------------------

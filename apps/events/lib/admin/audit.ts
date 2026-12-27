@@ -38,6 +38,8 @@ const ACTION_NAMES: Record<string, string> = {
   "account.exported": "Downloaded their data",
   "account.deleted": "Deleted their account",
   "account.deletion_unfinished": "Account deletion didn't finish",
+  "account.deletion_failed": "Account deletion is stuck, skipped for now",
+  "venue.deleted": "Deleted a venue account",
   "consent.changed": "Changed a consent",
   "player.linked": "Linked a player record",
   "player.unlinked": "Unlinked a player record",

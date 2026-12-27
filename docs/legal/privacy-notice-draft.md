@@ -66,7 +66,7 @@ We do not collect birth dates, home addresses, payment card numbers (payments, w
 
 Rules: `docs/legal/retention.md`, enforced in code.
 
-- Account, consent history and links: until you delete your account, then removed at once.
+- Account, consent history and links: until you delete your account, then removed at once, along with your place on any venue's staff list. If you are a venue account's only owner, make someone else an owner or delete the venue account first: the account page shows which venues and how.
 - Sign-in (email, password hash, sessions): removed when you delete your account.
 - A sign-in email change waiting for its confirm link: in Supabase Auth until you confirm, cancel or ask for another; on the device you asked on, up to a day. Asking for a change and cancelling one are in the audit log with ids only, never the address.
 - Event sign-ups: kept with the event for its director's records. [Retention period after the event: open question.]

@@ -2,13 +2,16 @@
 // owner also invites by email (the server makes a link, shown once, that the owner shares
 // themselves: nothing is emailed or texted), cancels open invites, changes roles and removes
 // people (or leaves), each removal behind a confirm sheet. Below: the venue's memberships, and
-// for owners and managers its rankings desk. Steps and rules: lib/hall-tools/staff.ts.
+// for owners and managers its rankings desk; for owners, deleting a venue account that keeps
+// nothing (decision 0053), and for an only owner a line on what leaving needs first. Steps
+// and rules: lib/hall-tools/staff.ts.
 import { router, useLocalSearchParams } from "expo-router";
 import { HeaderShownContext } from "expo-router/react-navigation";
 import { use, useEffect, useState } from "react";
 import { Platform, RefreshControl, ScrollView, Share, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ROLE_HELP, ROLE_LABELS, VENUE_ROLES, lastOwnerRefusal, type VenueRole } from "@runout/domain/venue-access";
+import { ONLY_OWNER, VENUE_DELETE_WORDS, isVenueDeleteConfirmation } from "@runout/domain/venue-close";
 import { Field } from "@/components/account/parts";
 import { Badge } from "@/components/finder/badge";
 import { Choices, NotReady, Notice, OpenRow, Section, Stale } from "@/components/hall-tools/parts";
@@ -33,6 +36,7 @@ export default function VenueStaffScreen() {
   const { state, act } = useHall<StaffState, ReturnType<typeof createStaff>>((emit) => createStaff({ ...hallDeps(), venueId: id, origin: WEB_ORIGIN }, emit));
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<VenueRole>("staff");
+  const [typedName, setTypedName] = useState("");
   const { load, busy, said, problem, shown, ask, left } = state;
 
   useEffect(() => {
@@ -49,6 +53,7 @@ export default function VenueStaffScreen() {
     if (!listed) {
       setEmail("");
       setRole("staff");
+      setTypedName("");
     }
   }
 
@@ -97,9 +102,10 @@ export default function VenueStaffScreen() {
           <Text variant="caption">Venue staff</Text>
           <Text variant="h1">{name}</Text>
           <Text variant="muted">{youAre(list.role)}</Text>
+          {list.role === "owner" && owners === 1 ? <Text variant="muted">{ONLY_OWNER}</Text> : null}
         </View>
         <Stale text={load.stale} />
-        <Notice said={said} problem={problem?.field === "email" ? null : problem} />
+        <Notice said={said} problem={problem?.field === "email" || problem?.field === "confirm" ? null : problem} />
 
         <Section title="Staff" detail={can.changeRole ? VENUE_ROLES.map((r) => `${roleWords(r)}: ${ROLE_HELP[r]}.`).join(" ") : undefined}>
           {list.staff.map((m) => {
@@ -231,6 +237,27 @@ export default function VenueStaffScreen() {
           {mayDesk ? <OpenRow title="Rankings desk" detail="Appeals on results played here" onPress={() => router.push(`/rankings/desk?venueId=${encodeURIComponent(id)}` as never)} /> : null}
           <OpenRow title="Leaderboard" detail="Rankings for this venue" onPress={() => router.push(`/rankings?venueId=${encodeURIComponent(id)}` as never)} />
         </Section>
+
+        {list.role === "owner" ? (
+          <Section title={VENUE_DELETE_WORDS.heading} detail={VENUE_DELETE_WORDS.body}>
+            <Card>
+              <CardContent className="gap-4">
+                <Field
+                  label={VENUE_DELETE_WORDS.confirm(name)}
+                  value={typedName}
+                  onChangeText={setTypedName}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="off"
+                  problem={problem?.field === "confirm" ? problem.message : null}
+                />
+                <Button className="self-start" variant="destructive" disabled={busy || !isVenueDeleteConfirmation(typedName, name)} onPress={() => void act.deleteVenue(typedName)}>
+                  <Text>{busy ? "Deleting" : VENUE_DELETE_WORDS.button}</Text>
+                </Button>
+              </CardContent>
+            </Card>
+          </Section>
+        ) : null}
       </ScrollView>
       <ConfirmSheet
         open={ask !== null && words !== null}

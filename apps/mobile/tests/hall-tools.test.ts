@@ -875,3 +875,125 @@ test("X8: a staff read that is refused or finds the sign-in gone drops the shown
     assert.equal(t.c.state().shown, null, `${code}: still gone after a good read`);
   }
 });
+
+// ---- D: an owner deletes a venue account that keeps nothing (decision 0053) ---------------------
+
+test("D1: deleting a venue account: owners only, its name first, one DELETE with the name, then back to Your venues", async () => {
+  const { VENUE_DELETE_WORDS } = await import("@runout/domain/venue-close");
+  const manager = staffScreen(READ_STAFF("manager"));
+  await manager.c.load();
+  manager.seen.length = 0;
+  assert.equal(await manager.c.deleteVenue("Shy Lounge"), false);
+  assert.equal(manager.seen.length, 0, "a manager sends nothing");
+
+  const t = staffScreen([...READ_STAFF("owner"), [`DELETE /venues/${V}`, ok({ venueId: V, deleted: true })]]);
+  await t.c.load();
+  t.seen.length = 0;
+  assert.equal(await t.c.deleteVenue("Shy Loung"), false);
+  assert.equal(t.seen.length, 0, "a wrong name sends nothing");
+  assert.deepEqual(t.c.state().problem, { message: VENUE_DELETE_WORDS.mismatch, field: "confirm" });
+  assert.equal(await t.c.deleteVenue("  shy lounge "), true);
+  assert.deepEqual(sent(t.seen), [`DELETE /venues/${V}`], "not read again: it's gone");
+  assert.deepEqual(t.seen[0].body, { confirm: "  shy lounge " });
+  assert.equal(t.seen[0].auth, "Bearer tok-ann");
+  assert.equal(t.c.state().left, true);
+  assert.equal(t.c.state().said, VENUE_DELETE_WORDS.done("Shy Lounge"));
+});
+
+test("D2: a venue that keeps records: the server's words show by the delete box, nothing else changes", async () => {
+  const { VENUE_DELETE_WORDS } = await import("@runout/domain/venue-close");
+  const t = staffScreen([...READ_STAFF("owner"), [`DELETE /venues/${V}`, fail(422, "refused", VENUE_DELETE_WORDS.hasRecords)]]);
+  await t.c.load();
+  assert.equal(await t.c.deleteVenue("Shy Lounge"), false);
+  assert.deepEqual(t.c.state().problem, { message: VENUE_DELETE_WORDS.hasRecords, field: "confirm" });
+  assert.equal(t.c.state().left, false);
+  assert.equal(t.c.state().load.kind, "ready");
+});
+
+test("D3: the account screen's check reads GET /account/deletion with the sign-in token and keeps the server's answer", async () => {
+  const { readDeletionCheck } = await import("../lib/account.ts");
+  const { deleteGate } = await import("@runout/api/account-delete");
+  const s = server([["GET /account/deletion", ok({ halls: [{ venueId: V, name: "Shy Lounge", removable: false }] })]]);
+  const a = await readDeletionCheck({ api: s.api } as never);
+  assert.deepEqual(sent(s.seen), ["GET /account/deletion"]);
+  assert.equal(s.seen[0].auth, "Bearer tok-ann");
+  const gate = deleteGate(a);
+  assert.equal(gate.kind, "waits");
+  assert.match(gate.kind === "waits" ? gate.halls[0].advice : "", /Shy Lounge's only owner.*can't be deleted here/);
+  const off = server([["GET /account/deletion", "offline"]]);
+  assert.equal(deleteGate(await readDeletionCheck({ api: off.api } as never)).kind, "unknown", "offline never blocks the delete");
+});
+
+// ---- L: leagues listed at the hall (the phone's hall editor, as the web's card) -----------------
+
+async function leaguesCard(routes: [string, Answer, { keep?: boolean }?][], token: string | null = "tok-ann") {
+  const { createHallLeagues } = await import("../lib/hall-tools/hall-leagues.ts");
+  const s = server(routes, token);
+  const c = createHallLeagues({ api: s.api, now: () => NOW, signInOn: true, hallId: "hall-1" }, () => {});
+  return { c, ...s };
+}
+const LG = (id: string, name: string) => ({ id, name, archived: false, through: "hall" as const });
+
+test("L1: the owner's list reads with the sign-in; anyone else's 404 (or a sign-out) hides the card, nothing of it kept", async () => {
+  const t = await leaguesCard([["GET /leagues/halls/hall-1", ok({ leagues: [LG("lg-1", "Tuesday 8-ball")] })]]);
+  await t.c.load();
+  assert.deepEqual(sent(t.seen), ["GET /leagues/halls/hall-1"]);
+  assert.equal(t.seen[0].auth, "Bearer tok-ann");
+  assert.equal(t.c.state().kind, "ready");
+  assert.deepEqual(t.c.state().leagues.map((l) => l.name), ["Tuesday 8-ball"]);
+  const other = await leaguesCard([["GET /leagues/halls/hall-1", fail(404, "not-found", "There is no such hall.")]]);
+  await other.c.load();
+  assert.deepEqual([other.c.state().kind, other.c.state().leagues], ["hidden", []]);
+  const out = await leaguesCard([], null);
+  await out.c.load();
+  assert.equal(out.c.state().kind, "hidden", "signed out: nothing is sent and nothing shows");
+  assert.equal(out.seen.length, 0);
+});
+
+test("L2: Remove asks first; the yes sends one DELETE (a double tap too), then reads again and says it", async () => {
+  const { removedNote } = await import("@runout/api/hall-leagues");
+  let reads = 0;
+  const t = await leaguesCard([
+    ["GET /leagues/halls/hall-1", () => ok({ leagues: reads++ === 0 ? [LG("lg-1", "Tuesday 8-ball"), LG("lg-2", "Friday 9-ball")] : [LG("lg-2", "Friday 9-ball")] }), { keep: true }],
+    ["DELETE /leagues/lg-1/hall", ok({ hall: null })],
+  ]);
+  await t.c.load();
+  t.seen.length = 0;
+  assert.equal(await t.c.confirm(), false, "no yes without asking");
+  assert.equal(t.seen.length, 0);
+  t.c.ask("lg-1");
+  assert.equal(t.seen.length, 0, "asking sends nothing");
+  const [a, b] = await Promise.all([t.c.confirm(), t.c.confirm()]);
+  assert.deepEqual([a, b], [true, false]);
+  assert.deepEqual(sent(t.seen), ["DELETE /leagues/lg-1/hall", "GET /leagues/halls/hall-1"]);
+  assert.equal(t.seen[0].auth, "Bearer tok-ann", "the sign-in, no operator key");
+  assert.deepEqual(t.c.state().leagues.map((l) => l.id), ["lg-2"]);
+  assert.equal(t.c.state().said, removedNote("Tuesday 8-ball"));
+  assert.equal(t.c.state().asking, null);
+});
+
+test("L3: a refused remove keeps the league and the sheet, with the server's words; Keep it closes it", async () => {
+  const t = await leaguesCard([
+    ["GET /leagues/halls/hall-1", ok({ leagues: [LG("lg-1", "Tuesday 8-ball")] }), { keep: true }],
+    ["DELETE /leagues/lg-1/hall", fail(403, "forbidden", "Only this hall's owner can take a league off it.")],
+  ]);
+  await t.c.load();
+  t.c.ask("lg-1");
+  assert.equal(await t.c.confirm(), false);
+  assert.deepEqual([t.c.state().asking, t.c.state().problem], ["lg-1", "Only this hall's owner can take a league off it."]);
+  assert.equal(t.c.state().leagues.length, 1);
+  t.c.cancel();
+  assert.equal(t.c.state().asking, null);
+});
+
+test("L4: a sign-out or someone else signing in clears the list before reading again", async () => {
+  const t = await leaguesCard([["GET /leagues/halls/hall-1", ok({ leagues: [LG("lg-1", "Tuesday 8-ball")] })], ["GET /leagues/halls/hall-1", fail(404, "not-found", "x")]]);
+  await t.c.load();
+  t.c.ask("lg-1");
+  const seenStates: string[] = [];
+  const reset = t.c.reset();
+  seenStates.push(`${t.c.state().kind} ${t.c.state().leagues.length} ${t.c.state().asking}`);
+  await reset;
+  assert.deepEqual(seenStates, ["loading 0 null"]);
+  assert.equal(t.c.state().kind, "hidden");
+});

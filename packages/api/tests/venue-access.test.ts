@@ -682,7 +682,7 @@ test("addresses and methods the venue routes do not have answer not-found", asyn
   for (const [method, path] of [
     // GET /api/v1/venues and GET .../staff are 0102's lists (venue-staff-routes.test.ts).
     ["PUT", "/api/v1/venues"],
-    ["DELETE", "/api/v1/venues/" + NOBODY],
+    // DELETE /api/v1/venues/:venueId is an owner's venue account delete (0246, last-owner-routes.test.ts).
     ["POST", "/api/v1/venues/" + NOBODY + "/staff"],
     ["GET", "/api/v1/invites/peek"],
     ["GET", "/api/v1/venues/" + NOBODY + "/invites"],

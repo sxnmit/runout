@@ -7,6 +7,8 @@
 //   DELETE /api/v1/venues/:id/invites/:inviteId (owner)
 //   PATCH  /api/v1/venues/:id/staff/:userId    { role } (owner; never the last owner)
 //   DELETE /api/v1/venues/:id/staff/:userId    remove, or leave when it's you (owner)
+//   DELETE /api/v1/venues/:id                  { confirm: its name } delete a venue account that
+//                                              keeps nothing (owner, decision 0053)
 // Nothing is emailed or texted: the owner shares the invite link themselves. The link is
 // never stored on the phone, only held in this screen's state: it stays while the screen is
 // open (also under a screen pushed on top of it) and is gone once Done is tapped, the screen
@@ -14,6 +16,7 @@
 
 import type { InviteReply, MyVenuesReply, PendingInviteReply, StaffListReply, StaffMemberReply, StaffRoleReply } from "@runout/api/contract";
 import { checkInviteEmail, inviteLink, lastOwnerRefusal, may, ROLE_LABELS, type VenueRole } from "@runout/domain/venue-access";
+import { VENUE_DELETE_WORDS, isVenueDeleteConfirmation } from "@runout/domain/venue-close";
 import type { ApiCall } from "../api.ts";
 import { dayText, failedLoad, HALL_PATHS, OFF_WORDS, problemOf, type HallDeps, type Load, type Problem } from "./common.ts";
 
@@ -31,7 +34,7 @@ export type StaffState = {
   problem: Problem | null;
   shown: Shown | null;
   ask: StaffAsk | null;
-  /** The caller left this venue: the screen goes back to Your venues. */
+  /** The caller left this venue, or deleted it: the screen goes back to Your venues. */
   left: boolean;
   refreshing: boolean;
 };
@@ -192,6 +195,27 @@ export function createStaff(deps: StaffDeps, emit: (s: StaffState) => void, firs
     );
   }
 
+  /**
+   * Deletes the venue account (owners only), once its name is typed as it shows. The server
+   * refuses one that keeps members, results or table records, in words the screen shows.
+   */
+  async function deleteVenue(typed: string): Promise<boolean> {
+    const v = view();
+    if (!v || v.list.role !== "owner") return false;
+    if (!isVenueDeleteConfirmation(typed, v.name)) {
+      set({ problem: { message: VENUE_DELETE_WORDS.mismatch, field: "confirm" }, said: null });
+      return false;
+    }
+    const done = await step(
+      () => deps.api.delete<{ venueId: string; deleted: true }>(HALL_PATHS.venueAccount(deps.venueId), { confirm: typed }, { auth: "required" }),
+      () => ({ ask: null, left: true, shown: null, said: VENUE_DELETE_WORDS.done(v.name) }),
+      false,
+    );
+    // The server's refusal (it keeps records, no longer an owner) shows by the delete box, not at the top.
+    if (!done && state.problem && state.problem.field === null) set({ problem: { ...state.problem, field: "confirm" } });
+    return done;
+  }
+
   /** The shown link is forgotten (the person moved on, or copied it). */
   function hideLink() {
     set({ shown: null });
@@ -210,7 +234,7 @@ export function createStaff(deps: StaffDeps, emit: (s: StaffState) => void, firs
     await load();
   }
 
-  return { load, invite, cancelInvite, setRole, askRemove, close, confirm, hideLink, note, reset, state: () => state };
+  return { load, invite, cancelInvite, setRole, askRemove, close, confirm, deleteVenue, hideLink, note, reset, state: () => state };
 }
 
 export type StaffController = ReturnType<typeof createStaff>;

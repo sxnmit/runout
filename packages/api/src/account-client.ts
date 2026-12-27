@@ -13,6 +13,7 @@ import type {
   CreateAccountBody,
   FindAccountsReply,
   DeleteAccountReply,
+  DeletionCheckReply,
   GetAccountReply,
   LinkPlayerReply,
   PurgeReply,
@@ -64,6 +65,8 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
   create: (body: CreateAccountBody) => call<GetAccountReply>(token, "POST", "/api/v1/account", body, opts),
   rename: (displayName: string) => call<GetAccountReply>(token, "PATCH", "/api/v1/account", { displayName }, opts),
   remove: (confirm: string) => call<DeleteAccountReply>(token, "DELETE", "/api/v1/account", { confirm }, opts),
+  /** What the delete waits on: the venue accounts you are the only owner of (decision 0053). */
+  deletionCheck: () => call<DeletionCheckReply>(token, "GET", "/api/v1/account/deletion", undefined, opts),
   exportData: () => call<Record<string, unknown>>(token, "GET", "/api/v1/account/export", undefined, opts),
   /** version: the version the person was shown (the reply's `versions`); a yes to terms or privacy must send it. */
   setConsent: (kind: string, granted: boolean, version?: string) =>

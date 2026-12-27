@@ -265,3 +265,44 @@ test("race: a member removed while their change waits is refused when its turn c
   assert.deepEqual(await staff(id), [`${ANN}:owner`]);
   await close();
 });
+
+test("race: an owner deletes their account while the other owner steps down: exactly one goes through, the venue keeps an owner (0246)", { skip }, async () => {
+  const { call, venue, blocked, hold, staff, close } = arena(3);
+  const { dir, port } = cluster as Cluster;
+  // arena() just made this database; the account delete gets its own server connection to it.
+  const accounts = postgresStore({ host: dir, port, user: "runout_server", database: `venue_race_${databases}` }).accounts!;
+  // Each order of arrival: Bob's step-down queued first (the case that broke before 0246 locked the
+  // venues: his change went first and Ann's delete then hit keep_an_owner), then Ann's delete first.
+  for (const bobFirst of [true, true, false]) {
+    const id = await venue([[BOB, "owner"]]);
+    const release = await hold(id);
+    const startDelete = () =>
+      accounts.delete(ANN).then(
+        (r) => r,
+        (e: Error) => `threw ${e.message}`,
+      );
+    let deleting: Promise<string> | null = bobFirst ? null : startDelete();
+    if (!bobFirst) await blocked(1);
+    const stepping = call(1, BOB, "PATCH", `/api/v1/venues/${id}/staff/${BOB}`, { role: "staff" });
+    if (bobFirst) {
+      await blocked(1);
+      deleting = startDelete();
+    }
+    await blocked(2);
+    await release();
+    const [deleted, stepped] = await Promise.all([deleting, stepping]);
+    const owners = (await staff(id)).filter((s) => s.endsWith(":owner"));
+    assert.equal(owners.length, 1, JSON.stringify({ deleted, stepped: stepped.body, owners }));
+    // Never a raw database error: one of the two is refused in plain words.
+    assert.ok(deleted === "deleted" || deleted === "last-owner", String(deleted));
+    if (deleted === "deleted") {
+      assert.equal(stepped.status, 422, JSON.stringify(stepped.body));
+      assert.deepEqual(owners, [`${BOB}:owner`]);
+    } else {
+      assert.equal(stepped.status, 200, JSON.stringify(stepped.body));
+      assert.deepEqual(owners, [`${ANN}:owner`]);
+    }
+    if (deleted === "deleted") break; // Ann is gone; a next round would have no Ann.
+  }
+  await close();
+});

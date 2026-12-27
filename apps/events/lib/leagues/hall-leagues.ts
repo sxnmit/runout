@@ -7,11 +7,10 @@
 //   DELETE /api/v1/leagues/:leagueId/hall  sign-in, no key: the hall's owner takes the league off it
 
 import { hallPath, type HallCall } from "./hall.ts";
+import { hallLeaguesPath, removedNote, type HallLeague } from "@runout/api/hall-leagues";
 
-/** A league that names the hall (packages/db/src/league/hall.ts HallLeague). */
-export type HallLeague = { id: string; name: string; archived: boolean; through: "hall" | "venue" };
-
-export const hallLeaguesPath = (hallId: string) => `/halls/${encodeURIComponent(hallId)}`;
+// The words and the list's shape are shared with the phone (@runout/api/hall-leagues).
+export { hallLeaguesPath, leagueTag, removedNote, removeWarning, type HallLeague } from "@runout/api/hall-leagues";
 
 /**
  * What the card shows. hidden: not the hall's owner (the server's 404), so the
@@ -50,21 +49,6 @@ export function focusAfterRemove(before: HallLeague[], removedId: string, after:
     .find((l) => left.has(l.id));
   const land = at < 0 ? after[0] : (next ?? prev);
   return land ? { to: "row", id: land.id } : { to: "heading" };
-}
-
-/** What Remove does, said before the owner confirms. */
-export const removeWarning = (name: string) =>
-  `Remove ${name} from your hall? It stops showing at your hall in Leagues near you. The league itself, its seasons and teams stay as they are, and its operator can pick a hall again.`;
-
-/** What the card says once the server has taken it off. */
-export const removedNote = (name: string) => `${name} is off your hall. It no longer shows at your hall in Leagues near you.`;
-
-/** The short tag beside a league in the list. */
-export function leagueTag(l: Pick<HallLeague, "archived" | "through">): string {
-  if (l.archived) return "Archived";
-  // "venue": the league names the venue account linked to this hall. The hall
-  // page's owner may not be on that account's staff, so the words don't say "your".
-  return l.through === "venue" ? "Listed through the venue account linked to this hall" : "Listed at this hall";
 }
 
 /** The confirm guard: Remove only sends for the league that was asked about, once, while nothing else is being sent. */

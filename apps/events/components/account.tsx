@@ -12,7 +12,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Logo } from "@runout/ui";
-import { DELETE_CONFIRMATION, MIN_PASSWORD_LENGTH } from "@runout/domain/accounts";
+import { MIN_PASSWORD_LENGTH } from "@runout/domain/accounts";
 import type { AccountReply } from "@runout/api/account-contract";
 import type { AccountClient } from "@runout/api/account-client";
 import { afterSignIn, authClient, sendMagicLink, sendReset, setNewPassword, signIn, signOut, signUp, type Step } from "@/lib/auth";
@@ -23,6 +23,7 @@ import { waitingInvite } from "@/lib/venue-invite";
 import { adminLinks } from "@/lib/admin/links";
 import "@/app/account.css";
 import { ClaimPastResults } from "./claim-past-results";
+import { DeleteAccount } from "./account-delete";
 import { ConsentBanner } from "./consent-banner";
 import { DeviceAccess } from "./device-access";
 import { FinishProfile } from "./finish-profile";
@@ -258,7 +259,6 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
   const [note, setNote] = useState<string | null>(null);
   const [linkable, setLinkable] = useState<Linkable[]>([]);
   const [invited, setInvited] = useState(false);
-  const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
   const marketing = account.consents.find((c) => c.kind === "marketing")?.granted === true;
@@ -402,28 +402,13 @@ function Profile({ client, email, account, token, onChange }: { client: AccountC
         </Link>
       </section>
 
-      <section className="card stack" aria-labelledby="delete-h">
-        <h2 id="delete-h" className="account-h2">Delete your account</h2>
-        <p className="small muted">
-          This removes your account, your sign-in and your consent history now. Sign-ups you made stay with their events, unlinked, so directors keep their results. Venue memberships you pay for stop now, and the time already paid isn&apos;t refunded. It can&apos;t be undone.
-        </p>
-        <label className="field">
-          <span>Type &quot;{DELETE_CONFIRMATION}&quot; to confirm</span>
-          <input className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-        </label>
-        <button
-          className="btn danger"
-          disabled={busy || confirm.trim().toLowerCase() !== DELETE_CONFIRMATION}
-          onClick={() =>
-            act(() => client.remove(confirm), async () => {
-              if (auth) await signOut(auth.auth);
-              router.push("/account/sign-in?deleted=1");
-            })
-          }
-        >
-          Delete my account
-        </button>
-      </section>
+      <DeleteAccount
+        client={client}
+        onDeleted={async () => {
+          if (auth) await signOut(auth.auth);
+          router.push("/account/sign-in?deleted=1");
+        }}
+      />
     </>
   );
 }

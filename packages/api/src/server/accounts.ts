@@ -29,6 +29,7 @@ import {
 import { isSignupCode } from "@runout/domain/signup";
 import { ADMIN_LINK_GONE, CLAIM_TAKEN, CLAIM_WRONG, normalizeClaimCode } from "@runout/domain/claims";
 import { claimCodeHash } from "./claim-codes.ts";
+import { lastOwnerDeleteMessage, type DeletionCheck } from "@runout/domain/venue-close";
 import type { AccountRow, AccountStore } from "@runout/db/server";
 import type { RatingHistorySource, VenueLinksSource } from "./account-export.ts";
 import type {
@@ -256,12 +257,26 @@ export async function deleteAccount(
     const allowed = checkDeletion({ roles: rolesFrom(row), admins: row.admins });
     if (!allowed.ok) return no("refused", allowed.message);
   }
+  // A venue account's only owner (decision 0053): refused before beforeDelete, so no membership is
+  // ended for a delete that can't happen. The database checks again under the venues' locks.
+  const waits = await store.deletionCheck(input.userId);
+  if (waits.halls.length) return no("refused", lastOwnerDeleteMessage(waits.halls.map((h) => h.name)));
   if (beforeDelete) await beforeDelete(input.userId);
   const result = await store.delete(input.userId);
   if (result === "last-admin") {
     return no("refused", "You are Runout's only admin. Make someone else an admin before you delete your account.");
   }
+  if (result === "last-owner") {
+    // Another owner left in between: say which venues, as read now.
+    const now = await store.deletionCheck(input.userId);
+    return no("refused", lastOwnerDeleteMessage(now.halls.length ? now.halls.map((h) => h.name) : ["a venue account"]));
+  }
   return ok({ deleted: true, signInRemoved: result === "deleted" });
+}
+
+/** What deleting the caller's account waits on (GET /api/v1/account/deletion): the venue accounts they are the only owner of. */
+export async function deletionCheck(store: AccountStore, input: { userId: string }): Promise<AccountOutcome<DeletionCheck>> {
+  return ok(await store.deletionCheck(input.userId));
 }
 
 export async function setRole(

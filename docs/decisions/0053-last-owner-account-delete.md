@@ -1,0 +1,27 @@
+# 0053: A venue account's only owner deletes their Runout account
+
+Status: assumed (medium and small), by the Builder on Dec 27, for the Dec 27 audit's accounts gap "A hall's only owner can't delete their account". Migration `0246_last_owner_delete.sql`. Builds on 0005 (`keep_an_owner`: a venue account always has an owner), 0100 (`server_account_delete`, `server_audit_purge`, the deletion queue) and 0102 (staff audit triggers).
+
+## The bug
+
+- 0005's `keep_an_owner` refuses removing a venue account's last owner. `venue.staff` rows go with the auth user (`on delete cascade`). 0100's `server_account_delete` never checked for it, and the account pages said nothing.
+- Where the auth user can be removed at once, the delete failed with a raw database error (the API answered 500).
+- Where it is queued (`account_deletions`, as on Supabase, where the migration owner may not delete auth users), the account row went, the person stayed on the staff list as an owner, and the retention run tried the auth user again every night. `keep_an_owner` then raised inside the run's loop, which caught only `insufficient_privilege`, so the whole run failed: no audit entries were purged and no other queued delete finished, for everyone.
+- Before the delete failed, `beforeDelete` had already cancelled the person's own membership subscriptions at Stripe.
+- `main` today has none of this: it is the old single app (migration 0001 only, no accounts, venue accounts or retention run). Checked read only on origin/main 544c5dd4.
+
+## Decisions
+
+- Medium D-O01: the delete is refused while the person is the only owner of any venue account, with words that name each one and say the way through: "You are The Rack's only owner. Make someone else an owner, or delete the venue account, before you delete your account." The API answers 422 `refused` before `beforeDelete` runs, so no membership is ended for a delete that can't happen. The database checks again under the venues' row locks (`last-owner`, nothing changed). In the rare race where another owner leaves between the two checks, the person's own subscriptions may already be cancelled while the account stays (as for the last-admin race today).
+- Medium D-O02: the account pages (web and phone) read `GET /api/v1/account/deletion` before the delete button and, while anything is listed, show "Before you delete your account" with one line per venue and a button to its staff page; the confirm box and the delete button stay off. A failed read never blocks: the button works and the server has the last word. After a refused delete the card reads the list again. Shared logic: `@runout/api/account-delete`; words: `@runout/domain/venue-close`.
+- Medium D-O03: the two ways through are the ones that change no money record. (1) Hand it on: make someone on the staff an owner, or invite one (both existed). (2) Delete the venue account, a new owner action on its staff page (web and phone, `DELETE /api/v1/venues/:venueId` with `{ confirm: <its name> }`), open only while the venue keeps nothing a delete would lose: no memberships of any status, no rated results, no table sessions. Plans with no members, staff, invites, tables, rates, event links (events lose their hall) and hall requests go with it; a hall page linked to it stays, unlinked. Any owner may delete it, as 0005's RLS policy already allowed. A venue that keeps records answers 422 "This venue keeps members, results or table records, so it can't be deleted here. Make someone else an owner instead, then you can leave it." Closing a venue that keeps those is Sunny's decision (Waiting page), next to "venue delete with POS records".
+- Small D-O04: once the delete is allowed, the person's `venue.staff` and hall page owner rows go in the same transaction, not later with the auth user. So a queued delete leaves nobody on a staff list and nothing for `keep_an_owner` to refuse later. Each removal writes 0102's `venue.left` with the person as the actor.
+- Medium D-O05: the retention run can never be broken by one queued row. A row whose auth user can't be removed for any reason but privilege is skipped (its savepoint undoes its part) and logged: a warning in the database log, `account_deletions.last_error` (the SQLSTATE only) and `failed_at`, and one `account.deletion_failed` audit entry (id and SQLSTATE, never the message) when the error first appears or changes, not every night. The row is retried each run and leaves after the queue's 30 days like any other (`account.deletion_unfinished`). `audit.purged` gains `deletionsFailed`. The admin audit screen names both new actions.
+- Small D-O06: `venue.deleted` audit entry ({venueId}), actor and subject the owner.
+- Small D-O07: the venue's name is typed to confirm its delete (any case, spaces at the ends ignored), as the hall page delete already asks. Not on the staff, no such venue and a malformed id all answer the same 403 `You are not on this venue's staff.`; a manager or plain staff gets "Only an owner can delete a venue account."
+
+## Later
+
+- When POS (0221 to 0225) lands, its money tables must join `venue_keeps_records`; 0224's archive trigger already keeps a venue with money records, and the delete then answers `has-records`.
+- A hall page whose only owner deletes their account stays listed with no owner unless its linked venue account's owners manage it (0192); an admin can still change it. Not blocking; no warning yet.
+- The phone's Your venues screen doesn't say a venue was deleted after the staff screen goes back to it (the web shows a banner).

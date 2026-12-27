@@ -63,6 +63,8 @@ export function Link(p) { return null; }`,
   "@/components/finder/badge": named(["Badge"]),
   "@/components/account/parts": named(["Field", "CheckRow", "LinkRow"]),
   "@/components/signups/confirm-sheet": named(["ConfirmSheet"]),
+  // The hall editor's leagues card draws on its own (test HL1 below draws it with its own state).
+  "@/components/hall-tools/hall-leagues": named(["HallLeagues"]),
   "@/components/screen": named(["Screen"]),
   "@/components/signups/link-offer": named(["LinkOffer"]),
   "@/lib/account": `export const ME_ROUTES = { signIn: "/account/sign-in", signUp: "/account/sign-up", account: "/account" };
@@ -282,6 +284,37 @@ test("SC5: not on the staff (or signed out): the screen says so and shows nothin
   assert.deepEqual(world.pushed, ["/account/sign-in"]);
 });
 
+test("SC6: an only owner reads what leaving needs; the venue delete waits for its name and calls deleteVenue once", async () => {
+  const { ONLY_OWNER, VENUE_DELETE_WORDS } = await import("@runout/domain/venue-close");
+  const Staff = await screen("app/venues/manage/[venueId]/index.tsx");
+  world.state = staffState("owner");
+  let tree = draw(Staff);
+  assert.ok(textOf(tree).includes(ONLY_OWNER), "Ann is Shy Lounge's only owner");
+  assert.ok(textOf(tree).includes(VENUE_DELETE_WORDS.body));
+  const del = () => buttonsNamed(draw(Staff), VENUE_DELETE_WORDS.button)[0];
+  assert.equal(del().props.disabled, true, "no name typed");
+  const box = () => of(draw(Staff), "Field", (e) => e.props.label === VENUE_DELETE_WORDS.confirm("Shy Lounge"))[0];
+  (box().props.onChangeText as (t: string) => void)("Shy Loung");
+  assert.equal(del().props.disabled, true, "not its name");
+  (box().props.onChangeText as (t: string) => void)("shy lounge");
+  press(del());
+  assert.deepEqual(world.calls, [`deleteVenue ${JSON.stringify(["shy lounge"])}`]);
+  // The server's refusal shows by the box.
+  world.calls = [];
+  world.state = staffState("owner", { problem: { message: VENUE_DELETE_WORDS.hasRecords, field: "confirm" } });
+  tree = draw(Staff);
+  assert.equal(box().props.problem, VENUE_DELETE_WORDS.hasRecords);
+  assert.equal(of(tree, "Notice")[0].props.problem, null, "not in the top notice too");
+});
+
+test("SC7: with another owner, no only-owner line", async () => {
+  const { ONLY_OWNER } = await import("@runout/domain/venue-close");
+  const Staff = await screen("app/venues/manage/[venueId]/index.tsx");
+  const list = staffList("owner");
+  world.state = { ...staffState("owner"), load: { kind: "ready", stale: null, data: { name: "Shy Lounge", list: { ...list, staff: [...list.staff, { ...list.staff[1], userId: "u-cy", role: "owner", displayName: "Cy Park" }] } } } };
+  assert.ok(!textOf(draw(Staff)).includes(ONLY_OWNER));
+});
+
 // ---- the memberships screen -------------------------------------------------------------------
 
 const plan = (over: Partial<Plan> = {}): Plan => ({ id: "p-1", venueId: V, name: "Monthly", priceCents: 3000, interval: "month", eventDiscountPct: 20, currency: "CAD", active: true, ...over });
@@ -350,6 +383,48 @@ test("SM4: the plan form sends what was typed, in the shared draft's shape", asy
   (form().find((f) => f.props.label === "Price in dollars")!.props.onChangeText as (t: string) => void)("12.50");
   press(buttonsNamed(draw(Members), "Add plan")[0]);
   assert.deepEqual(world.calls, [`savePlan ${JSON.stringify([{ name: "Weekend", price: "12.50", interval: "month", discount: "0" }, null])}`]);
+});
+
+// ---- leagues listed at the hall (the hall editor's card) ---------------------------------------
+
+test("HL1: the hall editor's leagues card: each league opens its page; Remove only asks; the sheet's button removes; hidden for anyone else", async () => {
+  const { removeWarning, HALL_LEAGUES_NONE } = await import("@runout/api/hall-leagues");
+  const { HALL_LEAGUES_START } = await import("../lib/hall-tools/hall-leagues.ts");
+  const mod = (await import(compile("components/hall-tools/hall-leagues.tsx", { ...BASE_REALS(), "@/lib/hall-tools/hall-leagues": real("lib/hall-tools/hall-leagues.ts") }))) as {
+    HallLeagues: (p: { hallId: string }) => unknown;
+  };
+  const Card = () => mod.HallLeagues({ hallId: "hall-1" });
+  const leagues = [
+    { id: "lg-1", name: "Tuesday 8-ball", archived: false, through: "hall" as const },
+    { id: "lg-2", name: "Old league", archived: true, through: "venue" as const },
+  ];
+  for (const kind of ["loading", "hidden"] as const) {
+    world.state = { ...HALL_LEAGUES_START, kind };
+    assert.equal(draw(Card), null, kind);
+  }
+  world.state = { ...HALL_LEAGUES_START, kind: "ready", leagues: [] };
+  assert.ok(textOf(draw(Card)).includes(HALL_LEAGUES_NONE));
+
+  world.state = { ...HALL_LEAGUES_START, kind: "ready", leagues };
+  let tree = draw(Card);
+  const rows = of(tree, "OpenRow");
+  assert.deepEqual(rows.map((r) => [r.props.title, r.props.detail]), [["Tuesday 8-ball", "Listed at this hall"], ["Old league", "Archived"]]);
+  (rows[0].props.onPress as () => void)();
+  assert.deepEqual(world.pushed, ["/leagues/lg-1"]);
+  const removes = buttonsNamed(tree, "Remove");
+  assert.equal(removes.length, 2);
+  press(removes[1]);
+  assert.deepEqual(world.calls, [`ask ${JSON.stringify(["lg-2"])}`], "the first tap only asks");
+  assert.equal(of(tree, "ConfirmSheet")[0].props.open, false);
+
+  world.calls = [];
+  world.state = { ...HALL_LEAGUES_START, kind: "ready", leagues, asking: "lg-2" };
+  tree = draw(Card);
+  const sheet = of(tree, "ConfirmSheet")[0];
+  assert.deepEqual([sheet.props.open, sheet.props.title, sheet.props.body, sheet.props.confirm], [true, "Remove Old league?", removeWarning("Old league"), "Yes, remove it"]);
+  (sheet.props.onConfirm as () => void)();
+  (sheet.props.onClose as () => void)();
+  assert.deepEqual(world.calls, ["confirm", "cancel"]);
 });
 
 // ---- the hall page editor ---------------------------------------------------------------------

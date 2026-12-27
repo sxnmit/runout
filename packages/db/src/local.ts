@@ -30,9 +30,12 @@ const NAME = /^\d{4}_[a-z0-9_]+\.sql$/;
  * land. 0237 and 0238 are this wave's open pull requests (Dec 25), skipped by
  * 0239 (claiming past results) until they land. 0240 to 0242 are the Dec 26
  * wave's other open pull requests, skipped by 0243 (a director's event at a
- * hall) until they land. A number in it that is present changes nothing.
+ * hall) until they land. 0244 (the members download, PR 409) and 0245 (merging
+ * duplicate players, PR 414) are open too, skipped by 0246 (a venue's last
+ * owner deleting their account) until they land. A number in it that is
+ * present changes nothing.
  */
-export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0237", "0238", "0240", "0241", "0242"];
+export const WAITING_FOR = ["0007", "0008", "0009", "0010", "0015", "0017", "0221", "0222", "0223", "0224", "0225", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0237", "0238", "0240", "0241", "0242", "0244", "0245"];
 
 /**
  * Blocks of numbers handed to teams building in parallel (wave 11: 0100

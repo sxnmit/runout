@@ -29,6 +29,7 @@ import {
   claimPlayer,
   createAccount,
   deleteAccount,
+  deletionCheck,
   exportAccount,
   findAccounts,
   getAccount,
@@ -83,6 +84,7 @@ export type AccountRouteName =
   | "POST /api/v1/account"
   | "PATCH /api/v1/account"
   | "DELETE /api/v1/account"
+  | "GET /api/v1/account/deletion"
   | "GET /api/v1/account/export"
   | "PUT /api/v1/account/consents/:kind"
   | "POST /api/v1/account/players"
@@ -101,7 +103,7 @@ export type AccountRouteName =
 
 type Matched = { name: AccountRouteName; a?: string; b?: string };
 
-const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|consents|players|email|claims)(?:\/([^/]+))?)?$/;
+const ACCOUNT_PATH = /^\/api\/v1\/account(?:\/(export|deletion|consents|players|email|claims)(?:\/([^/]+))?)?$/;
 const ADMIN_PLAYER_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/players\/([^/]+)$/;
 const ROLE_PATH = /^\/api\/v1\/admin\/accounts\/([^/]+)\/roles\/([^/]+)$/;
 const FIND_PATH = /^\/api\/v1\/admin\/accounts\/search$/;
@@ -139,6 +141,7 @@ function route(method: string, path: string): Matched | null {
     return null;
   }
   if (kind === "export") return item === undefined && method === "GET" ? { name: "GET /api/v1/account/export" } : null;
+  if (kind === "deletion") return item === undefined && method === "GET" ? { name: "GET /api/v1/account/deletion" } : null;
   if (kind === "email") {
     if (item !== undefined) return null;
     if (method === "GET") return { name: "GET /api/v1/account/email" };
@@ -275,6 +278,9 @@ export async function handleAccount(request: Request, deps: AccountDeps): Promis
         data = settle(await deleteAccount(accounts, { userId, confirm }, deps.beforeDelete));
         break;
       }
+      case "GET /api/v1/account/deletion":
+        data = settle(await deletionCheck(accounts, { userId }));
+        break;
       case "GET /api/v1/account/email":
       case "POST /api/v1/account/email":
       case "DELETE /api/v1/account/email": {
