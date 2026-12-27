@@ -519,16 +519,18 @@ test("0245's copies of register_player, sign_up, relink_signup_player and server
     return text.slice(start, text.indexOf("\n$$;", start) + 4);
   };
   const ours = read("0245_player_merge.sql");
+  // The three legacy functions are pinned to an empty search_path (every name in them is already in full).
+  const PIN: [string, string] = ["set search_path = public\n", "set search_path = ''\n"];
   const cases: [string, string, [string, string][]][] = [
-    ["0010_event_lifecycle.sql", "register_player", [[
+    ["0010_event_lifecycle.sql", "register_player", [PIN, [
       "    select id into v_player from public.players where phone_key = public.phone_key(v_phone);",
       "    -- 0245: a merged-away record's phone stands for the record it was merged into; waits for a merge in progress.\n    select coalesce(merged_into, id) into v_player from public.players where phone_key = public.phone_key(v_phone) for key share;",
     ]]],
-    ["0010_event_lifecycle.sql", "relink_signup_player", [[
+    ["0010_event_lifecycle.sql", "relink_signup_player", [PIN, [
       "    select id into v_player from public.players where phone_key = public.phone_key(new.phone);",
       "    -- 0245: a merged-away record's phone stands for the record it was merged into.\n    select coalesce(merged_into, id) into v_player from public.players where phone_key = public.phone_key(new.phone);",
     ]]],
-    ["0011_signup_codes.sql", "sign_up", [[
+    ["0011_signup_codes.sql", "sign_up", [PIN, [
       "  select r.id into v_registration\n    from public.registrations r\n    join public.players p on p.id = r.player_id\n   where r.event_id = p_event_id and r.source = 'signup' and p.phone_key = public.phone_key(p_phone);",
       "  -- 0245: through the record the phone stands for now (the kept one, for a merged-away record's phone).\n  select r.id into v_registration\n    from public.registrations r\n   where r.event_id = p_event_id and r.source = 'signup'\n     and r.player_id = (select coalesce(p.merged_into, p.id) from public.players p where p.phone_key = public.phone_key(p_phone));",
     ]]],

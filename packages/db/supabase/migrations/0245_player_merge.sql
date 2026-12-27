@@ -696,9 +696,15 @@ $migration$;
 -- record, so "this phone's sign-up" must be looked up through the kept record.
 -- The four functions below are the latest copies (0010's register_player and
 -- relink_signup_player, 0011's sign_up, 0230's server_signup_edit), word for
--- word except for the lines marked 0245 (a test compares them). create or
--- replace keeps their grants. When an earlier copy changes, change this one the
--- same way.
+-- word except for the lines marked 0245 and, for the three legacy ones, the
+-- search_path, pinned to '' here as the lessons checks ask of a later
+-- migration (every name in them is already written in full). A test compares
+-- them. Their grants are stated again, the same as before: the web app calls
+-- register_player and sign_up as anon or authenticated; the trigger function
+-- is nobody's; server_signup_edit is runout_server's. sign_up and
+-- server_signup_edit are replaced only where 0011 and 0230 made them, so a
+-- database without those (staging before they run) stays as it was. When an
+-- earlier copy changes, change this one the same way.
 
 create or replace function public.register_player(
   p_event_id text,
@@ -712,7 +718,7 @@ create or replace function public.register_player(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_name text := btrim(coalesce(p_name, ''));
@@ -809,50 +815,14 @@ end;
 $$;
 
 
-create or replace function public.sign_up(
-  p_event_id text,
-  p_name text,
-  p_phone text,
-  p_email text default null,
-  p_fargo_rating integer default null,
-  p_skill integer default null,
-  p_fargo_id text default null
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_reply jsonb;
-  v_registration uuid;
-  v_code text;
-begin
-  v_reply := public.register_player(p_event_id, p_name, p_phone, p_email, p_fargo_rating, p_skill, p_fargo_id);
-  if v_reply ->> 'status' not in ('confirmed', 'waitlisted') then
-    return v_reply;
-  end if;
-  -- register_player found or made this phone's sign-up in this transaction and
-  -- still holds the event's settings row, so nothing else changed it since.
-  -- 0245: through the record the phone stands for now (the kept one, for a merged-away record's phone).
-  select r.id into v_registration
-    from public.registrations r
-   where r.event_id = p_event_id and r.source = 'signup'
-     and r.player_id = (select coalesce(p.merged_into, p.id) from public.players p where p.phone_key = public.phone_key(p_phone));
-  v_code := replace(gen_random_uuid()::text, '-', '');
-  insert into public.signup_codes (registration_id, code_hash)
-  values (v_registration, encode(sha256(convert_to(v_code, 'UTF8')), 'hex'))
-  on conflict (registration_id) do update set code_hash = excluded.code_hash, created_at = now();
-  return v_reply || jsonb_build_object('code', v_code);
-end;
-$$;
-
+revoke all on function public.register_player(text, text, text, text, integer, integer, text) from public;
+grant execute on function public.register_player(text, text, text, text, integer, integer, text) to anon, authenticated;
 
 create or replace function public.relink_signup_player()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   v_player uuid;
@@ -878,6 +848,53 @@ end;
 $$;
 
 
+revoke all on function public.relink_signup_player() from public, anon, authenticated;
+
+do $replace$
+begin
+  if pg_catalog.to_regprocedure('public.sign_up(text, text, text, text, integer, integer, text)') is not null then
+create or replace function public.sign_up(
+  p_event_id text,
+  p_name text,
+  p_phone text,
+  p_email text default null,
+  p_fargo_rating integer default null,
+  p_skill integer default null,
+  p_fargo_id text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_reply jsonb;
+  v_registration uuid;
+  v_code text;
+begin
+  v_reply := public.register_player(p_event_id, p_name, p_phone, p_email, p_fargo_rating, p_skill, p_fargo_id);
+  if v_reply ->> 'status' not in ('confirmed', 'waitlisted') then
+    return v_reply;
+  end if;
+  -- register_player found or made this phone's sign-up in this transaction and
+  -- still holds the event's settings row, so nothing else changed it since.
+  -- 0245: through the record the phone stands for now (the kept one, for a merged-away record's phone).
+  select r.id into v_registration
+    from public.registrations r
+   where r.event_id = p_event_id and r.source = 'signup'
+     and r.player_id = (select coalesce(p.merged_into, p.id) from public.players p where p.phone_key = public.phone_key(p_phone));
+  v_code := replace(gen_random_uuid()::text, '-', '');
+  insert into public.signup_codes (registration_id, code_hash)
+  values (v_registration, encode(sha256(convert_to(v_code, 'UTF8')), 'hex'))
+  on conflict (registration_id) do update set code_hash = excluded.code_hash, created_at = now();
+  return v_reply || jsonb_build_object('code', v_code);
+end;
+$$;
+
+revoke all on function public.sign_up(text, text, text, text, integer, integer, text) from public;
+grant execute on function public.sign_up(text, text, text, text, integer, integer, text) to anon, authenticated;
+  end if;
+  if pg_catalog.to_regprocedure('public.server_signup_edit(text, uuid, text, text, text)') is not null then
 create or replace function public.server_signup_edit(p_event_id text, p_registration_id uuid, p_name text, p_phone text, p_email text)
 returns jsonb
 language plpgsql
@@ -933,3 +950,8 @@ begin
 end;
 $$;
 
+revoke all on function public.server_signup_edit(text, uuid, text, text, text) from public, anon, authenticated;
+grant execute on function public.server_signup_edit(text, uuid, text, text, text) to runout_server;
+  end if;
+end
+$replace$;
