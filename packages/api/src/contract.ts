@@ -148,17 +148,48 @@ export type SignupReply = { status: "confirmed" | "waitlisted"; code?: string } 
  * answered, or null when the event takes no sign-ups. Names only: never a
  * phone, an email, a Fargo ID or whether anyone paid. `name`, `date` and
  * `entryFee` are read from the public copy as they are (null when missing).
+ * `startTime` is the tournament's start time ("19:30", @runout/domain/start-time),
+ * present only when the director set one that can be shown.
  */
 export type SignupSummary = {
   open: boolean;
   cap: number | null;
   name: string;
   date: string;
+  startTime?: string;
   entryFee: number;
   started: boolean;
   confirmed: string[];
   waitlisted: number;
 };
+
+/**
+ * The hall an event is played at, as its public pages show it: the listed hall
+ * page's id (the page is /venues/<id>), name and street address. Never the venue
+ * account behind it, who put the event there or when.
+ */
+export type EventHall = {
+  id: string;
+  name: string;
+  addressLine: string;
+  city: string;
+  region: string;
+};
+
+/**
+ * 200 to GET /api/v1/events/:id/hall (no key): where the event is played, or
+ * hall null when it isn't at a hall, its hall has no hall page, the page is
+ * hidden, or there is no such event. Every case without a hall answers the
+ * same, so it tells nothing about a hidden page or whether the event exists.
+ * The address takes no query string (400 invalid).
+ */
+export type EventHallReply = { hall: EventHall | null };
+
+/**
+ * Cache-Control for a successful GET /api/v1/events/:id/hall: shared caches may
+ * answer it for a minute (an event rarely moves hall), browsers ask again.
+ */
+export const EVENT_HALL_CACHE_CONTROL = "public, max-age=0, s-maxage=60";
 
 /**
  * PUT /api/v1/events/:id/signup-settings (director key). Opens or closes

@@ -9,6 +9,7 @@
 
 import { CANCELLED, cancelEvent, cleanReason, refuseIfCancelled, type Cancelled } from "./lifecycle.ts";
 import { isWholeDollars, MAX_ENTRY } from "./money.ts";
+import { startTimeProblem } from "./start-time.ts";
 export type Player = {
   id: string;
   name: string;
@@ -65,6 +66,12 @@ export type Tournament = {
   id: string;
   name: string;
   date: string;
+  /**
+   * When play starts on `date`, on the hall's clock, as "HH:MM" on 24 hours
+   * (start-time.ts). Missing or "" means not set: tournaments saved before it
+   * existed have none. Public.
+   */
+  startTime?: string;
   entryFee: number;
   houseFee: number;
   firstPct: number;
@@ -122,6 +129,13 @@ export type Rng = () => number;
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
+/** Refuses a start time in any shape but "HH:MM" (or none), with the words the form shows. */
+function checkStartTime(x: string | undefined): string {
+  const problem = startTimeProblem(x);
+  if (problem) throw new Error(problem);
+  return x ?? "";
+}
+
 /** Refuses an entry fee or cut that is not a whole number of dollars, instead of saving it as some other amount. */
 function checkFee(n: number, what: string): number {
   if (!isWholeDollars(n)) throw new Error(`The ${what} must be a whole number of dollars, $0 or more`);
@@ -147,15 +161,17 @@ export function livesForRating(rating: number | null): number {
 }
 
 export function createTournament(
-  init: Partial<Pick<Tournament, "name" | "date" | "entryFee" | "houseFee" | "firstPct" | "tables">> = {},
+  init: Partial<Pick<Tournament, "name" | "date" | "startTime" | "entryFee" | "houseFee" | "firstPct" | "tables">> = {},
   rng: Rng = Math.random,
 ): Tournament {
+  const startTime = checkStartTime(init.startTime);
   return {
     v: 3,
     seed: uid(16, rng),
     id: uid(8, rng),
     name: init.name?.trim() || "9-Ball Lives",
     date: init.date ?? "",
+    ...(startTime ? { startTime } : {}),
     entryFee: checkFee(init.entryFee ?? 30, "entry fee"),
     houseFee: checkFee(init.houseFee ?? 5, "cut"),
     firstPct: init.firstPct ?? 70,
@@ -186,7 +202,7 @@ type PublicPlayer = Pick<Player, "id" | "name" | "lives" | "out">;
  */
 export type PublicTournament = Pick<
   Tournament,
-  "v" | "id" | "name" | "date" | "entryFee" | "tables" | "status" | "cancelled" | "ended" | "finished" | "round" | "matches" | "draws" | "updatedAt"
+  "v" | "id" | "name" | "date" | "startTime" | "entryFee" | "tables" | "status" | "cancelled" | "ended" | "finished" | "round" | "matches" | "draws" | "updatedAt"
 > & {
   players: PublicPlayer[];
 };
@@ -197,6 +213,8 @@ export function toPublic(t: Tournament): PublicTournament {
     id: t.id,
     name: t.name,
     date: t.date,
+    // Only a time that can be shown is published, so a bad stored one never reaches a page.
+    ...(t.startTime && startTimeProblem(t.startTime) === null ? { startTime: t.startTime } : {}),
     entryFee: t.entryFee,
     tables: t.tables,
     status: t.status,
@@ -723,7 +741,7 @@ export function cancelTournament(t0: Tournament, reason: string, now = Date.now(
 
 export function updateSettings(
   t0: Tournament,
-  patch: Partial<Pick<Tournament, "name" | "date" | "entryFee" | "houseFee" | "firstPct" | "tables" | "depositToHold">>,
+  patch: Partial<Pick<Tournament, "name" | "date" | "startTime" | "entryFee" | "houseFee" | "firstPct" | "tables" | "depositToHold">>,
 ): Tournament {
   // A finished event's payouts are the record of what was handed out, so the
   // settings they come from stay as they were. Undoing the last result reopens them.
@@ -733,6 +751,12 @@ export function updateSettings(
   }
   const t = { ...clone(t0), ...patch };
   if ("depositToHold" in patch) t.depositToHold = patch.depositToHold === true;
+  // A start time is only a note on when to come: it can change at any stage, finished included.
+  if ("startTime" in patch) {
+    const startTime = checkStartTime(patch.startTime);
+    if (startTime) t.startTime = startTime;
+    else delete t.startTime;
+  }
   // Only what changed is checked, so a deposit or tables change never trips on an old save.
   if ("entryFee" in patch) {
     t.entryFee = checkFee(t.entryFee, "entry fee");

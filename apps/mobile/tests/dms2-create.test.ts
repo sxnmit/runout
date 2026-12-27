@@ -53,7 +53,7 @@ test("the form starts with the web's values and today's date on this phone", () 
   assert.equal(todayDate(NOW), "2026-12-23");
   assert.equal(todayDate(new Date(2027, 0, 5)), "2027-01-05");
   const read = readCreateForm(createDefaults(NOW));
-  assert.deepEqual(read, { ok: true, init: { name: "9-Ball Lives", date: "2026-12-23", entryFee: 30, houseFee: 5, firstPct: 70, tables: 2, depositToHold: false } });
+  assert.deepEqual(read, { ok: true, init: { name: "9-Ball Lives", date: "2026-12-23", startTime: "", entryFee: 30, houseFee: 5, firstPct: 70, tables: 2, depositToHold: false } });
 });
 
 test("invalid money is refused with the web's words, never rounded", () => {

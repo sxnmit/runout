@@ -190,6 +190,7 @@ test("privacy: nothing about last week's people, money or draws is in the copy",
 test("the review lists what's copied, in plain words", () => {
   assert.deepEqual(copiedSettings(finishedLives()), [
     { label: "Format", value: "Lives tournament" },
+    { label: "Start time", value: "Not set" },
     { label: "Entry", value: "$25" },
     { label: "Your cut", value: "$4 a player" },
     { label: "First place", value: "60% of the prize pool" },
@@ -197,7 +198,7 @@ test("the review lists what's copied, in plain words", () => {
     { label: "Deposit to hold a spot", value: "Yes" },
   ]);
   const free = createTournament({ name: "Free", entryFee: 0, houseFee: 0 }, secureRandom);
-  assert.equal(copiedSettings(free)[1].value, "Free");
+  assert.equal(copiedSettings(free).find((l) => l.label === "Entry")?.value, "Free");
   const team = copiedSettings(pastTeamEvent());
   assert.deepEqual(team[0], { label: "Format", value: "Team event, Scotch doubles, race to 3" });
   assert.deepEqual(team.find((l) => l.label === "Prizes"), { label: "Prizes", value: "$400, $150" });

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { stageTitle, type Stage } from "@runout/domain/board";
 import { leftRunning, type Cancelled } from "@runout/domain/lifecycle";
+import { startsLine } from "@runout/domain/start-time";
 import { SCREEN_HEADING, STATE_BANNER } from "@/lib/focus-change";
 import {
   alive,
@@ -224,6 +225,7 @@ export function RoundHead({ t, pot = publicPot(t) }: { t: PublicTournament; pot?
         <span className="eyebrow">
           {t.name}
           {t.date ? ` · ${formatDate(t.date)}` : ""}
+          {startsLine(t.startTime) ? ` · ${startsLine(t.startTime)}` : ""}
         </span>
         <h1 className="title" tabIndex={-1} data-focus={SCREEN_HEADING}>
           {stageTitle(t)}

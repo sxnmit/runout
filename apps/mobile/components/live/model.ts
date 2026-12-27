@@ -7,6 +7,7 @@ import { stageOf, stageTitle, type Stage } from "@runout/domain/board";
 import { alive, currentDraw, currentMatches, matchesOnTables, matchesWaiting, playerById, publicCopy, standings, type PublicTournament } from "@runout/domain/engine";
 import { ordinal } from "@runout/domain/follow";
 import { leftRunning } from "@runout/domain/lifecycle";
+import { formatStartTime } from "@runout/domain/start-time";
 import type { PublicTeamEvent } from "@runout/domain/teams";
 import { readTeamPage } from "../../lib/team-signup.ts";
 import { cents, dollars, eventDate, when } from "./format.ts";
@@ -47,6 +48,8 @@ export type Info = {
   name: string;
   /** "Thu, Dec 18", or "" when no date was set. */
   date: string;
+  /** "7:30 PM" on this phone's clock, or "" when the director set no start time. */
+  startTime: string;
   stage: Stage | null;
   /** "Round 3", "Sign-up", "Final". Null before the public copy arrives. */
   title: string | null;
@@ -87,6 +90,8 @@ export function info(t: PublicTournament | null, summary: SignupSummary | null):
   return {
     name: t?.name || summary?.name || "",
     date: eventDate(t?.date || summary?.date || ""),
+    // The public copy's time first (it's the newer read), then the sign-up summary's.
+    startTime: formatStartTime(t?.startTime || summary?.startTime || ""),
     stage,
     title: t ? stageTitle(t) : null,
     entry: entryFee > 0 ? `${dollars(entryFee)} entry` : "No entry fee",

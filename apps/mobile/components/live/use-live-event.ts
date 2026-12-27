@@ -1,7 +1,8 @@
 // The event screen's data: the poller (components/live/poller.ts) wired to the server through
 // lib/api.ts and to the public copy through lib/public-event.ts, plus this person's price.
-import type { EventRevReply, SignupSummary } from "@runout/api/contract";
+import type { EventHall, EventRevReply, SignupSummary } from "@runout/api/contract";
 import type { EventPrice } from "@runout/api/membership-client";
+import { hallOfReply } from "@runout/api/event-where";
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { api, route } from "@/lib/api";
@@ -59,4 +60,25 @@ export function useEventPrice(id: string, entryFee: number | null): EventPrice |
   }, [id, entryFee]);
 
   return price && price.key === key ? price.value : null;
+}
+
+/**
+ * Where the event is played (GET /events/:id/hall): its listed hall page's name, address and
+ * id, or null when it isn't at a listed hall or the read failed. Asked once per event, with no
+ * sign-in sent, so the answer can come from the edge's copy; a failure only leaves the line out.
+ */
+export function useEventHall(id: string): EventHall | null {
+  const [hall, setHall] = useState<{ id: string; value: EventHall } | null>(null);
+
+  useEffect(() => {
+    const stop = new AbortController();
+    void api.get<unknown>(route`/events/${id}/hall`, { auth: "none", signal: stop.signal }).then((got) => {
+      if (!got.ok) return;
+      const read = hallOfReply({ data: got.data });
+      if (read.status === "hall" && read.hall) setHall({ id, value: read.hall });
+    });
+    return () => stop.abort();
+  }, [id]);
+
+  return hall && hall.id === id ? hall.value : null;
 }

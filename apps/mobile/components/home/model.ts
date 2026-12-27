@@ -76,6 +76,8 @@ export type NextUpItem = {
   /** The event's name, or null when the server couldn't be asked. */
   name: string | null;
   date: string | null;
+  /** The start time as stored ("19:30"), only when the director set one. */
+  startTime?: string;
   /** The name the sign-up was made under, as typed. */
   signedUpAs: string;
   state: EventState;
@@ -108,11 +110,13 @@ export function nextUp(codes: SignupCode[], summaries: Map<string, ApiCall<Signu
     const date = /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : null;
     // An event whose day has passed is over for Home (My sign-ups keeps it under Past).
     if (date && date < today) continue;
-    items.push({ ...base, name: s.name.trim() || null, date, state: eventState(s) });
+    items.push({ ...base, name: s.name.trim() || null, date, ...(s.startTime ? { startTime: s.startTime } : {}), state: eventState(s) });
   }
   // Soonest day first; an event with no day after the dated ones; then the newest sign-up.
   items.sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999") || b.savedAt.localeCompare(a.savedAt));
-  return items.slice(0, NEXT_UP_MAX).map((i) => ({ eventId: i.eventId, name: i.name, date: i.date, signedUpAs: i.signedUpAs, state: i.state }));
+  return items
+    .slice(0, NEXT_UP_MAX)
+    .map((i) => ({ eventId: i.eventId, name: i.name, date: i.date, ...(i.startTime ? { startTime: i.startTime } : {}), signedUpAs: i.signedUpAs, state: i.state }));
 }
 
 /** Whether Next up failed as a whole: every lookup got no answer, so the card shows its error. */

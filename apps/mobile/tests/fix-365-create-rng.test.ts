@@ -36,7 +36,7 @@ const refuse: Rng = () => {
 const FIRST = "a";
 const LAST = "9";
 
-const init: EventInit = { name: "Thursday 9-Ball", date: "2026-12-24", entryFee: 30, houseFee: 5, firstPct: 70, tables: 2, depositToHold: false };
+const init: EventInit = { name: "Thursday 9-Ball", date: "2026-12-24", startTime: "", entryFee: 30, houseFee: 5, firstPct: 70, tables: 2, depositToHold: false };
 
 function phone() {
   const fake = fakeServer();

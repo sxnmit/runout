@@ -883,6 +883,14 @@ html:has(.tabs) {
   text-overflow: ellipsis;
 }
 
+.board-where {
+  font-size: 1.1em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .board-title {
   font-family: var(--display);
   font-weight: 700;
@@ -1397,4 +1405,26 @@ html:has(.tabs) {
    out each change; with nothing to say it takes no room in its column. */
 .stack > .live:empty {
   margin-bottom: -12px;
+}
+
+/* Where a lives tournament is played (components/event-where.tsx): one tappable card to the hall page. */
+.card.event-where {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: inherit;
+  text-decoration: none;
+  border-left: 3px solid var(--accent, currentColor);
+}
+.card.event-where:hover,
+.card.event-where:focus-visible {
+  border-color: var(--accent, currentColor);
+}
+.event-where-go {
+  font-size: 22px;
+  color: var(--muted);
+}
+.event-where-line {
+  display: block;
 }

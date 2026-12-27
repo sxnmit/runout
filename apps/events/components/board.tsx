@@ -12,6 +12,8 @@ import { Logo, ThemeToggle } from "@runout/ui";
 import { Balls, StatusDot, namesList } from "@/components/ui";
 import { boardGrid, livesBoard, type Board, type BoardMatch } from "@runout/domain/board";
 import { isTeam } from "@/lib/use-public-event";
+import { useEventHall } from "@/lib/use-event-hall";
+import { startsLine } from "@runout/domain/start-time";
 
 /** The next calls that fit beside the tables at a size worth reading. The rest are counted. */
 const NEXT_SHOWN = 5;
@@ -26,12 +28,16 @@ export default function BoardScreen() {
   // A cancelled event has nothing more to deal.
   const drawing = latest && latestKey !== seenDraw && !t?.cancelled ? latest : null;
   const drawn = useCallback(() => setSeenDraw(latestKey), [latestKey, setSeenDraw]);
+  // When and where, for the room before play: the hall's name and the start time under the event's name.
+  const hall = useEventHall(t ? id : null);
+  const whereWhen = t ? [hall?.name ?? "", startsLine(t.startTime)].filter(Boolean).join(" · ") : "";
 
   return (
     <main className="board">
       <header className="board-top">
         <div className="board-heading">
           <span className="board-event">{event?.name ?? "Runout"}</span>
+          {whereWhen && <span className="board-where">{whereWhen}</span>}
           <h1 className="board-title">{board?.title ?? (deleted ? "No longer exists" : event?.cancelled ? "Cancelled" : "Board")}</h1>
         </div>
         {board && (

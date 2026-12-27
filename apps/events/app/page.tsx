@@ -7,6 +7,7 @@ import { formatDate } from "@/components/ui";
 import { FLASH, showQuestion } from "@/components/event-actions";
 import { SiteHeader } from "@/components/site-nav";
 import { createTournament } from "@runout/domain/engine";
+import { readStartTime, START_TIME_LABEL } from "@runout/domain/start-time";
 import { MAX_ENTRY, parseWhole } from "@runout/domain/money";
 import { createTeamEvent } from "@runout/domain/teams";
 import { useHydrated } from "@/lib/hydrated";
@@ -44,6 +45,8 @@ export default function Home() {
   const kept = useRef<string | null>(null);
   const [dateDraft, setDateDraft] = useState<string | null>(null);
   const date = dateDraft ?? (hydrated ? today() : "");
+  // "HH:MM" as the time picker writes it, or "" for no set time (@runout/domain/start-time).
+  const [startTime, setStartTime] = useState("");
   const [entryFee, setEntryFee] = useState("30");
   const [tables, setTables] = useState("2");
   const [kind, setKind] = useState<"lives" | "team">("lives");
@@ -76,7 +79,13 @@ export default function Home() {
       return;
     }
     // The seed that fixes every round's shuffle comes from the phone's secure random source.
-    const t = createTournament({ name, date, entryFee: fee.value, tables: tableCount.value }, secureRandom);
+    const time = readStartTime(startTime.slice(0, 5));
+    if (!time.ok) {
+      setProblem(time.problem);
+      document.getElementById("new-start-time")?.focus();
+      return;
+    }
+    const t = createTournament({ name, date, startTime: time.value, entryFee: fee.value, tables: tableCount.value }, secureRandom);
     const key = newKey();
     if (!saveLocal({ t, key, undo: [], rev: 0, unsent: true })) return setProblem(STORAGE_PROBLEM);
     madeHere("event", t.id);
@@ -115,8 +124,16 @@ export default function Home() {
             <span>Date</span>
             <input className="input" type="date" value={date} onChange={(e) => setDateDraft(e.target.value)} />
           </label>
-          {kind === "team" && (
-            <p className="small muted">Team size, fees, cap and prizes are set on the next screen.</p>
+          {kind === "team" ? (
+            <p className="small muted">Team size, fees, cap, prizes and the start time are set on the next screen.</p>
+          ) : (
+            <div className="field">
+              <label htmlFor="new-start-time">{START_TIME_LABEL}</label>
+              <input id="new-start-time" className="input" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} aria-describedby="new-start-time-hint" />
+              <span id="new-start-time-hint" className="small muted">
+                Shown on the sign-up link and the live page. Leave it empty if there&apos;s no set time.
+              </span>
+            </div>
           )}
           <div className="grid-2" hidden={kind === "team"}>
             <div className="field">

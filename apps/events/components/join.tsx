@@ -14,6 +14,9 @@ import { updateMySignups, withSignup } from "@/lib/my-signups";
 import { stateAtSignup } from "@runout/domain/my-signups";
 import { MySignupsLink } from "@/components/my-signups";
 import { useMemberPrice } from "@/lib/use-member-price";
+import { useEventHall } from "@/lib/use-event-hall";
+import { EventWhere } from "@/components/event-where";
+import { startsLine } from "@runout/domain/start-time";
 
 type Form = { name: string; phone: string; email: string; fargoRating: string; skill: string; fargoId: string };
 const EMPTY: Form = { name: "", phone: "", email: "", fargoRating: "", skill: "", fargoId: "" };
@@ -180,6 +183,8 @@ function SignUp({
   const left = spotsLeft(info.cap, info.confirmed.length);
   // A signed-in member of the venue this event is at sees the member price.
   const memberPrice = useMemberPrice(id, info.entryFee);
+  // Where it's played: the listed hall page, read once (null when none or the read failed).
+  const hall = useEventHall(id);
   const set = (key: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => setEdits((x) => ({ ...x, [key]: e.target.value }));
   const digits = (key: keyof Form, max: number) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setEdits((x) => ({ ...x, [key]: e.target.value.replace(/[^0-9]/g, "").slice(0, max) }));
@@ -262,7 +267,7 @@ function SignUp({
   const holdsLive = (mine.kind === "found" && mine.signup.status !== "withdrawn") || mine.kind === "unknown";
   const holder = held && held.status !== "withdrawn" ? held.name : null;
 
-  const when = [info.date && formatDate(info.date)].filter(Boolean).join(" · ");
+  const when = [info.date && formatDate(info.date), startsLine(info.startTime)].filter(Boolean).join(" · ");
   const closedReason = info.started ? "This tournament has already started." : !info.open ? "Sign-ups are closed for now." : null;
 
   // What the status line says: one message at a time.
@@ -341,6 +346,7 @@ function SignUp({
           )}
         </div>
       </div>
+      <EventWhere hall={hall} />
       <Sights />
       <div className="live-grid">
         <div className="stack">

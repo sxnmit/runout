@@ -9,6 +9,7 @@
 
 import { createTournament, updateSettings, type Rng, type Tournament } from "@runout/domain/engine";
 import { MAX_ENTRY, cutProblem, parseWhole } from "@runout/domain/money";
+import { readStartTime } from "@runout/domain/start-time";
 import type { Saved } from "@runout/domain/director/save-state";
 import { directorPath, NO_ROOM } from "../../../lib/director/events-here.ts";
 import type { DirectorStore } from "../../../lib/director/store.ts";
@@ -18,6 +19,8 @@ import type { DirectorSync } from "../../../lib/director/sync.ts";
 export type CreateFields = {
   name: string;
   date: string;
+  /** As typed: "7:30 PM", "19:30", or "" for no set time (@runout/domain/start-time readStartTime). */
+  startTime: string;
   entryFee: string;
   houseFee: string;
   firstPct: string;
@@ -28,7 +31,7 @@ export type CreateFields = {
 export type FieldName = Exclude<keyof CreateFields, "depositToHold">;
 
 /** The form's fields in screen order, so the first problem can take the focus. */
-export const FIELD_ORDER: FieldName[] = ["name", "date", "entryFee", "houseFee", "firstPct", "tables"];
+export const FIELD_ORDER: FieldName[] = ["name", "date", "startTime", "entryFee", "houseFee", "firstPct", "tables"];
 
 /** The longest name the server keeps (packages/api/src/events.ts createEvent). */
 export const NAME_MAX = 60;
@@ -53,10 +56,10 @@ export function todayDate(now: Date = new Date()): string {
 
 /** The web's starting values: a $30 entry, $5 house cut each, 70% to first, 2 tables. */
 export function createDefaults(now: Date = new Date()): CreateFields {
-  return { name: "9-Ball Lives", date: todayDate(now), entryFee: "30", houseFee: "5", firstPct: "70", tables: "2", depositToHold: false };
+  return { name: "9-Ball Lives", date: todayDate(now), startTime: "", entryFee: "30", houseFee: "5", firstPct: "70", tables: "2", depositToHold: false };
 }
 
-export type EventInit = { name: string; date: string; entryFee: number; houseFee: number; firstPct: number; tables: number; depositToHold: boolean };
+export type EventInit = { name: string; date: string; startTime: string; entryFee: number; houseFee: number; firstPct: number; tables: number; depositToHold: boolean };
 
 export type FormRead = { ok: true; init: EventInit } | { ok: false; errors: Partial<Record<FieldName, string>>; first: FieldName };
 
@@ -83,6 +86,8 @@ export function readCreateForm(fields: CreateFields): FormRead {
   else if (name.length > NAME_MAX) errors.name = NAME_TOO_LONG;
   const date = readDate(fields.date);
   if (!date.ok) errors.date = date.error;
+  const startTime = readStartTime(fields.startTime);
+  if (!startTime.ok) errors.startTime = startTime.problem;
   const entryFee = parseWhole(fields.entryFee, { money: true, max: MAX_ENTRY });
   if (!entryFee.ok) errors.entryFee = entryFee.error;
   const houseFee = parseWhole(fields.houseFee, { money: true, max: MAX_ENTRY });
@@ -100,10 +105,10 @@ export function readCreateForm(fields: CreateFields): FormRead {
   }
 
   const first = FIELD_ORDER.find((f) => errors[f] !== undefined);
-  if (first || !date.ok || !entryFee.ok || !houseFee.ok || !firstPct.ok || !tables.ok) return { ok: false, errors, first: first ?? "name" };
+  if (first || !date.ok || !startTime.ok || !entryFee.ok || !houseFee.ok || !firstPct.ok || !tables.ok) return { ok: false, errors, first: first ?? "name" };
   return {
     ok: true,
-    init: { name, date: date.value, entryFee: entryFee.value, houseFee: houseFee.value, firstPct: firstPct.value, tables: tables.value, depositToHold: fields.depositToHold },
+    init: { name, date: date.value, startTime: startTime.value, entryFee: entryFee.value, houseFee: houseFee.value, firstPct: firstPct.value, tables: tables.value, depositToHold: fields.depositToHold },
   };
 }
 
@@ -121,7 +126,7 @@ export type CreateDeps = {
 /** A new event's copy for this phone: never saved (rev 0) and unsent, with its first save id. */
 export function newEventCopy(init: EventInit, deps: Pick<CreateDeps, "rng" | "newKey" | "newSaveId">): Saved<Tournament> {
   const made = createTournament(
-    { name: init.name, date: init.date, entryFee: init.entryFee, houseFee: init.houseFee, firstPct: init.firstPct, tables: init.tables },
+    { name: init.name, date: init.date, startTime: init.startTime, entryFee: init.entryFee, houseFee: init.houseFee, firstPct: init.firstPct, tables: init.tables },
     deps.rng,
   );
   // The deposit switch is a note for the director only (F-10): the engine stores it, nothing takes money.
