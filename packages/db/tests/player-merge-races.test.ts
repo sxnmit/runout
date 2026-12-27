@@ -1,4 +1,4 @@
-// Real races for 0245_player_merge.sql (decision 0051), on a real Postgres with
+// Real races for 0245_player_merge.sql (decision 0052), on a real Postgres with
 // two connections at once: PGlite is one connection, so player-merge.test.ts
 // can only check the rules in turn. Here a sign-up with the merged-away
 // record's phone and an admin's merge happen at the same moment, in both

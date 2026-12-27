@@ -1,4 +1,4 @@
-// The words an admin reads around a merge of duplicate player records (decision 0051),
+// The words an admin reads around a merge of duplicate player records (decision 0052),
 // shared by the server's refusals and the web screen.
 
 import test from "node:test";

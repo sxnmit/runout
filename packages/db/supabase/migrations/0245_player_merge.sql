@@ -1,4 +1,4 @@
--- Merging duplicate player records (decision 0051). One person can end up with
+-- Merging duplicate player records (decision 0052). One person can end up with
 -- more than one players row: a walk-in typed in by a director each week gets a
 -- row per event (0003's only_in_event), and someone who signed up with two
 -- phones has a row per phone. Their sign-ups, results and rating are then

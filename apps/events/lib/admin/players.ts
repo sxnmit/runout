@@ -1,5 +1,5 @@
 // The admin duplicate players screen's logic (/admin/players,
-// components/admin.tsx; decision 0051): likely duplicates and a search, pick
+// components/admin.tsx; decision 0052): likely duplicates and a search, pick
 // two records, read what a merge would do, and merge. Kept pure so tests run
 // it with fake calls. Merging is two steps: ask() only opens a question that
 // says what changes; confirm() sends it once, with the preview's token, so the

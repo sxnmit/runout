@@ -557,7 +557,7 @@ test("an admin's account page lists every admin page, each a real page; nobody e
 });
 
 // ---------------------------------------------------------------------------
-// Duplicate players (/admin/players, decision 0051)
+// Duplicate players (/admin/players, decision 0052)
 // ---------------------------------------------------------------------------
 
 const WILL_ID = "11111111-1111-4111-8111-111111111111";

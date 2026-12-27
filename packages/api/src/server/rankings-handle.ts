@@ -233,7 +233,7 @@ async function readProfile(store: RankingsStore, rawId: string | undefined, view
   const asked = idOf(rawId);
   if (!asked) return notFound("playerId", "There is no such player.");
   return store.run(async (tx) => {
-    // An old link to a record an admin merged away opens the kept record (decision 0051), under the same rules.
+    // An old link to a record an admin merged away opens the kept record (decision 0052), under the same rules.
     const playerId = (await tx.keptPlayer(asked)) ?? asked;
     const [me] = await tx.players([playerId]);
     const viewers = new Set(viewer === null ? [] : await tx.playersOfAccount(viewer));

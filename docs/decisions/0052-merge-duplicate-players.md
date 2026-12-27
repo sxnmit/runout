@@ -1,4 +1,4 @@
-# 0051: An admin merges two player records of the same person, after a preview
+# 0052: An admin merges two player records of the same person, after a preview
 
 Status: assumed (medium and small), by the Builder on Dec 27, for audit gap "Admin can't merge duplicate player records" (decision of Dec 25 08:30 left it for later). Migration `0245_player_merge.sql`. Builds on 0033 (accounts), 0040 (D-C02: a director's correction never moves or merges a record; this is the admin step that one points to) and 0046 (claims).
 

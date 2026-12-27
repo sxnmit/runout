@@ -1,4 +1,4 @@
-// Migration 0245 on PGlite (decision 0051): an admin finds likely duplicate
+// Migration 0245 on PGlite (decision 0052): an admin finds likely duplicate
 // player records, previews a merge and confirms it. Everything a merge moves,
 // what stops it, the pointer left behind, and who may run or read any of it.
 // The routes over these are in packages/api/tests/player-merge-routes.test.ts.

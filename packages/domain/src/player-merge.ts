@@ -1,4 +1,4 @@
-// Merging duplicate player records (decision 0051): the words an admin reads,
+// Merging duplicate player records (decision 0052): the words an admin reads,
 // shared by the server and the web admin screen so they match. The rules
 // themselves are migration 0245's: which record is kept, what moves, what
 // stops a merge. Nothing here holds or shows a phone, an email or a rating.

@@ -6,7 +6,7 @@
 // filtered by action and by account) and /admin/halls (find a hall page and
 // clear its link to a venue account, after a question) and /admin/players
 // (likely duplicate player records, a preview of what a merge moves and what
-// stops it, then the merge after a question; decision 0051). Signed-in admins only:
+// stops it, then the merge after a question; decision 0052). Signed-in admins only:
 // everyone else gets the app's not-found page (lib/admin/gate.ts). The steps
 // are lib/admin/people.ts, lib/admin/audit.ts, lib/admin/halls.ts and
 // lib/admin/players.ts; the server checks every rule again.

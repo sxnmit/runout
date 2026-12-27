@@ -1,4 +1,4 @@
-// Merging duplicate player records through the server (decision 0051): the use
+// Merging duplicate player records through the server (decision 0052): the use
 // cases behind /api/v1/admin/players. Admins only: the role table's
 // grant-roles action (admin's alone) is asked here before any read, and 0245's
 // functions ask again as a bug guard. No HTTP here (account-handle.ts) and no

@@ -98,7 +98,7 @@ export const accountClient = (token: string, opts: AccountClientOptions = {}) =>
   purgeAudit: () => call<PurgeReply>(token, "POST", "/api/v1/admin/audit/purge", undefined, opts),
   unlinkHallAccount: (hallId: string) =>
     call<VenueAccountReply>(token, "DELETE", `/api/v1/admin/venue-profiles/${encodeURIComponent(hallId)}/account`, undefined, opts),
-  /** Admin: likely duplicate player records (decision 0051). */
+  /** Admin: likely duplicate player records (decision 0052). */
   playerDuplicates: () => call<DuplicatesReply>(token, "GET", "/api/v1/admin/players/duplicates", undefined, opts),
   /** Admin: player records by part of a name, or by id. A POST so the words never sit in a URL. */
   findPlayers: (query: string) => call<PlayerSearchReply>(token, "POST", "/api/v1/admin/players/search", { query }, opts),

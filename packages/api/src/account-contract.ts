@@ -31,7 +31,7 @@
 //   POST   /api/v1/admin/audit/purge              run retention now (admin)
 //   DELETE /api/v1/admin/venue-profiles/:id/account   clear a hall page's link to a venue account
 //                                                  (admin; logged; venue-finder-contract.ts's VenueAccountReply)
-//   GET    /api/v1/admin/players/duplicates       likely duplicate player records (admin; decision 0051)
+//   GET    /api/v1/admin/players/duplicates       likely duplicate player records (admin; decision 0052)
 //   POST   /api/v1/admin/players/search           player records by part of a name, or by id ({ query }, admin)
 //   GET    /api/v1/admin/players/merge?a=&b=      what merging two records would do; nothing changes (admin)
 //   POST   /api/v1/admin/players/merge            merge them ({ a, b, token } from the preview; admin; logged)
@@ -139,7 +139,7 @@ export const FIND_MAX = 200;
 export type PurgeReply = { purged: number; before: string };
 
 // ---------------------------------------------------------------------------
-// Merging duplicate player records (admin, decision 0051, migration 0245).
+// Merging duplicate player records (admin, decision 0052, migration 0245).
 // Nothing here holds a phone, an email, a Fargo ID or a rating.
 // ---------------------------------------------------------------------------
 

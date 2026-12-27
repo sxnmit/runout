@@ -1,4 +1,4 @@
-// Merging duplicate player records (migration 0245, decision 0051): one short
+// Merging duplicate player records (migration 0245, decision 0052): one short
 // transaction per call through 0245's server_admin_player_* functions, as
 // runout_server. The functions check the actor is an admin again (42501) as a
 // bug guard behind the server's own check (packages/api/src/server/player-merge.ts);
